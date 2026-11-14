@@ -91,6 +91,7 @@ packages/shared/src/
 
 apps/api/src/
 ├── app.ts                   # buildApp(): плагины, хуки, роуты
+├── config.ts                # env: zod-валидация, TRUST_PROXY
 ├── auth/
 │   ├── auth.ts              # конфигурация Better Auth (R-4, R-6, R-8, R-12, R-13)
 │   ├── handler.ts           # /api/auth/* со списком разрешённых путей (R-5)
@@ -106,6 +107,7 @@ apps/api/src/
 │   ├── me/                  # E-2, E-3
 │   ├── family/              # E-4, E-5
 │   └── invitations/         # E-6…E-10, генерация и хеш токена (R-2)
+├── test/                    # createTestApp(), фабрики, expectIsolated()
 └── plugins/
     ├── origin-check.ts      # R-9
     ├── rate-limit.ts        # R-7
@@ -137,6 +139,8 @@ apps/web/src/
 | 7   | User Story 4: сброс пароля                                                                              | 4          |
 | 8   | User Story 5: имя и язык                                                                                | 4          |
 | 9   | e2e-сценарии по `quickstart.md`, запись в `docs/process-log.md`                                         | 5–8        |
+
+Исполнители — субагенты из `.claude/agents` по зонам конституции VII; владельцы задач — `tasks.md`, «Правила выполнения».
 
 Шаги 6, 7, 8 независимы друг от друга. В каждом: тесты API → API → тесты web → web.
 

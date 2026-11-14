@@ -55,17 +55,19 @@
 
 - **Decision**: `@fastify/rate-limit`, хранилище в памяти, `hook: 'preHandler'`. Встроенный лимитер Better Auth выключен (`rateLimit.enabled: false`).
 
-| Роут                                                           | Лимит    | Ключ                         | Источник       |
-| -------------------------------------------------------------- | -------- | ---------------------------- | -------------- |
-| `POST /api/auth/sign-in/email`                                 | 5 / мин  | IP + email в нижнем регистре | `nfr.md`, AC-7 |
-| `POST /api/register`                                           | 10 / час | IP                           | `nfr.md`       |
-| `POST /api/invitations/accept`, `POST /api/invitations/lookup` | 10 / час | IP                           | `nfr.md`       |
-| `POST /api/invitations`                                        | 30 / час | пользователь                 | `nfr.md`       |
-| `POST /api/family/members/:profileId/password-reset`           | 30 / час | пользователь                 | `nfr.md`       |
+| Роут                                                 | Лимит    | Ключ                         | Источник       |
+| ---------------------------------------------------- | -------- | ---------------------------- | -------------- |
+| `POST /api/auth/sign-in/email`                       | 5 / мин  | IP + email в нижнем регистре | `nfr.md`, AC-7 |
+| `POST /api/register`                                 | 10 / час | IP                           | `nfr.md`       |
+| `POST /api/invitations/accept`                       | 10 / час | IP                           | `nfr.md`       |
+| `POST /api/invitations/lookup`                       | 30 / час | IP, отдельный счётчик        | `nfr.md`       |
+| `POST /api/invitations`                              | 30 / час | пользователь                 | `nfr.md`       |
+| `POST /api/family/members/:profileId/password-reset` | 30 / час | пользователь                 | `nfr.md`       |
 
 - **Rationale**: ключ встроенного лимитера — всегда `ip|path`, правила меняют только окно и максимум. Один сервис в проде (ADR-002) — памяти достаточно.
 - **Alternatives considered**: встроенный лимитер + свой счётчик для входа — два механизма с разным поведением.
 - Считаются все попытки входа, не только неверные: шестая за минуту получает `429`.
+- Адрес клиента: за прокси Railway — из `X-Forwarded-For`. Fastify создаётся с `trustProxy` из переменной `TRUST_PROXY` (в проде `1`, локально и в тестах — выключено); без неё все клиенты за прокси делят один счётчик.
 
 ## R-8. Сессии и cookie
 
@@ -115,6 +117,7 @@
 | `@fastify/rate-limit`                         | `apps/api` | R-7                                |
 | `auth` (CLI, dev)                             | `apps/api` | R-13                               |
 | `better-auth` (клиент `better-auth/react`)    | `apps/web` | вход, выход, сброс пароля          |
+| `@axe-core/playwright` (dev)                  | корень     | проверка N-UX-02 в e2e             |
 | `react-router`, `@tanstack/react-query`       | `apps/web` | ADR-001; первые страницы и запросы |
 
 Drizzle, drizzle-kit и подключение к БД установлены фазой 3.
