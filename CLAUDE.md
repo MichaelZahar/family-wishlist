@@ -30,21 +30,23 @@
 
 ## Структура
 
-| Путь                       | Содержание                                                                                           |
-| -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `apps/api`                 | Fastify-сервер. `src/app.ts` — `buildApp({ db })`, `src/server.ts` — запуск, `src/modules/*` — роуты |
-| `apps/api/src/db`          | Drizzle: `client.ts`, `schema/`, `migrate.ts`. Миграции — `apps/api/drizzle`                         |
-| `apps/web`                 | React + Vite. Прокси `/api` → API в `vite.config.ts`                                                 |
-| `packages/shared`          | Контракт API: zod-схемы и типы                                                                       |
-| `scripts`                  | Служебные скрипты (`db-seed.ts`)                                                                     |
-| `e2e`                      | Тесты Playwright; конфигурация — `playwright.config.ts`                                              |
-| `docker/postgres/init`     | SQL, выполняемый при первом создании volume                                                          |
-| `docs`                     | Оглавление и статусы документов — `docs/README.md`                                                   |
-| `specs/NNN-feature`        | Спеки фич Spec Kit: `spec.md`, `plan.md`, `contracts/`, `tasks.md`                                   |
-| `apps/web/src/i18n`        | Инициализация i18next; локали — `locales/ru.json`, `locales/en.json`                                 |
-| `.specify`                 | Spec Kit: шаблоны, скрипты, `memory/constitution.md` — копия конституции                             |
-| `.claude/skills/speckit-*` | Команды Spec Kit: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks` и др.                        |
-| `.github/workflows/ci.yml` | CI: lint → format:check → typecheck → migrate → test → build → e2e                                   |
+| Путь                         | Содержание                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`                   | Fastify-сервер. `src/app.ts` — `buildApp({ db })`, `src/server.ts` — запуск, `src/modules/*` — роуты                            |
+| `apps/api/src/db`            | Drizzle: `client.ts`, `schema/`, `migrate.ts`. Миграции — `apps/api/drizzle`                                                    |
+| `apps/web`                   | React + Vite. Прокси `/api` → API в `vite.config.ts`                                                                            |
+| `packages/shared`            | Контракт API: zod-схемы и типы                                                                                                  |
+| `scripts`                    | Служебные скрипты (`db-seed.ts`)                                                                                                |
+| `e2e`                        | Тесты Playwright; конфигурация — `playwright.config.ts`                                                                         |
+| `docker/postgres/init`       | SQL, выполняемый при первом создании volume                                                                                     |
+| `docs`                       | Оглавление и статусы документов — `docs/README.md`                                                                              |
+| `specs/NNN-feature`          | Спеки фич Spec Kit: `spec.md`, `plan.md`, `contracts/`, `tasks.md`                                                              |
+| `apps/web/src/i18n`          | Инициализация i18next; локали — `locales/ru.json`, `locales/en.json`                                                            |
+| `.specify`                   | Spec Kit: шаблоны, скрипты, `memory/constitution.md` — копия конституции                                                        |
+| `.claude/skills/speckit-*`   | Команды Spec Kit: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks` и др.                                                   |
+| `.claude/agents`             | Субагенты: `architect`, `backend-dev`, `frontend-dev`, `test-engineer`, `reviewer`, `security-reviewer`; зоны — конституция VII |
+| `.claude/skills/verify-spec` | `/verify-spec` — покрытие требований спеки тестами, гейт 2 конституции                                                          |
+| `.github/workflows/ci.yml`   | CI: lint → format:check → typecheck → migrate → test → build → e2e                                                              |
 
 ## Устройство сборки
 
@@ -98,4 +100,4 @@
 | Dockerfile, деплой на Railway, Sentry, UptimeRobot | Фаза 3, остаток      |
 | Better Auth                                        | ADR-003, ADR-007, F1 |
 | `pnpm wt:new`                                      | TBD                  |
-| Субагенты, hooks, собственные skills               | Следующий шаг фазы 2 |
+| Hooks, skills `/new-feature`, `/adr`, `/release`   | Следующий шаг фазы 2 |
