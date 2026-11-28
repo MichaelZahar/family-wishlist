@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+// Контракт F1 «Auth и семья» — specs/001-auth-family/contracts/api.md.
+export * from './auth/errors.js';
+export * from './auth/schemas.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

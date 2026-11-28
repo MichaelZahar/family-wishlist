@@ -22,7 +22,12 @@ export default defineConfig({
     baseURL,
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    // Общая семья прогона: одна регистрация вместо регистрации в каждом сценарии (FR-020,
+    // лимит E-1 — 10 в час на адрес). См. `e2e/support/shared-family.ts`.
+    { name: 'setup', testMatch: /.*\.setup\.ts/, use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, dependencies: ['setup'] },
+  ],
   webServer: {
     command: 'pnpm dev',
     url: `${baseURL}/api/health`,

@@ -1,14 +1,57 @@
-import { APP_INFO } from '@family-wishlist/shared';
-import { useTranslation } from 'react-i18next';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
-// Заглушка каркаса. Первая настоящая страница — фаза 3 (docs/plan.md).
+import { createQueryClient } from './api/query-client';
+import { RequireAuth } from './auth/RequireAuth';
+import { useLanguageSync } from './auth/language-sync';
+import { RequireGuest } from './auth/RequireGuest';
+import { FamilyPage } from './pages/FamilyPage';
+import { InvitationsPage } from './pages/InvitationsPage';
+import { InvitePage } from './pages/InvitePage';
+import { Layout } from './pages/Layout';
+import { LoginPage } from './pages/LoginPage';
+import { RegisterPage } from './pages/RegisterPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { SettingsPage } from './pages/SettingsPage';
+
+// Страницы с сессией: язык интерфейса следует за профилем (FR-028). Гостю язык браузера
+// выставляют инициализация i18n и выход в `Layout` (FR-029).
+function SessionLayout() {
+  useLanguageSync();
+  return <Layout />;
+}
+
+// Маршруты — contracts/api.md, «Страницы web».
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<RequireGuest />}>
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/login" element={<LoginPage />} />
+      </Route>
+      <Route element={<RequireAuth />}>
+        <Route element={<SessionLayout />}>
+          <Route path="/" element={<FamilyPage />} />
+          <Route path="/invitations" element={<InvitationsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+        </Route>
+      </Route>
+      <Route path="/invite" element={<InvitePage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
 export function App() {
-  const { t } = useTranslation();
+  const [queryClient] = useState(createQueryClient);
 
   return (
-    <main>
-      <h1>{APP_INFO.name}</h1>
-      <p>{t('app.tagline')}</p>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </QueryClientProvider>
   );
 }

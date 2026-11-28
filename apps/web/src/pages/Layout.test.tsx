@@ -1,0 +1,265 @@
+import type { Me } from '@family-wishlist/shared';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { RequireAuth } from '../auth/RequireAuth';
+import { RequireGuest } from '../auth/RequireGuest';
+import { meQueryKey } from '../auth/use-me';
+import i18n from '../i18n';
+import {
+  errorResponse,
+  jsonResponse,
+  makeMe,
+  renderWithProviders,
+  translation,
+  type FetchMock,
+} from '../test/render';
+import { Layout } from './Layout';
+
+// T042 · User Story 2, B-2 `POST /api/auth/sign-out` (contracts/api.md, «Роуты Better Auth»,
+// «Страницы web»). Запрос идёт через `authClient`; тест перехватывает `fetch`.
+// Данные вымышленные (C14).
+
+type Language = 'ru' | 'en';
+
+const HOME = 'страница семьи';
+const LOGIN = 'страница входа';
+const SIGN_OUT_PATH = '/api/auth/sign-out';
+const SIGN_OUT_ROUTE = `POST ${SIGN_OUT_PATH}`;
+// Запись кэша другого запроса: данные семьи не должны пережить выход.
+const OTHER_QUERY_KEY = ['family', 'members'] as const;
+const OTHER_QUERY_DATA = { members: [{ displayName: 'Борис' }] };
+
+const ME: Me = makeMe();
+
+// Строка локали по ключу; отсутствие ключа — провал ожидания, а не `undefined` в запросе.
+function text(language: Language, key: string): string {
+  const value = translation(language, key);
+  expect(value, `в ${language}.json нет ключа ${key}`).toBeTruthy();
+  return value ?? '';
+}
+
+function TestRoutes() {
+  return (
+    <Routes>
+      <Route element={<RequireGuest />}>
+        <Route path="/login" element={<p>{LOGIN}</p>} />
+      </Route>
+      <Route element={<RequireAuth />}>
+        <Route element={<Layout />}>
+          <Route path="/" element={<p>{HOME}</p>} />
+        </Route>
+      </Route>
+    </Routes>
+  );
+}
+
+// Сессия завершается успешным B-2: после него `GET /api/me` отвечает 401.
+function renderLayout(signOut: () => Response | Promise<Response>, me: Me = ME) {
+  let signedOut = false;
+  const result = renderWithProviders(<TestRoutes />, {
+    route: '/',
+    handlers: {
+      'GET /api/me': () =>
+        signedOut ? errorResponse(401, 'UNAUTHENTICATED') : jsonResponse(200, me),
+      [SIGN_OUT_ROUTE]: async () => {
+        const response = await signOut();
+        signedOut = response.ok;
+        return response;
+      },
+    },
+  });
+  result.queryClient.setQueryData(OTHER_QUERY_KEY, OTHER_QUERY_DATA);
+  return result;
+}
+
+function signOutSuccess(): Response {
+  return jsonResponse(200, { success: true });
+}
+
+async function findSignOut(language: Language): Promise<HTMLButtonElement> {
+  const button = await screen.findByRole('button', { name: text(language, 'nav.signOut') });
+  expect(button).toBeInstanceOf(HTMLButtonElement);
+  return button as HTMLButtonElement;
+}
+
+function pathOf(input: RequestInfo | URL): string {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  return new URL(url, 'http://localhost').pathname;
+}
+
+function signOutCalls(fetchMock: FetchMock): RequestInit[] {
+  return fetchMock.mock.calls
+    .filter(([input, init]) => init?.method === 'POST' && pathOf(input) === SIGN_OUT_PATH)
+    .map(([, init]) => init ?? {});
+}
+
+// Сообщение объявлено: элемент с текстом лежит в `role="alert"`.
+async function findAlert(message: string): Promise<HTMLElement> {
+  const element = await screen.findByText(message);
+  expect(element.closest('[role="alert"]')).not.toBeNull();
+  return element;
+}
+
+function deferredResponse() {
+  let resolve: (response: Response) => void = () => {};
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe('Layout: выход', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T042, FR-014, N-UX-04: кнопка выхода подписана ключом nav.signOut в локали %s',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderLayout(signOutSuccess, {
+        ...ME,
+        profile: { ...ME.profile, language },
+      });
+
+      const button = await findSignOut(language);
+      expect(button.disabled).toBe(false);
+      // Отрисовка каркаса сама сессию не завершает.
+      expect(signOutCalls(fetchMock)).toHaveLength(0);
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it('T042, N-UX-04: подпись кнопки выхода различается между локалями ru и en', () => {
+    expect(text('ru', 'nav.signOut')).not.toBe(text('en', 'nav.signOut'));
+  });
+
+  it('T042, AC-6, US2-2, FR-016: выход отправляет POST /api/auth/sign-out, сбрасывает Me и ведёт на /login', async () => {
+    const { fetchMock, queryClient } = renderLayout(signOutSuccess);
+
+    expect(await screen.findByText(HOME)).toBeDefined();
+    fireEvent.click(await findSignOut('ru'));
+
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    expect(screen.queryByText(HOME)).toBeNull();
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(signOutCalls(fetchMock)).toHaveLength(1);
+    // В кэше нет участника: `null` («сессии нет») либо запись удалена.
+    await waitFor(() => {
+      expect(queryClient.getQueryData(meQueryKey) ?? null).toBeNull();
+    });
+  });
+
+  it('T042, FR-016: выход очищает кэш остальных запросов — данные семьи не остаются гостю', async () => {
+    const { queryClient } = renderLayout(signOutSuccess);
+
+    expect(await screen.findByText(HOME)).toBeDefined();
+    expect(queryClient.getQueryData(OTHER_QUERY_KEY)).toEqual(OTHER_QUERY_DATA);
+    fireEvent.click(await findSignOut('ru'));
+
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    expect(queryClient.getQueryData(OTHER_QUERY_KEY)).toBeUndefined();
+  });
+
+  it('T042, B-2, R-16: запрос выхода — Content-Type application/json с непустым JSON-телом {}', async () => {
+    const { fetchMock } = renderLayout(signOutSuccess);
+
+    fireEvent.click(await findSignOut('ru'));
+
+    await waitFor(() => {
+      expect(signOutCalls(fetchMock)).toHaveLength(1);
+    });
+    const [request] = signOutCalls(fetchMock);
+    // `Content-Type: application/json` с пустым телом Fastify отклоняет: `400 VALIDATION_ERROR`
+    // (contracts/api.md, «Общие правила»). Фактический вид запроса `authClient.signOut()` — тело `{}`.
+    expect(new Headers(request?.headers).get('Content-Type')).toContain('application/json');
+    expect(request?.body).toBeTypeOf('string');
+    expect(JSON.parse(request?.body as string)).toEqual({});
+  });
+
+  it.each([
+    [
+      '403 ORIGIN_NOT_ALLOWED в конверте',
+      'errors.generic',
+      () => errorResponse(403, 'ORIGIN_NOT_ALLOWED'),
+    ],
+    [
+      '400 VALIDATION_ERROR в конверте',
+      'errors.validation.generic',
+      () => errorResponse(400, 'VALIDATION_ERROR', []),
+    ],
+    ['500 INTERNAL_ERROR в конверте', 'errors.generic', () => errorResponse(500, 'INTERNAL_ERROR')],
+    ['ответ 500 без тела', 'errors.generic', () => new Response(null, { status: 500 })],
+    [
+      'сетевая ошибка',
+      'errors.generic',
+      (): Response => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ])(
+    'T042, FR-016, FR-033: ошибка выхода (%s) показана текстом %s в role="alert", участник остаётся в системе',
+    async (_name, key, respond) => {
+      const { fetchMock, queryClient } = renderLayout(respond);
+
+      expect(await screen.findByText(HOME)).toBeDefined();
+      const button = await findSignOut('ru');
+      fireEvent.click(button);
+
+      await findAlert(text('ru', key));
+      expect(signOutCalls(fetchMock)).toHaveLength(1);
+      // Сессия на сервере жива: интерфейс не изображает выход.
+      expect(screen.getByText(HOME)).toBeDefined();
+      expect(screen.queryByText(LOGIN)).toBeNull();
+      expect(queryClient.getQueryData(meQueryKey)).toEqual(ME);
+      expect(queryClient.getQueryData(OTHER_QUERY_KEY)).toEqual(OTHER_QUERY_DATA);
+      await waitFor(() => {
+        expect(button.disabled).toBe(false);
+      });
+    },
+  );
+
+  it('T042: после ошибки выхода повторное нажатие завершает сессию и ведёт на /login', async () => {
+    let attempts = 0;
+    const { fetchMock } = renderLayout(() => {
+      attempts += 1;
+      return attempts === 1 ? errorResponse(500, 'INTERNAL_ERROR') : signOutSuccess();
+    });
+
+    const button = await findSignOut('ru');
+    fireEvent.click(button);
+    await findAlert(text('ru', 'errors.generic'));
+    await waitFor(() => {
+      expect(button.disabled).toBe(false);
+    });
+
+    fireEvent.click(button);
+
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    expect(signOutCalls(fetchMock)).toHaveLength(2);
+  });
+
+  it('T042: кнопка выхода недоступна во время запроса — повторного запроса нет', async () => {
+    const pending = deferredResponse();
+    const { fetchMock } = renderLayout(() => pending.promise);
+
+    const button = await findSignOut('ru');
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(signOutCalls(fetchMock)).toHaveLength(1);
+    });
+    expect(button.disabled).toBe(true);
+    // До ответа сервера участник остаётся на странице.
+    expect(screen.getByText(HOME)).toBeDefined();
+
+    fireEvent.click(button);
+    expect(signOutCalls(fetchMock)).toHaveLength(1);
+
+    pending.resolve(signOutSuccess());
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    expect(signOutCalls(fetchMock)).toHaveLength(1);
+  });
+});

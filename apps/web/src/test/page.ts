@@ -1,0 +1,223 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { screen, waitFor } from '@testing-library/react';
+import { expect, vi, type Mock } from 'vitest';
+
+import { familyMembersQueryKey, invitationsQueryKey } from '../api/query-keys';
+import { translation, type FetchMock } from './render';
+
+// Общие помощники тестов страниц (T050, T059, T066). Данные вымышленные (C14).
+
+export type Language = 'ru' | 'en';
+
+// Строка локали по ключу; отсутствие ключа — провал ожидания, а не `undefined` в запросе.
+export function text(language: Language, key: string): string {
+  const value = translation(language, key);
+  expect(value, `в ${language}.json нет ключа ${key}`).toBeTruthy();
+  return value ?? '';
+}
+
+export function urlOf(input: RequestInfo | URL): URL {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  return new URL(url, 'http://localhost');
+}
+
+export interface SentRequest {
+  method: string;
+  url: URL;
+  init: RequestInit;
+}
+
+export function allRequests(fetchMock: FetchMock): SentRequest[] {
+  return fetchMock.mock.calls.map(([input, init]) => ({
+    method: (init?.method ?? 'GET').toUpperCase(),
+    url: urlOf(input),
+    init: init ?? {},
+  }));
+}
+
+// Запросы с данным методом и путём.
+export function requestsTo(fetchMock: FetchMock, method: string, path: string): SentRequest[] {
+  return allRequests(fetchMock).filter(
+    (request) => request.method === method && request.url.pathname === path,
+  );
+}
+
+// Запросы, меняющие состояние, в виде `'<МЕТОД> <путь>'`.
+export function writeRequests(fetchMock: FetchMock): string[] {
+  return allRequests(fetchMock)
+    .filter((request) => request.method !== 'GET')
+    .map((request) => `${request.method} ${request.url.pathname}`);
+}
+
+export function jsonBody(request: SentRequest | undefined): Record<string, unknown> {
+  expect(request, 'запрос не отправлен').toBeDefined();
+  const body = request?.init.body;
+  expect(body).toBeTypeOf('string');
+  expect(new Headers(request?.init.headers).get('Content-Type')).toContain('application/json');
+  return JSON.parse(body as string) as Record<string, unknown>;
+}
+
+// Запрос без тела: `Content-Type: application/json` с пустым телом Fastify отклоняет (R-16).
+export function expectNoBody(request: SentRequest | undefined): void {
+  expect(request, 'запрос не отправлен').toBeDefined();
+  expect(request?.init.body ?? null).toBeNull();
+  expect(new Headers(request?.init.headers).get('Content-Type')).toBeNull();
+}
+
+// Текст ошибки, связанной с полем: `aria-invalid` + `aria-describedby` на элемент внутри `role="alert"`.
+export function fieldErrorText(input: HTMLElement): string | undefined {
+  if (input.getAttribute('aria-invalid') !== 'true') return undefined;
+  const ids = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+  for (const id of ids) {
+    const described = document.getElementById(id);
+    const message = described?.textContent.trim();
+    if (described?.closest('[role="alert"]') && message) return message;
+  }
+  return undefined;
+}
+
+// Сообщение объявлено: элемент с текстом лежит в `role="alert"`.
+export async function findAlert(message: string): Promise<HTMLElement> {
+  const element = await screen.findByText(message);
+  expect(element.closest('[role="alert"]')).not.toBeNull();
+  return element;
+}
+
+// Сообщение объявлено вежливо: элемент с текстом лежит в `role="status"`.
+export async function findStatus(message: string): Promise<HTMLElement> {
+  const element = await screen.findByText(message);
+  expect(element.closest('[role="status"]')).not.toBeNull();
+  return element;
+}
+
+export async function findButton(name: string): Promise<HTMLButtonElement> {
+  const button = await screen.findByRole('button', { name });
+  expect(button).toBeInstanceOf(HTMLButtonElement);
+  return button as HTMLButtonElement;
+}
+
+export async function findInput(label: string): Promise<HTMLInputElement> {
+  const input = await screen.findByLabelText(label);
+  expect(input).toBeInstanceOf(HTMLInputElement);
+  return input as HTMLInputElement;
+}
+
+// Диалог подтверждения в разметке: `role="dialog"` или `role="alertdialog"` с доступным именем.
+export async function findDialog(name: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const dialog =
+      screen.queryByRole('dialog', { name }) ?? screen.queryByRole('alertdialog', { name });
+    if (!dialog) throw new Error(`Нет диалога с именем «${name}»`);
+    return dialog;
+  });
+}
+
+export function queryDialog(): HTMLElement | null {
+  return screen.queryByRole('dialog') ?? screen.queryByRole('alertdialog');
+}
+
+export function deferredResponse() {
+  let resolve: (response: Response) => void = () => {};
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+// Адрес окна jsdom: страница может читать фрагмент и из `window.location`, и из роутера.
+// Тест задаёт оба; `resetWindowLocation` — в `afterEach`.
+export function setWindowLocation(pathWithHash: string): void {
+  window.history.replaceState(null, '', pathWithHash);
+}
+
+export function resetWindowLocation(): void {
+  window.history.replaceState(null, '', '/');
+}
+
+export type ClipboardWriteMock = Mock<(value: string) => Promise<void>>;
+
+// В jsdom нет `navigator.clipboard`. `removeClipboard` — в `afterEach`.
+export function stubClipboard(
+  writeText: (value: string) => Promise<void> = () => Promise.resolve(),
+): ClipboardWriteMock {
+  const mock: ClipboardWriteMock = vi.fn(writeText);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: mock },
+  });
+  return mock;
+}
+
+export function removeClipboard(): void {
+  Reflect.deleteProperty(navigator, 'clipboard');
+}
+
+function storageDump(storage: Storage): string {
+  const entries: string[] = [];
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index) ?? '';
+    entries.push(`${key}=${storage.getItem(key) ?? ''}`);
+  }
+  return entries.join('\n');
+}
+
+// Секрет (токен, ссылка с токеном) не сохранён в хранилищах браузера, cookie и кэше запросов.
+export function expectNotPersisted(secret: string, queryClient: QueryClient): void {
+  expect(storageDump(window.localStorage)).not.toContain(secret);
+  expect(storageDump(window.sessionStorage)).not.toContain(secret);
+  expect(document.cookie).not.toContain(secret);
+  const cached = queryClient
+    .getQueryCache()
+    .getAll()
+    .map((query) => JSON.stringify(query.state.data ?? null) + JSON.stringify(query.queryKey));
+  expect(cached.join('\n')).not.toContain(secret);
+}
+
+// Секрета нет в разметке: ни в тексте, ни в атрибутах, ни в значениях полей.
+export function expectNotInMarkup(secret: string): void {
+  expect(document.body.innerHTML).not.toContain(secret);
+  for (const field of document.body.querySelectorAll('input, textarea')) {
+    expect((field as HTMLInputElement | HTMLTextAreaElement).value).not.toContain(secret);
+  }
+}
+
+// Секрет не уходит в адресе запроса; в теле — только у запросов из `allowedBodies` (`'<МЕТОД> <путь>'`).
+export function expectSecretOnlyInBodies(
+  fetchMock: FetchMock,
+  secret: string,
+  allowedBodies: readonly string[],
+): void {
+  for (const request of allRequests(fetchMock)) {
+    const key = `${request.method} ${request.url.pathname}`;
+    expect(request.url.href, key).not.toContain(secret);
+    expect(JSON.stringify([...new Headers(request.init.headers).entries()]), key).not.toContain(
+      secret,
+    );
+    if (allowedBodies.includes(key)) continue;
+    const body = typeof request.init.body === 'string' ? request.init.body : '';
+    expect(body, key).not.toContain(secret);
+  }
+}
+
+// F-28 (ревью T080): данные прежней сессии в кэше запросов. Значения — заведомо чужие метки,
+// не данные по контракту: проверяется только их отсутствие.
+export const STALE_FAMILY_MEMBER = 'участник прежней сессии';
+export const STALE_INVITATION = 'приглашение прежней сессии';
+
+export function seedPreviousSessionCache(queryClient: QueryClient): void {
+  queryClient.setQueryData(familyMembersQueryKey, { members: [STALE_FAMILY_MEMBER] });
+  queryClient.setQueryData(invitationsQueryKey, { invitations: [STALE_INVITATION] });
+}
+
+// Кэш прежней сессии удалён, а не помечен устаревшим: устаревшие данные страница показала бы
+// до ответа нового запроса.
+export function expectPreviousSessionCacheRemoved(queryClient: QueryClient): void {
+  expect(queryClient.getQueryData(familyMembersQueryKey)).toBeUndefined();
+  expect(queryClient.getQueryData(invitationsQueryKey)).toBeUndefined();
+  const cached = queryClient
+    .getQueryCache()
+    .getAll()
+    .map((query) => JSON.stringify(query.state.data ?? null));
+  expect(cached.join('\n')).not.toContain(STALE_FAMILY_MEMBER);
+  expect(cached.join('\n')).not.toContain(STALE_INVITATION);
+}

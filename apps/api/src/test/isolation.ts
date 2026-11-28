@@ -1,0 +1,95 @@
+import { sql } from 'drizzle-orm';
+import type { InjectOptions } from 'fastify';
+import { expect } from 'vitest';
+
+import type { Db } from '../db/client.js';
+import { expectEnvelope, type TestResponse } from './http.js';
+
+// Помощник тестов изоляции семей (T044). Источник: spec.md US6, FR-031; contracts/api.md,
+// «Общие правила» («Ресурс другой семьи: 404 NOT_FOUND»); docs/nfr.md N-SEC-02; D-01.
+
+// Роуты с параметром пути, покрытые вызовом `expectIsolated` (N-SEC-02).
+//   route — «МЕТОД путь» так, как роут зарегистрирован: `DELETE /api/invitations/:id`;
+//   test  — файл теста с вызовом `expectIsolated`, путь от `apps/api/src`.
+// Список сверяет `modules/route-coverage.test.ts` (T046): роут с параметром без записи,
+// запись без роута и запись без вызова `expectIsolated` в названном файле — падение.
+// В F1 роутов с параметром пути два: E-8 (US3) и E-5 (US4).
+export type IsolationCoverage = { route: string; test: string };
+
+export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
+  // E-8 · tasks.md T048, T053.
+  { route: 'DELETE /api/invitations/:id', test: 'modules/invitations/admin-routes.test.ts' },
+  // E-5 · tasks.md T058, T061.
+  {
+    route: 'POST /api/family/members/:profileId/password-reset',
+    test: 'modules/family/password-reset.test.ts',
+  },
+];
+
+const MIGRATIONS_TABLE = '__drizzle_migrations';
+
+export type DbSnapshot = Record<string, unknown[]>;
+
+// Все строки всех таблиц схемы `public`, кроме журнала миграций. Новая таблица попадает в снимок
+// без правки помощника.
+export async function dbSnapshot(db: Db): Promise<DbSnapshot> {
+  const { rows: tables } = await db.execute<{ tablename: string }>(
+    sql`SELECT tablename FROM pg_tables
+        WHERE schemaname = 'public' AND tablename <> ${MIGRATIONS_TABLE}
+        ORDER BY tablename`,
+  );
+  const snapshot: DbSnapshot = {};
+
+  for (const { tablename } of tables) {
+    const { rows } = await db.execute<{ rows: unknown[] }>(
+      sql`SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]'::jsonb) AS rows
+          FROM ${sql.identifier(tablename)} AS t`,
+    );
+
+    snapshot[tablename] = rows[0]?.rows ?? [];
+  }
+
+  return snapshot;
+}
+
+export type IsolationApp = { inject(options: InjectOptions): Promise<TestResponse> };
+
+export type ExpectIsolatedOptions = {
+  app: IsolationApp;
+  // Тестовая БД: до и после запроса снимается состояние всех таблиц.
+  db: Db;
+  // Cookie сессии актора семьи А. Сессия моложе суток: продление изменило бы строку `session`.
+  actorCookie: string;
+  // Запрос к ресурсу семьи Б. Для POST, PUT, PATCH, DELETE нужен заголовок `origin` = `APP_URL`,
+  // иначе ответ — `403 ORIGIN_NOT_ALLOWED` и проверка падает.
+  request: InjectOptions;
+};
+
+// Запрос под актором семьи А к ресурсу семьи Б: `404 NOT_FOUND` в конверте контракта, тело без
+// данных ресурса, состояние БД прежнее. Возвращает ответ для дополнительных проверок.
+// Помощник не отличает «ресурс чужой» от «роута нет»: оба ответа — `404 NOT_FOUND`. Тест ДОЛЖЕН
+// рядом показать, что тот же запрос под актором семьи Б проходит.
+export async function expectIsolated({
+  app,
+  db,
+  actorCookie,
+  request,
+}: ExpectIsolatedOptions): Promise<TestResponse> {
+  const before = await dbSnapshot(db);
+
+  const response = await app.inject({
+    ...request,
+    headers: { ...request.headers, cookie: actorCookie },
+  });
+
+  const after = await dbSnapshot(db);
+
+  expectEnvelope(response, 404, 'NOT_FOUND');
+  // Строгое равенство: в теле нет ничего, кроме кода, — данные ресурса не раскрыты (FR-031).
+  expect(response.json<unknown>()).toEqual({
+    error: { code: 'NOT_FOUND', message: 'NOT_FOUND' },
+  });
+  expect(after).toEqual(before);
+
+  return response;
+}

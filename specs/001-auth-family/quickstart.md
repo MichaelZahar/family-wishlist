@@ -6,7 +6,7 @@
 
 ```sh
 pnpm install
-cp .env.example .env        # если .env ещё нет; задать BETTER_AUTH_SECRET
+cp .env.example .env        # если .env ещё нет; задать BETTER_AUTH_SECRET, не короче 32 символов
 pnpm db:up
 pnpm db:migrate
 pnpm dev
@@ -22,6 +22,16 @@ pnpm format:check && pnpm build && pnpm e2e
 ```
 
 Ожидается код 0. Тесты API идут против `DATABASE_URL_TEST`. Сценарий ниже автоматизируется в `e2e/`; вручную он проходится один раз перед merge.
+
+Правила e2e:
+
+- Сценарии F1 готовят данные через UI: регистрация, приглашение, вход.
+- Проект `setup` (`e2e/shared-family.setup.ts`) один раз за прогон создаёт общую семью; проект `chromium` зависит от него (`playwright.config.ts`).
+- Сценарий без требования чистой семьи берёт данные общей семьи (`e2e/support/shared-family.ts`): лимит E-1 и E-10 — 10 / час на IP.
+- Новый контекст браузера открывает фикстура `openContext` из `e2e/support/app.ts`; `browser.newContext()` наследует `storageState`.
+- `pnpm e2e` поднимает собственный `pnpm dev`; счётчики лимитов хранятся в памяти и обнуляются со стартом сервера (`research.md`, R-7).
+- Локально Playwright переиспользует уже запущенный `pnpm dev` (`reuseExistingServer` в `playwright.config.ts`). Счётчик регистрации 10 / час на IP накапливается между прогонами — возможен ложный `429`. Решение: перезапустить `pnpm dev`.
+- Данные e2e в dev-БД не очищаются. Сброс — ADR-006, «Последствия».
 
 ## Ручной сценарий
 

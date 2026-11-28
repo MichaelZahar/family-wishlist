@@ -1,0 +1,265 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+
+import { eq, sql } from 'drizzle-orm';
+
+import { type Auth, createAuth } from '../auth/auth.js';
+import { runWithProfileInput } from '../auth/profile-context.js';
+import { type Config, loadConfig } from '../config.js';
+import type { Db } from '../db/client.js';
+import { familyInvitation, profile } from '../db/schema/index.js';
+import { createTestDb } from './db.js';
+
+// Тестовые фабрики (T013). Данные создаются через auth.api.* экземпляра из createAuth(),
+// без buildApp и без прямых вставок. Файлы тестов API делят одну БД и идут последовательно
+// (fileParallelism: false в vitest.config.ts).
+
+export type TestContext = { auth: Auth; db: Db; config: Config; close(): Promise<void> };
+
+export type TestUser = {
+  userId: string;
+  profileId: string;
+  email: string;
+  password: string;
+  displayName: string;
+  language: 'ru' | 'en';
+  role: 'admin' | 'member';
+};
+
+export type TestFamily = { id: string; name: string };
+
+type UserOptions = Partial<Pick<TestUser, 'email' | 'password' | 'displayName' | 'language'>>;
+
+// Фиктивный пароль только для тестов (C14), не короче minPasswordLength.
+const DEFAULT_PASSWORD = 'test-password-0001';
+const MIGRATIONS_TABLE = '__drizzle_migrations';
+
+let sequence = 0;
+
+export function createTestContext(): TestContext {
+  const { db, pool } = createTestDb();
+  // Тесты идут только против тестовой БД (ADR-006, C4).
+  const config = loadConfig({ ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST });
+  const auth = createAuth({ db, config });
+
+  return {
+    auth,
+    db,
+    config,
+    close: async () => {
+      await pool.end();
+    },
+  };
+}
+
+export async function resetDb(db: Db): Promise<void> {
+  const { rows } = await db.execute<{ tablename: string }>(
+    sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> ${MIGRATIONS_TABLE}`,
+  );
+
+  if (rows.length === 0) {
+    return;
+  }
+
+  const tables = sql.join(
+    rows.map((row) => sql.identifier(row.tablename)),
+    sql`, `,
+  );
+
+  await db.execute(sql`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);
+}
+
+function userDefaults(opts: UserOptions | undefined, fallbackName: string) {
+  sequence += 1;
+
+  return {
+    email: opts?.email ?? `user-${sequence}@example.test`,
+    password: opts?.password ?? DEFAULT_PASSWORD,
+    displayName: opts?.displayName ?? `${fallbackName} ${sequence}`,
+    language: opts?.language ?? ('ru' as const),
+  };
+}
+
+async function findProfileId(ctx: TestContext, userId: string): Promise<string> {
+  const [row] = await ctx.db
+    .select({ id: profile.id })
+    .from(profile)
+    .where(eq(profile.userId, userId));
+
+  if (!row) {
+    throw new Error('Фабрика: хук afterAddMember не создал профиль');
+  }
+
+  return row.id;
+}
+
+// Значение заголовка Cookie из заголовков ответа Better Auth.
+export function cookieHeader(headers: Headers): string {
+  return headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';')[0])
+    .join('; ');
+}
+
+// signUpEmail создаёт сессию (autoSignIn). Фабрика её завершает: у созданного пользователя
+// сессий нет, пока тест не вызовет sessionCookie().
+async function signUp(
+  ctx: TestContext,
+  input: { email: string; password: string; displayName: string },
+): Promise<{ id: string }> {
+  const { headers, response } = await ctx.auth.api.signUpEmail({
+    body: { email: input.email, password: input.password, name: input.displayName },
+    returnHeaders: true,
+  });
+
+  await ctx.auth.api.signOut({ headers: new Headers({ cookie: cookieHeader(headers) }) });
+
+  return { id: response.user.id };
+}
+
+export async function createFamily(
+  ctx: TestContext,
+  opts?: { familyName?: string; admin?: UserOptions },
+): Promise<{ family: TestFamily; admin: TestUser }> {
+  const input = userDefaults(opts?.admin, 'Admin');
+  const familyName = opts?.familyName ?? `Family ${sequence}`;
+
+  const user = await signUp(ctx, input);
+
+  // Без заголовков: системный вызов, работает при allowUserToCreateOrganization: false (R-4).
+  const created = await runWithProfileInput(
+    { displayName: input.displayName, language: input.language },
+    () =>
+      ctx.auth.api.createOrganization({
+        body: { userId: user.id, name: familyName, slug: randomUUID() },
+      }),
+  );
+
+  return {
+    family: { id: created.id, name: created.name },
+    admin: {
+      ...input,
+      userId: user.id,
+      profileId: await findProfileId(ctx, user.id),
+      role: 'admin',
+    },
+  };
+}
+
+export async function addMember(
+  ctx: TestContext,
+  family: TestFamily,
+  opts?: UserOptions,
+): Promise<TestUser> {
+  const input = userDefaults(opts, 'Member');
+
+  const user = await signUp(ctx, input);
+
+  await runWithProfileInput({ displayName: input.displayName, language: input.language }, () =>
+    ctx.auth.api.addMember({
+      body: { userId: user.id, organizationId: family.id, role: 'member' },
+    }),
+  );
+
+  return {
+    ...input,
+    userId: user.id,
+    profileId: await findProfileId(ctx, user.id),
+    role: 'member',
+  };
+}
+
+// Новая сессия пользователя. Активную семью выставляет хук `databaseHooks.session.create.before`
+// в createAuth (R-18): фабрика её вручную не задаёт, как и настоящий вход.
+export async function sessionCookie(ctx: TestContext, user: TestUser): Promise<string> {
+  const signIn = await ctx.auth.api.signInEmail({
+    body: { email: user.email, password: user.password },
+    returnHeaders: true,
+  });
+
+  return cookieHeader(signIn.headers);
+}
+
+export async function createTwoFamilies(ctx: TestContext): Promise<{
+  a: { family: TestFamily; admin: TestUser; member: TestUser };
+  b: { family: TestFamily; admin: TestUser; member: TestUser };
+}> {
+  const a = await createFamily(ctx, { familyName: 'Family A' });
+  const memberA = await addMember(ctx, a.family);
+  const b = await createFamily(ctx, { familyName: 'Family B' });
+  const memberB = await addMember(ctx, b.family);
+
+  return { a: { ...a, member: memberA }, b: { ...b, member: memberB } };
+}
+
+// --- Приглашения (US3) ---
+
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+export const INVITATION_TTL_MS = 7 * DAY_MS;
+
+// Состояния из data-model.md, «family_invitation».
+export type InvitationState = 'active' | 'expired' | 'used' | 'revoked';
+
+export type TestInvitation = {
+  id: string;
+  // Открытый токен: в БД его нет, только `tokenHash` (D-08, I-4).
+  token: string;
+  tokenHash: string;
+  familyId: string;
+  createdAt: Date;
+  expiresAt: Date;
+};
+
+type InvitationOptions = {
+  state?: InvitationState;
+  // По умолчанию — сейчас; для состояния `expired` — 7 дней и 1 минута назад.
+  createdAt?: Date;
+  // По умолчанию — `createdAt` + 7 дней (R-AUTH-02).
+  expiresAt?: Date;
+  // Для состояния `used`: кто вступил. Без него `used_by_profile_id` остаётся NULL.
+  usedBy?: TestUser;
+};
+
+// Формат токена и хеша — research.md R-2: 32 случайных байта в base64url, в БД — SHA-256 в hex.
+// Считается здесь заново, без модуля `modules/invitations/token.ts`: фабрика не зависит от кода,
+// который проверяют тесты.
+export function invitationTokenHash(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+// Приглашение в заданном состоянии. Прямая вставка: таблица своя, сервиса `auth.api.*` для неё
+// нет, а состояния «истекло» и «использовано без участника» через API не получить.
+export async function createInvitation(
+  ctx: TestContext,
+  family: TestFamily,
+  createdBy: TestUser,
+  opts: InvitationOptions = {},
+): Promise<TestInvitation> {
+  const state = opts.state ?? 'active';
+  const now = Date.now();
+  const createdAt =
+    opts.createdAt ?? new Date(state === 'expired' ? now - INVITATION_TTL_MS - MINUTE_MS : now);
+  const expiresAt = opts.expiresAt ?? new Date(createdAt.getTime() + INVITATION_TTL_MS);
+  const token = randomBytes(32).toString('base64url');
+  const tokenHash = invitationTokenHash(token);
+
+  const [row] = await ctx.db
+    .insert(familyInvitation)
+    .values({
+      familyId: family.id,
+      tokenHash,
+      createdByProfileId: createdBy.profileId,
+      createdAt,
+      expiresAt,
+      usedAt: state === 'used' ? new Date(now) : null,
+      usedByProfileId: state === 'used' ? (opts.usedBy?.profileId ?? null) : null,
+      revokedAt: state === 'revoked' ? new Date(now) : null,
+    })
+    .returning({ id: familyInvitation.id });
+
+  if (!row) {
+    throw new Error('Фабрика: приглашение не создано');
+  }
+
+  return { id: row.id, token, tokenHash, familyId: family.id, createdAt, expiresAt };
+}

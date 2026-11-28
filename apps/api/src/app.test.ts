@@ -1,20 +1,21 @@
 import { APP_INFO } from '@family-wishlist/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { buildApp } from './app.js';
-import { createTestDb } from './test/db.js';
+import { createTestApp, type TestApp } from './test/app.js';
 
 describe('buildApp', () => {
-  const { db, pool } = createTestDb();
-  const app = buildApp({ db });
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    await ctx.close();
   });
 
   it('отвечает 404 на неизвестный путь', async () => {
-    const response = await app.inject({ method: 'GET', url: '/api/unknown' });
+    const response = await ctx.app.inject({ method: 'GET', url: '/api/unknown' });
 
     expect(response.statusCode).toBe(404);
   });

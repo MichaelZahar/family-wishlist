@@ -1,0 +1,122 @@
+import { z } from 'zod';
+
+// Контракт F1: specs/001-auth-family/contracts/api.md, «Типы» и «Собственные роуты».
+
+// --- Типы ---
+
+export const languageSchema = z.enum(['ru', 'en']);
+export type Language = z.infer<typeof languageSchema>;
+
+export const roleSchema = z.enum(['admin', 'member']);
+export type Role = z.infer<typeof roleSchema>;
+
+// Пробелы по краям обрезаются, регистр приводится к нижнему (FR-005); длина — после обрезки.
+export const emailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254));
+export type Email = z.infer<typeof emailSchema>;
+
+// Пробелы не обрезаются, состав не проверяется (FR-004).
+export const passwordSchema = z.string().min(10).max(128);
+export type Password = z.infer<typeof passwordSchema>;
+
+export const displayNameSchema = z.string().trim().min(1).max(80);
+export type DisplayName = z.infer<typeof displayNameSchema>;
+
+export const familyNameSchema = z.string().trim().min(1).max(80);
+export type FamilyName = z.infer<typeof familyNameSchema>;
+
+const idSchema = z.uuid();
+const dateTimeSchema = z.iso.datetime();
+const invitationTokenSchema = z.string().min(1).max(128);
+
+export const meSchema = z.object({
+  user: z.object({ id: idSchema, email: emailSchema }),
+  profile: z.object({ id: idSchema, displayName: displayNameSchema, language: languageSchema }),
+  family: z.object({ id: idSchema, name: familyNameSchema }),
+  role: roleSchema,
+});
+export type Me = z.infer<typeof meSchema>;
+
+export const memberSchema = z.object({
+  profileId: idSchema,
+  displayName: displayNameSchema,
+  role: roleSchema,
+});
+export type Member = z.infer<typeof memberSchema>;
+
+// Без токена и ссылки (FR-038).
+export const invitationSchema = z.object({
+  id: idSchema,
+  createdAt: dateTimeSchema,
+  expiresAt: dateTimeSchema,
+});
+export type Invitation = z.infer<typeof invitationSchema>;
+
+export const invitationCreatedSchema = invitationSchema.extend({
+  url: z.url(),
+});
+export type InvitationCreated = z.infer<typeof invitationCreatedSchema>;
+
+export const passwordResetLinkSchema = z.object({
+  url: z.url(),
+  expiresAt: dateTimeSchema,
+});
+export type PasswordResetLink = z.infer<typeof passwordResetLinkSchema>;
+
+// --- Тела запросов ---
+
+// E-1 · POST /register
+export const registerBodySchema = z.object({
+  email: emailSchema,
+  password: passwordSchema,
+  displayName: displayNameSchema,
+  familyName: familyNameSchema,
+  language: languageSchema,
+});
+export type RegisterBody = z.infer<typeof registerBodySchema>;
+
+// E-3 · PATCH /me — хотя бы одно поле.
+export const updateMeBodySchema = z
+  .object({
+    displayName: displayNameSchema.optional(),
+    language: languageSchema.optional(),
+  })
+  .refine((body) => body.displayName !== undefined || body.language !== undefined, {
+    message: 'At least one of displayName, language is required',
+  });
+export type UpdateMeBody = z.infer<typeof updateMeBodySchema>;
+
+// E-9 · POST /invitations/lookup
+export const invitationLookupBodySchema = z.object({
+  token: invitationTokenSchema,
+});
+export type InvitationLookupBody = z.infer<typeof invitationLookupBodySchema>;
+
+// E-10 · POST /invitations/accept
+export const invitationAcceptBodySchema = z.object({
+  token: invitationTokenSchema,
+  email: emailSchema,
+  password: passwordSchema,
+  displayName: displayNameSchema,
+  language: languageSchema,
+});
+export type InvitationAcceptBody = z.infer<typeof invitationAcceptBodySchema>;
+
+// --- Ответы ---
+
+// E-4 · GET /family/members
+export const membersResponseSchema = z.object({
+  members: z.array(memberSchema),
+});
+export type MembersResponse = z.infer<typeof membersResponseSchema>;
+
+// E-6 · GET /invitations
+export const invitationsResponseSchema = z.object({
+  invitations: z.array(invitationSchema),
+});
+export type InvitationsResponse = z.infer<typeof invitationsResponseSchema>;
+
+// E-9 · POST /invitations/lookup
+export const invitationLookupResponseSchema = z.object({
+  familyName: familyNameSchema,
+});
+export type InvitationLookupResponse = z.infer<typeof invitationLookupResponseSchema>;

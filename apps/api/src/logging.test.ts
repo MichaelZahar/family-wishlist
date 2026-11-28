@@ -1,0 +1,532 @@
+import { inspect } from 'node:util';
+
+import type { InvitationCreated, Me, PasswordResetLink } from '@family-wishlist/shared';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
+
+import { familyInvitation, session, verification } from './db/schema/index.js';
+import { buildLoggerOptions } from './plugins/errors.js';
+import { createTestApp, type TestApp } from './test/app.js';
+import { resetDb } from './test/factories.js';
+import { cookieOf, expectEnvelope, type TestResponse } from './test/http.js';
+
+// T071. Источник: specs/001-auth-family/tasks.md T071; spec.md FR-032; docs/nfr.md N-PRV-03;
+// конституция V, C14. Сквозной сценарий через всё приложение: один логгер на уровне `trace`
+// и шпионы на `console.*` (Better Auth без переданного логгера пишет в `console`).
+// Точечные случаи — в `auth/logging.test.ts` и блоках «логи» тестов модулей; здесь проверяется,
+// что ни один шаг пути пользователя не оставляет в логах email, пароль, имя, значение cookie
+// сессии, токен приглашения и токен сброса.
+
+// Фиктивные значения только для тестов (C14). Уникальные строки: их ищем в выводе.
+const ADMIN_EMAIL = 'leak-t071-admin@example.test';
+const INVITEE_EMAIL = 'leak-t071-invitee@example.test';
+const UNKNOWN_EMAIL = 'leak-t071-unknown@example.test';
+const ADMIN_PASSWORD = 'leak-t071-admin-password-01';
+const INVITEE_PASSWORD = 'leak-t071-invitee-password-02';
+const NEW_PASSWORD = 'leak-t071-new-password-03';
+const WRONG_PASSWORD = 'leak-t071-wrong-password-04';
+const SHORT_PASSWORD = 'leak-pw-9';
+const ADMIN_NAME = 'leak-t071-admin-name';
+const RENAMED_NAME = 'Утечкин-т071';
+const INVITEE_NAME = 'leak-t071-invitee-name';
+const FAMILY_NAME = 'leak-t071-family-name';
+const BOGUS_INVITATION_TOKEN = 'leak-t071-bogus-invitation-token-0000000000';
+const BOGUS_RESET_TOKEN = 'leak-t071-bogus-reset-token-0000';
+
+const CONSOLE_METHODS = ['error', 'warn', 'log', 'info', 'debug', 'trace'] as const;
+
+let ipSequence = 0;
+
+// Лимиты E-1, E-9, E-10 — по IP, B-1 — по IP + email (R-7): каждый запрос идёт с нового адреса.
+function nextIp(): string {
+  ipSequence += 1;
+
+  return `203.0.113.${ipSequence}`;
+}
+
+// Текст значения со всеми вложенными полями.
+function render(value: unknown): string {
+  return inspect(value, { depth: 12, breakLength: Infinity, maxStringLength: null });
+}
+
+// Все формы значения cookie сессии: как есть, раскодированное, токен без подписи.
+function cookieForms(cookie: string): string[] {
+  return cookie.split('; ').flatMap((pair) => {
+    const raw = pair.slice(pair.indexOf('=') + 1);
+    const decoded = decodeURIComponent(raw);
+    const token = decoded.split('.')[0] ?? '';
+
+    expect(token.length).toBeGreaterThan(16);
+
+    return [raw, decoded, token];
+  });
+}
+
+// Токен — фрагмент ссылки (R-3).
+function tokenOf(url: string): string {
+  const token = new URL(url).hash.slice(1);
+
+  expect(token.length).toBeGreaterThan(16);
+
+  return token;
+}
+
+describe('T071 сквозной сценарий F1: в логах нет персональных данных и секретов (N-PRV-03, FR-032, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    // Вывод глушится и запоминается: проверяется всё, что дошло бы до stdout и stderr.
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    url: string,
+    options: { cookie?: string; payload?: object | string; contentType?: string } = {},
+  ) {
+    const headers: Record<string, string> = {};
+
+    if (method !== 'GET') headers.origin = ctx.config.appUrl;
+    if (options.cookie) headers.cookie = options.cookie;
+    if (options.contentType) headers['content-type'] = options.contentType;
+
+    return ctx.app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  function signIn(email: string, password: string) {
+    return send('POST', '/api/auth/sign-in/email', { payload: { email, password } });
+  }
+
+  function expectStatus(response: TestResponse, status: number): TestResponse {
+    expect(response.statusCode, `${response.statusCode} вместо ${status}`).toBe(status);
+
+    return response;
+  }
+
+  // Вывод логгера приложения и всё, что ушло в `console.*`.
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  // Каждый запрос сценария дошёл до логгера: без этого отсутствие секретов ничего не доказывает.
+  function expectRequestsLogged(urls: string[], requests: number) {
+    const lines = chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { url?: string } });
+    const incoming = lines.filter((line) => line.req !== undefined);
+    const logged = new Set(incoming.map((line) => line.req?.url));
+
+    expect(incoming.length).toBe(requests);
+    expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+    for (const url of urls) expect(logged.has(url), `запрос ${url} в логе`).toBe(true);
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  // Контроль перехвата: без него отсутствие секретов в выводе ничего не доказывает.
+  it('T071: перехват видит запись логгера приложения на уровне trace, запись логгера запроса и вывод console', async () => {
+    ctx.app.log.trace('t071-control-app-trace');
+    console.error('t071-control-console', { nested: 't071-control-nested' });
+    await send('GET', '/api/health?t071-control-url');
+
+    expect(outputs()['логгер приложения']).toContain('t071-control-app-trace');
+    expect(outputs()['логгер приложения']).toContain('t071-control-url');
+    expect(outputs().console).toContain('t071-control-console');
+    expect(outputs().console).toContain('t071-control-nested');
+    expect(() => expectNoSecrets({ контроль: ['t071-control-app-trace'] })).toThrow();
+    expect(() => expectNoSecrets({ контроль: ['t071-control-nested'] })).toThrow();
+  });
+
+  it('T071 N-PRV-03, FR-032: E-1 → B-2 → B-1 → E-2…E-4 → E-7 → E-6 → E-9 → E-10 → E-5 → B-4 → B-1 → E-8 — в логах нет email, паролей, имён, cookie сессии, токенов приглашения и сброса', async () => {
+    let requests = 0;
+    const step = async (response: Promise<TestResponse>, status: number) => {
+      requests += 1;
+
+      return expectStatus(await response, status);
+    };
+
+    // E-1: регистрация с созданием семьи.
+    const registered = await step(
+      send('POST', '/api/register', {
+        payload: {
+          email: ADMIN_EMAIL,
+          password: ADMIN_PASSWORD,
+          displayName: ADMIN_NAME,
+          familyName: FAMILY_NAME,
+          language: 'ru',
+        },
+      }),
+      201,
+    );
+    const registerCookie = cookieOf(registered);
+
+    // B-2, B-1: выход и вход.
+    await step(send('POST', '/api/auth/sign-out', { cookie: registerCookie }), 200);
+    const adminCookie = cookieOf(await step(signIn(ADMIN_EMAIL, ADMIN_PASSWORD), 200));
+
+    // B-3, E-2, E-3, E-4.
+    await step(send('GET', '/api/auth/get-session', { cookie: adminCookie }), 200);
+    const me = (await step(send('GET', '/api/me', { cookie: adminCookie }), 200)).json<Me>();
+    await step(
+      send('PATCH', '/api/me', { cookie: adminCookie, payload: { displayName: RENAMED_NAME } }),
+      200,
+    );
+    await step(send('GET', '/api/family/members', { cookie: adminCookie }), 200);
+
+    // E-7, E-6, E-9, E-10: приглашение и вступление.
+    const invitation = (
+      await step(send('POST', '/api/invitations', { cookie: adminCookie }), 201)
+    ).json<InvitationCreated>();
+    const invitationToken = tokenOf(invitation.url);
+    await step(send('GET', '/api/invitations', { cookie: adminCookie }), 200);
+    await step(
+      send('POST', '/api/invitations/lookup', { payload: { token: invitationToken } }),
+      200,
+    );
+    const accepted = await step(
+      send('POST', '/api/invitations/accept', {
+        payload: {
+          token: invitationToken,
+          email: INVITEE_EMAIL,
+          password: INVITEE_PASSWORD,
+          displayName: INVITEE_NAME,
+          language: 'en',
+        },
+      }),
+      201,
+    );
+    const inviteeCookie = cookieOf(accepted);
+    const invitee = accepted.json<Me>();
+
+    // E-5, B-4, B-1: сброс пароля участника и вход с новым паролем.
+    const link = (
+      await step(
+        send('POST', `/api/family/members/${invitee.profile.id}/password-reset`, {
+          cookie: adminCookie,
+        }),
+        201,
+      )
+    ).json<PasswordResetLink>();
+    const resetToken = tokenOf(link.url);
+    await step(
+      send('POST', '/api/auth/reset-password', {
+        payload: { token: resetToken, newPassword: NEW_PASSWORD },
+      }),
+      200,
+    );
+    const newCookie = cookieOf(await step(signIn(INVITEE_EMAIL, NEW_PASSWORD), 200));
+
+    // E-7, E-8: второе приглашение и его отзыв.
+    const second = (
+      await step(send('POST', '/api/invitations', { cookie: adminCookie }), 201)
+    ).json<InvitationCreated>();
+    await step(send('DELETE', `/api/invitations/${second.id}`, { cookie: adminCookie }), 204);
+
+    const [invitationRows, verificationRows, sessionRows] = await Promise.all([
+      ctx.db.select({ hash: familyInvitation.tokenHash }).from(familyInvitation),
+      ctx.db.select({ identifier: verification.identifier }).from(verification),
+      ctx.db.select({ token: session.token }).from(session),
+    ]);
+
+    // Сценарий воспроизведён: актор — admin созданной семьи, сессии участников существуют.
+    expect(me.user.email).toBe(ADMIN_EMAIL);
+    expect(me.role).toBe('admin');
+    expect(invitationRows).toHaveLength(2);
+    expect(sessionRows.length).toBeGreaterThanOrEqual(2);
+
+    expectRequestsLogged(
+      [
+        '/api/register',
+        '/api/auth/sign-out',
+        '/api/auth/sign-in/email',
+        '/api/auth/get-session',
+        '/api/me',
+        '/api/family/members',
+        '/api/invitations',
+        '/api/invitations/lookup',
+        '/api/invitations/accept',
+        `/api/family/members/${invitee.profile.id}/password-reset`,
+        '/api/auth/reset-password',
+        `/api/invitations/${second.id}`,
+      ],
+      requests,
+    );
+    expectNoSecrets({
+      email: [ADMIN_EMAIL, INVITEE_EMAIL],
+      пароль: [ADMIN_PASSWORD, INVITEE_PASSWORD, NEW_PASSWORD],
+      имя: [ADMIN_NAME, RENAMED_NAME, INVITEE_NAME, FAMILY_NAME],
+      'cookie сессии': [registerCookie, adminCookie, inviteeCookie, newCookie].flatMap(cookieForms),
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+      'токен приглашения': [invitationToken, tokenOf(second.url), 'invite#'],
+      'хеш токена приглашения': invitationRows.map((row) => row.hash),
+      'токен сброса': [resetToken, 'reset-password#', ...verificationRows.map((r) => r.identifier)],
+    });
+  });
+
+  it('T071 N-PRV-03, FR-032: отказы E-1, B-1, E-3, E-5, E-9, E-10, B-4 — в логах нет присланных email, паролей, имён и токенов', async () => {
+    let requests = 0;
+    const step = async (response: Promise<TestResponse>, status: number) => {
+      requests += 1;
+
+      return expectStatus(await response, status);
+    };
+    const registerBody = {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+      displayName: ADMIN_NAME,
+      familyName: FAMILY_NAME,
+      language: 'ru',
+    };
+
+    const adminCookie = cookieOf(
+      await step(send('POST', '/api/register', { payload: registerBody }), 201),
+    );
+    const invitation = (
+      await step(send('POST', '/api/invitations', { cookie: adminCookie }), 201)
+    ).json<InvitationCreated>();
+    const invitationToken = tokenOf(invitation.url);
+
+    // E-1: занятый email, короткий пароль, действующая сессия, невалидный JSON.
+    expectEnvelope(
+      await step(
+        send('POST', '/api/register', { payload: { ...registerBody, password: WRONG_PASSWORD } }),
+        409,
+      ),
+      409,
+      'EMAIL_TAKEN',
+    );
+    await step(
+      send('POST', '/api/register', {
+        payload: { ...registerBody, email: UNKNOWN_EMAIL, password: SHORT_PASSWORD },
+      }),
+      400,
+    );
+    expectEnvelope(
+      await step(
+        send('POST', '/api/register', {
+          cookie: adminCookie,
+          payload: { ...registerBody, email: UNKNOWN_EMAIL },
+        }),
+        409,
+      ),
+      409,
+      'ALREADY_IN_FAMILY',
+    );
+    await step(
+      send('POST', '/api/register', {
+        contentType: 'application/json',
+        payload: `{"email":"${UNKNOWN_EMAIL}","password":"${WRONG_PASSWORD}",`,
+      }),
+      400,
+    );
+
+    // B-1: неверный пароль, неизвестный email, email вне формата.
+    await step(signIn(ADMIN_EMAIL, WRONG_PASSWORD), 401);
+    await step(signIn(UNKNOWN_EMAIL, WRONG_PASSWORD), 401);
+    await step(signIn(` ${ADMIN_EMAIL} `, ADMIN_PASSWORD), 400);
+
+    // E-3: пустое имя вместе с присланным значением другого поля; E-2 без сессии.
+    await step(
+      send('PATCH', '/api/me', { cookie: adminCookie, payload: { displayName: '   ' } }),
+      400,
+    );
+    await step(send('PATCH', '/api/me', { payload: { displayName: RENAMED_NAME } }), 401);
+    await step(send('GET', '/api/me'), 401);
+
+    // E-10: занятый email, короткий пароль, негодный токен; приглашение остаётся действующим.
+    const acceptBody = {
+      token: invitationToken,
+      email: INVITEE_EMAIL,
+      password: INVITEE_PASSWORD,
+      displayName: INVITEE_NAME,
+      language: 'en',
+    };
+    expectEnvelope(
+      await step(
+        send('POST', '/api/invitations/accept', { payload: { ...acceptBody, email: ADMIN_EMAIL } }),
+        409,
+      ),
+      409,
+      'EMAIL_TAKEN',
+    );
+    await step(
+      send('POST', '/api/invitations/accept', {
+        payload: { ...acceptBody, password: SHORT_PASSWORD },
+      }),
+      400,
+    );
+    expectEnvelope(
+      await step(
+        send('POST', '/api/invitations/accept', {
+          payload: { ...acceptBody, token: BOGUS_INVITATION_TOKEN },
+        }),
+        410,
+      ),
+      410,
+      'INVITATION_INVALID',
+    );
+
+    // E-9: негодный токен; действующий токен при сессии.
+    await step(
+      send('POST', '/api/invitations/lookup', { payload: { token: BOGUS_INVITATION_TOKEN } }),
+      410,
+    );
+    await step(
+      send('POST', '/api/invitations/lookup', {
+        cookie: adminCookie,
+        payload: { token: invitationToken },
+      }),
+      409,
+    );
+
+    // E-10 успешно: member для отказов по правам.
+    const accepted = await step(
+      send('POST', '/api/invitations/accept', { payload: acceptBody }),
+      201,
+    );
+    const memberCookie = cookieOf(accepted);
+    const member = accepted.json<Me>();
+
+    // E-5, E-7, E-6, E-8: member → 403; E-5 и E-8 с несуществующим идентификатором → 404.
+    await step(
+      send('POST', `/api/family/members/${member.profile.id}/password-reset`, {
+        cookie: memberCookie,
+      }),
+      403,
+    );
+    await step(send('POST', '/api/invitations', { cookie: memberCookie }), 403);
+    await step(send('GET', '/api/invitations', { cookie: memberCookie }), 403);
+    await step(send('DELETE', `/api/invitations/${invitation.id}`, { cookie: memberCookie }), 403);
+    await step(
+      send('POST', '/api/family/members/00000000-0000-4000-8000-000000000000/password-reset', {
+        cookie: adminCookie,
+      }),
+      404,
+    );
+    await step(send('DELETE', '/api/invitations/not-a-uuid', { cookie: adminCookie }), 404);
+
+    // B-4: негодный токен, короткий пароль.
+    const link = (
+      await step(
+        send('POST', `/api/family/members/${member.profile.id}/password-reset`, {
+          cookie: adminCookie,
+        }),
+        201,
+      )
+    ).json<PasswordResetLink>();
+    const resetToken = tokenOf(link.url);
+    await step(
+      send('POST', '/api/auth/reset-password', {
+        payload: { token: BOGUS_RESET_TOKEN, newPassword: NEW_PASSWORD },
+      }),
+      400,
+    );
+    await step(
+      send('POST', '/api/auth/reset-password', {
+        payload: { token: resetToken, newPassword: SHORT_PASSWORD },
+      }),
+      400,
+    );
+
+    // Запрос без Origin и закрытый путь Better Auth с данными в теле.
+    requests += 1;
+    expectEnvelope(
+      await ctx.app.inject({
+        method: 'POST',
+        url: '/api/auth/sign-in/email',
+        remoteAddress: nextIp(),
+        payload: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+      }),
+      403,
+      'ORIGIN_NOT_ALLOWED',
+    );
+    await step(
+      send('POST', '/api/auth/sign-up/email', {
+        payload: { email: UNKNOWN_EMAIL, password: WRONG_PASSWORD, name: INVITEE_NAME },
+      }),
+      404,
+    );
+
+    expectRequestsLogged(
+      [
+        '/api/register',
+        '/api/auth/sign-in/email',
+        '/api/me',
+        '/api/invitations/accept',
+        '/api/invitations/lookup',
+        '/api/auth/reset-password',
+        '/api/invitations/not-a-uuid',
+      ],
+      requests,
+    );
+    expectNoSecrets({
+      email: [ADMIN_EMAIL, INVITEE_EMAIL, UNKNOWN_EMAIL],
+      пароль: [ADMIN_PASSWORD, INVITEE_PASSWORD, NEW_PASSWORD, WRONG_PASSWORD, SHORT_PASSWORD],
+      имя: [ADMIN_NAME, RENAMED_NAME, INVITEE_NAME, FAMILY_NAME],
+      'cookie сессии': [adminCookie, memberCookie].flatMap(cookieForms),
+      'токен приглашения': [invitationToken, BOGUS_INVITATION_TOKEN, 'invite#'],
+      'токен сброса': [resetToken, BOGUS_RESET_TOKEN, 'reset-password#'],
+    });
+  });
+});
