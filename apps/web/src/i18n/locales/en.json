@@ -1,5 +1,112 @@
 {
   "app": {
-    "tagline": "Family wishlists with gift reservations"
+    "tagline": "Family wishlists with gift reservations",
+    "loading": "Loading…"
+  },
+  "nav": {
+    "label": "Main navigation",
+    "invitations": "Invitations",
+    "settings": "Settings",
+    "signOut": "Sign out"
+  },
+  "register": {
+    "title": "Create a family",
+    "email": "Email address",
+    "password": "Password",
+    "displayName": "Your name",
+    "familyName": "Family name",
+    "submit": "Create family",
+    "loginLink": "Already have an account? Sign in",
+    "passwordTooShort": "The password must be at least 10 characters long."
+  },
+  "login": {
+    "title": "Sign in",
+    "email": "Email address",
+    "password": "Password",
+    "submit": "Sign in",
+    "registerLink": "No account yet? Create a family"
+  },
+  "invite": {
+    "title": "Family invitation",
+    "intro": "You are invited to join the family “{{familyName}}”. Create an account to join.",
+    "email": "Email address",
+    "password": "Password",
+    "displayName": "Your name",
+    "submit": "Join the family"
+  },
+  "resetPassword": {
+    "title": "New password",
+    "newPassword": "New password (at least 10 characters)",
+    "submit": "Save password",
+    "success": "Your password has been changed. Sign in with the new password.",
+    "loginLink": "Go to sign in"
+  },
+  "family": {
+    "title": "Family",
+    "membersTitle": "Members",
+    "roles": {
+      "admin": "Admin",
+      "member": "Member"
+    },
+    "reset": {
+      "action": "Password reset link",
+      "title": "Password reset: {{name}}",
+      "linkLabel": "Link for resetting the password",
+      "linkHint": "The link is shown only once. Copy it and pass it to the member in person.",
+      "expiresAt": "Valid until:",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "close": "Hide link"
+    }
+  },
+  "invitations": {
+    "title": "Invitations",
+    "create": "Create invitation",
+    "linkLabel": "Invitation link",
+    "linkHint": "The link is shown only once. Copy it and send it to the person you are inviting.",
+    "copy": "Copy link",
+    "copied": "Link copied.",
+    "close": "Hide link",
+    "listTitle": "Active invitations",
+    "empty": "There are no active invitations.",
+    "createdAt": "Created:",
+    "expiresAt": "Valid until:",
+    "revoke": "Revoke",
+    "revokeConfirm": {
+      "title": "Revoke this invitation?",
+      "description": "The link will stop working. This cannot be undone.",
+      "confirm": "Revoke invitation",
+      "cancel": "Cancel"
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "displayName": "Your name",
+    "language": "Interface language",
+    "languages": {
+      "ru": "Русский",
+      "en": "English"
+    },
+    "save": "Save",
+    "saved": "Name saved."
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "unauthenticated": "Your session has ended. Sign in again.",
+    "invalidCredentials": "Incorrect email or password.",
+    "forbidden": "You don't have permission to do this.",
+    "notFound": "Not found.",
+    "emailTaken": "This email is already taken.",
+    "alreadyInFamily": "You are already in a family. Sign out to continue.",
+    "invitationNotActive": "This invitation is no longer active.",
+    "invitationInvalid": "This invitation link is not valid. Ask the family admin for a new one.",
+    "resetLinkInvalid": "This password reset link is not valid. Ask the family admin for a new one.",
+    "rateLimited": "Too many attempts. Try again later.",
+    "validation": {
+      "generic": "Check this field.",
+      "too_small": "The value is too short.",
+      "too_big": "The value is too long.",
+      "invalid_format": "Invalid format."
+    }
   }
 }

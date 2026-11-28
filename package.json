@@ -19,7 +19,7 @@
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @family-wishlist/api db:migrate",
-    "db:seed": "node scripts/db-seed.ts",
+    "db:seed": "tsx --conditions=@family-wishlist/source --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/db-seed.ts",
     "prepare": "husky",
     "e2e": "playwright test",
     "db:generate": "pnpm --filter @family-wishlist/api db:generate"
@@ -32,6 +32,7 @@
     "!(*.{ts,tsx,js,mjs,cjs})": "prettier --write --ignore-unknown"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.0",
     "@types/node": "^26.6.6",

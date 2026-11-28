@@ -7,10 +7,14 @@
     "dev": "tsx watch --conditions=@family-wishlist/source --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/server.ts",
     "start": "node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local dist/server.js",
     "db:migrate": "tsx --conditions=@family-wishlist/source --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/db/migrate-cli.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "auth:generate": "auth generate --config src/auth/auth.cli.ts --adapter drizzle --dialect postgresql --output src/db/schema/auth.ts --yes && prettier --write src/db/schema/auth.ts"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "1.7.23",
     "@family-wishlist/shared": "workspace:*",
+    "@fastify/rate-limit": "^11.2.2",
+    "better-auth": "1.7.23",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
@@ -20,6 +24,7 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
+    "auth": "1.7.23",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15"
   }

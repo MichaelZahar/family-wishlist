@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+// Контракт F1: specs/001-auth-family/contracts/api.md, «Общие правила» и «Коды ошибок».
+
+export const ERROR_CODES = [
+  'VALIDATION_ERROR',
+  'UNAUTHENTICATED',
+  'INVALID_EMAIL_OR_PASSWORD',
+  'FORBIDDEN',
+  'ORIGIN_NOT_ALLOWED',
+  'NOT_FOUND',
+  'EMAIL_TAKEN',
+  'ALREADY_IN_FAMILY',
+  'INVITATION_NOT_ACTIVE',
+  'INVITATION_INVALID',
+  'INVALID_TOKEN',
+  'RATE_LIMITED',
+  'INTERNAL_ERROR',
+] as const;
+
+export const errorCodeSchema = z.enum(ERROR_CODES);
+export type ErrorCode = z.infer<typeof errorCodeSchema>;
+
+// Элемент `error.fields` при `400 VALIDATION_ERROR`.
+// `path` — путь к полю через точку без ведущего разделителя; `code` — `issue.code` из zod 4.
+export const errorFieldSchema = z.object({
+  path: z.string(),
+  code: z.string(),
+});
+export type ErrorField = z.infer<typeof errorFieldSchema>;
+
+// Конверт ошибки собственных роутов. Роуты `/api/auth/*` отвечают в формате Better Auth.
+// `message` ошибки без своего текста — код ошибки строкой.
+export const errorEnvelopeSchema = z.object({
+  error: z.object({
+    code: errorCodeSchema,
+    message: z.string(),
+    fields: z.array(errorFieldSchema).optional(),
+  }),
+});
+export type ErrorEnvelope = z.infer<typeof errorEnvelopeSchema>;

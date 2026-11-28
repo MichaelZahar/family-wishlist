@@ -1,6 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { defaultClientConditions, defaultServerConditions, loadEnv } from 'vite';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 // Пакет shared читается из исходников, без сборки (см. exports в packages/shared/package.json).
 const sourceCondition = '@family-wishlist/source';
@@ -8,6 +8,16 @@ const sourceCondition = '@family-wishlist/source';
 // Тесты API идут против тестовой БД из .env / .env.local (ADR-006); в CI переменная задана окружением.
 const env = loadEnv('test', import.meta.dirname, '');
 process.env.DATABASE_URL_TEST ??= env.DATABASE_URL_TEST;
+// Значения только для тестов: настоящие секреты из .env в тесты не попадают (C14).
+process.env.APP_URL = 'http://localhost:5173';
+process.env.BETTER_AUTH_SECRET = 'test-only-secret-test-only-secret-0000';
+delete process.env.TRUST_PROXY;
+
+// Тест времени ответа (T074, SC-010; N-PERF-01, исключение для операций с хешированием пароля)
+// не входит в `pnpm test`: нагружает CPU и зависит от машины. Включается переменной окружения:
+// `RUN_PERF=1 pnpm vitest run --project api performance`.
+const PERFORMANCE_TEST = 'src/performance.test.ts';
+const performanceRequested = process.env.RUN_PERF === '1';
 
 const nodeResolve = {
   resolve: { conditions: [sourceCondition, ...defaultServerConditions] },
@@ -33,7 +43,10 @@ export default defineConfig({
           root: 'apps/api',
           environment: 'node',
           include: ['src/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, ...(performanceRequested ? [] : [PERFORMANCE_TEST])],
           globalSetup: ['src/test/global-setup.ts'],
+          // Файлы делят одну тестовую БД, resetDb делает TRUNCATE — параллельный запуск недопустим.
+          fileParallelism: false,
         },
       },
       {
@@ -44,6 +57,8 @@ export default defineConfig({
           root: 'apps/web',
           environment: 'jsdom',
           include: ['src/**/*.test.{ts,tsx}'],
+          // Позднее связывание `fetch`: запросы `authClient` попадают в заглушку теста, не в сеть.
+          setupFiles: ['src/test/setup.ts'],
         },
       },
     ],

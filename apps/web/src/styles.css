@@ -1,0 +1,230 @@
+/* Mobile-first, от 360 px без горизонтальной прокрутки (N-UX-01). */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.layout-header,
+.page,
+.session-state {
+  width: 100%;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+}
+
+.layout-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.layout-nav a {
+  display: inline-block;
+  padding: 0.5rem 0;
+}
+
+.layout-brand {
+  font-weight: 700;
+}
+
+.layout-tagline {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.page h1 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+}
+
+.page h2 {
+  margin: 1rem 0 0.5rem;
+  font-size: 1.125rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.form input,
+.form button {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+.form input[aria-invalid='true'] {
+  border-color: #b00020;
+}
+
+.form-error {
+  margin: 0;
+  color: #b00020;
+}
+
+.form-footer {
+  margin: 1rem 0 0;
+}
+
+.family-name {
+  margin: 0;
+  font-weight: 700;
+}
+
+.member-role {
+  font-size: 0.875rem;
+}
+
+.layout-sign-out {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+/* Видимый фокус для клавиатуры (N-UX-02). */
+:focus-visible {
+  outline: 3px solid #1a4fd6;
+  outline-offset: 2px;
+}
+
+.page button,
+.page select {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+.form select {
+  width: 100%;
+}
+
+.form-status {
+  margin: 0;
+  color: #1b5e20;
+}
+
+.form-status:empty {
+  display: none;
+}
+
+.settings-section {
+  margin-top: 1.5rem;
+}
+
+.item-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #ddd;
+}
+
+.item-line {
+  margin: 0;
+}
+
+.member-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.button-danger {
+  color: #fff;
+  background: #b00020;
+  border: 1px solid #b00020;
+}
+
+.button-danger:disabled {
+  opacity: 0.6;
+}
+
+/* Ссылка с токеном: длинная строка — в поле, страница не прокручивается по горизонтали. */
+.link-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0.75rem;
+  border: 1px solid #767676;
+  border-radius: 0.25rem;
+}
+
+.link-panel h2,
+.dialog h2 {
+  margin: 0;
+}
+
+.link-panel input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+.link-panel-hint {
+  margin: 0;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 60%);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 24rem;
+  max-height: 100%;
+  padding: 1rem;
+  overflow-y: auto;
+  color: #111;
+  background: #fff;
+  border-radius: 0.25rem;
+}
+
+.dialog p {
+  margin: 0;
+}

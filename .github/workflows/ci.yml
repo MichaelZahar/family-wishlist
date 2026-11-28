@@ -36,6 +36,9 @@ jobs:
     env:
       DATABASE_URL: postgres://wishlist:wishlist@127.0.0.1:5432/wishlist_test
       DATABASE_URL_TEST: postgres://wishlist:wishlist@127.0.0.1:5432/wishlist_test
+      APP_URL: http://localhost:5173
+      # Не секрет: значение только для CI, БД создаётся на время job.
+      BETTER_AUTH_SECRET: ci-only-secret-ci-only-secret-000000
 
     steps:
       - uses: actions/checkout@v7

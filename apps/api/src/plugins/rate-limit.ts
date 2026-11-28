@@ -1,0 +1,79 @@
+import { createHash } from 'node:crypto';
+
+import rateLimit, { type RateLimitOptions } from '@fastify/rate-limit';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+
+import { AppError } from './errors.js';
+
+// Лимиты запросов (research.md R-7, FR-019, FR-020, N-SEC-07).
+// `request.actor` объявляет и заполняет auth/session.ts; этот модуль его только читает.
+
+type TimeWindow = number | string;
+
+// Хранилище — в памяти процесса (один сервис в проде, ADR-002). Лимит действует только на роутах
+// с `config.rateLimit`. Превышение → `429 RATE_LIMITED` в конверте контракта; заголовок
+// `Retry-After` (секунды) выставляет плагин до ошибки.
+export async function registerRateLimit(app: FastifyInstance): Promise<void> {
+  await app.register(rateLimit, {
+    global: false,
+    // Задаётся один раз: лимиты роутов наследуют хук. `preHandler` — после разбора тела и после
+    // хука сессии (`onRequest`), поэтому ключу доступны email из тела и актор.
+    hook: 'preHandler',
+    errorResponseBuilder: () => new AppError('RATE_LIMITED'),
+  });
+}
+
+// Адрес клиента: `request.ip` учитывает `X-Forwarded-For` только при включённом `trustProxy`.
+function ipKey(request: FastifyRequest): string {
+  return `ip:${rateLimit.normalizeIP(request.ip)}`;
+}
+
+// Наибольшая длина email (RFC 5321). Более длинный email в ключ не входит: такие запросы делят
+// счётчик адреса (R-7, S-14).
+const EMAIL_LENGTH_MAX = 254;
+// Записей в хранилище счётчиков входа. Умолчание плагина — 5000: поток уникальных email с одного
+// адреса вытеснял чужой счётчик раньше конца окна (R-7, S-15).
+const SIGN_IN_STORE_SIZE = 100_000;
+
+// SHA-256 (hex) от email после trim и приведения к нижнему регистру. Это ключ счётчика, не
+// защита секрета: длина ключа постоянна, а сам email в памяти хранилища не лежит (C14).
+function emailHashOf(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+
+  const email: unknown = (body as { email?: unknown }).email;
+  if (typeof email !== 'string') return undefined;
+
+  const normalized = email.trim().toLowerCase();
+  if (normalized === '' || normalized.length > EMAIL_LENGTH_MAX) return undefined;
+
+  return createHash('sha256').update(normalized).digest('hex');
+}
+
+// Ключ — адрес клиента.
+export function limitByIp(max: number, timeWindow: TimeWindow): RateLimitOptions {
+  return { max, timeWindow, keyGenerator: ipKey };
+}
+
+// Ключ — пользователь; без актора — адрес клиента.
+export function limitByUser(max: number, timeWindow: TimeWindow): RateLimitOptions {
+  return {
+    max,
+    timeWindow,
+    keyGenerator: (request) => (request.actor ? `user:${request.actor.userId}` : ipKey(request)),
+  };
+}
+
+// Ключ — адрес клиента + SHA-256 нормализованного email из тела; без строкового email и при email
+// длиннее 254 символов — только адрес. Ключ в логи не пишется (C14). У роута своё хранилище
+// увеличенного размера (S-15).
+export function limitByIpAndEmail(max: number, timeWindow: TimeWindow): RateLimitOptions {
+  return {
+    max,
+    timeWindow,
+    cache: SIGN_IN_STORE_SIZE,
+    keyGenerator: (request) => {
+      const emailHash = emailHashOf(request.body);
+      return emailHash === undefined ? ipKey(request) : `${ipKey(request)}|email:${emailHash}`;
+    },
+  };
+}

@@ -14,5 +14,6 @@
     "scripts/**/*.ts",
     "e2e/**/*.ts",
     "apps/api/drizzle.config.ts"
-  ]
+  ],
+  "references": [{ "path": "./apps/api" }]
 }

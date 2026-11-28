@@ -11,5 +11,6 @@
 | [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 1.0.0 |
 | [briefs/F1-auth-family.md](briefs/F1-auth-family.md) | Brief F1: auth и семья, R-AUTH-…, AC-1…10 | Утверждён |
 | [style-guide.md](style-guide.md) | Правила написания документации | Действует |
+| [process-log.md](process-log.md) | Журнал процесса: запись на фичу, предложения к конституции | F1: запись после T080, до T081–T082 |
 
 Правила: документы пишутся по `style-guide.md`. При расхождении источник истины — `prd.md` (что) и `adr.md` (почему).

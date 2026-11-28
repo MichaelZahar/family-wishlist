@@ -10,43 +10,56 @@
 
 Запускаются из корня.
 
-| Команда                             | Действие                                                                                              |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `pnpm install`                      | Установка зависимостей и git-хуков                                                                    |
-| `pnpm db:up` / `pnpm db:down`       | Запуск / остановка Postgres в Docker Compose                                                          |
-| `pnpm db:migrate`                   | Применение миграций Drizzle к `DATABASE_URL`                                                          |
-| `pnpm db:generate`                  | Генерация миграции из Drizzle-схемы (`apps/api/drizzle`)                                              |
-| `pnpm db:seed`                      | Заглушка: данных для загрузки нет                                                                     |
-| `pnpm dev`                          | API (`tsx watch`, порт `API_PORT`) + web (Vite, порт `WEB_PORT`)                                      |
-| `pnpm test`                         | Vitest по всем пакетам                                                                                |
-| `pnpm vitest run --project api`     | Тесты одного пакета: `api`, `web`, `shared`                                                           |
-| `pnpm e2e`                          | Playwright (`e2e/`); сам поднимает `pnpm dev`. Первый запуск: `pnpm exec playwright install chromium` |
-| `pnpm lint`                         | ESLint                                                                                                |
-| `pnpm format` / `pnpm format:check` | Prettier: запись / проверка                                                                           |
-| `pnpm typecheck`                    | `tsc -b` по project references                                                                        |
-| `pnpm build`                        | `tsc -b` + сборка web                                                                                 |
+| Команда                                                | Действие                                                                                                    |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `pnpm install`                                         | Установка зависимостей и git-хуков                                                                          |
+| `pnpm db:up` / `pnpm db:down`                          | Запуск / остановка Postgres в Docker Compose                                                                |
+| `pnpm db:migrate`                                      | Применение миграций Drizzle к `DATABASE_URL`                                                                |
+| `pnpm db:generate`                                     | Генерация миграции из Drizzle-схемы (`apps/api/drizzle`)                                                    |
+| `pnpm db:seed`                                         | Семья с admin и member для локальной разработки (`scripts/db-seed.ts`)                                      |
+| `pnpm --filter @family-wishlist/api auth:generate`     | Генерация схемы таблиц Better Auth в `apps/api/src/db/schema/auth.ts` из `src/auth/auth.cli.ts` (F1, R-13)  |
+| `pnpm dev`                                             | API (`tsx watch`, порт `API_PORT`) + web (Vite, порт `WEB_PORT`)                                            |
+| `pnpm test`                                            | Vitest по всем пакетам                                                                                      |
+| `pnpm vitest run --project api`                        | Тесты одного пакета: `api`, `web`, `shared`                                                                 |
+| `RUN_PERF=1 pnpm vitest run --project api performance` | Тест производительности `apps/api/src/performance.test.ts` (N-PERF-01, исключение); в `pnpm test` не входит |
+| `pnpm e2e`                                             | Playwright (`e2e/`); сам поднимает `pnpm dev`. Первый запуск: `pnpm exec playwright install chromium`       |
+| `pnpm lint`                                            | ESLint                                                                                                      |
+| `pnpm format` / `pnpm format:check`                    | Prettier: запись / проверка                                                                                 |
+| `pnpm typecheck`                                       | `tsc -b` по project references                                                                              |
+| `pnpm build`                                           | `tsc -b` + сборка web                                                                                       |
 
 Сброс окружения — ADR-006, «Последствия».
 
 ## Структура
 
-| Путь                         | Содержание                                                                                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/api`                   | Fastify-сервер. `src/app.ts` — `buildApp({ db })`, `src/server.ts` — запуск, `src/modules/*` — роуты                            |
-| `apps/api/src/db`            | Drizzle: `client.ts`, `schema/`, `migrate.ts`. Миграции — `apps/api/drizzle`                                                    |
-| `apps/web`                   | React + Vite. Прокси `/api` → API в `vite.config.ts`                                                                            |
-| `packages/shared`            | Контракт API: zod-схемы и типы                                                                                                  |
-| `scripts`                    | Служебные скрипты (`db-seed.ts`)                                                                                                |
-| `e2e`                        | Тесты Playwright; конфигурация — `playwright.config.ts`                                                                         |
-| `docker/postgres/init`       | SQL, выполняемый при первом создании volume                                                                                     |
-| `docs`                       | Оглавление и статусы документов — `docs/README.md`                                                                              |
-| `specs/NNN-feature`          | Спеки фич Spec Kit: `spec.md`, `plan.md`, `contracts/`, `tasks.md`                                                              |
-| `apps/web/src/i18n`          | Инициализация i18next; локали — `locales/ru.json`, `locales/en.json`                                                            |
-| `.specify`                   | Spec Kit: шаблоны, скрипты, `memory/constitution.md` — копия конституции                                                        |
-| `.claude/skills/speckit-*`   | Команды Spec Kit: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks` и др.                                                   |
-| `.claude/agents`             | Субагенты: `architect`, `backend-dev`, `frontend-dev`, `test-engineer`, `reviewer`, `security-reviewer`; зоны — конституция VII |
-| `.claude/skills/verify-spec` | `/verify-spec` — покрытие требований спеки тестами, гейт 2 конституции                                                          |
-| `.github/workflows/ci.yml`   | CI: lint → format:check → typecheck → migrate → test → build → e2e                                                              |
+| Путь                         | Содержание                                                                                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`                   | Fastify-сервер. `src/app.ts` — `buildApp({ db, auth, config })`, `src/server.ts` — запуск, `src/config.ts` — разбор env                              |
+| `apps/api/src/auth`          | Better Auth: `auth.ts` — `createAuth`, `handler.ts` — `/api/auth/*`, `session.ts` — хук сессии, `logger.ts` (R-21), `auth.cli.ts` — конфигурация CLI |
+| `apps/api/src/authz`         | `policy.ts` — `assertCan`; единственное место проверки прав (C12)                                                                                    |
+| `apps/api/src/plugins`       | `errors.ts` — конверт ошибок и `Cache-Control: no-store` на всех ответах, `origin-check.ts` — проверка `Origin`, `rate-limit.ts` — лимиты            |
+| `apps/api/src/modules/*`     | Роуты: `health`, `registration`, `me`, `family`, `invitations`                                                                                       |
+| `apps/api/src/test`          | Помощники тестов API, см. «Тесты»                                                                                                                    |
+| `apps/api/src/db`            | Drizzle: `client.ts`, `schema/`, `migrate.ts`. Миграции — `apps/api/drizzle`                                                                         |
+| `apps/web`                   | React + Vite. Прокси `/api` → API в `vite.config.ts`                                                                                                 |
+| `apps/web/src/api`           | Клиент API, клиент Better Auth, TanStack Query: `query-client.ts`, `query-keys.ts`                                                                   |
+| `apps/web/src/auth`          | Сессия в UI: `SessionGate`, `RequireAuth`, `RequireGuest`, `use-me.ts`, `language-sync.ts`, `session-cache.ts` — очистка кэша прежней сессии         |
+| `apps/web/src/components`    | Общие компоненты: `FormField`, `ConfirmDialog`, `DateTime`, `SecretLinkPanel`                                                                        |
+| `apps/web/src/pages`         | Страницы и `Layout.tsx`                                                                                                                              |
+| `apps/web/src/test`          | Помощники тестов web: `setup.ts`, `render.tsx`, `page.ts`                                                                                            |
+| `packages/shared`            | Контракт API: zod-схемы и типы                                                                                                                       |
+| `scripts`                    | Служебные скрипты (`db-seed.ts`)                                                                                                                     |
+| `e2e`                        | Тесты Playwright; конфигурация — `playwright.config.ts`. Проекты: `setup` → `chromium`                                                               |
+| `e2e/support`                | `app.ts` — фикстуры и шаги сценариев, `i18n.ts` — тексты из локалей, `shared-family.ts` — общая семья прогона                                        |
+| `docker/postgres/init`       | SQL, выполняемый при первом создании volume                                                                                                          |
+| `docs`                       | Оглавление и статусы документов — `docs/README.md`                                                                                                   |
+| `specs/NNN-feature`          | Спеки фич Spec Kit: `spec.md`, `plan.md`, `contracts/`, `tasks.md`                                                                                   |
+| `apps/web/src/i18n`          | Инициализация i18next; локали — `locales/ru.json`, `locales/en.json`; `error-message.ts` — код ошибки → i18n-ключ                                    |
+| `.specify`                   | Spec Kit: шаблоны, скрипты, `memory/constitution.md` — копия конституции                                                                             |
+| `.claude/skills/speckit-*`   | Команды Spec Kit: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks` и др.                                                                        |
+| `.claude/agents`             | Субагенты: `architect`, `backend-dev`, `frontend-dev`, `test-engineer`, `reviewer`, `security-reviewer`; зоны — конституция VII                      |
+| `.claude/skills/verify-spec` | `/verify-spec` — покрытие требований спеки тестами, гейт 2 конституции                                                                               |
+| `.github/workflows/ci.yml`   | CI: lint → format:check → typecheck → migrate → test → build → e2e                                                                                   |
 
 ## Устройство сборки
 
@@ -55,6 +68,7 @@
 - `apps/api` и `packages/shared`: `module: NodeNext`, относительные импорты — с расширением `.js`.
 - `apps/web`: `moduleResolution: Bundler`, импорты без расширения.
 - Env: один `.env` в корне, шаблон — `.env.example`. `.env.local` переопределяет значения под worktree (ADR-006).
+- После `cp .env.example .env` задать `BETTER_AUTH_SECRET` не короче 32 символов: иначе API не стартует.
 - API читает `.env` и `.env.local` через `--env-file-if-exists`, web — через `envDir` в `vite.config.ts`.
 - TypeScript закреплён на 6.0.x: `typescript-eslint` 8 не поддерживает 7.x.
 
@@ -62,42 +76,70 @@
 
 - Файлы — рядом с кодом: `src/**/*.test.ts`, в web также `*.test.tsx`.
 - Проекты Vitest заданы в корневом `vitest.config.ts`: `shared` и `api` — окружение `node`, `web` — `jsdom` + Testing Library.
-- API тестируется через `buildApp({ db })` и `app.inject()` без запуска сервера; БД — `createTestDb()` из `apps/api/src/test/db.ts`.
+- API тестируется через `createTestApp()` (`apps/api/src/test/app.ts`) и `app.inject()` без запуска сервера; внутри — `createTestDb()`, `createAuth()`, `buildApp({ db, auth, config })`.
+- Проект `api` идёт с `fileParallelism: false`: файлы делят одну тестовую БД, `resetDb` делает TRUNCATE.
+- Тесты API НЕ ДОЛЖНЫ запускаться двумя агентами одновременно в одном worktree: БД общая.
+- Помощники тестов API — `apps/api/src/test/`:
+
+| Файл           | Содержание                                                        |
+| -------------- | ----------------------------------------------------------------- |
+| `factories.ts` | Семьи, участники, приглашения, cookie сессии                      |
+| `app.ts`       | `createTestApp()`                                                 |
+| `http.ts`      | Cookie ответа, `expectEnvelope` — проверка конверта ошибки        |
+| `isolation.ts` | `expectIsolated`, список `ISOLATION_COVERED_ROUTES` (N-SEC-02)    |
+| `routes.ts`    | `recordRoutes`, `listRoutes` — перечень зарегистрированных роутов |
+
+- Роут с параметром пути ДОЛЖЕН иметь запись в `ISOLATION_COVERED_ROUTES` и вызов `expectIsolated` в названном там файле; иначе падает `apps/api/src/modules/route-coverage.test.ts`.
+- `apps/web/src/test/setup.ts`: запрос без заглушки `fetch` отклоняется; тесты web в сеть не ходят.
+- e2e: проект `setup` (`e2e/shared-family.setup.ts`) один раз создаёт общую семью прогона; учётные данные и `storageState` admin — в `test-results/.shared-family/`.
+- e2e: лимиты E-1 и E-10 — 10 в час на IP (R-7). Сценарий без требования чистой семьи берёт данные из общей семьи: `readSharedFamily()`, `SHARED_ADMIN_STATE`.
+- e2e: новые контексты браузера открываются фикстурой `openContext` из `e2e/support/app.ts`; `browser.newContext()` наследует `storageState` файла.
 - Тестам API нужен запущенный Postgres (`pnpm db:up`); миграции к тестовой БД применяет `apps/api/src/test/global-setup.ts`.
 - Тестовая БД `wishlist_test` (`DATABASE_URL_TEST`) создаётся скриптом `docker/postgres/init/01-test-db.sql`.
 - Pre-commit (husky + lint-staged): `eslint --fix` и `prettier --write` по staged-файлам.
 
 ## Правила
 
-| #   | Правило                                                                                                                                      | Источник                             |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| C1  | Перед завершением задачи агент ДОЛЖЕН получить код 0 от `pnpm lint && pnpm typecheck && pnpm test`                                           | —                                    |
-| C1a | Перед PR агент ДОЛЖЕН получить код 0 от `pnpm format:check && pnpm build && pnpm e2e`                                                        | `.github/workflows/ci.yml`           |
-| C2  | Агент НЕ ДОЛЖЕН менять стек, хостинг или auth без нового ADR                                                                                 | `docs/adr.md`, преамбула             |
-| C3  | Контракт в `packages/shared` меняет только агент `architect`                                                                                 | ADR-001                              |
-| C4  | Агент НЕ ДОЛЖЕН запускать миграции и тесты против БД чужого worktree                                                                         | ADR-006                              |
-| C5  | Доменные таблицы ДОЛЖНЫ содержать `family_id`                                                                                                | ADR-004                              |
-| C6  | Агент НЕ ДОЛЖЕН коммитить `.env` и `.env.*`, кроме `.env.example`                                                                            | `.gitignore`                         |
-| C7  | Документы, `CLAUDE.md` и PR-описания пишутся по `docs/style-guide.md`                                                                        | `docs/style-guide.md`                |
-| C8  | При конфликте документов приоритет: конституция → ADR → NFR → PRD → спека фичи                                                               | `docs/constitution.md`, «Управление» |
-| C9  | Термины — из глоссария PRD, без синонимов                                                                                                    | `docs/style-guide.md`, S8            |
-| C10 | Зависимость добавляется вместе с первым кодом, который её использует                                                                         | —                                    |
-| C11 | Тест НЕ ДОЛЖЕН ослабляться или удаляться ради прохождения                                                                                    | `docs/constitution.md`, III          |
-| C12 | Права проверяются только в модуле `authz`; проверки в обработчиках ЗАПРЕЩЕНЫ                                                                 | `docs/constitution.md`, V            |
-| C13 | Данные о бронях НЕ ДОЛЖНЫ попадать владельцу желания                                                                                         | `docs/constitution.md`, V            |
-| C14 | Секреты, токены, email НЕ ДОЛЖНЫ попадать в код, логи и тестовые снимки                                                                      | `docs/constitution.md`, V            |
-| C15 | Строки UI — через i18n-ключи; локали `ru` и `en` обновляются вместе                                                                          | `docs/constitution.md`, VIII         |
-| C16 | Изменение поведения ДОЛЖНО менять спеку в том же PR                                                                                          | `docs/constitution.md`, I            |
-| C17 | При изменении `docs/constitution.md` агент ДОЛЖЕН в том же коммите обновить копию: `cp docs/constitution.md .specify/memory/constitution.md` | `docs/constitution.md`, шапка        |
-| C18 | Агент НЕ ДОЛЖЕН править `.specify/memory/constitution.md` напрямую и запускать `/speckit-constitution`                                       | `docs/constitution.md`, шапка        |
+| #   | Правило                                                                                                                                                | Источник                                              |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| C1  | Перед завершением задачи агент ДОЛЖЕН получить код 0 от `pnpm lint && pnpm typecheck && pnpm test`                                                     | —                                                     |
+| C1a | Перед PR агент ДОЛЖЕН получить код 0 от `pnpm format:check && pnpm build && pnpm e2e`                                                                  | `.github/workflows/ci.yml`                            |
+| C2  | Агент НЕ ДОЛЖЕН менять стек, хостинг или auth без нового ADR                                                                                           | `docs/adr.md`, преамбула                              |
+| C3  | Контракт в `packages/shared` меняет только агент `architect`                                                                                           | ADR-001                                               |
+| C4  | Агент НЕ ДОЛЖЕН запускать миграции и тесты против БД чужого worktree                                                                                   | ADR-006                                               |
+| C5  | Доменные таблицы ДОЛЖНЫ содержать `family_id`                                                                                                          | ADR-004                                               |
+| C6  | Агент НЕ ДОЛЖЕН коммитить `.env` и `.env.*`, кроме `.env.example`                                                                                      | `.gitignore`                                          |
+| C7  | Документы, `CLAUDE.md` и PR-описания пишутся по `docs/style-guide.md`                                                                                  | `docs/style-guide.md`                                 |
+| C8  | При конфликте документов приоритет: конституция → ADR → NFR → PRD → спека фичи                                                                         | `docs/constitution.md`, «Управление»                  |
+| C9  | Термины — из глоссария PRD, без синонимов                                                                                                              | `docs/style-guide.md`, S8                             |
+| C10 | Зависимость добавляется вместе с первым кодом, который её использует                                                                                   | —                                                     |
+| C11 | Тест НЕ ДОЛЖЕН ослабляться или удаляться ради прохождения                                                                                              | `docs/constitution.md`, III                           |
+| C12 | Права проверяются только в модуле `authz`; проверки в обработчиках ЗАПРЕЩЕНЫ                                                                           | `docs/constitution.md`, V                             |
+| C13 | Данные о бронях НЕ ДОЛЖНЫ попадать владельцу желания                                                                                                   | `docs/constitution.md`, V                             |
+| C14 | Секреты, токены, email НЕ ДОЛЖНЫ попадать в код, логи и тестовые снимки                                                                                | `docs/constitution.md`, V                             |
+| C15 | Строки UI — через i18n-ключи; локали `ru` и `en` обновляются вместе                                                                                    | `docs/constitution.md`, VIII                          |
+| C16 | Изменение поведения ДОЛЖНО менять спеку в том же PR                                                                                                    | `docs/constitution.md`, I                             |
+| C17 | При изменении `docs/constitution.md` агент ДОЛЖЕН в том же коммите обновить копию: `cp docs/constitution.md .specify/memory/constitution.md`           | `docs/constitution.md`, шапка                         |
+| C18 | Агент НЕ ДОЛЖЕН править `.specify/memory/constitution.md` напрямую и запускать `/speckit-constitution`                                                 | `docs/constitution.md`, шапка                         |
+| C19 | Обработчик ДОЛЖЕН вызвать `assertCan` до поиска ресурса и до валидации параметра пути                                                                  | `specs/001-auth-family/contracts/api.md`, «Уточнения» |
+| C20 | Ошибки и аргументы логгера Better Auth НЕ ДОЛЖНЫ попадать в лог как есть: только текст сообщения                                                       | `specs/001-auth-family/research.md`, R-21             |
+| C21 | `auth.api.*` вызывается через свойство в момент вызова (`auth.api.x(…)`); сохранять метод в переменную ЗАПРЕЩЕНО: тесты подменяют его через `vi.spyOn` | `docs/process-log.md`, F1                             |
 
 ## Состояние
 
-Фаза 3 «Walking skeleton», локальная часть готова: Drizzle, миграции, `GET /api/health`, Playwright. Таблиц в схеме нет. Следующая фича — F1 (`specs/001-auth-family`), этап tasks.
+Фаза 3 «Walking skeleton», локальная часть готова. Таблицы в схеме: `profile`, `family_invitation`, таблицы Better Auth.
 
-| Не настроено                                       | Когда                |
-| -------------------------------------------------- | -------------------- |
-| Dockerfile, деплой на Railway, Sentry, UptimeRobot | Фаза 3, остаток      |
-| Better Auth                                        | ADR-003, ADR-007, F1 |
-| `pnpm wt:new`                                      | TBD                  |
-| Hooks, skills `/new-feature`, `/adr`, `/release`   | Следующий шаг фазы 2 |
+- F1 (`specs/001-auth-family`) реализована; T080–T082 выполнены, гейт `/verify-spec` пройден. Изменения не закоммичены; коммит и PR — по команде пользователя. Запись о процессе — `docs/process-log.md`.
+- Известные ограничения F1 — `specs/001-auth-family/research.md`, «Известные ограничения F1».
+- Следующая фича — F2 «Пул желаний» (`docs/prd.md`, раздел 8); спеки нет.
+
+| Не настроено                                                                          | Когда                       |
+| ------------------------------------------------------------------------------------- | --------------------------- |
+| Dockerfile, деплой на Railway, Sentry, UptimeRobot                                    | Фаза 3, остаток             |
+| Значение `TRUST_PROXY` для Railway (F1, R-7)                                          | Фаза 3, остаток             |
+| Лимит входа по одному IP — принятый риск F1 (R-7)                                     | Настройка деплоя на Railway |
+| `NODE_ENV=production` в образе; обязательный `TRUST_PROXY` за прокси (F1: S-19, S-22) | Фаза 3, остаток: деплой     |
+| `@fastify/helmet`, HSTS, CSP (N-SEC-12; F1: S-19, S-22)                               | Фаза 3, остаток: деплой     |
+| `pnpm audit --audit-level high` в CI (N-SEC-15; F1: S-19, S-22)                       | Фаза 3, остаток: деплой     |
+| `pnpm wt:new`                                                                         | TBD                         |
+| Hooks, skills `/new-feature`, `/adr`, `/release`                                      | Следующий шаг фазы 2        |
