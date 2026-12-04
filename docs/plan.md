@@ -75,14 +75,14 @@
 | 0. Решения | 1–2 дня | Продуктовые вопросы, ADR-001…004 ✅; репо ✅, аккаунты Railway, Sentry | ADR приняты, аккаунты есть |
 | 1. Документация | 3–5 дней | PRD ✅ (ядро), доменная модель, матрица прав, NFR, архитектура, конституция, feature briefs | Документы в `/docs` |
 | 2. Окружение | 2–3 дня | Монорепо, Docker Compose с Postgres, скрипты, GitHub Actions, Claude Code (агенты, hooks, skills), Spec Kit, защита `main` | Клон поднимается одной командой, CI зелёный |
-| 3. Walking skeleton | 1–2 дня | `GET /api/health` + страница React ✅, миграция ✅, деплой на Railway, домен, Sentry, UptimeRobot | Каждый merge в `main` уходит в прод |
+| 3. Walking skeleton ✅ | 1–2 дня | `GET /api/health` + страница React ✅, миграция ✅, деплой на Railway ✅, домен, Sentry ✅, UptimeRobot ✅ | Каждый merge в `main` уходит в прод |
 | 4. Фичи | 6–7 недель | Вертикальные срезы по SDD-циклу; ретро после каждой фичи | MVP из PRD готов |
 | 5. Hardening | 3–5 дней | Rate limit, CSRF, helmet, IDOR, SSRF, аудит зависимостей, бэкапы, логи, a11y | Чек-лист пройден |
 | 6. Запуск и ретро | 1–2 дня | Приглашение семьи, итоговое ретро, шаблон репозитория | Ретро записано |
 
 - Фаза 3: локальная часть ✅; F1 смержена (PR #2).
-- Деплой — ветка `chore/phase-3-deploy`: `Dockerfile`, `railway.json`, helmet и CSP, `pnpm audit` в CI, Sentry (ADR-002, «Последствия: деплой»). Адрес — `*.up.railway.app`, свой домен — позже.
-- Из фазы 5 в фазу 3 перенесены helmet и аудит зависимостей. Бэкапы — фаза 5. UptimeRobot — пользователь, после первого деплоя.
+- ✅ Деплой выполнен 2026-12-04 (PR #4, #5): `Dockerfile`, helmet и CSP, `pnpm audit` в CI, Sentry, UptimeRobot. Настройки сервиса — в интерфейсе Railway, без `railway.json` (ADR-002, «Последствия: деплой»). Адрес — `*.up.railway.app`, свой домен — позже.
+- Из фазы 5 в фазу 3 перенесены helmet и аудит зависимостей. Бэкапы — фаза 5.
 
 ## 6. Риски
 
