@@ -10,9 +10,18 @@ export type Config = {
   apiHost: string;
   // `false` — прокси не доверяем; `true` — доверяем любому; строка — адреса и подсети через запятую.
   trustProxy: boolean | string;
+  // Заголовок с адресом клиента за прокси Railway (R-7, D4); `undefined` — адрес по `trustProxy`.
+  clientIpHeader: ClientIpHeader | undefined;
+  // Каталог собранного web (ADR-002, «Последствия: деплой»); `undefined` — статика выключена.
+  webDistDir: string | undefined;
+  // DSN Sentry web: его origin добавляется в CSP `connect-src` (N-SEC-12).
+  sentryWebDsn: string | undefined;
   // `NODE_ENV=production` в переданном окружении: включает ограничения R-7 (TRUST_PROXY, APP_URL).
   isProduction: boolean;
 };
+
+export const CLIENT_IP_HEADERS = ['x-real-ip'] as const;
+export type ClientIpHeader = (typeof CLIENT_IP_HEADERS)[number];
 
 const BETTER_AUTH_SECRET_MIN_LENGTH = 32;
 const DEFAULT_API_PORT = 3000;
@@ -74,6 +83,16 @@ function parseTrustProxy(value: string, ctx: z.RefinementCtx): boolean | string 
   return entries.join(',');
 }
 
+const portSchema = z
+  .string()
+  .regex(/^\d+$/, { error: `ожидается целое число от 0 до ${MAX_PORT}` })
+  .transform(Number)
+  .refine((port) => port <= MAX_PORT, {
+    error: `ожидается целое число от 0 до ${MAX_PORT}`,
+  });
+
+const optionalString = () => z.preprocess(emptyToUndefined, z.string().optional());
+
 const envSchema = z.object({
   DATABASE_URL: required(),
   APP_URL: required().transform((value, ctx) => {
@@ -89,20 +108,33 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: z.string({ error: 'не задана' }).min(BETTER_AUTH_SECRET_MIN_LENGTH, {
     error: `ожидается не менее ${BETTER_AUTH_SECRET_MIN_LENGTH} символов`,
   }),
-  API_PORT: z.preprocess(
+  API_PORT: z.preprocess(emptyToUndefined, portSchema.optional()),
+  // Порт, который задаёт Railway; используется, если `API_PORT` не задан (D3).
+  PORT: z.preprocess(emptyToUndefined, portSchema.optional()),
+  API_HOST: z.preprocess(emptyToUndefined, z.string().default(DEFAULT_API_HOST)),
+  TRUST_PROXY: z.preprocess(emptyToUndefined, z.string().transform(parseTrustProxy).default(false)),
+  // Имя заголовка HTTP — без учёта регистра и пробелов по краям (R11).
+  CLIENT_IP_HEADER: z.preprocess(
+    (value) => emptyToUndefined(typeof value === 'string' ? value.trim().toLowerCase() : value),
+    z.enum(CLIENT_IP_HEADERS, { error: 'единственное допустимое значение — x-real-ip' }).optional(),
+  ),
+  WEB_DIST_DIR: optionalString(),
+  SENTRY_WEB_DSN: z.preprocess(
     emptyToUndefined,
     z
       .string()
-      .regex(/^\d+$/, { error: `ожидается целое число от 0 до ${MAX_PORT}` })
-      .transform(Number)
-      .refine((port) => port <= MAX_PORT, {
-        error: `ожидается целое число от 0 до ${MAX_PORT}`,
-      })
-      .default(DEFAULT_API_PORT),
+      .refine(isHttpDsn, { error: 'ожидается DSN Sentry со схемой http или https' })
+      .optional(),
   ),
-  API_HOST: z.preprocess(emptyToUndefined, z.string().default(DEFAULT_API_HOST)),
-  TRUST_PROXY: z.preprocess(emptyToUndefined, z.string().transform(parseTrustProxy).default(false)),
 });
+
+// DSN Sentry — URL с публичным ключом: `https://<ключ>@<хост>/<проект>`.
+function isHttpDsn(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+
+  const url = new URL(value);
+  return (url.protocol === 'http:' || url.protocol === 'https:') && url.username !== '';
+}
 
 type ParsedEnv = z.infer<typeof envSchema>;
 
@@ -113,6 +145,15 @@ function configError(problems: string[]): Error {
   );
 }
 
+// Источник адреса клиента — один: заголовок прокси Railway либо `X-Forwarded-For` (R-7, D4).
+function clientIpProblems(parsed: ParsedEnv): string[] {
+  if (parsed.CLIENT_IP_HEADER === undefined || parsed.TRUST_PROXY === false) return [];
+
+  return [
+    'CLIENT_IP_HEADER, TRUST_PROXY: заданы одновременно; ожидается одна из двух (TRUST_PROXY=false допустимо)',
+  ];
+}
+
 // Ограничения production (research.md, R-7). Проверяются все: в ошибке названа каждая переменная.
 function productionProblems(parsed: ParsedEnv): string[] {
   const problems: string[] = [];
@@ -120,6 +161,13 @@ function productionProblems(parsed: ParsedEnv): string[] {
   if (parsed.TRUST_PROXY === true) {
     problems.push(
       'TRUST_PROXY: в production значение true запрещено; ожидается список адресов и подсетей либо false',
+    );
+  }
+
+  // Без источника адреса клиента все запросы через прокси делят один счётчик лимитов (D4).
+  if (parsed.TRUST_PROXY === false && parsed.CLIENT_IP_HEADER === undefined) {
+    problems.push(
+      'CLIENT_IP_HEADER, TRUST_PROXY: в production ожидается CLIENT_IP_HEADER=x-real-ip либо TRUST_PROXY со списком адресов и подсетей',
     );
   }
 
@@ -143,18 +191,22 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // Режим определяет переданный объект, а не `process.env`.
   const isProduction = env.NODE_ENV === 'production';
 
-  if (isProduction) {
-    const problems = productionProblems(parsed);
-    if (problems.length > 0) throw configError(problems);
-  }
+  const problems = [
+    ...clientIpProblems(parsed),
+    ...(isProduction ? productionProblems(parsed) : []),
+  ];
+  if (problems.length > 0) throw configError(problems);
 
   return {
     databaseUrl: parsed.DATABASE_URL,
     appUrl: parsed.APP_URL,
     betterAuthSecret: parsed.BETTER_AUTH_SECRET,
-    apiPort: parsed.API_PORT,
+    apiPort: parsed.API_PORT ?? parsed.PORT ?? DEFAULT_API_PORT,
     apiHost: parsed.API_HOST,
     trustProxy: parsed.TRUST_PROXY,
+    clientIpHeader: parsed.CLIENT_IP_HEADER,
+    webDistDir: parsed.WEB_DIST_DIR,
+    sentryWebDsn: parsed.SENTRY_WEB_DSN,
     isProduction,
   };
 }

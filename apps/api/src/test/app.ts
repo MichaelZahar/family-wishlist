@@ -1,20 +1,33 @@
 import type { FastifyServerOptions } from 'fastify';
 
-import { buildApp } from '../app.js';
+import { type AppDeps, buildApp } from '../app.js';
+import type { Config } from '../config.js';
 import { createTestContext, type TestContext } from './factories.js';
 
 // Приложение целиком поверх тестового контекста (T022): та же БД и тот же экземпляр auth,
 // что у фабрик, поэтому созданные фабриками пользователи входят через `app.inject`.
 export type TestApp = TestContext & { app: Awaited<ReturnType<typeof buildApp>> };
 
-export async function createTestApp(options: FastifyServerOptions = {}): Promise<TestApp> {
+// Переопределения для одного теста: поля `Config` поверх конфигурации из env и прочие
+// зависимости `buildApp`, кроме БД и auth. `auth` создаётся с исходной конфигурацией.
+export type TestAppOverrides = { config?: Partial<Config> } & Partial<
+  Omit<AppDeps, 'db' | 'auth' | 'config'>
+>;
+
+export async function createTestApp(
+  options: FastifyServerOptions = {},
+  overrides: TestAppOverrides = {},
+): Promise<TestApp> {
   const ctx = createTestContext();
+  const { config: configOverrides, ...deps } = overrides;
+  const config: Config = { ...ctx.config, ...configOverrides };
 
   try {
-    const app = await buildApp({ db: ctx.db, auth: ctx.auth, config: ctx.config }, options);
+    const app = await buildApp({ ...deps, db: ctx.db, auth: ctx.auth, config }, options);
 
     return {
       ...ctx,
+      config,
       app,
       // Сначала приложение, затем пул: хуки `onClose` могут обращаться к БД.
       close: async () => {

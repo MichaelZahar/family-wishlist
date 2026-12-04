@@ -102,6 +102,7 @@
     "invitationInvalid": "This invitation link is not valid. Ask the family admin for a new one.",
     "resetLinkInvalid": "This password reset link is not valid. Ask the family admin for a new one.",
     "rateLimited": "Too many attempts. Try again later.",
+    "fatal": "Something went wrong displaying this page. Reload it or try again later.",
     "validation": {
       "generic": "Check this field.",
       "too_small": "The value is too short.",

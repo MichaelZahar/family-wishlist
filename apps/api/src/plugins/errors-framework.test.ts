@@ -2,15 +2,16 @@ import { errorEnvelopeSchema } from '@family-wishlist/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { buildLoggerOptions, frameworkErrors, registerErrorHandling } from './errors.js';
+import * as errorsModule from './errors.js';
+import { buildLoggerOptions, createFrameworkErrors, registerErrorHandling } from './errors.js';
 
 // contracts/api.md, «Общие правила»: ошибка — только конверт контракта. Ошибки маршрутизатора
-// Fastify формируются до хуков и `setErrorHandler`; в конверт их переводит `frameworkErrors`.
+// Fastify формируются до хуков и `setErrorHandler`; в конверт их переводит `createFrameworkErrors()`.
 
 const LONG_PARAM = 'a'.repeat(300);
 const BAD_URL = '/api/%zz';
 
-describe('ошибки маршрутизатора Fastify (frameworkErrors)', () => {
+describe('ошибки маршрутизатора Fastify (createFrameworkErrors)', () => {
   const apps: FastifyInstance[] = [];
 
   afterEach(async () => {
@@ -26,7 +27,7 @@ describe('ошибки маршрутизатора Fastify (frameworkErrors)', 
     };
     const app = Fastify({
       logger: { ...buildLoggerOptions(), level: 'info', stream },
-      frameworkErrors,
+      frameworkErrors: createFrameworkErrors(),
     });
     apps.push(app);
     registerErrorHandling(app);
@@ -68,5 +69,13 @@ describe('ошибки маршрутизатора Fastify (frameworkErrors)', 
     const response = await app.inject({ method: 'GET', url: `/api/items/${'a'.repeat(100)}` });
 
     expect(response.statusCode).toBe(200);
+  });
+});
+
+// R7 (ревью фазы 3, деплой): вариант без заголовков безопасности и без отправки ошибок
+// не экспортируется — приложение и тесты собирают обработчик через `createFrameworkErrors()`.
+describe('R7 экспорт модуля errors', () => {
+  it('R7: константа frameworkErrors не экспортируется', () => {
+    expect(errorsModule).not.toHaveProperty('frameworkErrors');
   });
 });

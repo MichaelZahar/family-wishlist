@@ -12,6 +12,13 @@ process.env.DATABASE_URL_TEST ??= env.DATABASE_URL_TEST;
 process.env.APP_URL = 'http://localhost:5173';
 process.env.BETTER_AUTH_SECRET = 'test-only-secret-test-only-secret-0000';
 delete process.env.TRUST_PROXY;
+// Настройки деплоя (статика web, адрес клиента за прокси, Sentry) тесты задают явно.
+delete process.env.CLIENT_IP_HEADER;
+delete process.env.WEB_DIST_DIR;
+delete process.env.SENTRY_DSN;
+delete process.env.SENTRY_WEB_DSN;
+delete process.env.SENTRY_RELEASE;
+delete process.env.PORT;
 
 // Тест времени ответа (T074, SC-010; N-PERF-01, исключение для операций с хешированием пароля)
 // не входит в `pnpm test`: нагружает CPU и зависит от машины. Включается переменной окружения:

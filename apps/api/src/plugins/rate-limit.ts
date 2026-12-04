@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import rateLimit, { type RateLimitOptions } from '@fastify/rate-limit';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
+import type { ClientIpHeader } from '../config.js';
+import { registerClientIp } from './client-ip.js';
 import { AppError } from './errors.js';
 
 // Лимиты запросов (research.md R-7, FR-019, FR-020, N-SEC-07).
@@ -12,8 +14,14 @@ type TimeWindow = number | string;
 
 // Хранилище — в памяти процесса (один сервис в проде, ADR-002). Лимит действует только на роутах
 // с `config.rateLimit`. Превышение → `429 RATE_LIMITED` в конверте контракта; заголовок
-// `Retry-After` (секунды) выставляет плагин до ошибки.
-export async function registerRateLimit(app: FastifyInstance): Promise<void> {
+// `Retry-After` (секунды) выставляет плагин до ошибки. `clientIpHeader` — источник адреса
+// клиента за прокси Railway (D4); не задан — адрес по `trustProxy`.
+export async function registerRateLimit(
+  app: FastifyInstance,
+  { clientIpHeader }: { clientIpHeader?: ClientIpHeader | undefined } = {},
+): Promise<void> {
+  registerClientIp(app, clientIpHeader);
+
   await app.register(rateLimit, {
     global: false,
     // Задаётся один раз: лимиты роутов наследуют хук. `preHandler` — после разбора тела и после
@@ -23,9 +31,9 @@ export async function registerRateLimit(app: FastifyInstance): Promise<void> {
   });
 }
 
-// Адрес клиента: `request.ip` учитывает `X-Forwarded-For` только при включённом `trustProxy`.
+// Адрес клиента вычисляет plugins/client-ip.ts (R-7, D4); здесь он только нормализуется.
 function ipKey(request: FastifyRequest): string {
-  return `ip:${rateLimit.normalizeIP(request.ip)}`;
+  return `ip:${rateLimit.normalizeIP(request.clientIp)}`;
 }
 
 // Наибольшая длина email (RFC 5321). Более длинный email в ключ не входит: такие запросы делят

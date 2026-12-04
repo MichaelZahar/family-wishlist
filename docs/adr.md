@@ -72,6 +72,64 @@
 - Конфигурация через env (`DATABASE_URL`, auth secret, `APP_URL`) + Dockerfile → переезд без правок кода.
 - Миграции — отдельным шагом перед стартом сервера.
 
+**Последствия: деплой** (фаза 3, 2026-11-28; решение не меняется):
+
+| Предмет | Как устроено |
+| --- | --- |
+| Web из API | `@fastify/static`, каталог — `WEB_DIST_DIR`; не задана — статика выключена (dev, тесты) |
+| Пути вне `/api` | `GET`/`HEAD`: файл каталога, иначе `index.html` (SPA-fallback); путь вне каталога не отдаётся. Прочие методы — `404` в конверте |
+| `/api/*` без роута | `404 NOT_FOUND` в конверте, не `index.html` |
+| `/assets/*` без файла | `404 NOT_FOUND` в конверте, не SPA-fallback |
+| Кэш | `no-store` по умолчанию на всех ответах приложения, кроме статики web (`specs/001-auth-family/research.md`, R-23). Статика: `/assets/*` — `public, max-age=31536000, immutable`; `index.html` и fallback — `no-cache` |
+| Заголовки (N-SEC-12) | `@fastify/helmet` на всех ответах; `Referrer-Policy: no-referrer` глобально; `Cross-Origin-Embedder-Policy` выключен; прочие — умолчания helmet |
+| CSP | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' <origin SENTRY_WEB_DSN>; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`. Без `unsafe-inline` и `unsafe-eval` |
+| HSTS | `max-age=31536000; includeSubDomains`, без `preload`; только при `NODE_ENV=production` |
+| Порт | `API_PORT`, иначе `PORT` (задаёт Railway); в образе `API_HOST=::` |
+| Адрес клиента | За прокси Railway — заголовок `X-Real-IP` (`CLIENT_IP_HEADER`, без учёта регистра: `x-real-ip`, `X-Real-IP`; `specs/001-auth-family/research.md`, R-7) |
+| Остановка | По `SIGTERM`/`SIGINT`: `app.close()`, затем закрытие пула БД |
+| Адрес приложения | `https://<сервис>.up.railway.app`; свой домен — сменой `APP_URL` |
+
+- Образ — `Dockerfile` в корне: несколько этапов, `node:26-slim` с закреплённым digest (`node:26-slim@sha256:…`), pnpm из `packageManager` через corepack, `pnpm install --frozen-lockfile`, `pnpm build`.
+- Digest обновляется вручную при обновлении Node. TBD: автоматизация (Renovate или Dependabot).
+- Итоговый этап: production-зависимости `apps/api`, `dist` API, `apps/api/drizzle`, `apps/web/dist`; без исходников и dev-зависимостей; пользователь не root.
+- Env образа: `NODE_ENV=production`, `API_HOST=::`, `WEB_DIST_DIR`. Запуск — `node --import` модуля инициализации Sentry, затем сервер.
+- `.dockerignore` исключает `node_modules`, `.git`, `.env*`, `dist`, отчёты тестов, `.claude`, `.specify`, `specs`, `docs`.
+- `railway.json`: сборка из `Dockerfile`; миграции — `deploy.preDeployCommand`, одна команда; `healthcheckPath: /api/health`; `restartPolicyType: ON_FAILURE`, `restartPolicyMaxRetries: 10`.
+- Деплой — из `main` после зелёного CI: настройка Railway «Wait for CI».
+- CI: `pnpm audit --audit-level high` после установки (N-SEC-15); `docker build .` в том же job; `timeout-minutes: 20`.
+- Sentry (N-OBS-02): два проекта — API (`@sentry/node`) и web (`@sentry/react`). Без DSN выключен: локально, в тестах, в CI.
+
+| Sentry | API | Web |
+| --- | --- | --- |
+| Включение | `SENTRY_DSN` | `VITE_SENTRY_DSN` из Docker `ARG SENTRY_WEB_DSN` на сборке web |
+| `release` | `SENTRY_RELEASE`, иначе `RAILWAY_GIT_COMMIT_SHA` | `VITE_SENTRY_RELEASE` из `ARG RAILWAY_GIT_COMMIT_SHA` |
+| `environment` | `NODE_ENV` | `import.meta.env.MODE` |
+| Что уходит | Только ошибки с ответом `5xx` (`INTERNAL_ERROR`) | Ошибки приложения, `Sentry.ErrorBoundary` вокруг приложения |
+| Выключено | PII, трассировка, профилирование | PII, Replay, трассировка |
+| Очистка (C14, N-PRV-03) | Cookie, заголовки запроса, тело, query, `user`; текст ошибки — по R-21 | Фрагмент `#…` и query `?…` во всех URL; тела запросов и ответов; аргументы `console` |
+
+- API: `dataCollection` — `userInfo`, `cookies`, `httpHeaders`, `urlQueryParams`, `stackFrameVariables`, `databaseQueryData` — `false`; `httpBodies: []`.
+- Web: текст ошибки очищается — URL без `?…` и `#…`, email маскируется.
+- ⚠️ Встроенная интеграция Fastify в `@sentry/node` МОЖЕТ отправить 5xx второй раз. Проверка — на проде после первого деплоя.
+- DSN — публичный ключ, но в репозиторий не коммитится.
+
+| Переменная Railway | Значение |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `DATABASE_URL` | Ссылка на Postgres проекта |
+| `BETTER_AUTH_SECRET` | ≥ 32 символа |
+| `APP_URL` | `https://<сервис>.up.railway.app` |
+| `CLIENT_IP_HEADER` | `x-real-ip` |
+| `SENTRY_DSN`, `SENTRY_WEB_DSN` | DSN проектов API и web |
+
+- Переменные задаёт пользователь в Railway; шаблон — `.env.example`.
+- Бэкапы Postgres — фаза 5 (N-BAK-01).
+- ⚠️ Принятый риск: в runtime-образ попадают пакеты, не нужные приложению, — около 70 из 180 МБ `node_modules`:
+  - peer-зависимости `better-auth`: `drizzle-kit`, `tsx`, `esbuild`, `react`, `react-dom`;
+  - зависимости `@sentry/node`: `@sentry/bundler-plugins` (CLI `sentry`), `dotenv`.
+- postinstall у них не выполняется: `allowBuilds` — только `esbuild`. При RCE они дают готовые инструменты; `node` в образе есть и без них.
+- Пересмотр — при смене версии `better-auth` или `@sentry/node` либо если размер образа станет проблемой.
+
 ## ADR-003. Аутентификация и сессии
 
 **Статус:** принят · 2026-11-03
@@ -149,7 +207,7 @@
 
 Команды: `pnpm db:up`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev`, `pnpm test`, `pnpm e2e`, `pnpm wt:new <feature>`.
 
-**Контуры проверки:** локально (секунды) → CI на PR с Postgres-сервисом (минуты) → прод на Railway после merge. Preview-окружения Railway на PR — TBD, фаза 3.
+**Контуры проверки:** локально (секунды) → CI на PR с Postgres-сервисом (минуты) → прод на Railway после merge. Preview-окружения Railway на PR — TBD: после фазы 3.
 
 **Рассмотренные альтернативы:**
 

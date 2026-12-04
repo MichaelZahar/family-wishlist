@@ -2,6 +2,8 @@ import type { ErrorCode, ErrorEnvelope, ErrorField } from '@family-wishlist/shar
 import type {
   FastifyBaseLogger,
   FastifyInstance,
+  FastifyReply,
+  FastifyRequest,
   FastifyServerOptions,
   FastifyTypeProvider,
   RawReplyDefaultExpression,
@@ -164,6 +166,32 @@ export function describeForLog(error: unknown): Record<string, unknown> {
   };
 }
 
+// Отправка необработанной ошибки во внешний сервис (Sentry, N-OBS-02). Вызывается только для
+// ответов 5xx `INTERNAL_ERROR`; ошибки клиента (4xx) не отправляются (D5).
+export type ReportError = (error: unknown) => void;
+
+export interface ErrorHandlingOptions {
+  reportError?: ReportError | undefined;
+  // Ответ на запрос без роута вместо `404` в конверте (SPA-fallback статики web, D1).
+  // `undefined` — запрос не подходит, отвечает конверт.
+  notFoundFallback?: ((request: FastifyRequest, reply: FastifyReply) => unknown) | undefined;
+}
+
+// Сбой отправки не меняет ответ клиенту и не пишет ошибку отправки в лог как есть (C14).
+function report(error: unknown, log: FastifyBaseLogger, reportError: ReportError | undefined) {
+  if (!reportError) return;
+
+  try {
+    reportError(error);
+  } catch (reportFailure) {
+    log.warn({ err: { type: typeOf(reportFailure) } }, 'сбой отправки ошибки');
+  }
+}
+
+function typeOf(value: unknown): string {
+  return value instanceof Error ? value.name : typeof value;
+}
+
 // Единственное место, где ошибка превращается в ответ: конверт контракта и запись в лог.
 // Принимает только то, что есть и у запроса роута, и у запроса, собранного маршрутизатором
 // до выбора роута (`frameworkErrors`).
@@ -171,8 +199,14 @@ interface ErrorReply {
   code(statusCode: number): { send(payload: ErrorEnvelope): unknown };
 }
 
-function sendError(error: unknown, log: FastifyBaseLogger, reply: ErrorReply): unknown {
+function sendError(
+  error: unknown,
+  log: FastifyBaseLogger,
+  reply: ErrorReply,
+  reportError?: ReportError,
+): unknown {
   if (error instanceof AppError) {
+    if (error.statusCode >= ERROR_STATUS.INTERNAL_ERROR) report(error, log, reportError);
     return reply.code(error.statusCode).send(envelope(error.code, error.message));
   }
 
@@ -193,32 +227,70 @@ function sendError(error: unknown, log: FastifyBaseLogger, reply: ErrorReply): u
   }
 
   log.error({ err: describeForLog(error) }, 'необработанная ошибка');
+  report(error, log, reportError);
 
   return reply.code(ERROR_STATUS.INTERNAL_ERROR).send(envelope('INTERNAL_ERROR', 'INTERNAL_ERROR'));
+}
+
+type FrameworkErrors = NonNullable<FastifyServerOptions['frameworkErrors']>;
+
+export interface FrameworkErrorsOptions {
+  // Заголовки безопасности (N-SEC-12): хуки helmet здесь не выполняются, набор ставится явно.
+  headers?: Readonly<Record<string, string>>;
+  reportError?: ReportError | undefined;
 }
 
 // Опция `frameworkErrors` конструктора `Fastify(...)`. Маршрутизатор отклоняет запрос до выбора
 // роута — мимо хуков и `setErrorHandler`: `FST_ERR_BAD_URL` (некорректно закодированный URL),
 // `FST_ERR_MAX_PARAM_LENGTH` (параметр пути длиннее `maxParamLength`), `FST_ERR_ASYNC_CONSTRAINT`
 // (сбой асинхронного ограничения роута). Без опции Fastify отвечает сырым телом с эхом пути.
-export const frameworkErrors: NonNullable<FastifyServerOptions['frameworkErrors']> = (
-  error,
-  request,
-  reply,
-) => {
-  // Тип ответа здесь зависит от обобщённых параметров роута, которого ещё нет: до выбора роута
-  // схемы ответа не существует, отправляется конверт.
-  // Хуки здесь не выполняются: заголовок `registerNoStore` ставится явно (S-21).
-  reply.header(CACHE_CONTROL_HEADER, CACHE_CONTROL_NO_STORE);
-  sendError(error, request.log, reply as unknown as ErrorReply);
-};
+export function createFrameworkErrors({
+  headers = {},
+  reportError,
+}: FrameworkErrorsOptions = {}): FrameworkErrors {
+  return (error, request, reply) => {
+    // Тип ответа здесь зависит от обобщённых параметров роута, которого ещё нет: до выбора роута
+    // схемы ответа не существует, отправляется конверт.
+    // Хуки здесь не выполняются: заголовки безопасности и `no-store` (S-21) ставятся явно.
+    reply.headers(headers);
+    reply.header(CACHE_CONTROL_HEADER, CACHE_CONTROL_NO_STORE);
+    sendError(error, request.log, reply as unknown as ErrorReply, reportError);
+  };
+}
 
-// `Cache-Control: no-store` на каждом ответе (contracts/api.md, «Общие правила»; S-21): ответы
-// несут данные сессии, `Set-Cookie` и одноразовые ссылки с токеном. `onSend` выполняется и для
-// ответов обработчика ошибок, и для not-found; значение роута или Better Auth перезаписывается.
+// Путь без query, раскодированный так же, как его раскодирует маршрутизатор: `/%61pi/me`
+// попадает в роут `/api/me` (S-1). Некорректная кодировка — `undefined`.
+export function decodedPath(url: string): string | undefined {
+  const [path = ''] = url.split('?');
+
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
+}
+
+// Путь `prefix` или под `prefix/` после раскодирования; некорректная кодировка — да.
+export function isUnderPath(url: string, prefix: string): boolean {
+  const path = decodedPath(url);
+
+  return path === undefined || path === prefix || path.startsWith(`${prefix}/`);
+}
+
+// Ответы, кэш которых задала статика web (plugins/static.ts, D1): хук `no-store` их не трогает.
+const ownCacheControl = new WeakSet<FastifyReply>();
+
+export function keepCacheControl(reply: FastifyReply): void {
+  ownCacheControl.add(reply);
+}
+
+// `Cache-Control: no-store` по умолчанию на каждом ответе (contracts/api.md, «Общие правила»;
+// S-21, R-23, S-1): ответы `/api` несут данные сессии, `Set-Cookie` и одноразовые ссылки
+// с токеном. `onSend` выполняется и для ответов обработчика ошибок, и для not-found; значение
+// роута или Better Auth перезаписывается. Исключение — файлы статики и `index.html` (D1).
 export function registerNoStore(app: FastifyInstance): void {
   app.addHook('onSend', (_request, reply, _payload, done) => {
-    reply.header(CACHE_CONTROL_HEADER, CACHE_CONTROL_NO_STORE);
+    if (!ownCacheControl.has(reply)) reply.header(CACHE_CONTROL_HEADER, CACHE_CONTROL_NO_STORE);
     done();
   });
 }
@@ -233,10 +305,16 @@ export function registerErrorHandling<TypeProvider extends FastifyTypeProvider>(
     FastifyBaseLogger,
     TypeProvider
   >,
+  { reportError, notFoundFallback }: ErrorHandlingOptions = {},
 ): void {
-  app.setNotFoundHandler((_request, reply) =>
-    reply.code(ERROR_STATUS.NOT_FOUND).send(envelope('NOT_FOUND', 'NOT_FOUND')),
-  );
+  app.setNotFoundHandler((request, reply) => {
+    const fallback = notFoundFallback?.(request, reply);
+    if (fallback !== undefined) return fallback;
 
-  app.setErrorHandler((error: unknown, request, reply) => sendError(error, request.log, reply));
+    return reply.code(ERROR_STATUS.NOT_FOUND).send(envelope('NOT_FOUND', 'NOT_FOUND'));
+  });
+
+  app.setErrorHandler((error: unknown, request, reply) =>
+    sendError(error, request.log, reply, reportError),
+  );
 }
