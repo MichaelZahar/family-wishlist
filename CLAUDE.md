@@ -64,7 +64,7 @@
 | `.claude/skills/speckit-*`   | Команды Spec Kit: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks` и др.                                                                                                                                                                                                                              |
 | `.claude/agents`             | Субагенты: `architect`, `backend-dev`, `frontend-dev`, `test-engineer`, `reviewer`, `security-reviewer`; зоны — конституция VII                                                                                                                                                                            |
 | `.claude/skills/verify-spec` | `/verify-spec` — покрытие требований спеки тестами, гейт 2 конституции                                                                                                                                                                                                                                     |
-| `Dockerfile`, `railway.json` | Образ прода и конфигурация Railway: сборка, миграции в `preDeployCommand`, healthcheck (ADR-002)                                                                                                                                                                                                           |
+| `Dockerfile`                 | Образ прода (ADR-002). Настройки сервиса Railway — в интерфейсе Railway, список — ADR-002, «Последствия: деплой»                                                                                                                                                                                           |
 | `.github/workflows/ci.yml`   | CI: install → audit → lint → format:check → typecheck → migrate → test → build → e2e, `docker build .` — в том же job. Имя job — обязательная проверка защиты `main`                                                                                                                                       |
 
 ## Устройство сборки
@@ -135,21 +135,20 @@
 | C19 | Обработчик ДОЛЖЕН вызвать `assertCan` до поиска ресурса и до валидации параметра пути                                                                  | `specs/001-auth-family/contracts/api.md`, «Уточнения» |
 | C20 | Ошибки и аргументы логгера Better Auth НЕ ДОЛЖНЫ попадать в лог как есть: только текст сообщения                                                       | `specs/001-auth-family/research.md`, R-21             |
 | C21 | `auth.api.*` вызывается через свойство в момент вызова (`auth.api.x(…)`); сохранять метод в переменную ЗАПРЕЩЕНО: тесты подменяют его через `vi.spyOn` | `docs/process-log.md`, F1                             |
+| C22 | Настройки сервиса Railway меняются в интерфейсе; изменение ДОЛЖНО попасть в ADR-002 в том же PR                                                        | `docs/adr.md`, ADR-002                                |
 
 ## Состояние
 
-Фаза 3 «Walking skeleton»: локальная часть готова, деплой на Railway — ветка `chore/phase-3-deploy` (ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, таблицы Better Auth.
+Фаза 3 «Walking skeleton» завершена: прод на Railway — `https://family-wishlist-production-30258392.up.railway.app`, деплой из `main` после зелёного CI (PR #4, #5; ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, таблицы Better Auth.
 
 - F1 (`specs/001-auth-family`) реализована и смержена (PR #2). Запись о процессе — `docs/process-log.md`.
 - Защита `main` включена: merge только через PR с зелёным CI; правило действует и для admin.
 - Известные ограничения F1 — `specs/001-auth-family/research.md`, «Известные ограничения F1».
 - Следующая фича — F2 «Пул желаний» (`docs/prd.md`, раздел 8); спеки нет.
 
-| Не настроено                                                                           | Когда                                    |
-| -------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `Dockerfile`, `railway.json`, helmet и CSP, `pnpm audit` в CI, Sentry (F1: S-19, S-22) | Делается: `chore/phase-3-deploy`         |
-| Переменные Railway, «Wait for CI», UptimeRobot                                         | Пользователь, при первом деплое          |
-| Лимит входа по одному IP — принятый риск F1 (R-7)                                      | Выход за масштаб `docs/nfr.md`, раздел 1 |
-| Бэкапы Postgres (N-BAK-01)                                                             | Фаза 5                                   |
-| `pnpm wt:new`                                                                          | TBD                                      |
-| Hooks, skills `/new-feature`, `/adr`, `/release`                                       | Следующий шаг фазы 2                     |
+| Не настроено                                      | Когда                                    |
+| ------------------------------------------------- | ---------------------------------------- |
+| Лимит входа по одному IP — принятый риск F1 (R-7) | Выход за масштаб `docs/nfr.md`, раздел 1 |
+| Бэкапы Postgres (N-BAK-01)                        | Фаза 5                                   |
+| `pnpm wt:new`                                     | TBD                                      |
+| Hooks, skills `/new-feature`, `/adr`, `/release`  | Следующий шаг фазы 2                     |

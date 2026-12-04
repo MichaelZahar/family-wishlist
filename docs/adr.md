@@ -94,8 +94,17 @@
 - Итоговый этап: production-зависимости `apps/api`, `dist` API, `apps/api/drizzle`, `apps/web/dist`; без исходников и dev-зависимостей; пользователь не root.
 - Env образа: `NODE_ENV=production`, `API_HOST=::`, `WEB_DIST_DIR`. Запуск — `node --import` модуля инициализации Sentry, затем сервер.
 - `.dockerignore` исключает `node_modules`, `.git`, `.env*`, `dist`, отчёты тестов, `.claude`, `.specify`, `specs`, `docs`.
-- `railway.json`: сборка из `Dockerfile`; миграции — `deploy.preDeployCommand`, одна команда; `healthcheckPath: /api/health`; `restartPolicyType: ON_FAILURE`, `restartPolicyMaxRetries: 10`.
-- Деплой — из `main` после зелёного CI: настройка Railway «Wait for CI».
+- Настройки сервиса Railway заданы в интерфейсе (Settings), не в репозитории: Config as Code (`railway.json`) у Railway устарел, новые сервисы с 2026-08-28 подключить его не могут. Infrastructure as Code нет.
+
+| Настройка сервиса | Значение |
+| --- | --- |
+| Source | Репозиторий, ветка `main`, автодеплой при push, «Wait for CI» включён; Root Directory пусто |
+| Build | Builder — Dockerfile, путь `Dockerfile`; Custom Build Command пусто; Watch Paths пусто |
+| Deploy | Custom Start Command пусто (`CMD` из `Dockerfile`); pre-deploy step — `node dist/db/migrate-cli.js`; Healthcheck Path — `/api/health`; Restart Policy — On Failure, 10 попыток |
+| Networking | Публичный домен `*.up.railway.app`, порт 3000 |
+| Тариф | Hobby, лимит расходов задан |
+
+- ⚠️ Настройки вне репозитория: при пересоздании сервиса их ДОЛЖНО восстановить по этой таблице и таблице переменных ниже. Изменение настройки в интерфейсе — в том же PR правка этого раздела.
 - CI: `pnpm audit --audit-level high` после установки (N-SEC-15); `docker build .` в том же job; `timeout-minutes: 20`.
 - Sentry (N-OBS-02): два проекта — API (`@sentry/node`) и web (`@sentry/react`). Без DSN выключен: локально, в тестах, в CI.
 
@@ -110,20 +119,31 @@
 
 - API: `dataCollection` — `userInfo`, `cookies`, `httpHeaders`, `urlQueryParams`, `stackFrameVariables`, `databaseQueryData` — `false`; `httpBodies: []`.
 - Web: текст ошибки очищается — URL без `?…` и `#…`, email маскируется.
-- ⚠️ Встроенная интеграция Fastify в `@sentry/node` МОЖЕТ отправить 5xx второй раз. Проверка — на проде после первого деплоя.
+- ⚠️ Встроенная интеграция Fastify в `@sentry/node` МОЖЕТ отправить 5xx второй раз (R9). Не проверено: проверка — по первой реальной ошибке на проде.
 - DSN — публичный ключ, но в репозиторий не коммитится.
 
 | Переменная Railway | Значение |
 | --- | --- |
 | `NODE_ENV` | `production` |
-| `DATABASE_URL` | Ссылка на Postgres проекта |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `BETTER_AUTH_SECRET` | ≥ 32 символа |
-| `APP_URL` | `https://<сервис>.up.railway.app` |
+| `APP_URL` | `https://${{RAILWAY_PUBLIC_DOMAIN}}` |
 | `CLIENT_IP_HEADER` | `x-real-ip` |
 | `SENTRY_DSN`, `SENTRY_WEB_DSN` | DSN проектов API и web |
 
 - Переменные задаёт пользователь в Railway; шаблон — `.env.example`.
 - Бэкапы Postgres — фаза 5 (N-BAK-01).
+- Sentry: регион EU; в настройках проектов включены data scrubbing и запрет хранения IP, у web-проекта задан Allowed Domains.
+- UptimeRobot: монитор `/api/health` раз в 5 минут (N-AVL-02).
+
+**Последствия: первый деплой** (2026-12-04):
+
+- Railway при подключении монорепо создал два сервиса (`@family-wishlist/api`, `@family-wishlist/web`) с Watch Paths и Custom Start Command `pnpm --filter @family-wishlist/api start`. Сервис web удалён, поля очищены.
+- Watch Paths давали деплой SKIPPED («No changes to watched files»); стартовая команда — «executable pnpm could not be found»: в образе pnpm нет.
+- Railway отклоняет `RUN --mount=type=cache` без префикса `s/<service-id>-` в id; cache mount убраны из `Dockerfile` (PR #5).
+- ✅ Проверено на проде: `/api/health`; HTTP → HTTPS `301`; CSP, HSTS, `Referrer-Policy`; кэш; SPA-fallback; `404` в конверте; smoke — регистрация, приглашение, вход.
+- ✅ Подменённый клиентом `X-Real-IP` не обходит лимит: разные поддельные значения попадают в один счётчик. Лимит по реальному адресу проверен с двух сетей (R-7).
+- ⚠️ Не проверено: двойной отчёт 5xx в Sentry (R9) — по первой реальной ошибке.
 - ⚠️ Принятый риск: в runtime-образ попадают пакеты, не нужные приложению, — около 70 из 180 МБ `node_modules`:
   - peer-зависимости `better-auth`: `drizzle-kit`, `tsx`, `esbuild`, `react`, `react-dom`;
   - зависимости `@sentry/node`: `@sentry/bundler-plugins` (CLI `sentry`), `dotenv`.
