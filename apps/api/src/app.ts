@@ -19,17 +19,26 @@ import { meRoutes } from './modules/me/routes.js';
 import { registrationRoutes } from './modules/registration/routes.js';
 import {
   buildLoggerOptions,
-  frameworkErrors,
+  createFrameworkErrors,
   registerErrorHandling,
   registerNoStore,
+  type ReportError,
 } from './plugins/errors.js';
 import { registerOriginCheck } from './plugins/origin-check.js';
 import { registerRateLimit } from './plugins/rate-limit.js';
+import {
+  buildHelmetOptions,
+  captureSecurityHeaders,
+  registerSecurityHeaders,
+} from './plugins/security-headers.js';
+import { registerStatic, spaFallback } from './plugins/static.js';
 
 export interface AppDeps {
   db: Db;
   auth: Auth;
   config: Config;
+  // Отправка ошибок с ответом 5xx (Sentry, D5). Не задана — ошибки только в лог.
+  reportError?: ReportError | undefined;
 }
 
 // `logger: true` заменяется настройкой с `redact` (N-PRV-03, C14).
@@ -37,25 +46,40 @@ function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOpti
   return logger === true ? buildLoggerOptions() : logger;
 }
 
-export async function buildApp({ db, auth, config }: AppDeps, options: FastifyServerOptions = {}) {
+export async function buildApp(
+  { db, auth, config, reportError }: AppDeps,
+  options: FastifyServerOptions = {},
+) {
+  const helmetOptions = buildHelmetOptions(config);
+
   const base = Fastify({
     ...options,
     logger: loggerOption(options.logger),
     // Адрес клиента для лимитов: `X-Forwarded-For` учитывается только от доверенного прокси.
     trustProxy: config.trustProxy,
-    // Ошибки маршрутизатора до выбора роута — в том же конверте, что и остальные.
-    frameworkErrors,
+    // Ошибки маршрутизатора до выбора роута — в том же конверте и с теми же заголовками
+    // безопасности, что и остальные.
+    frameworkErrors: createFrameworkErrors({
+      headers: await captureSecurityHeaders(helmetOptions),
+      reportError,
+    }),
   });
 
   base.setValidatorCompiler(validatorCompiler);
   base.setSerializerCompiler(serializerCompiler);
 
-  // Порядок: конверт ошибок → Origin → актор → лимиты → роуты.
-  registerErrorHandling(base);
+  const { webDistDir } = config;
+
+  // Порядок: заголовки безопасности → конверт ошибок → Origin → актор → лимиты → роуты → статика.
+  await registerSecurityHeaders(base, helmetOptions);
+  registerErrorHandling(base, {
+    reportError,
+    notFoundFallback: webDistDir === undefined ? undefined : spaFallback,
+  });
   registerNoStore(base);
   registerOriginCheck(base, { appUrl: config.appUrl });
   registerSession(base, { auth, db });
-  await registerRateLimit(base);
+  await registerRateLimit(base, { clientIpHeader: config.clientIpHeader });
   registerAuthHandler(base, { auth });
 
   const app = base.withTypeProvider<ZodTypeProvider>();
@@ -67,6 +91,9 @@ export async function buildApp({ db, auth, config }: AppDeps, options: FastifySe
   app.register(passwordResetRoutes, { db, auth, config });
   app.register(invitationAdminRoutes, { db, config });
   app.register(invitationPublicRoutes, { db, auth });
+
+  // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.
+  if (webDistDir !== undefined) await registerStatic(base, webDistDir);
 
   return app;
 }

@@ -1,0 +1,19 @@
+# Контекст сборки образа (ADR-002, «Последствия: деплой»). Секреты и артефакты локальной
+# сборки в образ не попадают: зависимости и dist собираются внутри.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.env*
+test-results
+playwright-report
+blob-report
+coverage
+.claude
+.specify
+.obsidian
+.husky
+specs
+docs
+*.log
+.DS_Store

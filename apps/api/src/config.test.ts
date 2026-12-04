@@ -185,17 +185,22 @@ describe('T003 loadConfig: TRUST_PROXY', () => {
 
 // S-5, S-6 (ревью US1). Источник: N-SEC-13 (cookie сессии — Secure в production), research.md R-7
 // (адрес клиента для лимитов берётся из X-Forwarded-For только от доверенного прокси).
+// D4 (фаза 3, деплой): в production задан CLIENT_IP_HEADER или TRUST_PROXY со списком подсетей;
+// случаи «ни одной из двух» — в блоке «D4 loadConfig: CLIENT_IP_HEADER».
 describe('S-5, S-6 loadConfig: ограничения production', () => {
   const productionEnv = {
     ...validEnv,
     NODE_ENV: 'production',
     APP_URL: 'https://app.example.test',
   };
+  // Корректный набор production: адрес клиента из X-Real-IP (Railway, D4).
+  const validProductionEnv = { ...productionEnv, CLIENT_IP_HEADER: 'x-real-ip' };
 
-  it('S-5, S-6: NODE_ENV=production → isProduction = true; корректный набор принимается', () => {
-    expect(loadConfig(productionEnv)).toMatchObject({
+  it('S-5, S-6, D4: NODE_ENV=production → isProduction = true; корректный набор с CLIENT_IP_HEADER принимается', () => {
+    expect(loadConfig(validProductionEnv)).toMatchObject({
       appUrl: 'https://app.example.test',
       trustProxy: false,
+      clientIpHeader: 'x-real-ip',
       isProduction: true,
     });
   });
@@ -221,23 +226,17 @@ describe('S-5, S-6 loadConfig: ограничения production', () => {
     ['10.0.0.0/8', '10.0.0.0/8'],
     ['10.0.0.0/8,fd00::/8', '10.0.0.0/8,fd00::/8'],
     ['loopback', 'loopback'],
-    ['false', false],
-    ['', false],
-  ])('S-5, R-7: production и TRUST_PROXY = "%s" допустимо', (raw, expected) => {
+  ])('S-5, R-7: production и TRUST_PROXY = "%s" (список подсетей) допустимо', (raw, expected) => {
     expect(loadConfig({ ...productionEnv, TRUST_PROXY: raw })).toMatchObject({
       trustProxy: expected,
       isProduction: true,
     });
   });
 
-  it('S-5, R-7: production без TRUST_PROXY допустимо — прокси не доверяем', () => {
-    expect(loadConfig(productionEnv)).toMatchObject({ trustProxy: false, isProduction: true });
-  });
-
   it.each(['http://app.example.test', 'http://localhost:5173', 'HTTP://app.example.test/'])(
     'S-6, N-SEC-13: production и APP_URL = %s (схема http) — ошибка с именем переменной без значения',
     (appUrl) => {
-      const message = errorMessage({ ...productionEnv, APP_URL: appUrl });
+      const message = errorMessage({ ...validProductionEnv, APP_URL: appUrl });
 
       expect(message).toContain('APP_URL');
       expect(message).not.toContain('TRUST_PROXY');
@@ -248,7 +247,7 @@ describe('S-5, S-6 loadConfig: ограничения production', () => {
 
   it('S-6, N-SEC-13: production и APP_URL со схемой https допустим', () => {
     expect(
-      loadConfig({ ...productionEnv, APP_URL: 'https://app.example.test:8443/path' }),
+      loadConfig({ ...validProductionEnv, APP_URL: 'https://app.example.test:8443/path' }),
     ).toMatchObject({ appUrl: 'https://app.example.test:8443', isProduction: true });
   });
 
@@ -292,4 +291,141 @@ describe('S-5, S-6 loadConfig: ограничения production', () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+// D3 (фаза 3, деплой): Railway передаёт порт в `PORT`; `API_PORT` имеет приоритет.
+describe('D3 loadConfig: PORT', () => {
+  it('D3: PORT без API_PORT → порт из PORT; оба заданы → API_PORT', () => {
+    expect(loadConfig({ ...validEnv, PORT: '8080' }).apiPort).toBe(8080);
+    expect(loadConfig({ ...validEnv, PORT: '8080', API_PORT: '4100' }).apiPort).toBe(4100);
+  });
+
+  it('D3: пустой API_PORT и PORT → порт из PORT', () => {
+    expect(loadConfig({ ...validEnv, PORT: '8080', API_PORT: '' }).apiPort).toBe(8080);
+  });
+
+  it('D3: PORT не число (без API_PORT) — ошибка с именем переменной', () => {
+    expect(errorMessage({ ...validEnv, PORT: 'not-a-port' })).toContain('PORT');
+  });
+});
+
+// D4 (фаза 3, деплой; дополнение R-7, S-22): адрес клиента за прокси Railway.
+describe('D4 loadConfig: CLIENT_IP_HEADER', () => {
+  const productionEnv = {
+    ...validEnv,
+    NODE_ENV: 'production',
+    APP_URL: 'https://app.example.test',
+  };
+
+  it('D4: x-real-ip принимается; не задана или пустая → undefined', () => {
+    expect(loadConfig({ ...validEnv, CLIENT_IP_HEADER: 'x-real-ip' }).clientIpHeader).toBe(
+      'x-real-ip',
+    );
+    expect(loadConfig(validEnv).clientIpHeader).toBeUndefined();
+    expect(loadConfig({ ...validEnv, CLIENT_IP_HEADER: '' }).clientIpHeader).toBeUndefined();
+  });
+
+  // Имена заголовков HTTP нечувствительны к регистру (решение оркестратора, R11); значение
+  // приводится к нижнему регистру, пробелы по краям отбрасываются.
+  it.each(['X-Real-IP', 'X-REAL-IP', 'x-Real-Ip', ' x-real-ip', 'x-real-ip ', '  X-Real-IP\t'])(
+    'D4, R11: значение "%s" принимается → clientIpHeader: x-real-ip',
+    (raw) => {
+      expect(loadConfig({ ...validEnv, CLIENT_IP_HEADER: raw }).clientIpHeader).toBe('x-real-ip');
+    },
+  );
+
+  it.each([
+    'x-forwarded-for',
+    'X-Forwarded-For',
+    'cf-connecting-ip',
+    'true',
+    'x-real-ip,x-forwarded-for',
+    'X-Real-IP,X-Forwarded-For',
+    'x-real-ip x-forwarded-for',
+    'x-real-ipx',
+    'forwarded',
+  ])('D4: значение "%s" — ошибка с именем переменной', (raw) => {
+    expect(errorMessage({ ...validEnv, CLIENT_IP_HEADER: raw })).toContain('CLIENT_IP_HEADER');
+  });
+
+  it.each(['true', '10.0.0.0/8', 'loopback'])(
+    'D4: CLIENT_IP_HEADER вместе с TRUST_PROXY = "%s" — ошибка с именами обеих переменных',
+    (trustProxy) => {
+      const message = errorMessage({
+        ...validEnv,
+        CLIENT_IP_HEADER: 'x-real-ip',
+        TRUST_PROXY: trustProxy,
+      });
+
+      expect(message).toContain('CLIENT_IP_HEADER');
+      expect(message).toContain('TRUST_PROXY');
+    },
+  );
+
+  it.each(['false', ''])('D4: CLIENT_IP_HEADER и TRUST_PROXY = "%s" допустимо', (trustProxy) => {
+    expect(
+      loadConfig({ ...validEnv, CLIENT_IP_HEADER: 'x-real-ip', TRUST_PROXY: trustProxy }),
+    ).toMatchObject({ clientIpHeader: 'x-real-ip', trustProxy: false });
+  });
+
+  it.each([
+    ['без обеих переменных', {}],
+    ['TRUST_PROXY=false', { TRUST_PROXY: 'false' }],
+    ['пустые значения', { TRUST_PROXY: '', CLIENT_IP_HEADER: '' }],
+  ])(
+    'D4: production %s — ошибка с именами CLIENT_IP_HEADER и TRUST_PROXY',
+    (_title, extra: Record<string, string>) => {
+      const message = errorMessage({ ...productionEnv, ...extra });
+
+      expect(message).toContain('CLIENT_IP_HEADER');
+      expect(message).toContain('TRUST_PROXY');
+    },
+  );
+
+  it('D4: production — достаточно одной из двух переменных', () => {
+    expect(loadConfig({ ...productionEnv, CLIENT_IP_HEADER: 'x-real-ip' })).toMatchObject({
+      clientIpHeader: 'x-real-ip',
+      trustProxy: false,
+      isProduction: true,
+    });
+    expect(loadConfig({ ...productionEnv, TRUST_PROXY: '10.0.0.0/8' })).toMatchObject({
+      clientIpHeader: undefined,
+      trustProxy: '10.0.0.0/8',
+      isProduction: true,
+    });
+  });
+
+  it('D4: вне production без обеих переменных допустимо', () => {
+    expect(loadConfig(validEnv)).toMatchObject({ clientIpHeader: undefined, trustProxy: false });
+    expect(loadConfig({ ...validEnv, CLIENT_IP_HEADER: 'x-real-ip' }).clientIpHeader).toBe(
+      'x-real-ip',
+    );
+  });
+});
+
+// D1, D2 (фаза 3, деплой): каталог web и DSN Sentry web для CSP.
+describe('D1, D2 loadConfig: WEB_DIST_DIR и SENTRY_WEB_DSN', () => {
+  const FAKE_DSN = 'https://fakepublickey0000@o0.ingest.example.test/1';
+
+  it('D1: WEB_DIST_DIR → webDistDir; не задана или пустая → undefined', () => {
+    expect(loadConfig({ ...validEnv, WEB_DIST_DIR: '/srv/web' }).webDistDir).toBe('/srv/web');
+    expect(loadConfig(validEnv).webDistDir).toBeUndefined();
+    expect(loadConfig({ ...validEnv, WEB_DIST_DIR: '' }).webDistDir).toBeUndefined();
+  });
+
+  it('D2: SENTRY_WEB_DSN → sentryWebDsn; не задана или пустая → undefined', () => {
+    expect(loadConfig({ ...validEnv, SENTRY_WEB_DSN: FAKE_DSN }).sentryWebDsn).toBe(FAKE_DSN);
+    expect(loadConfig(validEnv).sentryWebDsn).toBeUndefined();
+    expect(loadConfig({ ...validEnv, SENTRY_WEB_DSN: '' }).sentryWebDsn).toBeUndefined();
+  });
+
+  it.each(['not-a-dsn', 'ftp://key@o0.ingest.example.test/1'])(
+    'D2: SENTRY_WEB_DSN = "%s" — ошибка с именем переменной без значения',
+    (raw) => {
+      const message = errorMessage({ ...validEnv, SENTRY_WEB_DSN: raw });
+
+      expect(message).toContain('SENTRY_WEB_DSN');
+      expect(message).not.toContain(raw);
+    },
+  );
 });

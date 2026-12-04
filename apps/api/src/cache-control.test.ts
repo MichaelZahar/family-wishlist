@@ -174,3 +174,73 @@ describe('S-21 Cache-Control: no-store на ответах /api', () => {
     expectNoStore(response);
   });
 });
+
+// S-1 (ревью фазы 3, деплой): маршрутизатор (find-my-way) раскодирует путь до выбора роута,
+// поэтому `/%61pi/me` попадает в роут `/api/me`. Решение по сырому `request.url` пропускало
+// такие ответы без `no-store`. Правило после исправления: `no-store` — по умолчанию на всех
+// ответах приложения; исключение — только статика web (plugins/static.ts, D1).
+describe('S-1 Cache-Control: no-store при кодированном пути и вне /api', () => {
+  let ctx: TestApp;
+  let admin: TestUser;
+  let cookie: string;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    ({ admin } = await createFamily(ctx, { admin: { password: PASSWORD } }));
+    cookie = await sessionCookie(ctx, admin);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it('S-1, S-21 E-2: GET /%61pi/me с сессией → 200 и Cache-Control: no-store', async () => {
+    const response = await ctx.app.inject({ method: 'GET', url: '/%61pi/me', headers: { cookie } });
+
+    expect(response.statusCode).toBe(200);
+    expectNoStore(response);
+  });
+
+  it('S-1, S-21 E-2: GET /%61pi/me без сессии → 401 UNAUTHENTICATED и Cache-Control: no-store', async () => {
+    const response = await ctx.app.inject({ method: 'GET', url: '/%61pi/me' });
+
+    expectEnvelope(response, 401, 'UNAUTHENTICATED');
+    expectNoStore(response);
+  });
+
+  it('S-1, S-21 B-1: POST /%61pi/auth/sign-in/email → Cache-Control: no-store', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/%61pi/auth/sign-in/email',
+      headers: { origin: ctx.config.appUrl },
+      remoteAddress: IP,
+      payload: { email: admin.email, password: PASSWORD },
+    });
+
+    expectNoStore(response);
+  });
+
+  it.each([
+    ['GET', '/%61pi/unknown'],
+    ['GET', '/'],
+    ['GET', '/invitations'],
+    ['POST', '/x'],
+  ] as const)(
+    'S-1: %s %s без роута (статика выключена) → 404 NOT_FOUND и Cache-Control: no-store',
+    async (method, url) => {
+      const response = await ctx.app.inject({
+        method,
+        url,
+        headers: { origin: ctx.config.appUrl },
+      });
+
+      expectEnvelope(response, 404, 'NOT_FOUND');
+      expectNoStore(response);
+    },
+  );
+});

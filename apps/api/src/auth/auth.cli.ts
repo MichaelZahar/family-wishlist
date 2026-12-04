@@ -17,6 +17,9 @@ export const auth = createAuth({
     apiPort: 0,
     apiHost: '127.0.0.1',
     trustProxy: false,
+    clientIpHeader: undefined,
+    webDistDir: undefined,
+    sentryWebDsn: undefined,
     isProduction: false,
   },
 });

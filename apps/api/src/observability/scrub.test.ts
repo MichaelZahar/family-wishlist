@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+
+import { scrubEvent } from './scrub.js';
+
+// D5 (фаза 3, деплой; N-OBS-02, C14): `beforeSend` Sentry API. Из события удаляются cookie,
+// заголовки запроса целиком, тело (`request.data`), query string, `user`; путь — без query
+// и фрагмента; email и токены в тексте ошибки — по правилу R-21 (`sanitizeLogText`).
+// Все значения фиктивные (C14).
+
+const EMAIL = 'anna@example.test';
+const QUERY_SECRET = 'query-secret-value-0001';
+const FRAGMENT_SECRET = 'fragment-secret-value-0001';
+const COOKIE_SECRET = 'cookie-secret-value-0001';
+const HEADER_SECRET = 'header-secret-value-0001';
+const BODY_SECRET = 'body-secret-value-0001';
+const TOKEN = 'AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+const CLIENT_IP = '203.0.113.77';
+
+type ScrubbedEvent = {
+  request?: Record<string, unknown>;
+  user?: unknown;
+  exception?: { values?: { type?: string; value?: string }[] };
+};
+
+function makeEvent() {
+  return {
+    event_id: '00000000000040008000000000000001',
+    level: 'error',
+    exception: {
+      values: [
+        {
+          type: 'Error',
+          value: `sign-in failed for ${EMAIL} with token ${TOKEN}`,
+        },
+      ],
+    },
+    request: {
+      method: 'POST',
+      url: `https://app.example.test/api/invitations/accept?token=${QUERY_SECRET}#${FRAGMENT_SECRET}`,
+      query_string: `token=${QUERY_SECRET}`,
+      cookies: { 'better-auth.session_token': COOKIE_SECRET },
+      headers: {
+        cookie: `better-auth.session_token=${COOKIE_SECRET}`,
+        authorization: `Bearer ${HEADER_SECRET}`,
+        'x-real-ip': CLIENT_IP,
+        'user-agent': 'test-agent',
+      },
+      data: JSON.stringify({ email: EMAIL, password: BODY_SECRET }),
+    },
+    user: { id: 'user-1', email: EMAIL, ip_address: CLIENT_IP },
+  };
+}
+
+describe('D5 API scrubEvent (beforeSend)', () => {
+  it('D5: cookie, заголовки, тело, query string и user удалены', () => {
+    const scrubbed = scrubEvent(makeEvent()) as ScrubbedEvent;
+
+    expect(scrubbed.request?.cookies).toBeUndefined();
+    expect(scrubbed.request?.headers).toBeUndefined();
+    expect(scrubbed.request?.data).toBeUndefined();
+    expect(scrubbed.request?.query_string).toBeUndefined();
+    expect(scrubbed.user).toBeUndefined();
+  });
+
+  it('D5: URL запроса — без query и фрагмента', () => {
+    const scrubbed = scrubEvent(makeEvent()) as ScrubbedEvent;
+
+    expect(scrubbed.request?.url).toBe('https://app.example.test/api/invitations/accept');
+  });
+
+  it('D5, R-21, C14: email и токен в тексте ошибки не остаются; тип ошибки сохранён', () => {
+    const scrubbed = scrubEvent(makeEvent()) as ScrubbedEvent;
+    const [value] = scrubbed.exception?.values ?? [];
+
+    expect(value?.type).toBe('Error');
+    expect(value?.value).toContain('sign-in failed');
+    expect(value?.value).not.toContain(EMAIL);
+    expect(value?.value).not.toContain(TOKEN);
+  });
+
+  it('C14: в сериализованном событии нет ни одного секрета', () => {
+    const serialized = JSON.stringify(scrubEvent(makeEvent()));
+
+    for (const secret of [
+      EMAIL,
+      QUERY_SECRET,
+      FRAGMENT_SECRET,
+      COOKIE_SECRET,
+      HEADER_SECRET,
+      BODY_SECRET,
+      TOKEN,
+      CLIENT_IP,
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it('D5: пустое событие и событие без полей запроса не роняют функцию', () => {
+    expect(() => scrubEvent({})).not.toThrow();
+    expect(scrubEvent({})).toEqual(expect.any(Object));
+    expect(() => scrubEvent({ request: {} })).not.toThrow();
+    expect(() => scrubEvent({ exception: {} })).not.toThrow();
+    expect(() => scrubEvent({ exception: { values: [{}] } })).not.toThrow();
+  });
+
+  it('D5: URL без query остаётся прежним', () => {
+    const scrubbed = scrubEvent({
+      request: { url: 'https://app.example.test/api/health' },
+    }) as ScrubbedEvent;
+
+    expect(scrubbed.request?.url).toBe('https://app.example.test/api/health');
+  });
+});

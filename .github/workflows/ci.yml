@@ -16,7 +16,7 @@ jobs:
   check:
     name: lint · typecheck · test · build · e2e
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -54,6 +54,10 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # N-SEC-15: уязвимости уровня high и выше останавливают CI
+      - name: Audit
+        run: pnpm audit --audit-level high
+
       - name: Lint
         run: pnpm lint
 
@@ -77,6 +81,10 @@ jobs:
 
       - name: E2E
         run: pnpm e2e
+
+      # Образ деплоя (ADR-002): сборка без публикации
+      - name: Docker build
+        run: docker build .
 
       - name: Upload Playwright report
         if: failure()

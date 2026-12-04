@@ -13,7 +13,10 @@
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.23",
     "@family-wishlist/shared": "workspace:*",
+    "@fastify/helmet": "^13.2.0",
     "@fastify/rate-limit": "^11.2.2",
+    "@fastify/static": "^11.0.0",
+    "@sentry/node": "11.19.0",
     "better-auth": "1.7.23",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",

@@ -10,56 +10,62 @@
 
 Запускаются из корня.
 
-| Команда                                                | Действие                                                                                                    |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `pnpm install`                                         | Установка зависимостей и git-хуков                                                                          |
-| `pnpm db:up` / `pnpm db:down`                          | Запуск / остановка Postgres в Docker Compose                                                                |
-| `pnpm db:migrate`                                      | Применение миграций Drizzle к `DATABASE_URL`                                                                |
-| `pnpm db:generate`                                     | Генерация миграции из Drizzle-схемы (`apps/api/drizzle`)                                                    |
-| `pnpm db:seed`                                         | Семья с admin и member для локальной разработки (`scripts/db-seed.ts`)                                      |
-| `pnpm --filter @family-wishlist/api auth:generate`     | Генерация схемы таблиц Better Auth в `apps/api/src/db/schema/auth.ts` из `src/auth/auth.cli.ts` (F1, R-13)  |
-| `pnpm dev`                                             | API (`tsx watch`, порт `API_PORT`) + web (Vite, порт `WEB_PORT`)                                            |
-| `pnpm test`                                            | Vitest по всем пакетам                                                                                      |
-| `pnpm vitest run --project api`                        | Тесты одного пакета: `api`, `web`, `shared`                                                                 |
-| `RUN_PERF=1 pnpm vitest run --project api performance` | Тест производительности `apps/api/src/performance.test.ts` (N-PERF-01, исключение); в `pnpm test` не входит |
-| `pnpm e2e`                                             | Playwright (`e2e/`); сам поднимает `pnpm dev`. Первый запуск: `pnpm exec playwright install chromium`       |
-| `pnpm lint`                                            | ESLint                                                                                                      |
-| `pnpm format` / `pnpm format:check`                    | Prettier: запись / проверка                                                                                 |
-| `pnpm typecheck`                                       | `tsc -b` по project references                                                                              |
-| `pnpm build`                                           | `tsc -b` + сборка web                                                                                       |
+| Команда                                                | Действие                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm install`                                         | Установка зависимостей и git-хуков                                                                                                                                                                                                                                                                                                               |
+| `pnpm db:up` / `pnpm db:down`                          | Запуск / остановка Postgres в Docker Compose                                                                                                                                                                                                                                                                                                     |
+| `pnpm db:migrate`                                      | Применение миграций Drizzle к `DATABASE_URL`                                                                                                                                                                                                                                                                                                     |
+| `pnpm db:generate`                                     | Генерация миграции из Drizzle-схемы (`apps/api/drizzle`)                                                                                                                                                                                                                                                                                         |
+| `pnpm db:seed`                                         | Семья с admin и member для локальной разработки (`scripts/db-seed.ts`)                                                                                                                                                                                                                                                                           |
+| `pnpm --filter @family-wishlist/api auth:generate`     | Генерация схемы таблиц Better Auth в `apps/api/src/db/schema/auth.ts` из `src/auth/auth.cli.ts` (F1, R-13)                                                                                                                                                                                                                                       |
+| `pnpm dev`                                             | API (`tsx watch`, порт `API_PORT`) + web (Vite, порт `WEB_PORT`)                                                                                                                                                                                                                                                                                 |
+| `pnpm test`                                            | Vitest по всем пакетам                                                                                                                                                                                                                                                                                                                           |
+| `pnpm vitest run --project api`                        | Тесты одного пакета: `api`, `web`, `shared`                                                                                                                                                                                                                                                                                                      |
+| `RUN_PERF=1 pnpm vitest run --project api performance` | Тест производительности `apps/api/src/performance.test.ts` (N-PERF-01, исключение); в `pnpm test` не входит                                                                                                                                                                                                                                      |
+| `pnpm e2e`                                             | Playwright (`e2e/`); сам поднимает `pnpm dev`. Первый запуск: `pnpm exec playwright install chromium`                                                                                                                                                                                                                                            |
+| `pnpm lint`                                            | ESLint                                                                                                                                                                                                                                                                                                                                           |
+| `pnpm format` / `pnpm format:check`                    | Prettier: запись / проверка                                                                                                                                                                                                                                                                                                                      |
+| `pnpm typecheck`                                       | `tsc -b` по project references                                                                                                                                                                                                                                                                                                                   |
+| `pnpm build`                                           | `tsc -b` + сборка web                                                                                                                                                                                                                                                                                                                            |
+| `docker build -t family-wishlist .`                    | Образ прода (ADR-002). `docker run -p 3000:3000 --env-file <файл> family-wishlist` — проверка `/api/health` и статики; вход не работает: production требует `APP_URL` с `https:` и `CLIENT_IP_HEADER`. `DATABASE_URL` — через `host.docker.internal`. Миграции — `docker run --rm --env-file <файл> family-wishlist node dist/db/migrate-cli.js` |
 
 Сброс окружения — ADR-006, «Последствия».
 
 ## Структура
 
-| Путь                         | Содержание                                                                                                                                           |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/api`                   | Fastify-сервер. `src/app.ts` — `buildApp({ db, auth, config })`, `src/server.ts` — запуск, `src/config.ts` — разбор env                              |
-| `apps/api/src/auth`          | Better Auth: `auth.ts` — `createAuth`, `handler.ts` — `/api/auth/*`, `session.ts` — хук сессии, `logger.ts` (R-21), `auth.cli.ts` — конфигурация CLI |
-| `apps/api/src/authz`         | `policy.ts` — `assertCan`; единственное место проверки прав (C12)                                                                                    |
-| `apps/api/src/plugins`       | `errors.ts` — конверт ошибок и `Cache-Control: no-store` на всех ответах, `origin-check.ts` — проверка `Origin`, `rate-limit.ts` — лимиты            |
-| `apps/api/src/modules/*`     | Роуты: `health`, `registration`, `me`, `family`, `invitations`                                                                                       |
-| `apps/api/src/test`          | Помощники тестов API, см. «Тесты»                                                                                                                    |
-| `apps/api/src/db`            | Drizzle: `client.ts`, `schema/`, `migrate.ts`. Миграции — `apps/api/drizzle`                                                                         |
-| `apps/web`                   | React + Vite. Прокси `/api` → API в `vite.config.ts`                                                                                                 |
-| `apps/web/src/api`           | Клиент API, клиент Better Auth, TanStack Query: `query-client.ts`, `query-keys.ts`                                                                   |
-| `apps/web/src/auth`          | Сессия в UI: `SessionGate`, `RequireAuth`, `RequireGuest`, `use-me.ts`, `language-sync.ts`, `session-cache.ts` — очистка кэша прежней сессии         |
-| `apps/web/src/components`    | Общие компоненты: `FormField`, `ConfirmDialog`, `DateTime`, `SecretLinkPanel`                                                                        |
-| `apps/web/src/pages`         | Страницы и `Layout.tsx`                                                                                                                              |
-| `apps/web/src/test`          | Помощники тестов web: `setup.ts`, `render.tsx`, `page.ts`                                                                                            |
-| `packages/shared`            | Контракт API: zod-схемы и типы                                                                                                                       |
-| `scripts`                    | Служебные скрипты (`db-seed.ts`)                                                                                                                     |
-| `e2e`                        | Тесты Playwright; конфигурация — `playwright.config.ts`. Проекты: `setup` → `chromium`                                                               |
-| `e2e/support`                | `app.ts` — фикстуры и шаги сценариев, `i18n.ts` — тексты из локалей, `shared-family.ts` — общая семья прогона                                        |
-| `docker/postgres/init`       | SQL, выполняемый при первом создании volume                                                                                                          |
-| `docs`                       | Оглавление и статусы документов — `docs/README.md`                                                                                                   |
-| `specs/NNN-feature`          | Спеки фич Spec Kit: `spec.md`, `plan.md`, `contracts/`, `tasks.md`                                                                                   |
-| `apps/web/src/i18n`          | Инициализация i18next; локали — `locales/ru.json`, `locales/en.json`; `error-message.ts` — код ошибки → i18n-ключ                                    |
-| `.specify`                   | Spec Kit: шаблоны, скрипты, `memory/constitution.md` — копия конституции                                                                             |
-| `.claude/skills/speckit-*`   | Команды Spec Kit: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks` и др.                                                                        |
-| `.claude/agents`             | Субагенты: `architect`, `backend-dev`, `frontend-dev`, `test-engineer`, `reviewer`, `security-reviewer`; зоны — конституция VII                      |
-| `.claude/skills/verify-spec` | `/verify-spec` — покрытие требований спеки тестами, гейт 2 конституции                                                                               |
-| `.github/workflows/ci.yml`   | CI: lint → format:check → typecheck → migrate → test → build → e2e                                                                                   |
+| Путь                         | Содержание                                                                                                                                                                                                                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`                   | Fastify-сервер. `src/app.ts` — `buildApp({ db, auth, config })`, `src/server.ts` — запуск, `src/config.ts` — разбор env                                                                                                                                                                                    |
+| `apps/api/src/auth`          | Better Auth: `auth.ts` — `createAuth`, `handler.ts` — `/api/auth/*`, `session.ts` — хук сессии, `logger.ts` (R-21), `auth.cli.ts` — конфигурация CLI                                                                                                                                                       |
+| `apps/api/src/authz`         | `policy.ts` — `assertCan`; единственное место проверки прав (C12)                                                                                                                                                                                                                                          |
+| `apps/api/src/plugins`       | `errors.ts` — конверт ошибок, `Cache-Control: no-store` по умолчанию (статика переопределяет); `security-headers.ts` — helmet, CSP; `static.ts` — web из `WEB_DIST_DIR`, SPA-fallback; `client-ip.ts` — адрес клиента, `CLIENT_IP_HEADER`; `origin-check.ts` — проверка `Origin`; `rate-limit.ts` — лимиты |
+| `apps/api/src/observability` | Sentry API: `scrub.ts` — очистка событий, `sentry-options.ts` — опции                                                                                                                                                                                                                                      |
+| `apps/api/src/instrument.ts` | Инициализация Sentry; подключается через `node --import`                                                                                                                                                                                                                                                   |
+| `apps/api/src/shutdown.ts`   | Остановка по `SIGTERM`/`SIGINT`: `app.close()`, пул БД                                                                                                                                                                                                                                                     |
+| `apps/api/src/modules/*`     | Роуты: `health`, `registration`, `me`, `family`, `invitations`                                                                                                                                                                                                                                             |
+| `apps/api/src/test`          | Помощники тестов API, см. «Тесты»                                                                                                                                                                                                                                                                          |
+| `apps/api/src/db`            | Drizzle: `client.ts`, `schema/`, `migrate.ts`. Миграции — `apps/api/drizzle`                                                                                                                                                                                                                               |
+| `apps/web`                   | React + Vite. Прокси `/api` → API в `vite.config.ts`                                                                                                                                                                                                                                                       |
+| `apps/web/src/api`           | Клиент API, клиент Better Auth, TanStack Query: `query-client.ts`, `query-keys.ts`                                                                                                                                                                                                                         |
+| `apps/web/src/auth`          | Сессия в UI: `SessionGate`, `RequireAuth`, `RequireGuest`, `use-me.ts`, `language-sync.ts`, `session-cache.ts` — очистка кэша прежней сессии                                                                                                                                                               |
+| `apps/web/src/components`    | Общие компоненты: `FormField`, `ConfirmDialog`, `DateTime`, `SecretLinkPanel`, `AppErrorBoundary`                                                                                                                                                                                                          |
+| `apps/web/src/observability` | Sentry web: `scrub.ts` — очистка событий, `sentry-options.ts` — опции                                                                                                                                                                                                                                      |
+| `apps/web/src/pages`         | Страницы и `Layout.tsx`                                                                                                                                                                                                                                                                                    |
+| `apps/web/src/test`          | Помощники тестов web: `setup.ts`, `render.tsx`, `page.ts`                                                                                                                                                                                                                                                  |
+| `packages/shared`            | Контракт API: zod-схемы и типы                                                                                                                                                                                                                                                                             |
+| `scripts`                    | Служебные скрипты (`db-seed.ts`)                                                                                                                                                                                                                                                                           |
+| `e2e`                        | Тесты Playwright; конфигурация — `playwright.config.ts`. Проекты: `setup` → `chromium`                                                                                                                                                                                                                     |
+| `e2e/support`                | `app.ts` — фикстуры и шаги сценариев, `i18n.ts` — тексты из локалей, `shared-family.ts` — общая семья прогона                                                                                                                                                                                              |
+| `docker/postgres/init`       | SQL, выполняемый при первом создании volume                                                                                                                                                                                                                                                                |
+| `docs`                       | Оглавление и статусы документов — `docs/README.md`                                                                                                                                                                                                                                                         |
+| `specs/NNN-feature`          | Спеки фич Spec Kit: `spec.md`, `plan.md`, `contracts/`, `tasks.md`                                                                                                                                                                                                                                         |
+| `apps/web/src/i18n`          | Инициализация i18next; локали — `locales/ru.json`, `locales/en.json`; `error-message.ts` — код ошибки → i18n-ключ                                                                                                                                                                                          |
+| `.specify`                   | Spec Kit: шаблоны, скрипты, `memory/constitution.md` — копия конституции                                                                                                                                                                                                                                   |
+| `.claude/skills/speckit-*`   | Команды Spec Kit: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks` и др.                                                                                                                                                                                                                              |
+| `.claude/agents`             | Субагенты: `architect`, `backend-dev`, `frontend-dev`, `test-engineer`, `reviewer`, `security-reviewer`; зоны — конституция VII                                                                                                                                                                            |
+| `.claude/skills/verify-spec` | `/verify-spec` — покрытие требований спеки тестами, гейт 2 конституции                                                                                                                                                                                                                                     |
+| `Dockerfile`, `railway.json` | Образ прода и конфигурация Railway: сборка, миграции в `preDeployCommand`, healthcheck (ADR-002)                                                                                                                                                                                                           |
+| `.github/workflows/ci.yml`   | CI: install → audit → lint → format:check → typecheck → migrate → test → build → e2e, `docker build .` — в том же job. Имя job — обязательная проверка защиты `main`                                                                                                                                       |
 
 ## Устройство сборки
 
@@ -71,12 +77,17 @@
 - После `cp .env.example .env` задать `BETTER_AUTH_SECRET` не короче 32 символов: иначе API не стартует.
 - API читает `.env` и `.env.local` через `--env-file-if-exists`, web — через `envDir` в `vite.config.ts`.
 - TypeScript закреплён на 6.0.x: `typescript-eslint` 8 не поддерживает 7.x.
+- `WEB_DIST_DIR` — каталог собранного web для отдачи из API; не задана — статика выключена (dev, тесты). В образе задана.
+- Порт API — `API_PORT`, иначе `PORT` (Railway).
+- `CLIENT_IP_HEADER=x-real-ip` — адрес клиента для лимитов из `X-Real-IP` (Railway); с `TRUST_PROXY` вместе ЗАПРЕЩЕНА. В production обязательна одна из двух (R-7).
+- Sentry без DSN выключен: `SENTRY_DSN` (API), `SENTRY_WEB_DSN` → `VITE_SENTRY_DSN` при сборке образа (web). Локально, в тестах и CI DSN не задаётся.
 
 ## Тесты
 
 - Файлы — рядом с кодом: `src/**/*.test.ts`, в web также `*.test.tsx`.
 - Проекты Vitest заданы в корневом `vitest.config.ts`: `shared` и `api` — окружение `node`, `web` — `jsdom` + Testing Library.
-- API тестируется через `createTestApp()` (`apps/api/src/test/app.ts`) и `app.inject()` без запуска сервера; внутри — `createTestDb()`, `createAuth()`, `buildApp({ db, auth, config })`.
+- API тестируется через `createTestApp(options, overrides)` (`apps/api/src/test/app.ts`) и `app.inject()` без запуска сервера; внутри — `createTestDb()`, `createAuth()`, `buildApp({ db, auth, config })`.
+- `overrides.config` — частичный `Config` поверх тестового; прочие поля `overrides` — зависимости `buildApp` (например `reportError`).
 - Проект `api` идёт с `fileParallelism: false`: файлы делят одну тестовую БД, `resetDb` делает TRUNCATE.
 - Тесты API НЕ ДОЛЖНЫ запускаться двумя агентами одновременно в одном worktree: БД общая.
 - Помощники тестов API — `apps/api/src/test/`:
@@ -84,7 +95,7 @@
 | Файл           | Содержание                                                        |
 | -------------- | ----------------------------------------------------------------- |
 | `factories.ts` | Семьи, участники, приглашения, cookie сессии                      |
-| `app.ts`       | `createTestApp()`                                                 |
+| `app.ts`       | `createTestApp(options, overrides)`                               |
 | `http.ts`      | Cookie ответа, `expectEnvelope` — проверка конверта ошибки        |
 | `isolation.ts` | `expectIsolated`, список `ISOLATION_COVERED_ROUTES` (N-SEC-02)    |
 | `routes.ts`    | `recordRoutes`, `listRoutes` — перечень зарегистрированных роутов |
@@ -127,19 +138,18 @@
 
 ## Состояние
 
-Фаза 3 «Walking skeleton», локальная часть готова. Таблицы в схеме: `profile`, `family_invitation`, таблицы Better Auth.
+Фаза 3 «Walking skeleton»: локальная часть готова, деплой на Railway — ветка `chore/phase-3-deploy` (ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, таблицы Better Auth.
 
-- F1 (`specs/001-auth-family`) реализована; T080–T082 выполнены, гейт `/verify-spec` пройден. Изменения не закоммичены; коммит и PR — по команде пользователя. Запись о процессе — `docs/process-log.md`.
+- F1 (`specs/001-auth-family`) реализована и смержена (PR #2). Запись о процессе — `docs/process-log.md`.
+- Защита `main` включена: merge только через PR с зелёным CI; правило действует и для admin.
 - Известные ограничения F1 — `specs/001-auth-family/research.md`, «Известные ограничения F1».
 - Следующая фича — F2 «Пул желаний» (`docs/prd.md`, раздел 8); спеки нет.
 
-| Не настроено                                                                          | Когда                       |
-| ------------------------------------------------------------------------------------- | --------------------------- |
-| Dockerfile, деплой на Railway, Sentry, UptimeRobot                                    | Фаза 3, остаток             |
-| Значение `TRUST_PROXY` для Railway (F1, R-7)                                          | Фаза 3, остаток             |
-| Лимит входа по одному IP — принятый риск F1 (R-7)                                     | Настройка деплоя на Railway |
-| `NODE_ENV=production` в образе; обязательный `TRUST_PROXY` за прокси (F1: S-19, S-22) | Фаза 3, остаток: деплой     |
-| `@fastify/helmet`, HSTS, CSP (N-SEC-12; F1: S-19, S-22)                               | Фаза 3, остаток: деплой     |
-| `pnpm audit --audit-level high` в CI (N-SEC-15; F1: S-19, S-22)                       | Фаза 3, остаток: деплой     |
-| `pnpm wt:new`                                                                         | TBD                         |
-| Hooks, skills `/new-feature`, `/adr`, `/release`                                      | Следующий шаг фазы 2        |
+| Не настроено                                                                           | Когда                                    |
+| -------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `Dockerfile`, `railway.json`, helmet и CSP, `pnpm audit` в CI, Sentry (F1: S-19, S-22) | Делается: `chore/phase-3-deploy`         |
+| Переменные Railway, «Wait for CI», UptimeRobot                                         | Пользователь, при первом деплое          |
+| Лимит входа по одному IP — принятый риск F1 (R-7)                                      | Выход за масштаб `docs/nfr.md`, раздел 1 |
+| Бэкапы Postgres (N-BAK-01)                                                             | Фаза 5                                   |
+| `pnpm wt:new`                                                                          | TBD                                      |
+| Hooks, skills `/new-feature`, `/adr`, `/release`                                       | Следующий шаг фазы 2                     |
