@@ -5,6 +5,7 @@
   },
   "nav": {
     "label": "Main navigation",
+    "wishes": "My wishes",
     "invitations": "Invitations",
     "settings": "Settings",
     "signOut": "Sign out"
@@ -89,6 +90,37 @@
     },
     "save": "Save",
     "saved": "Name saved."
+  },
+  "wishes": {
+    "pool": {
+      "title": "My wishes",
+      "create": "Create a wish",
+      "empty": "No wishes yet. Create your first one."
+    },
+    "new": {
+      "title": "New wish"
+    },
+    "view": {
+      "backToPool": "Back to wishes"
+    },
+    "form": {
+      "title": "Title",
+      "description": "Description",
+      "url": "Link",
+      "price": "Price",
+      "currency": "Currency",
+      "currencyNone": "No currency",
+      "save": "Save",
+      "errors": {
+        "titleRequired": "Enter a title.",
+        "urlInvalid": "The link must start with http:// or https://.",
+        "priceInvalid": "Price must be a non-negative number with at most two decimal places.",
+        "priceTooBig": "Price must not exceed 999,999,999.",
+        "priceRequired": "Enter a price for the selected currency.",
+        "currencyRequired": "Select a currency for the price.",
+        "currencyInvalid": "Select a currency from the list."
+      }
+    }
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",

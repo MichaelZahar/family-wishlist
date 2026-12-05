@@ -15,6 +15,9 @@ const PRICE_RESPONSE_PATTERN = /^(0|[1-9][0-9]*)\.[0-9]{2}$/;
 // Управляющие символы ASCII: U+0000…U+001F, U+007F (R-8).
 // eslint-disable-next-line no-control-regex -- проверяются именно управляющие символы
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
+// Описание: управляющие символы ASCII, кроме \t, \n, \r (R-20).
+// eslint-disable-next-line no-control-regex -- проверяются именно управляющие символы
+const TEXT_CONTROL_CHAR_PATTERN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
 // z.url() обрезает пробелы и удаляет \t, \n, \r (zod 4.6.7): строку с ними отклоняет
 // wishUrlSchema до этой проверки, значение берётся из входа без изменений (R-8).
@@ -38,13 +41,40 @@ function isPriceTooBig(price: string): boolean {
   return integer === PRICE_MAX_INTEGER && /[1-9]/.test(fraction);
 }
 
+/** Отказ `invalid_format` при совпадении с `pattern` (R-20). Проверка — после обрезки. */
+function rejectPattern(pattern: RegExp) {
+  return (value: string, ctx: z.RefinementCtx<string>): void => {
+    if (pattern.test(value)) {
+      ctx.addIssue({
+        code: 'invalid_format',
+        format: 'regex',
+        pattern: pattern.source,
+        input: value,
+      });
+    }
+  };
+}
+
 // --- Поля WishInput ---
 
 // FR-006: обрезка пробелов по краям; 1…200 после обрезки.
-export const wishTitleSchema = z.string().trim().min(1).max(200);
+// R-20, S-1: управляющие символы ASCII (U+0000…U+001F, U+007F) → invalid_format.
+export const wishTitleSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .superRefine(rejectPattern(CONTROL_CHAR_PATTERN));
 
 // FR-007, R-9: обрезка пробелов по краям; ≤ 2000; пустое → null.
-export const wishDescriptionSchema = z.string().trim().max(2000).nullish().transform(emptyToNull);
+// R-20, S-1: управляющие символы ASCII, кроме \t, \n, \r → invalid_format.
+export const wishDescriptionSchema = z
+  .string()
+  .trim()
+  .max(2000)
+  .superRefine(rejectPattern(TEXT_CONTROL_CHAR_PATTERN))
+  .nullish()
+  .transform(emptyToNull);
 
 // FR-008, R-8: ≤ 2048; http/https с «://»; без пробелов по краям и управляющих символов;
 // значение не меняется. Пустое → null (R-9).

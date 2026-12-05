@@ -13,7 +13,10 @@ import { Layout } from './pages/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { PoolPage } from './pages/PoolPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { WishCreatePage } from './pages/WishCreatePage';
+import { WishPage } from './pages/WishPage';
 
 // Страницы с сессией: язык интерфейса следует за профилем (FR-028). Гостю язык браузера
 // выставляют инициализация i18n и выход в `Layout` (FR-029).
@@ -35,6 +38,9 @@ export function AppRoutes() {
           <Route path="/" element={<FamilyPage />} />
           <Route path="/invitations" element={<InvitationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/wishes" element={<PoolPage />} />
+          <Route path="/wishes/new" element={<WishCreatePage />} />
+          <Route path="/wishes/:wishId" element={<WishPage />} />
         </Route>
       </Route>
       <Route path="/invite" element={<InvitePage />} />

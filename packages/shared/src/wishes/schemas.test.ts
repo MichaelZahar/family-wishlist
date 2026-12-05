@@ -102,6 +102,48 @@ describe('T003 WishDescription (FR-007, R-9)', () => {
   });
 });
 
+// S-1: Postgres отклоняет U+0000 в text (22021) — без проверки схемы W-2 отвечал 500.
+describe('WishTitle, WishDescription: управляющие символы (R-20, S-1)', () => {
+  it.each([
+    ['U+0000', 'a\u0000b'],
+    ['U+0001', 'a\u0001b'],
+    ['U+001F', 'a\u001Fb'],
+    ['U+007F', 'a\u007Fb'],
+    ['\\t внутри', 'a\tb'],
+    ['\\n внутри', 'a\nb'],
+    ['\\r внутри', 'a\rb'],
+    ['только U+0000', '\u0000'],
+  ])('R-20: название с %s → invalid_format', (_case, title) => {
+    expect(codesOf(wishTitleSchema.safeParse(title))).toEqual(['invalid_format']);
+  });
+
+  it('R-20: \\t, \\n по краям названия обрезаются, а не отклоняются', () => {
+    expect(wishTitleSchema.parse('\t\nКнига\n')).toBe('Книга');
+  });
+
+  it.each([
+    ['U+0000', 'a\u0000b'],
+    ['U+0001', 'a\u0001b'],
+    ['U+001F', 'a\u001Fb'],
+    ['U+007F', 'a\u007Fb'],
+  ])('R-20: описание с %s → invalid_format', (_case, description) => {
+    expect(codesOf(wishDescriptionSchema.safeParse(description))).toEqual(['invalid_format']);
+  });
+
+  it('R-20: \\t, \\n, \\r внутри описания принимаются', () => {
+    const description = 'Строка 1\r\nСтрока 2\n\tпункт';
+
+    expect(wishDescriptionSchema.parse(description)).toBe(description);
+  });
+
+  it.each([
+    [{ title: 'A\u0000' }, [{ path: 'title', code: 'invalid_format' }]],
+    [{ title: 'A', description: 'B\u0000' }, [{ path: 'description', code: 'invalid_format' }]],
+  ])('R-20: WishInput %j → %j', (body, fields) => {
+    expect(fieldsOf(wishInputSchema.safeParse(body))).toEqual(fields);
+  });
+});
+
 describe('T003 WishUrl (FR-008, R-8)', () => {
   it('T003, FR-008: 2048 символов принимается', () => {
     const url = urlOfLength(2048);

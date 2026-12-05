@@ -1,5 +1,5 @@
 import type { Me } from '@family-wishlist/shared';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -261,5 +261,34 @@ describe('Layout: выход', () => {
     pending.resolve(signOutSuccess());
     expect(await screen.findByText(LOGIN)).toBeDefined();
     expect(signOutCalls(fetchMock)).toHaveLength(1);
+  });
+});
+
+// T021 · contracts/api.md, «Страницы web»: ссылка «Мои желания» — первая в навигации после бренда.
+describe('Layout: навигация F2', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T021, FR-013, N-UX-04: ссылка nav.wishes на /wishes — первая после бренда (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderLayout(signOutSuccess, { ...ME, profile: { ...ME.profile, language } });
+
+      const nav = await screen.findByRole('navigation', { name: text(language, 'nav.label') });
+      const links = within(nav).getAllByRole('link');
+      expect(links[0]?.getAttribute('href')).toBe('/');
+      const wishes = links[1];
+      expect(wishes?.textContent.trim()).toBe(text(language, 'nav.wishes'));
+      expect(wishes?.getAttribute('href')).toBe('/wishes');
+    },
+  );
+
+  it('T021, FR-013: ссылка nav.wishes есть и у member', async () => {
+    renderLayout(signOutSuccess, { ...ME, role: 'member' });
+
+    const link = await screen.findByRole('link', { name: text('ru', 'nav.wishes') });
+    expect(link.getAttribute('href')).toBe('/wishes');
   });
 });

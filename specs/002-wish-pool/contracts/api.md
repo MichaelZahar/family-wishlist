@@ -19,16 +19,16 @@
 
 ## Типы
 
-| Тип                | Поля и правила                                                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `CurrencyCode`     | Код из `CURRENCY_CODES` — ISO 4217 List One без `XTS` и `XXX` (`research.md`, R-6)                                              |
-| `WishTitle`        | Строка; обрезка пробелов по краям; 1…200 (FR-006)                                                                               |
-| `WishDescription`  | Строка; обрезка пробелов по краям; ≤ 2000 (FR-007)                                                                              |
-| `WishUrl`          | Строка ≤ 2048; схема `http`/`https` с `://`; без пробелов по краям и управляющих символов ASCII; не меняется (FR-008; R-8)      |
-| `WishPrice`        | Строка `^(0\|[1-9][0-9]*)(\.[0-9]{1,2})?$`, иначе `invalid_format`; затем значение ≤ 999 999 999, иначе `too_big` (FR-009; R-5) |
-| `WishInput`        | `{ title, description?, url?, price?, currency? }`                                                                              |
-| `Wish`             | `{ id, title, description, url, price, currency, createdAt }`                                                                   |
-| `WishPoolResponse` | `{ wishes: Wish[], nextCursor }`                                                                                                |
+| Тип                | Поля и правила                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `CurrencyCode`     | Код из `CURRENCY_CODES` — ISO 4217 List One без `XTS` и `XXX` (`research.md`, R-6)                                                        |
+| `WishTitle`        | Строка; обрезка пробелов по краям; 1…200 (FR-006); без управляющих символов ASCII, иначе `invalid_format` (R-20)                          |
+| `WishDescription`  | Строка; обрезка пробелов по краям; ≤ 2000 (FR-007); без управляющих символов ASCII, кроме `\t`, `\n`, `\r`, иначе `invalid_format` (R-20) |
+| `WishUrl`          | Строка ≤ 2048; схема `http`/`https` с `://`; без пробелов по краям и управляющих символов ASCII; не меняется (FR-008; R-8)                |
+| `WishPrice`        | Строка `^(0\|[1-9][0-9]*)(\.[0-9]{1,2})?$`, иначе `invalid_format`; затем значение ≤ 999 999 999, иначе `too_big` (FR-009; R-5)           |
+| `WishInput`        | `{ title, description?, url?, price?, currency? }`                                                                                        |
+| `Wish`             | `{ id, title, description, url, price, currency, createdAt }`                                                                             |
+| `WishPoolResponse` | `{ wishes: Wish[], nextCursor }`                                                                                                          |
 
 `WishInput`:
 
@@ -79,6 +79,7 @@
 | ------------------------------------------------------------ | --------------------------------------------------- |
 | `{ "title": "   " }`                                         | `[{ "path": "title", "code": "too_small" }]`        |
 | `{ "title": "A", "url": "ftp://example.test" }`              | `[{ "path": "url", "code": "invalid_format" }]`     |
+| `{ "title": "A\u0000" }`                                     | `[{ "path": "title", "code": "invalid_format" }]`   |
 | `{ "title": "A", "price": "10" }`                            | `[{ "path": "currency", "code": "custom" }]`        |
 | `{ "title": "A", "price": "10", "currency": "usd" }`         | `[{ "path": "currency", "code": "invalid_value" }]` |
 | `{ "title": "A", "price": "1.005", "currency": "USD" }`      | `[{ "path": "price", "code": "invalid_format" }]`   |
@@ -130,7 +131,9 @@
 | --------------- | ---------------- | ------------------------------------- |
 | `title`         | `too_small`      | `wishes.form.errors.titleRequired`    |
 | `title`         | `too_big`        | `errors.validation.too_big`           |
+| `title`         | `invalid_format` | `errors.validation.invalid_format`    |
 | `description`   | `too_big`        | `errors.validation.too_big`           |
+| `description`   | `invalid_format` | `errors.validation.invalid_format`    |
 | `url`           | `invalid_format` | `wishes.form.errors.urlInvalid`       |
 | `url`           | `too_big`        | `errors.validation.too_big`           |
 | `price`         | `invalid_format` | `wishes.form.errors.priceInvalid`     |

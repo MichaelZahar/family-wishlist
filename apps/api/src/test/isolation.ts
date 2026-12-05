@@ -24,6 +24,8 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
     route: 'POST /api/family/members/:profileId/password-reset',
     test: 'modules/family/password-reset.test.ts',
   },
+  // F2 W-3 · specs/002-wish-pool/tasks.md T030, T033.
+  { route: 'GET /api/wishes/:wishId', test: 'modules/wishes/get.test.ts' },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';
