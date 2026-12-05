@@ -10,13 +10,22 @@ import {
   readSecretLink,
   t,
   test,
+  uniqueSuffix,
 } from './support/app.ts';
-import { readSharedFamily, SHARED_ADMIN_STATE } from './support/shared-family.ts';
+import {
+  readSharedFamily,
+  SHARED_ADMIN_STATE,
+  SHARED_EMPTY_POOL_STATE,
+} from './support/shared-family.ts';
+import { createWishViaApi, poolItems } from './support/wishes.ts';
 
 // T073 · N-UX-02: страницы гостя — `/register`, `/login`, `/invite` (действующий и
 // недействительный токен), `/reset-password` — и страницы с сессией — `/`, `/invitations`,
 // `/settings` — без нарушений WCAG 2.1 AA уровней serious и critical.
-// Расход лимитов: 0 × E-1, 0 × E-10 (приглашения создаёт admin общей семьи, их не принимают).
+// T053 · F2, R-16, SC-011: `/wishes` пустой и с желаниями, `/wishes/new` с ошибками полей,
+// `/wishes/:wishId` с диалогом удаления, `/wishes/:wishId/edit`.
+// Расход лимитов: 0 × E-1, 0 × E-10 (приглашения создаёт admin общей семьи, их не принимают;
+// участник с пустым пулом создан в `setup`, его E-10 учтён там).
 
 const WCAG_21_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const BLOCKING = new Set(['serious', 'critical']);
@@ -149,6 +158,122 @@ test.describe('admin общей семьи', () => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { level: 1, name: t('settings.title') })).toBeVisible();
     await expect(page.getByLabel(t('settings.language'), { exact: true })).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+});
+
+test.describe('F2: участник общей семьи с пустым пулом', () => {
+  // T053. Профиль из `setup`; желаний под ним не создают.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_EMPTY_POOL_STATE });
+
+  test('SC-011, N-UX-02: «/wishes» пустой — без нарушений serious и critical', async ({ page }) => {
+    await page.goto('/wishes');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+    ).toBeVisible();
+    await expect(page.getByText(t('wishes.pool.empty'), { exact: true })).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+});
+
+test.describe('F2: admin общей семьи', () => {
+  // T053. Желание сценария — W-2 из контекста страницы; пул admin делят сценарии.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('SC-011, N-UX-02: «/wishes» с желаниями — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    await page.goto('/');
+    const wish = await createWishViaApi(page, {
+      title: `a11y пул ${suffix}`,
+      url: `https://example.test/a11y?run=${suffix}`,
+      price: '1500.50',
+      currency: 'AED',
+    });
+
+    await page.goto('/wishes');
+    await expect(
+      poolItems(page).getByRole('link', { name: wish.title, exact: true }),
+    ).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+
+  test('SC-011, N-UX-02: «/wishes/new» — без нарушений serious и critical, в том числе с ошибками полей', async ({
+    page,
+  }) => {
+    await page.goto('/wishes/new');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+    ).toBeVisible();
+    await expectNoBlockingViolations(page);
+
+    // Ошибки трёх полей; форма отклоняется до запроса: желание не создаётся.
+    await page.getByLabel(t('wishes.form.title'), { exact: true }).fill('   ');
+    await page.getByLabel(t('wishes.form.url'), { exact: true }).fill('ftp://example.test');
+    await page.getByLabel(t('wishes.form.price'), { exact: true }).fill('100');
+    await page.getByRole('button', { name: t('wishes.form.save') }).click();
+    await expect(page.getByLabel(t('wishes.form.title'), { exact: true })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(page.getByLabel(t('wishes.form.currency'), { exact: true })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(page).toHaveURL('/wishes/new');
+    await expectNoBlockingViolations(page);
+  });
+
+  test('SC-011, N-UX-02: «/wishes/:wishId» — без нарушений serious и critical, в том числе с диалогом удаления', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    await page.goto('/');
+    const wish = await createWishViaApi(page, {
+      title: `a11y желание ${suffix}`,
+      description: 'Описание желания',
+      url: `https://example.test/a11y-view?run=${suffix}`,
+      price: '99.90',
+      currency: 'EUR',
+    });
+
+    await page.goto(`/wishes/${wish.id}`);
+    await expect(page.getByRole('heading', { level: 1, name: wish.title })).toBeVisible();
+    await expectNoBlockingViolations(page);
+
+    // Диалог только открывается и закрывается отменой.
+    await page
+      .getByRole('main')
+      .getByRole('button', { name: t('wishes.view.delete'), exact: true })
+      .click();
+    const dialog = page.getByRole('alertdialog', { name: t('wishes.delete.confirmTitle') });
+    await expect(dialog).toBeVisible();
+    await expectNoBlockingViolations(page);
+    await dialog.getByRole('button', { name: t('wishes.delete.cancel'), exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('SC-011, N-UX-02: «/wishes/:wishId/edit» — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    await page.goto('/');
+    const wish = await createWishViaApi(page, {
+      title: `a11y изменение ${suffix}`,
+      description: 'Описание желания',
+      url: `https://example.test/a11y-edit?run=${suffix}`,
+      price: '10',
+      currency: 'USD',
+    });
+
+    await page.goto(`/wishes/${wish.id}/edit`);
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.edit.title') }),
+    ).toBeVisible();
+    await expect(page.getByLabel(t('wishes.form.title'), { exact: true })).toHaveValue(wish.title);
     await expectNoBlockingViolations(page);
   });
 });

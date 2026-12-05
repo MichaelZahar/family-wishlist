@@ -81,6 +81,31 @@ describe('apiFetch', () => {
     expect(new Headers(init.headers).has('Content-Type')).toBe(false);
   });
 
+  it('F2 T014 R-10: PUT отправляет JSON-тело с Content-Type и credentials: include', async () => {
+    const body = { title: 'Книга', description: null, url: null, price: null, currency: null };
+    const fetchMock = stubFetchOnce(jsonResponse(200, { id: 'w' }));
+
+    await apiFetch('/api/wishes/00000000-0000-4000-8000-000000000010', { method: 'PUT', body });
+
+    const { input, init } = onlyCall(fetchMock);
+    expect(input).toBe('/api/wishes/00000000-0000-4000-8000-000000000010');
+    expect(init.method).toBe('PUT');
+    expect(init.credentials).toBe('include');
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
+    expect(init.body).toBe(JSON.stringify(body));
+  });
+
+  it('F2 T014 R-10: ответ 204 без тела на PUT разбирается без ошибки', async () => {
+    stubFetchOnce(new Response(null, { status: 204 }));
+
+    await expect(
+      apiFetch('/api/wishes/00000000-0000-4000-8000-000000000010', {
+        method: 'PUT',
+        body: { title: 'Книга' },
+      }),
+    ).resolves.toBeUndefined();
+  });
+
   it('T023: 204 возвращает undefined', async () => {
     stubFetchOnce(new Response(null, { status: 204 }));
 

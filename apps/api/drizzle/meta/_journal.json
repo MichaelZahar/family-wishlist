@@ -8,6 +8,13 @@
       "when": 1794652780753,
       "tag": "0000_perpetual_magus",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796467710116,
+      "tag": "0001_brave_jack_murdock",
+      "breakpoints": true
     }
   ]
 }

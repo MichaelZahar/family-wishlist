@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { App, AppRoutes } from './App';
 import i18n from './i18n';
-import { makeMe, renderWithProviders, stubFetch, translation } from './test/render';
+import { allRequests } from './test/page';
+import { jsonResponse, makeMe, renderWithProviders, stubFetch, translation } from './test/render';
 
 // Заголовок страницы-заглушки: `<h1>` с текстом ключа `<страница>.title` в локали ru.
 async function expectPage(titleKey: string) {
@@ -25,6 +26,18 @@ const PAGE_TITLE_KEYS = [
   'invitations.title',
   'settings.title',
 ];
+
+// Желание для маршрута `/wishes/:wishId` (T032). Данные вымышленные (C14).
+const WISH_ID = '00000000-0000-4000-8000-000000000301';
+const WISH = {
+  id: WISH_ID,
+  title: 'Настольная игра',
+  description: null,
+  url: null,
+  price: null,
+  currency: null,
+  createdAt: '2026-12-05T10:00:00.000Z',
+};
 
 describe('AppRoutes', () => {
   beforeEach(async () => {
@@ -80,6 +93,36 @@ describe('AppRoutes', () => {
       await expectPage('login.title');
     },
   );
+
+  // T032 · User Story 2, сценарий 4 (FR-030): маршруты F2 под `RequireAuth`; без сессии запросов
+  // W-1…W-3 нет.
+  it.each(['/wishes', '/wishes/new', `/wishes/${WISH_ID}`])(
+    'T032, FR-030, US2-4: без сессии %s ведёт на /login, запросов к /api/wishes нет',
+    async (route) => {
+      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+
+      await expectPage('login.title');
+      const wishRequests = allRequests(fetchMock).filter((request) =>
+        request.url.pathname.startsWith('/api/wishes'),
+      );
+      expect(wishRequests).toEqual([]);
+    },
+  );
+
+  it('T032, FR-015: с сессией /wishes/:wishId открывает страницу желания, не ведёт на /', async () => {
+    const { fetchMock } = renderWithProviders(<AppRoutes />, {
+      route: `/wishes/${WISH_ID}`,
+      me: makeMe(),
+      handlers: { [`GET /api/wishes/${WISH_ID}`]: () => jsonResponse(200, WISH) },
+    });
+
+    const heading = await screen.findByRole('heading', { level: 1, name: WISH.title });
+    expect(heading).toBeDefined();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(
+      allRequests(fetchMock).filter((request) => request.url.pathname === `/api/wishes/${WISH_ID}`),
+    ).toHaveLength(1);
+  });
 
   it.each(['/login', '/register'])('T026: с сессией %s ведёт на /', async (route) => {
     renderWithProviders(<AppRoutes />, { route, me: makeMe() });

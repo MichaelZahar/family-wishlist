@@ -60,6 +60,8 @@ export function Layout() {
           <Link to="/" className="layout-brand">
             {APP_INFO.name}
           </Link>
+          {/* Пул желаний — первым после бренда (contracts/api.md F2, «Страницы web»). */}
+          <Link to="/wishes">{t('nav.wishes')}</Link>
           {/* Приглашениями управляет только admin (`docs/permissions.md`, «Семья»). */}
           {me?.role === 'admin' && <Link to="/invitations">{t('nav.invitations')}</Link>}
           <Link to="/settings">{t('nav.settings')}</Link>

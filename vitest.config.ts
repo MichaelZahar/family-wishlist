@@ -20,7 +20,7 @@ delete process.env.SENTRY_WEB_DSN;
 delete process.env.SENTRY_RELEASE;
 delete process.env.PORT;
 
-// Тест времени ответа (T074, SC-010; N-PERF-01, исключение для операций с хешированием пароля)
+// Тест времени ответа (F1 T074, SC-010; F2 T052, SC-009; N-PERF-01)
 // не входит в `pnpm test`: нагружает CPU и зависит от машины. Включается переменной окружения:
 // `RUN_PERF=1 pnpm vitest run --project api performance`.
 const PERFORMANCE_TEST = 'src/performance.test.ts';
