@@ -1,0 +1,294 @@
+import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+
+import {
+  WISH_POOL_PAGE_SIZE,
+  wishDescriptionSchema,
+  wishInputSchema,
+  wishPoolQuerySchema,
+  wishPoolResponseSchema,
+  wishPriceSchema,
+  wishSchema,
+  wishTitleSchema,
+  wishUrlSchema,
+} from './schemas.js';
+
+// T003: contracts/api.md, «Типы» и «Примеры ошибок валидации»; Edge Cases spec.md;
+// research.md, R-5, R-8, R-9, R-13. Значения фиктивные (C14): домен example.test.
+
+const WISH_ID = '55555555-5555-4555-8555-555555555555';
+const CREATED_AT = '2026-01-01T10:00:00.000Z';
+
+const wish = {
+  id: WISH_ID,
+  title: 'Настольная игра',
+  description: null,
+  url: null,
+  price: '1500.00',
+  currency: 'RUB',
+  createdAt: CREATED_AT,
+};
+
+type Field = { path: string; code: string };
+
+/** `fields` конверта: путь через точку и код каждого нарушения. */
+function fieldsOf(result: z.ZodSafeParseResult<unknown>): Field[] {
+  if (result.success) return [];
+  return result.error.issues.map((issue) => ({
+    path: issue.path.map(String).join('.'),
+    code: issue.code,
+  }));
+}
+
+function codesOf(result: z.ZodSafeParseResult<unknown>): string[] {
+  return fieldsOf(result).map((field) => field.code);
+}
+
+/** Валидная ссылка заданной длины. */
+function urlOfLength(length: number): string {
+  const prefix = 'https://example.test/';
+  const url = prefix + 'a'.repeat(length - prefix.length);
+  expect(url).toHaveLength(length);
+  return url;
+}
+
+describe('T003 WISH_POOL_PAGE_SIZE (R-3)', () => {
+  it('T003, R-3: размер страницы — 50', () => {
+    expect(WISH_POOL_PAGE_SIZE).toBe(50);
+  });
+});
+
+describe('T003 WishTitle (FR-006)', () => {
+  it('T003, FR-006: пробелы по краям обрезаются', () => {
+    expect(wishTitleSchema.parse('  Книга  ')).toBe('Книга');
+  });
+
+  it('T003, FR-006: "   " → too_small', () => {
+    expect(codesOf(wishTitleSchema.safeParse('   '))).toEqual(['too_small']);
+  });
+
+  it('T003, FR-006: 200 символов после обрезки принимается', () => {
+    const title = 'н'.repeat(200);
+
+    expect(wishTitleSchema.parse(`  ${title}  `)).toBe(title);
+  });
+
+  it('T003, FR-006: 201 символ → too_big', () => {
+    expect(codesOf(wishTitleSchema.safeParse('н'.repeat(201)))).toEqual(['too_big']);
+  });
+
+  it('T003, FR-006: отсутствующее название отклоняется', () => {
+    expect(wishInputSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('T003 WishDescription (FR-007, R-9)', () => {
+  it('T003, FR-007: пробелы по краям обрезаются', () => {
+    expect(wishDescriptionSchema.parse('  Синяя  ')).toBe('Синяя');
+  });
+
+  it('T003, FR-007: 2000 символов принимается', () => {
+    const description = 'о'.repeat(2000);
+
+    expect(wishDescriptionSchema.parse(description)).toBe(description);
+  });
+
+  it('T003, FR-007: 2001 символ → too_big', () => {
+    expect(codesOf(wishDescriptionSchema.safeParse('о'.repeat(2001)))).toEqual(['too_big']);
+  });
+
+  it.each(['', '  ', null, undefined])('T003, R-9: %j → null', (value) => {
+    expect(wishDescriptionSchema.parse(value)).toBeNull();
+  });
+});
+
+describe('T003 WishUrl (FR-008, R-8)', () => {
+  it('T003, FR-008: 2048 символов принимается', () => {
+    const url = urlOfLength(2048);
+
+    expect(wishUrlSchema.parse(url)).toBe(url);
+  });
+
+  it('T003, FR-008: 2049 символов → too_big', () => {
+    expect(codesOf(wishUrlSchema.safeParse(urlOfLength(2049)))).toEqual(['too_big']);
+  });
+
+  it.each([
+    'http://localhost:3000',
+    'https://example.test/a?b=1#c',
+    'HTTPS://Example.TEST/Path/',
+    'https://example.test/a%20b/',
+  ])('T003, FR-002, R-8: "%s" принимается без изменений', (url) => {
+    expect(wishUrlSchema.parse(url)).toBe(url);
+  });
+
+  it.each([
+    ['ftp://', 'ftp://example.test'],
+    ['javascript:', 'javascript:alert(1)'],
+    ['mailto:', 'mailto:anna@example.test'],
+    ['без схемы', 'example.test/a'],
+    ['без "//"', 'https:example.com'],
+    ['пробел в начале', ' https://example.test'],
+    ['пробел в конце', 'https://example.test '],
+    ['\\t внутри', 'https://example.test/a\tb'],
+    ['\\n внутри', 'https://example.test/a\nb'],
+    ['\\r внутри', 'https://example.test/a\rb'],
+    ['U+0000 внутри', 'https://example.test/a\u0000b'],
+    ['U+007F внутри', 'https://example.test/a\u007Fb'],
+  ])('T003, FR-008, R-8: %s → invalid_format', (_case, url) => {
+    expect(codesOf(wishUrlSchema.safeParse(url))).toEqual(['invalid_format']);
+  });
+
+  it.each(['', null, undefined])('T003, R-9: %j → null', (value) => {
+    expect(wishUrlSchema.parse(value)).toBeNull();
+  });
+});
+
+describe('T003 WishPrice (FR-009, R-5)', () => {
+  it.each(['0', '1500', '1500.5', '999999999'])('T003, FR-009: "%s" принимается', (price) => {
+    expect(wishPriceSchema.parse(price)).toBe(price);
+  });
+
+  it.each(['999999999.01', '1000000000', '9999999999'])(
+    'T003, R-5: "%s" → ровно одна ошибка too_big',
+    (price) => {
+      expect(codesOf(wishPriceSchema.safeParse(price))).toEqual(['too_big']);
+    },
+  );
+
+  it.each(['-1', '1.005', '1,5', '1e3', '01', '1 000'])(
+    'T003, R-5: "%s" → ровно одна ошибка invalid_format',
+    (price) => {
+      expect(codesOf(wishPriceSchema.safeParse(price))).toEqual(['invalid_format']);
+    },
+  );
+
+  it.each(['', null, undefined])('T003, R-9: %j → null', (value) => {
+    expect(wishPriceSchema.parse(value)).toBeNull();
+  });
+});
+
+describe('T003 WishInput (FR-010, R-9)', () => {
+  it('T003, R-9: необязательные поля отсутствуют → null', () => {
+    expect(wishInputSchema.parse({ title: 'A' })).toEqual({
+      title: 'A',
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+    });
+  });
+
+  it('T003, R-9: пустые строки → null', () => {
+    expect(
+      wishInputSchema.parse({ title: 'A', description: '', url: '', price: '', currency: '' }),
+    ).toEqual({ title: 'A', description: null, url: null, price: null, currency: null });
+  });
+
+  it('T003, FR-010: цена и валюта вместе принимаются', () => {
+    expect(wishInputSchema.parse({ title: 'A', price: '10', currency: 'USD' })).toMatchObject({
+      price: '10',
+      currency: 'USD',
+    });
+  });
+
+  it('T003, FR-010: цена без валюты → { path: "currency", code: "custom" }', () => {
+    expect(fieldsOf(wishInputSchema.safeParse({ title: 'A', price: '10', currency: '' }))).toEqual([
+      { path: 'currency', code: 'custom' },
+    ]);
+  });
+
+  it('T003, FR-010: валюта без цены → { path: "price", code: "custom" }', () => {
+    expect(
+      fieldsOf(wishInputSchema.safeParse({ title: 'A', price: null, currency: 'USD' })),
+    ).toEqual([{ path: 'price', code: 'custom' }]);
+  });
+
+  it('T003: поля вне схемы отбрасываются', () => {
+    const parsed = wishInputSchema.parse({
+      title: 'A',
+      familyId: WISH_ID,
+      ownerProfileId: WISH_ID,
+    });
+
+    expect(Object.keys(parsed).sort()).toEqual(
+      ['currency', 'description', 'price', 'title', 'url'].sort(),
+    );
+  });
+
+  it.each([
+    [{ title: '   ' }, [{ path: 'title', code: 'too_small' }]],
+    [{ title: 'A', url: 'ftp://example.test' }, [{ path: 'url', code: 'invalid_format' }]],
+    [{ title: 'A', price: '10' }, [{ path: 'currency', code: 'custom' }]],
+    [{ title: 'A', price: '10', currency: 'usd' }, [{ path: 'currency', code: 'invalid_value' }]],
+    [{ title: 'A', price: '1.005', currency: 'USD' }, [{ path: 'price', code: 'invalid_format' }]],
+    [{ title: 'A', price: '1000000000', currency: 'USD' }, [{ path: 'price', code: 'too_big' }]],
+  ])('T003, «Примеры ошибок валидации»: %j → %j', (body, fields) => {
+    expect(fieldsOf(wishInputSchema.safeParse(body))).toEqual(fields);
+  });
+});
+
+describe('T003 Wish (R-13)', () => {
+  it('T003: ключи — ровно id, title, description, url, price, currency, createdAt', () => {
+    expect(Object.keys(wishSchema.shape).sort()).toEqual(
+      ['createdAt', 'currency', 'description', 'id', 'price', 'title', 'url'].sort(),
+    );
+  });
+
+  it('T003: желание из контракта принимается', () => {
+    expect(wishSchema.parse(wish)).toEqual(wish);
+  });
+
+  it('T003, R-13: .encode отбрасывает familyId, ownerProfileId, deletedAt', () => {
+    const encoded = wishSchema.encode({
+      ...wish,
+      familyId: WISH_ID,
+      ownerProfileId: WISH_ID,
+      deletedAt: null,
+    } as z.input<typeof wishSchema>);
+
+    expect(encoded).toEqual(wish);
+  });
+
+  it('T003: цена ответа — ровно два знака после точки', () => {
+    expect(wishSchema.safeParse({ ...wish, price: '1500' }).success).toBe(false);
+  });
+});
+
+describe('T003 WishPoolQuery (R-3)', () => {
+  it('T003, R-3: без cursor принимается', () => {
+    expect(wishPoolQuerySchema.parse({})).toEqual({});
+  });
+
+  it.each([1, 128])('T003, R-3: cursor длиной %i принимается', (length) => {
+    const cursor = 'c'.repeat(length);
+
+    expect(wishPoolQuerySchema.parse({ cursor })).toEqual({ cursor });
+  });
+
+  it.each([
+    ['', 'too_small'],
+    ['c'.repeat(129), 'too_big'],
+  ])('T003, R-3: cursor %j → %s', (cursor, code) => {
+    expect(codesOf(wishPoolQuerySchema.safeParse({ cursor }))).toEqual([code]);
+  });
+
+  it('T003, R-3: содержимое курсора не проверяется', () => {
+    expect(wishPoolQuerySchema.safeParse({ cursor: 'не base64url|!' }).success).toBe(true);
+  });
+});
+
+describe('T003 WishPoolResponse', () => {
+  it('T003: страница с курсором принимается', () => {
+    const response = { wishes: [wish], nextCursor: 'c'.repeat(128) };
+
+    expect(wishPoolResponseSchema.parse(response)).toEqual(response);
+  });
+
+  it('T003: последняя страница — nextCursor null', () => {
+    expect(wishPoolResponseSchema.parse({ wishes: [], nextCursor: null })).toEqual({
+      wishes: [],
+      nextCursor: null,
+    });
+  });
+});

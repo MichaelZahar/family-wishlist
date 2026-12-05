@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { AppError } from '../plugins/errors.js';
-import { assertCan, can, type Action, type Actor } from './policy.js';
+import { assertCan, can, ownPool, type Action, type Actor, type WishScope } from './policy.js';
 
 // Источник: docs/permissions.md, блок «Семья». Каждая ячейка — отдельный случай (N-SEC-01).
 
@@ -106,5 +106,76 @@ describe('T014 полнота матрицы', () => {
 
     expect(CELLS).toHaveLength(10);
     expect(keys.size).toBe(10);
+  });
+});
+
+// F2 T009: docs/permissions.md, блок «Пул желаний», столбец «Владелец» (research.md, R-1, R-18).
+// Ячейки «Член семьи» ❌ и «admin» ❌ проверяются в тестах API через expectIsolated (R-1,
+// «Перенос столбцов матрицы»): роль действие разрешает, чужой пул вне области ownPool.
+
+interface OwnerCell {
+  row: string;
+  action: Action;
+  role: Role;
+}
+
+const WISH_POOL_OWNER_CELLS: OwnerCell[] = [
+  { row: 'Видеть весь пул', action: 'wishPool.view', role: 'member' },
+  { row: 'Видеть весь пул', action: 'wishPool.view', role: 'admin' },
+  { row: 'Создать / изменить / удалить желание', action: 'wishPool.edit', role: 'member' },
+  { row: 'Создать / изменить / удалить желание', action: 'wishPool.edit', role: 'admin' },
+];
+
+describe('F2 T009 N-SEC-01 матрица прав «Пул желаний», столбец «Владелец»', () => {
+  it.each(WISH_POOL_OWNER_CELLS)(
+    'F2 T009 R-1 «Владелец» ✅ «$row» ($action), $role → can = true',
+    ({ action, role }) => {
+      expect(can(actorWith(role), action)).toBe(true);
+    },
+  );
+
+  it.each(WISH_POOL_OWNER_CELLS)(
+    'F2 T009 R-1 «Владелец» ✅ «$row» ($action), $role → assertCan не бросает',
+    ({ action, role }) => {
+      expect(() => assertCan(actorWith(role), action)).not.toThrow();
+    },
+  );
+
+  it('F2 T009 N-SEC-01 покрыты 4 ячейки: 2 действия × 2 роли', () => {
+    const keys = new Set(WISH_POOL_OWNER_CELLS.map((cell) => `${cell.action}:${cell.role}`));
+
+    expect(keys.size).toBe(4);
+  });
+});
+
+describe('F2 T009 R-1 область ownPool', () => {
+  it.each(['member', 'admin'] as const)(
+    'F2 T009 R-1 «Владелец»: ownPool(%s) — familyId и ownerProfileId актора',
+    (role) => {
+      const actor = actorWith(role);
+
+      expect(ownPool(actor)).toEqual({
+        familyId: actor.familyId,
+        ownerProfileId: actor.profileId,
+      });
+    },
+  );
+
+  it('F2 T009 R-1: область зависит только от актора — другой профиль, другая область', () => {
+    const owner = actorWith('member');
+    const other: Actor = { ...owner, profileId: '00000000-0000-4000-8000-000000000004' };
+
+    expect(ownPool(other)).toEqual({
+      familyId: owner.familyId,
+      ownerProfileId: '00000000-0000-4000-8000-000000000004',
+    });
+    expect(ownPool(other)).not.toEqual(ownPool(owner));
+  });
+
+  it('F2 T009 R-1: объектный литерал не присваивается брендированному WishScope', () => {
+    // @ts-expect-error WishScope создаёт только authz через ownPool (R-1).
+    const forged: WishScope = { familyId: 'f', ownerProfileId: 'p' };
+
+    expect(forged).toBeDefined();
   });
 });

@@ -8,6 +8,7 @@ import {
   profile,
   session,
   user,
+  wish,
 } from '../db/schema/index.js';
 import {
   addMember,
@@ -15,6 +16,7 @@ import {
   createInvitation,
   createTestContext,
   createTwoFamilies,
+  createWish,
   INVITATION_TTL_MS,
   invitationTokenHash,
   resetDb,
@@ -179,6 +181,71 @@ describe('T013 тестовые фабрики', () => {
       usedByProfileId: null,
       revokedAt: expect.any(Date) as Date,
     });
+  });
+
+  it('T011 createWish: без переопределений — валидное желание в пуле профиля своей семьи (D-01)', async () => {
+    const { family, admin } = await createFamily(ctx);
+
+    const created = await createWish(ctx, { family, profileId: admin.profileId });
+    const rows = await ctx.db.select().from(wish);
+
+    expect(rows).toEqual([created]);
+    expect(created).toMatchObject({
+      familyId: family.id,
+      ownerProfileId: admin.profileId,
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      deletedAt: null,
+    });
+    expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(created.title.length).toBeGreaterThan(0);
+    expect(created.title).toBe(created.title.trim());
+    expect(created.createdAt).toBeInstanceOf(Date);
+  });
+
+  it('T011 createWish: поля переопределяются, цена — строка numeric(11, 2) (R-5, D-09)', async () => {
+    const { family } = await createFamily(ctx);
+    const owner = await addMember(ctx, family);
+    const createdAt = new Date('2026-01-02T03:04:05.678Z');
+    const deletedAt = new Date('2026-02-03T04:05:06.000Z');
+
+    const created = await createWish(ctx, {
+      family,
+      profileId: owner.profileId,
+      title: 'Велосипед',
+      description: 'Горный, 26 дюймов',
+      url: 'https://shop.example.test/bike',
+      price: '1500.5',
+      currency: 'EUR',
+      createdAt,
+      deletedAt,
+    });
+    const [row] = await ctx.db.select().from(wish).where(eq(wish.id, created.id));
+
+    expect(row).toEqual({
+      id: created.id,
+      familyId: family.id,
+      ownerProfileId: owner.profileId,
+      title: 'Велосипед',
+      description: 'Горный, 26 дюймов',
+      url: 'https://shop.example.test/bike',
+      price: '1500.50',
+      currency: 'EUR',
+      createdAt,
+      deletedAt,
+    });
+  });
+
+  it('T011 createWish: два вызова — разные желания с разными названиями', async () => {
+    const { family, admin } = await createFamily(ctx);
+
+    const first = await createWish(ctx, { family, profileId: admin.profileId });
+    const second = await createWish(ctx, { family, profileId: admin.profileId });
+
+    expect(first.id).not.toBe(second.id);
+    expect(first.title).not.toBe(second.title);
   });
 
   it('T013 resetDb: очищает таблицы схемы, миграции остаются', async () => {

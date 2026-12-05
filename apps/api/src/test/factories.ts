@@ -6,7 +6,7 @@ import { type Auth, createAuth } from '../auth/auth.js';
 import { runWithProfileInput } from '../auth/profile-context.js';
 import { type Config, loadConfig } from '../config.js';
 import type { Db } from '../db/client.js';
-import { familyInvitation, profile } from '../db/schema/index.js';
+import { familyInvitation, profile, wish } from '../db/schema/index.js';
 import { createTestDb } from './db.js';
 
 // Тестовые фабрики (T013). Данные создаются через auth.api.* экземпляра из createAuth(),
@@ -262,4 +262,41 @@ export async function createInvitation(
   }
 
   return { id: row.id, token, tokenHash, familyId: family.id, createdAt, expiresAt };
+}
+
+// --- Желания (F2, T011) ---
+
+export type TestWish = typeof wish.$inferSelect;
+
+type WishFields = Partial<
+  Pick<
+    typeof wish.$inferInsert,
+    'title' | 'description' | 'url' | 'price' | 'currency' | 'createdAt' | 'deletedAt'
+  >
+>;
+
+// Желание в пуле профиля. Прямая вставка: состояния «удалено» и заданное `createdAt` через API
+// не получить. Без переопределений — валидное абстрактное желание без необязательных полей.
+export async function createWish(
+  ctx: TestContext,
+  opts: { family: TestFamily; profileId: string } & WishFields,
+): Promise<TestWish> {
+  const { family, profileId, ...fields } = opts;
+  sequence += 1;
+
+  const [row] = await ctx.db
+    .insert(wish)
+    .values({
+      familyId: family.id,
+      ownerProfileId: profileId,
+      title: `Wish ${sequence}`,
+      ...fields,
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: желание не создано');
+  }
+
+  return row;
 }
