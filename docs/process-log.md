@@ -277,9 +277,13 @@ T082. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | Бриф | 2026-12-05 | `architect` — 2 |
 | specify | 2026-12-05 | `architect` — 1 |
 | plan | 2026-12-05 | `architect` — 1 |
-| tasks | TBD | TBD |
+| tasks | 2026-12-05 | `architect` — 1 |
 | implement, US1 | TBD | TBD |
+| implement, US2 | TBD | TBD |
+| implement, US3 | TBD | TBD |
+| implement, US4 | TBD | TBD |
+| implement, US5 | TBD | TBD |
 | Ревью | TBD | TBD |
 | Финальная проверка | TBD | TBD |
 
-Строки implement — по одной на user story; добавляются после tasks.
+Строки implement — по одной на user story (`specs/002-wish-pool/tasks.md`, US1…US5).
