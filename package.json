@@ -22,7 +22,9 @@
     "db:seed": "tsx --conditions=@family-wishlist/source --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/db-seed.ts",
     "prepare": "husky",
     "e2e": "playwright test",
-    "db:generate": "pnpm --filter @family-wishlist/api db:generate"
+    "db:generate": "pnpm --filter @family-wishlist/api db:generate",
+    "wt:new": "tsx scripts/worktree/wt-new.ts",
+    "wt:rm": "tsx scripts/worktree/wt-rm.ts"
   },
   "lint-staged": {
     "*.{ts,tsx,js,mjs,cjs}": [

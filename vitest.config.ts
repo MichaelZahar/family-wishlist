@@ -57,6 +57,15 @@ export default defineConfig({
         },
       },
       {
+        // Чистая логика служебных скриптов: `pnpm wt:new`, `pnpm wt:rm` (ADR-006).
+        test: {
+          name: 'scripts',
+          root: 'scripts',
+          environment: 'node',
+          include: ['**/*.test.ts'],
+        },
+      },
+      {
         plugins: [react()],
         resolve: { conditions: [sourceCondition, ...defaultClientConditions] },
         test: {

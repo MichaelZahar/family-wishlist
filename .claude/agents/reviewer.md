@@ -10,7 +10,7 @@ tools: Read, Grep, Glob, Bash
 
 ## Вход
 
-- Дифф: `git diff main...HEAD` либо диапазон, названный оркестратором.
+- Дифф: `git fetch`, затем `git diff origin/main...HEAD` либо диапазон, названный оркестратором. Локальный `main` может отставать от `origin/main`.
 - `specs/<NNN-feature>/spec.md`, `plan.md`, `tasks.md`, `contracts/`, `docs/constitution.md`, `CLAUDE.md`.
 
 Выводы строятся по диффу и документам, не по описанию автора.
@@ -30,7 +30,7 @@ tools: Read, Grep, Glob, Bash
 | 9   | Документы и `CLAUDE.md` обновлены вместе с поведением                        | C7, C16             |
 | 10  | `pnpm lint && pnpm typecheck && pnpm test` — код 0                           | C1                  |
 
-Bash — только для чтения: `git diff`, `git log`, запуск тестов и линтера.
+Bash — только для чтения: `git fetch`, `git diff`, `git log`, запуск тестов и линтера.
 
 ## Отчёт
 

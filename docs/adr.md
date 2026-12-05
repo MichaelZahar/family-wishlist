@@ -225,7 +225,7 @@
 | Тесты | Vitest против отдельной тестовой БД; Playwright локально |
 | Worktree | Один контейнер Postgres; БД `wishlist_<branch>` и порты API/Vite — на каждый worktree, через `.env.local` |
 
-Команды: `pnpm db:up`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev`, `pnpm test`, `pnpm e2e`, `pnpm wt:new <feature>`.
+Команды: `pnpm db:up`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev`, `pnpm test`, `pnpm e2e`, `pnpm wt:new <branch>`, `pnpm wt:rm <branch>`.
 
 **Контуры проверки:** локально (секунды) → CI на PR с Postgres-сервисом (минуты) → прод на Railway после merge. Preview-окружения Railway на PR — TBD: после фазы 3.
 
@@ -240,6 +240,19 @@
 
 - Агент НЕ ДОЛЖЕН запускать миграции и тесты против чужой БД worktree.
 - Сброс окружения: `docker compose down -v` + `pnpm db:up && pnpm db:migrate && pnpm db:seed`.
+- Строка «Worktree» решения уточняется: имя БД строится из slug, не из ветки как есть.
+
+| Параметр | Значение |
+| --- | --- |
+| Ветка | `NNN-<имя>`, `chore/<имя>`, `fix/<имя>` |
+| Каталог | `../family-wishlist-<ветка>`, `/` → `-`; от `origin/main` |
+| slug | Ветка, `-` и `/` → `_`; ≤ 49 символов: имя БД Postgres ≤ 63 байт |
+| БД | `wishlist_<slug>`, тестовая — `wishlist_<slug>_test` |
+| Порты | Слот n ≥ 1, первый свободный: API 3000+10n, web 5173+10n. Слот 0 — основной worktree |
+| `.env.local` | Права 0600: БД, порты, `APP_URL` |
+
+- `pnpm wt:new` и `pnpm wt:rm` работают только с локальным Postgres: `DATABASE_URL` на `localhost`, `127.0.0.1` или `[::1]`.
+- `pnpm wt:rm` отказывает при незакоммиченных изменениях и для основного worktree; ветку не удаляет.
 - Dev-контейнер для автономных агентов — TBD, фаза 4.
 
 ## ADR-005. Доступ к вишлисту по ссылке
