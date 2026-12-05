@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-05
 
-**Status**: Draft
+**Status**: Approved
 
 **Input**: User description: "docs/briefs/F2-wish-pool.md"
 

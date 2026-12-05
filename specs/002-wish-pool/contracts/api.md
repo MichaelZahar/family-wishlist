@@ -11,23 +11,24 @@
 - Лимитов частоты нет (`spec.md`, Assumptions); принятый риск — `research.md`, R-19.
 - Все роуты — с сессией. Действие проверяет `assertCan`; поиск ограничен пулом актора `ownPool(actor)` (`research.md`, R-1).
 - `404 NOT_FOUND` — один ответ для несуществующего, удалённого, чужого в семье, чужой семьи желания и `wishId` не в формате UUID (FR-029). Тело — только конверт: `{ "error": { "code": "NOT_FOUND", "message": "NOT_FOUND" } }`.
-- Порядок отказов: `403 ORIGIN_NOT_ALLOWED` → `400` по телу и query-строке → `401` → `404` (`research.md`, R-2).
+- Порядок отказов: `403 ORIGIN_NOT_ALLOWED` → `400` по телу и query-строке → `401` → `403 FORBIDDEN` → `404` (`research.md`, R-2).
+- `403 FORBIDDEN` — отказ `assertCan`. В F2 обе роли имеют оба действия: ответ проверяется тестом с подменой `assertCan` (C19).
 - `familyId`, `ownerProfileId` и прочие поля вне схемы в теле игнорируются: семья и владелец — только из актора.
 - Ответы с желанием не содержат данных о бронях (FR-031, N-PRV-01; `research.md`, R-13).
 - Система не обращается по `url` желания (FR-003).
 
 ## Типы
 
-| Тип                | Поля и правила                                                                                                             |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `CurrencyCode`     | Код из `CURRENCY_CODES` — ISO 4217 List One без `XTS` и `XXX` (`research.md`, R-6)                                         |
-| `WishTitle`        | Строка; обрезка пробелов по краям; 1…200 (FR-006)                                                                          |
-| `WishDescription`  | Строка; обрезка пробелов по краям; ≤ 2000 (FR-007)                                                                         |
-| `WishUrl`          | Строка ≤ 2048; схема `http`/`https` с `://`; без пробелов по краям и управляющих символов ASCII; не меняется (FR-008; R-8) |
-| `WishPrice`        | Строка `^(0\|[1-9][0-9]{0,8})(\.[0-9]{1,2})?$`, значение ≤ 999 999 999 (FR-009; R-5)                                       |
-| `WishInput`        | `{ title, description?, url?, price?, currency? }`                                                                         |
-| `Wish`             | `{ id, title, description, url, price, currency, createdAt }`                                                              |
-| `WishPoolResponse` | `{ wishes: Wish[], nextCursor }`                                                                                           |
+| Тип                | Поля и правила                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `CurrencyCode`     | Код из `CURRENCY_CODES` — ISO 4217 List One без `XTS` и `XXX` (`research.md`, R-6)                                              |
+| `WishTitle`        | Строка; обрезка пробелов по краям; 1…200 (FR-006)                                                                               |
+| `WishDescription`  | Строка; обрезка пробелов по краям; ≤ 2000 (FR-007)                                                                              |
+| `WishUrl`          | Строка ≤ 2048; схема `http`/`https` с `://`; без пробелов по краям и управляющих символов ASCII; не меняется (FR-008; R-8)      |
+| `WishPrice`        | Строка `^(0\|[1-9][0-9]*)(\.[0-9]{1,2})?$`, иначе `invalid_format`; затем значение ≤ 999 999 999, иначе `too_big` (FR-009; R-5) |
+| `WishInput`        | `{ title, description?, url?, price?, currency? }`                                                                              |
+| `Wish`             | `{ id, title, description, url, price, currency, createdAt }`                                                                   |
+| `WishPoolResponse` | `{ wishes: Wish[], nextCursor }`                                                                                                |
 
 `WishInput`:
 
@@ -53,13 +54,14 @@
 | --- | ------------------------ | -------------------- | ------------------- | ---------------------- | -------------------------- | ------------------------------ |
 | W-1 | `GET /wishes`            | `wishPool.view`      | query `{ cursor? }` | `200 WishPoolResponse` | `400`, `401`               | FR-013, FR-014, FR-016, FR-017 |
 | W-2 | `POST /wishes`           | `wishPool.edit`      | `WishInput`         | `201 Wish`             | `400`, `401`, `403`        | FR-001…FR-012, FR-033          |
-| W-3 | `GET /wishes/:wishId`    | `wishPool.view`      | —                   | `200 Wish`             | `401`, `404`               | FR-015, FR-027…FR-029          |
+| W-3 | `GET /wishes/:wishId`    | `wishPool.view`      | —                   | `200 Wish`             | `400`, `401`, `403`, `404` | FR-015, FR-027…FR-029          |
 | W-4 | `PUT /wishes/:wishId`    | `wishPool.edit`      | `WishInput`         | `200 Wish`             | `400`, `401`, `403`, `404` | FR-020, FR-021, FR-025, FR-033 |
-| W-5 | `DELETE /wishes/:wishId` | `wishPool.edit`      | —                   | `204`                  | `401`, `403`, `404`        | FR-022…FR-025, FR-033          |
+| W-5 | `DELETE /wishes/:wishId` | `wishPool.edit`      | —                   | `204`                  | `400`, `401`, `403`, `404` | FR-022…FR-025, FR-033          |
 
 Уточнения:
 
 - W-1: без `cursor` — первая страница. `cursor` не декодируется или содержит невалидные дату и UUID — `400 VALIDATION_ERROR`, `fields: [{ "path": "cursor", "code": "invalid_format" }]`.
+- W-1: курсор проверяет схема query роута до обработчика (`research.md`, R-3): невалидный `cursor` — `400` и без сессии.
 - W-1: следующая страница продолжает после желания, от которого выдан курсор, даже если оно удалено или после выдачи создавались другие желания (FR-017).
 - W-1: прочие параметры query-строки игнорируются.
 - W-2: новое желание — в пуле профиля актора; `createdAt` задаёт сервер (FR-005, ✅ Q-28).
@@ -67,35 +69,39 @@
 - W-4, W-5: удалённое желание — `404`; восстановления нет (FR-024).
 - W-5: строка остаётся в БД с `deleted_at` (D-09, FR-023). Подтверждение — на стороне web («Страницы web»).
 - W-4, W-5: условий о бронях нет (FR-025).
-- W-3, W-4, W-5: `wishId` длиннее 100 символов — ошибка маршрутизатора F1: `400 VALIDATION_ERROR`, `fields: []`.
+- W-3, W-4, W-5: `400` — `wishId` длиннее 100 символов (ошибка маршрутизатора F1: `VALIDATION_ERROR`, `fields: []`) или, для W-4, невалидное тело. `wishId` не в формате UUID — `404`.
+- W-3, W-4, W-5: `403` — отказ `assertCan` (`FORBIDDEN`), для W-4, W-5 также `ORIGIN_NOT_ALLOWED`.
 - `HEAD /wishes` и `HEAD /wishes/:wishId` создаёт Fastify для `GET`; поведение — как у `GET` без тела.
 
 Примеры ошибок валидации:
 
-| Тело W-2                                                | `fields`                                            |
-| ------------------------------------------------------- | --------------------------------------------------- |
-| `{ "title": "   " }`                                    | `[{ "path": "title", "code": "too_small" }]`        |
-| `{ "title": "A", "url": "ftp://example.test" }`         | `[{ "path": "url", "code": "invalid_format" }]`     |
-| `{ "title": "A", "price": "10" }`                       | `[{ "path": "currency", "code": "custom" }]`        |
-| `{ "title": "A", "price": "10", "currency": "usd" }`    | `[{ "path": "currency", "code": "invalid_value" }]` |
-| `{ "title": "A", "price": "1.005", "currency": "USD" }` | `[{ "path": "price", "code": "invalid_format" }]`   |
+| Тело W-2                                                     | `fields`                                            |
+| ------------------------------------------------------------ | --------------------------------------------------- |
+| `{ "title": "   " }`                                         | `[{ "path": "title", "code": "too_small" }]`        |
+| `{ "title": "A", "url": "ftp://example.test" }`              | `[{ "path": "url", "code": "invalid_format" }]`     |
+| `{ "title": "A", "price": "10" }`                            | `[{ "path": "currency", "code": "custom" }]`        |
+| `{ "title": "A", "price": "10", "currency": "usd" }`         | `[{ "path": "currency", "code": "invalid_value" }]` |
+| `{ "title": "A", "price": "1.005", "currency": "USD" }`      | `[{ "path": "price", "code": "invalid_format" }]`   |
+| `{ "title": "A", "price": "1000000000", "currency": "USD" }` | `[{ "path": "price", "code": "too_big" }]`          |
 
 ## Схемы `packages/shared`
 
 Появятся в `packages/shared/src/wishes/`; реэкспорт — `packages/shared/src/index.ts`. Вносит `architect` первой задачей implement.
 
-| Экспорт                                                                        | Назначение                                                     |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `CURRENCY_CODES`, `currencyCodeSchema`, `CurrencyCode`                         | Список ISO 4217 и схема `CurrencyCode` (`currencies.ts`)       |
-| `WISH_POOL_PAGE_SIZE`                                                          | `50`                                                           |
-| `wishTitleSchema`, `wishDescriptionSchema`, `wishUrlSchema`, `wishPriceSchema` | Поля `WishInput`                                               |
-| `wishInputSchema`, `WishInput`                                                 | Тело W-2, W-4; входной тип — `z.input`, результат — `z.output` |
-| `wishSchema`, `Wish`                                                           | Ответ W-2…W-4; без `.transform()` (`research.md`, R-13)        |
-| `wishPoolQuerySchema`, `WishPoolQuery`                                         | Query W-1: `{ cursor?: string 1…128 }`                         |
-| `wishPoolResponseSchema`, `WishPoolResponse`                                   | Ответ W-1                                                      |
+| Экспорт                                                                        | Назначение                                                              |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `CURRENCY_CODES`, `currencyCodeSchema`, `CurrencyCode`                         | Список ISO 4217 и схема `CurrencyCode` (`currencies.ts`)                |
+| `WISH_POOL_PAGE_SIZE`                                                          | `50`                                                                    |
+| `wishTitleSchema`, `wishDescriptionSchema`, `wishUrlSchema`, `wishPriceSchema` | Поля `WishInput`                                                        |
+| `wishInputSchema`, `WishInput`                                                 | Тело W-2, W-4; входной тип — `z.input`, результат — `z.output`          |
+| `wishSchema`, `Wish`                                                           | Ответ W-2…W-4; без `.transform()` (`research.md`, R-13)                 |
+| `wishPoolQuerySchema`, `WishPoolQuery`                                         | Query W-1: `{ cursor?: string 1…128 }`; содержимое курсора не проверяет |
+| `wishPoolResponseSchema`, `WishPoolResponse`                                   | Ответ W-1                                                               |
+
+Принятая практика F1 (E-5, E-8): часть проверок входа — в API, а не в `packages/shared`.
 
 - Схема параметра `wishId` — в API: `z.string()`, формат проверяется после прав (C19).
-- Декодирование курсора — в API (`apps/api/src/modules/wishes/cursor.ts`): для клиента курсор непрозрачен.
+- Разбор курсора — в API (`apps/api/src/modules/wishes/cursor.ts`): для клиента курсор непрозрачен. Схема query роута — `wishPoolQuerySchema` с проверкой `decodeCursor` на поле `cursor` (`research.md`, R-3).
 
 ## Страницы web
 

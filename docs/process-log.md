@@ -278,6 +278,7 @@ T082. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | specify | 2026-12-05 | `architect` — 1 |
 | plan | 2026-12-05 | `architect` — 1 |
 | tasks | 2026-12-05 | `architect` — 1 |
+| analyze | 2026-12-05 | `reviewer` — 1, `architect` — 1 (исправления) |
 | implement, US1 | TBD | TBD |
 | implement, US2 | TBD | TBD |
 | implement, US3 | TBD | TBD |
@@ -287,3 +288,5 @@ T082. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | Финальная проверка | TBD | TBD |
 
 Строки implement — по одной на user story (`specs/002-wish-pool/tasks.md`, US1…US5).
+
+✅ Спека, план и задачи утверждены человеком 2026-12-05 после исправления находок `/speckit-analyze` (H1, H2, M1…M5, L1…L15; `specs/002-wish-pool/research.md`, «Правки по `/speckit-analyze`»).

@@ -29,13 +29,13 @@
 
 **Storage**: PostgreSQL 17; новая таблица `wish`, миграция `apps/api/drizzle/0001_*.sql` (`data-model.md`)
 
-**Testing**: Vitest — `shared` (схемы, список валют), `api` (`app.inject()` против `DATABASE_URL_TEST`, `expectIsolated`), `web` (Testing Library + jsdom); e2e — Playwright, сценарии AC-1…8; производительность — `RUN_PERF=1`
+**Testing**: Vitest — `shared` (схемы, список валют), `api` (`app.inject()` против `DATABASE_URL_TEST`, `expectIsolated`), `web` (Testing Library + jsdom); e2e — Playwright, сценарии AC-1…AC-7; AC-8 (другая семья) — только тестом API; производительность — `RUN_PERF=1`
 
 **Target Platform**: Linux-сервер (Railway, один сервис, ADR-002); браузеры из N-UX-03 — `Intl.NumberFormat` со строкой, `Intl.DisplayNames`
 
 **Project Type**: web-application — монорепо `apps/api`, `apps/web`, `packages/shared`
 
-**Performance Goals**: p95 ≤ 300 мс чтение (W-1, W-3), ≤ 500 мс запись (W-2, W-4, W-5) при 500 желаниях в пуле и 50 одновременных запросах (N-PERF-01, SC-009); страница ≤ 50 (N-PERF-04)
+**Performance Goals**: p95 ≤ 300 мс чтение (W-1, W-3), ≤ 500 мс запись (W-2, W-4, W-5) при 150 000 желаний (300 профилей × 500) и 50 одновременных запросах (N-PERF-01, SC-009; `research.md`, R-17); страница ≤ 50 (N-PERF-04)
 
 **Constraints**: `family_id` в таблице и в каждом запросе (C5); права только в `authz` (C12), до поиска и до проверки `wishId` (C19); полей брони в ответах нет (C13, N-PRV-01); запросов по ссылке желания нет (FR-003); `Origin` на изменяющих роутах (N-SEC-13); от 360 px (N-UX-01); строки в `ru` и `en` (N-UX-04); JS первой загрузки ≤ 250 КБ gzip (N-PERF-03)
 
@@ -130,14 +130,14 @@ apps/web/src/
 └── i18n/locales/                # ru.json, en.json: nav.wishes, wishes.*
 
 e2e/
-├── wishes.spec.ts               # AC-1…AC-8
+├── wishes.spec.ts               # AC-1…AC-7; AC-8 — тест API
 ├── a11y.spec.ts                 # + страницы F2 (R-16)
 └── mobile.spec.ts               # + страницы F2 при 360 px
 ```
 
 Тесты лежат рядом с кодом: `*.test.ts`, `*.test.tsx`.
 
-**Structure Decision**: существующее монорепо из ADR-001. Новые каталоги — `packages/shared/src/wishes`, `apps/api/src/modules/wishes`. Механизмы F1 переиспользуются без изменений: `registerOriginCheck`, конверт ошибок, `requireActor`, `isUuid`, `expectIsolated`, `ConfirmDialog`, `FormField`.
+**Structure Decision**: существующее монорепо из ADR-001. Новые каталоги — `packages/shared/src/wishes`, `apps/api/src/modules/wishes`. Механизмы F1 переиспользуются без изменений: `registerOriginCheck`, конверт ошибок, `requireActor` (`apps/api/src/auth/session.ts`), `isUuid` (`apps/api/src/db/uuid.ts`), `expectIsolated`, `ConfirmDialog`, `FormField`.
 
 ## Порядок реализации
 
@@ -147,9 +147,9 @@ e2e/
 | 2   | Таблица `wish`, миграция `0001`; действия и `ownPool` в `authz` с тестами матрицы                                            | 1          |
 | 3   | User Story 1: W-1 первая страница, W-2; пул, создание, пустое состояние                                                      | 2          |
 | 4   | `security-reviewer` по US1 (P-3, гейт 3)                                                                                     | 3          |
-| 5   | User Story 2: W-3; изоляция в семье и между семьями для W-1…W-5, записи `ISOLATION_COVERED_ROUTES`                           | 3          |
-| 6   | User Story 3: W-4, страница изменения                                                                                        | 5          |
-| 7   | User Story 4: W-5, удаление с подтверждением                                                                                 | 5          |
+| 5   | User Story 2: W-3; изоляция в семье и между семьями для W-1…W-3, запись `ISOLATION_COVERED_ROUTES` для W-3                   | 3          |
+| 6   | User Story 3: W-4, страница изменения; изоляция W-4, запись `ISOLATION_COVERED_ROUTES`                                       | 5          |
+| 7   | User Story 4: W-5, удаление с подтверждением; изоляция W-5, запись `ISOLATION_COVERED_ROUTES`                                | 5          |
 | 8   | User Story 5: курсор W-1, «Показать ещё»                                                                                     | 3          |
 | 9   | e2e, a11y, 360 px, производительность; запись в `docs/process-log.md`; финальное ревью `security-reviewer`, затем `reviewer` | 4–8        |
 
