@@ -8,12 +8,21 @@ import {
   readSecretLink,
   t,
   test,
+  uniqueSuffix,
 } from './support/app.ts';
-import { readSharedFamily, SHARED_ADMIN_STATE } from './support/shared-family.ts';
+import {
+  readSharedFamily,
+  SHARED_ADMIN_STATE,
+  SHARED_EMPTY_POOL_STATE,
+} from './support/shared-family.ts';
+import { createWishViaApi, poolItems, type WishRequest } from './support/wishes.ts';
 
 // T072 · N-UX-01, SC-009: все экраны F1 — `/register`, `/login`, `/invite`, `/reset-password`,
 // `/`, `/invitations`, `/settings` — при ширине 360 px без горизонтальной прокрутки.
-// Расход лимитов: 0 × E-1, 0 × E-10 (admin — общая семья прогона; приглашение не принимают).
+// T054 · F2, SC-010: `/wishes` пустой и с желаниями, `/wishes/new` с ошибками полей,
+// `/wishes/:wishId` с диалогом удаления, `/wishes/:wishId/edit`.
+// Расход лимитов: 0 × E-1, 0 × E-10 (admin — общая семья прогона; приглашение не принимают;
+// участник с пустым пулом создан в `setup`, его E-10 учтён там).
 
 test.use({ viewport: { width: 360, height: 740 } });
 
@@ -142,6 +151,115 @@ test.describe('admin общей семьи', () => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { level: 1, name: t('settings.title') })).toBeVisible();
     await expect(page.getByLabel(t('settings.language'), { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+// Желание с длинными значениями: название до 200 символов (FR-006), ссылка без мест переноса.
+function longWish(suffix: string): WishRequest {
+  return {
+    title: `360 px ${suffix} ${'длинное название желания '.repeat(10)}`.slice(0, 200).trim(),
+    description: `${'Описание желания. '.repeat(20)}${'б'.repeat(120)}`,
+    url: `https://example.test/${'path-segment-'.repeat(20)}?run=${suffix}`,
+    price: '999999999',
+    currency: 'AED',
+  };
+}
+
+test.describe('F2: участник общей семьи с пустым пулом', () => {
+  // T054. Профиль из `setup` (T053); желаний под ним не создают.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_EMPTY_POOL_STATE });
+
+  test('SC-010, N-UX-01: «/wishes» пустой при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    await page.goto('/wishes');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+    ).toBeVisible();
+    await expect(page.getByText(t('wishes.pool.empty'), { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+test.describe('F2: admin общей семьи', () => {
+  // T054. Желание сценария — W-2 из контекста страницы; пул admin делят сценарии.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('SC-010, N-UX-01: «/wishes» с желаниями при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const wish = await createWishViaApi(page, longWish(uniqueSuffix()));
+
+    await page.goto('/wishes');
+    await expect(
+      poolItems(page).getByRole('link', { name: wish.title, exact: true }),
+    ).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('SC-010, N-UX-01: «/wishes/new» при 360 px — без горизонтальной прокрутки, в том числе с ошибками полей', async ({
+    page,
+  }) => {
+    await page.goto('/wishes/new');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+    ).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    // Ошибки трёх полей; форма отклоняется до запроса: желание не создаётся.
+    await page.getByLabel(t('wishes.form.title'), { exact: true }).fill('   ');
+    await page.getByLabel(t('wishes.form.url'), { exact: true }).fill('ftp://example.test');
+    await page.getByLabel(t('wishes.form.price'), { exact: true }).fill('100');
+    await page.getByRole('button', { name: t('wishes.form.save') }).click();
+    await expect(page.getByLabel(t('wishes.form.title'), { exact: true })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(page.getByLabel(t('wishes.form.currency'), { exact: true })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(page).toHaveURL('/wishes/new');
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('SC-010, N-UX-01: «/wishes/:wishId» при 360 px — без горизонтальной прокрутки, в том числе с диалогом удаления', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const wish = await createWishViaApi(page, longWish(uniqueSuffix()));
+
+    await page.goto(`/wishes/${wish.id}`);
+    await expect(page.getByRole('heading', { level: 1, name: wish.title })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    // Диалог только открывается и закрывается отменой.
+    await page
+      .getByRole('main')
+      .getByRole('button', { name: t('wishes.view.delete'), exact: true })
+      .click();
+    const dialog = page.getByRole('alertdialog', { name: t('wishes.delete.confirmTitle') });
+    await expect(dialog).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await dialog.getByRole('button', { name: t('wishes.delete.cancel'), exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('SC-010, N-UX-01: «/wishes/:wishId/edit» при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const wish = await createWishViaApi(page, longWish(uniqueSuffix()));
+
+    await page.goto(`/wishes/${wish.id}/edit`);
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.edit.title') }),
+    ).toBeVisible();
+    await expect(page.getByLabel(t('wishes.form.title'), { exact: true })).toHaveValue(wish.title);
     await expectNoHorizontalScroll(page);
   });
 });

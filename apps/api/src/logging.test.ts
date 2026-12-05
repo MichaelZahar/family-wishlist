@@ -1,6 +1,13 @@
 import { inspect } from 'node:util';
 
-import type { InvitationCreated, Me, PasswordResetLink } from '@family-wishlist/shared';
+import {
+  WISH_POOL_PAGE_SIZE,
+  type InvitationCreated,
+  type Me,
+  type PasswordResetLink,
+  type Wish,
+  type WishPoolResponse,
+} from '@family-wishlist/shared';
 import {
   afterAll,
   afterEach,
@@ -16,7 +23,7 @@ import {
 import { familyInvitation, session, verification } from './db/schema/index.js';
 import { buildLoggerOptions } from './plugins/errors.js';
 import { createTestApp, type TestApp } from './test/app.js';
-import { resetDb } from './test/factories.js';
+import { addMember, createFamily, createWish, resetDb, sessionCookie } from './test/factories.js';
 import { cookieOf, expectEnvelope, type TestResponse } from './test/http.js';
 
 // T071. Источник: specs/001-auth-family/tasks.md T071; spec.md FR-032; docs/nfr.md N-PRV-03;
@@ -527,6 +534,229 @@ describe('T071 сквозной сценарий F1: в логах нет пер
       'cookie сессии': [adminCookie, memberCookie].flatMap(cookieForms),
       'токен приглашения': [invitationToken, BOGUS_INVITATION_TOKEN, 'invite#'],
       'токен сброса': [resetToken, BOGUS_RESET_TOKEN, 'reset-password#'],
+    });
+  });
+});
+
+// F2 T051. Источник: specs/002-wish-pool/tasks.md T051; docs/nfr.md N-PRV-03; конституция V, C14.
+// Пул желаний W-1…W-5, включая отказы: в выводе логгера и `console` нет email, значений cookie
+// и токенов сессии. Пользователи — фабриками с уникальными фиктивными email.
+const WISH_ADMIN_EMAIL = 'leak-t051-admin@example.test';
+const WISH_MEMBER_EMAIL = 'leak-t051-member@example.test';
+const WISH_STRANGER_EMAIL = 'leak-t051-stranger@example.test';
+const BOGUS_SESSION_TOKEN = 'leak-t051-bogus-session-token-000000';
+const WISH_UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+const WISH_BOGUS_CURSOR = 'leak-t051-bogus-cursor';
+// Желаний больше страницы: W-1 отдаёт курсор следующей страницы.
+const WISHES_BEYOND_PAGE = WISH_POOL_PAGE_SIZE + 1;
+
+describe('F2 T051 пул желаний W-1…W-5: в логах нет email, cookie и токенов сессии (N-PRV-03, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    options: { cookie?: string; payload?: object } = {},
+  ) {
+    const headers: Record<string, string> = {};
+
+    if (method !== 'GET') headers.origin = ctx.config.appUrl;
+    if (options.cookie) headers.cookie = options.cookie;
+
+    return ctx.app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it('T051 N-PRV-03, C14: W-2 → W-1 (две страницы) → W-3 → W-4 → W-5 и отказы 400, 401, 404 — в логах нет email, значений cookie и токенов сессии', async () => {
+    const { family, admin } = await createFamily(ctx, { admin: { email: WISH_ADMIN_EMAIL } });
+    const member = await addMember(ctx, family, { email: WISH_MEMBER_EMAIL });
+    const stranger = await createFamily(ctx, { admin: { email: WISH_STRANGER_EMAIL } });
+    const memberWish = await createWish(ctx, { family, profileId: member.profileId });
+
+    for (let index = 0; index < WISHES_BEYOND_PAGE; index += 1) {
+      await createWish(ctx, { family, profileId: admin.profileId });
+    }
+
+    const adminCookie = await sessionCookie(ctx, admin);
+    const memberCookie = await sessionCookie(ctx, member);
+    const strangerCookie = await sessionCookie(ctx, stranger.admin);
+    const cookieName = adminCookie.slice(0, adminCookie.indexOf('='));
+    const bogusCookie = `${cookieName}=${BOGUS_SESSION_TOKEN}.leak-t051-bogus-signature`;
+
+    let requests = 0;
+    const step = async (response: Promise<TestResponse>, status: number) => {
+      requests += 1;
+      const result = await response;
+
+      expect(result.statusCode, `${result.statusCode} вместо ${status}`).toBe(status);
+
+      return result;
+    };
+    const input = {
+      title: 'Leak check wish',
+      description: 'Описание',
+      url: 'https://example.test/item?ref=1',
+      price: '1500.5',
+      currency: 'RUB',
+    };
+
+    // W-2: создание; невалидное тело; без сессии; с поддельной cookie.
+    const created = (
+      await step(send('POST', '/api/wishes', { cookie: adminCookie, payload: input }), 201)
+    ).json<Wish>();
+    await step(
+      send('POST', '/api/wishes', { cookie: adminCookie, payload: { ...input, title: '   ' } }),
+      400,
+    );
+    await step(send('POST', '/api/wishes', { payload: input }), 401);
+    await step(send('POST', '/api/wishes', { cookie: bogusCookie, payload: input }), 401);
+
+    // W-1: первая и вторая страница; невалидный курсор; без сессии; с поддельной cookie.
+    const firstPage = (
+      await step(send('GET', '/api/wishes', { cookie: adminCookie }), 200)
+    ).json<WishPoolResponse>();
+    expect(firstPage.nextCursor).not.toBeNull();
+    await step(
+      send('GET', `/api/wishes?cursor=${encodeURIComponent(firstPage.nextCursor ?? '')}`, {
+        cookie: adminCookie,
+      }),
+      200,
+    );
+    await step(
+      send('GET', `/api/wishes?cursor=${WISH_BOGUS_CURSOR}`, { cookie: adminCookie }),
+      400,
+    );
+    await step(send('GET', '/api/wishes'), 401);
+    await step(send('GET', '/api/wishes', { cookie: bogusCookie }), 401);
+
+    // W-3: своё; чужое в семье; другой семьи; несуществующее; не-UUID; без сессии.
+    await step(send('GET', `/api/wishes/${created.id}`, { cookie: adminCookie }), 200);
+    await step(send('GET', `/api/wishes/${memberWish.id}`, { cookie: adminCookie }), 404);
+    await step(send('GET', `/api/wishes/${created.id}`, { cookie: strangerCookie }), 404);
+    await step(send('GET', `/api/wishes/${WISH_UNKNOWN_ID}`, { cookie: memberCookie }), 404);
+    await step(send('GET', '/api/wishes/not-a-uuid', { cookie: memberCookie }), 404);
+    await step(send('GET', `/api/wishes/${created.id}`), 401);
+
+    // W-4: замена полей; невалидное тело; чужое желание; без сессии.
+    await step(
+      send('PUT', `/api/wishes/${created.id}`, {
+        cookie: adminCookie,
+        payload: { ...input, title: 'Leak check wish 2' },
+      }),
+      200,
+    );
+    await step(
+      send('PUT', `/api/wishes/${created.id}`, {
+        cookie: adminCookie,
+        payload: { ...input, currency: null },
+      }),
+      400,
+    );
+    await step(
+      send('PUT', `/api/wishes/${memberWish.id}`, { cookie: adminCookie, payload: input }),
+      404,
+    );
+    await step(send('PUT', `/api/wishes/${created.id}`, { payload: input }), 401);
+
+    // W-5: удаление; повторное; чужое; с поддельной cookie.
+    await step(send('DELETE', `/api/wishes/${created.id}`, { cookie: adminCookie }), 204);
+    await step(send('DELETE', `/api/wishes/${created.id}`, { cookie: adminCookie }), 404);
+    await step(send('DELETE', `/api/wishes/${memberWish.id}`, { cookie: strangerCookie }), 404);
+    await step(send('DELETE', `/api/wishes/${created.id}`, { cookie: bogusCookie }), 401);
+
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+
+    expect(sessionRows.length).toBeGreaterThanOrEqual(3);
+
+    // Каждый запрос дошёл до логгера: без этого отсутствие секретов ничего не доказывает.
+    const lines = loggedLines();
+    const incoming = lines.filter((line) => line.req !== undefined);
+    const routes = new Set(incoming.map((line) => `${line.req?.method} ${line.req?.url}`));
+
+    expect(incoming.length).toBe(requests);
+    expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+    for (const route of [
+      'POST /api/wishes',
+      'GET /api/wishes',
+      `GET /api/wishes/${created.id}`,
+      `PUT /api/wishes/${created.id}`,
+      `DELETE /api/wishes/${created.id}`,
+    ]) {
+      expect(routes.has(route), `запрос ${route} в логе`).toBe(true);
+    }
+
+    expectNoSecrets({
+      email: [WISH_ADMIN_EMAIL, WISH_MEMBER_EMAIL, WISH_STRANGER_EMAIL],
+      'cookie сессии': [adminCookie, memberCookie, strangerCookie].flatMap(cookieForms),
+      'поддельная cookie': [BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
     });
   });
 });
