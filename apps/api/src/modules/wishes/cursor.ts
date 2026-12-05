@@ -7,8 +7,10 @@ export type WishCursor = { createdAt: Date; id: string };
 
 const SEPARATOR = '|';
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-// Формат Date.prototype.toISOString, включая расширенный год.
-const ISO_RE = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+// Формат Date.prototype.toISOString только с четырёхзначным годом 0001…9999. Расширенный
+// (`+275760-…`, `+010000-…`) и отрицательный (`-000001-…`) годы допустимы для Date, но не для
+// timestamptz Postgres либо за пределом Date: курсор с ними отклоняет схема, а не БД (S-3).
+const ISO_RE = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export function encodeCursor(cursor: WishCursor): string {
   return Buffer.from(`${cursor.createdAt.toISOString()}${SEPARATOR}${cursor.id}`, 'utf8').toString(

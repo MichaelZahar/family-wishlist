@@ -1,11 +1,11 @@
 import { WISH_POOL_PAGE_SIZE, type Wish, type wishInputSchema } from '@family-wishlist/shared';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 
 import type { WishScope } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { wish } from '../../db/schema/index.js';
-import { encodeCursor } from './cursor.js';
+import { encodeCursor, type WishCursor } from './cursor.js';
 
 // Желания пула (specs/002-wish-pool/data-model.md, «wish»; I-1, I-3). Каждый метод принимает
 // WishScope первым аргументом и фильтрует по family_id и owner_profile_id (C5, I-2): область
@@ -79,13 +79,21 @@ async function createWish(db: Db, scope: WishScope, input: WishInputValues): Pro
   return toWish(row);
 }
 
-// W-1, первая страница (R-3): на одну строку больше страницы — признак следующей.
+// Строки строго после курсора в порядке пула (R-3, FR-017). Значения курсора — только параметры
+// запроса (S-3). Курсор хранит created_at с точностью до миллисекунды, как timestamptz(3) (R-4):
+// сравнение точное, явное приведение типа исключает разбор параметра как text.
+function after(cursor: WishCursor): SQL {
+  return sql`(${wish.createdAt}, ${wish.id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
+}
+
+// W-1 (R-3): на одну строку больше страницы — признак следующей. Курсор только сужает выборку:
+// область и deleted_at IS NULL остаются в WHERE (S-3). Курсор от чужого пула сдвигает лишь позицию.
 // Порядок совпадает с wish_pool_idx (DESC NULLS FIRST — умолчание для DESC), поэтому без nullsLast.
-async function listPage(db: Db, scope: WishScope): Promise<WishPage> {
+async function listPage(db: Db, scope: WishScope, cursor?: WishCursor): Promise<WishPage> {
   const rows = await db
     .select(wishColumns)
     .from(wish)
-    .where(and(inScope(scope), isNull(wish.deletedAt)))
+    .where(and(inScope(scope), isNull(wish.deletedAt), cursor ? after(cursor) : undefined))
     .orderBy(desc(wish.createdAt), desc(wish.id))
     .limit(WISH_POOL_PAGE_SIZE + 1);
 
@@ -111,17 +119,57 @@ async function findWish(db: Db, scope: WishScope, wishId: string): Promise<Wish 
   return row ? toWish(row) : null;
 }
 
+// W-4. Полная замена полей (R-10): отсутствующие необязательные поля уже null после схемы.
+// Один условный UPDATE: вне области, удалённое или несуществующее — null (R-2, FR-024);
+// created_at не меняется (FR-021, I-4).
+async function updateWish(
+  db: Db,
+  scope: WishScope,
+  wishId: string,
+  input: WishInputValues,
+): Promise<Wish | null> {
+  const [row] = await db
+    .update(wish)
+    .set({
+      title: input.title,
+      description: input.description,
+      url: input.url,
+      price: input.price,
+      currency: input.currency,
+    })
+    .where(and(inScope(scope), eq(wish.id, wishId), isNull(wish.deletedAt)))
+    .returning(wishColumns);
+
+  return row ? toWish(row) : null;
+}
+
+// W-5. Мягкое удаление (D-09, R-11): строка остаётся с deleted_at. Повторное удаление не находит
+// строку и не меняет deleted_at — false, обработчик отвечает 404 (FR-024).
+async function deleteWish(db: Db, scope: WishScope, wishId: string): Promise<boolean> {
+  const rows = await db
+    .update(wish)
+    .set({ deletedAt: sql`now()` })
+    .where(and(inScope(scope), eq(wish.id, wishId), isNull(wish.deletedAt)))
+    .returning({ id: wish.id });
+
+  return rows.length > 0;
+}
+
 export interface WishRepository {
   createWish(scope: WishScope, input: WishInputValues): Promise<Wish>;
-  listPage(scope: WishScope): Promise<WishPage>;
+  listPage(scope: WishScope, after?: WishCursor): Promise<WishPage>;
   findWish(scope: WishScope, wishId: string): Promise<Wish | null>;
+  updateWish(scope: WishScope, wishId: string, input: WishInputValues): Promise<Wish | null>;
+  deleteWish(scope: WishScope, wishId: string): Promise<boolean>;
 }
 
 // Методы принимают WishScope первым аргументом; соединение с БД связано заранее.
 export function createWishRepository(db: Db): WishRepository {
   return {
     createWish: (scope, input) => createWish(db, scope, input),
-    listPage: (scope) => listPage(db, scope),
+    listPage: (scope, after) => listPage(db, scope, after),
     findWish: (scope, wishId) => findWish(db, scope, wishId),
+    updateWish: (scope, wishId, input) => updateWish(db, scope, wishId, input),
+    deleteWish: (scope, wishId) => deleteWish(db, scope, wishId),
   };
 }

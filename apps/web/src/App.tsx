@@ -16,6 +16,7 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { PoolPage } from './pages/PoolPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WishCreatePage } from './pages/WishCreatePage';
+import { WishEditPage } from './pages/WishEditPage';
 import { WishPage } from './pages/WishPage';
 
 // Страницы с сессией: язык интерфейса следует за профилем (FR-028). Гостю язык браузера
@@ -41,6 +42,7 @@ export function AppRoutes() {
           <Route path="/wishes" element={<PoolPage />} />
           <Route path="/wishes/new" element={<WishCreatePage />} />
           <Route path="/wishes/:wishId" element={<WishPage />} />
+          <Route path="/wishes/:wishId/edit" element={<WishEditPage />} />
         </Route>
       </Route>
       <Route path="/invite" element={<InvitePage />} />

@@ -6,7 +6,8 @@ import { Price } from '../components/Price';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey } from '../i18n/error-message';
 
-// User Story 1, W-1 `GET /api/wishes` (contracts/api.md, «Страницы web»; FR-013, FR-014, FR-019).
+// User Story 1, 5, W-1 `GET /api/wishes` (contracts/api.md, «Страницы web»; FR-013, FR-014,
+// FR-016, FR-019). «Показать ещё» — пока у последней страницы есть `nextCursor` (R-15).
 export function PoolPage() {
   const { t } = useTranslation();
   const pool = useWishPool();
@@ -47,6 +48,20 @@ export function PoolPage() {
             </li>
           ))}
         </ul>
+      )}
+      {pool.hasNextPage && (
+        <p className="form-footer">
+          <button
+            type="button"
+            disabled={pool.isFetchingNextPage}
+            onClick={() => {
+              if (pool.isFetchingNextPage) return;
+              void pool.fetchNextPage();
+            }}
+          >
+            {t('wishes.pool.loadMore')}
+          </button>
+        </p>
       )}
     </main>
   );

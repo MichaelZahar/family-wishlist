@@ -4,8 +4,14 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '../i18n';
-import { requestsTo, text } from '../test/page';
-import { jsonResponse, renderWithProviders, translation } from '../test/render';
+import { deferredResponse, findButton, requestsTo, text, urlOf } from '../test/page';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandler,
+  type FetchMock,
+} from '../test/render';
 import { PoolPage } from './PoolPage';
 
 // T020 · User Story 1, W-1 `GET /api/wishes` (FR-013, FR-014, FR-019, SC-002; contracts/api.md,
@@ -73,6 +79,61 @@ function renderPool(pool: WishPoolResponse) {
     route: '/wishes',
     handlers: { [POOL_ROUTE]: () => jsonResponse(200, pool) },
   });
+}
+
+// T047 · User Story 5, «Показать ещё» (FR-016, R-15). Курсор для web непрозрачен (R-3).
+const CURSOR_1 = 'b3BhcXVlLWN1cnNvci0x';
+const CURSOR_2 = 'b3BhcXVlLWN1cnNvci0y';
+
+const PAGED_TITLES = ['Первое', 'Второе', 'Третье', 'Четвёртое'];
+
+function page(titles: string[], nextCursor: string | null): WishPoolResponse {
+  return wishPoolResponseSchema.parse({
+    wishes: titles.map((title) => ({
+      id: `00000000-0000-4000-8000-${String(PAGED_TITLES.indexOf(title) + 1).padStart(12, '0')}`,
+      title,
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      createdAt: '2026-12-05T10:00:00.000Z',
+    })),
+    nextCursor,
+  });
+}
+
+// Страницы пула по `cursor` запроса: `''` — первая страница (без `cursor`).
+// `custom` — обработчик страницы вместо готового ответа.
+function renderPages(
+  pages: Record<string, WishPoolResponse>,
+  custom: Record<string, FetchHandler> = {},
+) {
+  return renderWithProviders(<TestRoutes />, {
+    route: '/wishes',
+    handlers: {
+      [POOL_ROUTE]: (init) => {
+        // Текущий запрос — последний вызов заглушки: обработчик получает только `init`.
+        const input = (globalThis.fetch as FetchMock).mock.calls.at(-1)?.[0];
+        const cursor = input === undefined ? null : urlOf(input).searchParams.get('cursor');
+        const key = cursor ?? '';
+        const handler = custom[key];
+        if (handler) return handler(init);
+        const response = pages[key];
+        return response ? jsonResponse(200, response) : errorResponse(404, 'NOT_FOUND');
+      },
+    },
+  });
+}
+
+function titlesInOrder(): string[] {
+  return screen
+    .getAllByRole('listitem')
+    .map((item) => within(item).getAllByRole('link')[0]?.textContent ?? '');
+}
+
+// Кнопка недоступна: `disabled`, `aria-disabled` или убрана на время загрузки.
+function unavailable(button: HTMLButtonElement): boolean {
+  return !button.isConnected || button.disabled || button.getAttribute('aria-disabled') === 'true';
 }
 
 function visible(value: string | null | undefined): string {
@@ -196,17 +257,86 @@ describe('PoolPage', () => {
     }
   });
 
-  it('T020, FR-016, R-15: при nextCursor: null кнопки «Показать ещё» нет и второй страницы не запрашивается', async () => {
+  it('T020, T047, FR-016, R-15: при nextCursor: null кнопки wishes.pool.loadMore нет и второй страницы не запрашивается', async () => {
     const { fetchMock } = renderPool(POOL);
     await findItems();
 
-    // Ключ wishes.pool.loadMore добавляет T049; до него кнопки с таким текстом нет тем более.
-    const loadMore = translation('ru', 'wishes.pool.loadMore');
-    if (loadMore) {
-      expect(screen.queryByRole('button', { name: loadMore })).toBeNull();
-    }
+    expect(screen.queryByRole('button', { name: text('ru', 'wishes.pool.loadMore') })).toBeNull();
     await waitFor(() => {
       expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toHaveLength(1);
     });
+  });
+
+  it('T047, FR-016, R-15: при nextCursor есть кнопка wishes.pool.loadMore', async () => {
+    renderPages({ '': page(['Первое', 'Второе'], CURSOR_1) });
+    await findItems();
+
+    const loadMore = await findButton(text('ru', 'wishes.pool.loadMore'));
+    expect(loadMore.disabled).toBe(false);
+  });
+
+  it('T047, FR-016, AC-3: «Показать ещё» запрашивает GET /api/wishes?cursor=<nextCursor> и добавляет желания под загруженными', async () => {
+    const { fetchMock } = renderPages({
+      '': page(['Первое', 'Второе'], CURSOR_1),
+      [CURSOR_1]: page(['Третье', 'Четвёртое'], null),
+    });
+    await findItems();
+
+    fireEvent.click(await findButton(text('ru', 'wishes.pool.loadMore')));
+
+    await screen.findByRole('link', { name: 'Четвёртое' });
+    const requests = requestsTo(fetchMock, 'GET', '/api/wishes');
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.url.searchParams.get('cursor')).toBe(CURSOR_1);
+    expect(titlesInOrder()).toEqual(['Первое', 'Второе', 'Третье', 'Четвёртое']);
+  });
+
+  it('T047, FR-016, US5-3: после страницы с nextCursor: null кнопки нет', async () => {
+    const { fetchMock } = renderPages({
+      '': page(['Первое'], CURSOR_1),
+      [CURSOR_1]: page(['Второе'], CURSOR_2),
+      [CURSOR_2]: page(['Третье'], null),
+    });
+    await findItems();
+
+    fireEvent.click(await findButton(text('ru', 'wishes.pool.loadMore')));
+    await screen.findByRole('link', { name: 'Второе' });
+    // Вторая страница с nextCursor: кнопка осталась.
+    fireEvent.click(await findButton(text('ru', 'wishes.pool.loadMore')));
+    await screen.findByRole('link', { name: 'Третье' });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: text('ru', 'wishes.pool.loadMore') })).toBeNull();
+    });
+    const cursors = requestsTo(fetchMock, 'GET', '/api/wishes').map((request) =>
+      request.url.searchParams.get('cursor'),
+    );
+    expect(cursors).toEqual([null, CURSOR_1, CURSOR_2]);
+    expect(titlesInOrder()).toEqual(['Первое', 'Второе', 'Третье']);
+  });
+
+  it('T047, FR-016: во время загрузки кнопка недоступна, повторное нажатие не запрашивает страницу ещё раз', async () => {
+    const pending = deferredResponse();
+    const { fetchMock } = renderPages(
+      { '': page(['Первое'], CURSOR_1) },
+      { [CURSOR_1]: () => pending.promise },
+    );
+    await findItems();
+
+    const loadMore = await findButton(text('ru', 'wishes.pool.loadMore'));
+    fireEvent.click(loadMore);
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(unavailable(loadMore)).toBe(true);
+    });
+    fireEvent.click(loadMore);
+    expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toHaveLength(2);
+
+    pending.resolve(jsonResponse(200, page(['Второе'], null)));
+    await screen.findByRole('link', { name: 'Второе' });
+    expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toHaveLength(2);
   });
 });

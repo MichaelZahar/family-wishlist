@@ -1,4 +1,9 @@
-import { CURRENCY_CODES, wishInputSchema, type WishInput } from '@family-wishlist/shared';
+import {
+  CURRENCY_CODES,
+  wishInputSchema,
+  type Wish,
+  type WishInput,
+} from '@family-wishlist/shared';
 import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -85,15 +90,32 @@ function useCurrencyOptions(language: string) {
 
 const EMPTY_VALUES: WishValues = { title: '', description: '', url: '', price: '', currency: '' };
 
+// Значения полей изменяемого желания; `null` — пустое поле.
+function valuesOf(wish: WishFormInitial): WishValues {
+  return {
+    title: wish.title,
+    description: wish.description ?? '',
+    url: wish.url ?? '',
+    price: wish.price ?? '',
+    currency: wish.currency ?? '',
+  };
+}
+
+export type WishFormInitial = Pick<Wish, WishField>;
+
 interface WishFormProps {
+  // Желание для изменения (W-4); без него форма пуста (W-2).
+  initial?: WishFormInitial;
   onSubmit: (input: WishInput) => Promise<unknown>;
 }
 
-export function WishForm({ onSubmit }: WishFormProps) {
+export function WishForm({ initial, onSubmit }: WishFormProps) {
   const { t, i18n } = useTranslation();
   const currencyOptions = useCurrencyOptions(i18n.language);
 
-  const [values, setValues] = useState<WishValues>(EMPTY_VALUES);
+  const [values, setValues] = useState<WishValues>(() =>
+    initial ? valuesOf(initial) : EMPTY_VALUES,
+  );
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<ErrorMessageKey | null>(null);
   const [busy, setBusy] = useState(false);

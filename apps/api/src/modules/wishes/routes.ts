@@ -12,6 +12,7 @@ import { assertCan, ownPool } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import { decodeCursor } from './cursor.js';
 import { createWishRepository } from './repository.js';
 
 // Пул желаний: specs/002-wish-pool/contracts/api.md, W-1…W-5. Порядок в обработчике:
@@ -19,18 +20,39 @@ import { createWishRepository } from './repository.js';
 // Формат wishId проверяется в обработчике после assertCan (C19): не-UUID — 404, как чужое желание.
 const wishParamsSchema = z.object({ wishId: z.string() });
 
+// W-1. Курсор проверяет схема query до обработчика: невалидный — 400 и без сессии (R-2, R-3).
+// Ошибка длины (too_big) — единственная: invalid_format к ней не добавляется. Значение курсора
+// в issue не попадает.
+const POOL_CURSOR_MAX = 128;
+const poolQuerySchema = wishPoolQuerySchema.superRefine(({ cursor }, ctx) => {
+  if (cursor === undefined || cursor.length === 0 || cursor.length > POOL_CURSOR_MAX) return;
+  if (decodeCursor(cursor) === null) {
+    ctx.addIssue({
+      code: 'invalid_format',
+      format: 'cursor',
+      path: ['cursor'],
+      message: 'Invalid cursor',
+    });
+  }
+});
+
 export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
   const wishes = createWishRepository(db);
 
-  // W-1. Первая страница; продолжение по cursor — US5 (T048).
+  // W-1. Без cursor — первая страница; с cursor — продолжение после желания курсора (FR-017).
   app.get(
     '/api/wishes',
-    { schema: { querystring: wishPoolQuerySchema, response: { 200: wishPoolResponseSchema } } },
+    { schema: { querystring: poolQuerySchema, response: { 200: wishPoolResponseSchema } } },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.view');
 
-      return wishes.listPage(ownPool(actor));
+      const scope = ownPool(actor);
+      const { cursor } = request.query;
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
+
+      return wishes.listPage(scope, after);
     },
   );
 
@@ -65,6 +87,45 @@ export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
       if (!found) throw new AppError('NOT_FOUND');
 
       return found;
+    },
+  );
+
+  // W-4. Полная замена полей (R-10). Тело проверяет схема роута: невалидное — 400 и без сессии.
+  // Чужое, удалённое, несуществующее желание и не-UUID — один ответ 404 (R-2, R-18).
+  app.put(
+    '/api/wishes/:wishId',
+    { schema: { params: wishParamsSchema, body: wishInputSchema, response: { 200: wishSchema } } },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'wishPool.edit');
+
+      const scope = ownPool(actor);
+      const { wishId } = request.params;
+      if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
+
+      const updated = await wishes.updateWish(scope, wishId, request.body);
+      if (!updated) throw new AppError('NOT_FOUND');
+
+      return updated;
+    },
+  );
+
+  // W-5. Мягкое удаление (D-09); повторное — 404 (FR-024). Ответ 204 без тела.
+  app.delete(
+    '/api/wishes/:wishId',
+    { schema: { params: wishParamsSchema } },
+    async (request, reply) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'wishPool.edit');
+
+      const scope = ownPool(actor);
+      const { wishId } = request.params;
+      if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
+
+      const deleted = await wishes.deleteWish(scope, wishId);
+      if (!deleted) throw new AppError('NOT_FOUND');
+
+      return reply.code(204).send();
     },
   );
   done();

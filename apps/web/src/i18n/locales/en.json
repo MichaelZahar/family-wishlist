@@ -95,13 +95,25 @@
     "pool": {
       "title": "My wishes",
       "create": "Create a wish",
-      "empty": "No wishes yet. Create your first one."
+      "empty": "No wishes yet. Create your first one.",
+      "loadMore": "Show more"
     },
     "new": {
       "title": "New wish"
     },
+    "edit": {
+      "title": "Edit wish"
+    },
     "view": {
+      "edit": "Edit",
+      "delete": "Delete",
       "backToPool": "Back to wishes"
+    },
+    "delete": {
+      "confirmTitle": "Delete this wish?",
+      "confirmText": "The wish will be deleted and cannot be restored.",
+      "confirm": "Delete",
+      "cancel": "Cancel"
     },
     "form": {
       "title": "Title",

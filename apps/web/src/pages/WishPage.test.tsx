@@ -1,18 +1,34 @@
 import { wishSchema, type Wish } from '@family-wishlist/shared';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { wishQueryKey } from '../api/query-keys';
+import { wishesQueryKey, wishQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
-import { findAlert, requestsTo, text } from '../test/page';
-import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
+import {
+  expectNoBody,
+  findAlert,
+  findButton,
+  findDialog,
+  queryDialog,
+  requestsTo,
+  text,
+  writeRequests,
+} from '../test/page';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandler,
+} from '../test/render';
 import { WishPage } from './WishPage';
 
 // T032 · User Story 2, W-3 `GET /api/wishes/:wishId` (FR-015, FR-029, FR-030; contracts/api.md,
-// «Страницы web»). Действия «Изменить» и «Удалить» — T037, T042. Данные вымышленные (C14).
+// «Страницы web»). Действие «Изменить» — T037 (US3), удаление — T042 (US4, FR-022).
+// Данные вымышленные (C14).
 
 const POOL_PAGE = 'страница пула';
+const EDIT_PAGE = 'страница изменения желания';
 
 const CONCRETE_ID = '00000000-0000-4000-8000-000000000201';
 const ABSTRACT_ID = '00000000-0000-4000-8000-000000000202';
@@ -45,6 +61,7 @@ function TestRoutes() {
     <Routes>
       <Route path="/wishes" element={<p>{POOL_PAGE}</p>} />
       <Route path="/wishes/:wishId" element={<WishPage />} />
+      <Route path="/wishes/:wishId/edit" element={<p>{EDIT_PAGE}</p>} />
     </Routes>
   );
 }
@@ -54,6 +71,34 @@ function renderWish(wishId: string, respond: () => Response) {
     route: `/wishes/${wishId}`,
     handlers: { [`GET /api/wishes/${wishId}`]: respond },
   });
+}
+
+// Загруженный ранее пул: после W-5 он устарел (R-15).
+const CACHED_POOL = { pages: [{ wishes: [CONCRETE], nextCursor: null }], pageParams: [undefined] };
+
+function renderWithDelete(remove: FetchHandler) {
+  const result = renderWithProviders(<TestRoutes />, {
+    route: `/wishes/${CONCRETE_ID}`,
+    handlers: {
+      [`GET /api/wishes/${CONCRETE_ID}`]: () => jsonResponse(200, CONCRETE),
+      [`DELETE /api/wishes/${CONCRETE_ID}`]: remove,
+    },
+  });
+  result.queryClient.setQueryData(wishesQueryKey, CACHED_POOL);
+  return result;
+}
+
+function noContent(): Response {
+  return new Response(null, { status: 204 });
+}
+
+async function openDeleteDialog(): Promise<{ trigger: HTMLButtonElement; dialog: HTMLElement }> {
+  await findWishTitle(CONCRETE.title);
+  const trigger = await findButton(text('ru', 'wishes.view.delete'));
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = await findDialog(text('ru', 'wishes.delete.confirmTitle'));
+  return { trigger, dialog };
 }
 
 function visible(value: string | null | undefined): string {
@@ -175,5 +220,77 @@ describe('WishPage', () => {
 
     await findAlert(text('ru', 'errors.unauthenticated'));
     expectNoWishData();
+  });
+
+  it('T037, SC-002, FR-015: действие wishes.view.edit — ссылка на /wishes/:wishId/edit, переход на страницу изменения', async () => {
+    renderWish(CONCRETE_ID, () => jsonResponse(200, CONCRETE));
+    await findWishTitle(CONCRETE.title);
+
+    const edit = screen.getByRole('link', { name: text('ru', 'wishes.view.edit') });
+    expect(edit.getAttribute('href')).toBe(`/wishes/${CONCRETE_ID}/edit`);
+    fireEvent.click(edit);
+    expect(await screen.findByText(EDIT_PAGE)).toBeDefined();
+  });
+
+  it('T042, FR-022, ✅ Q-27: «Удалить» открывает ConfirmDialog с заголовком wishes.delete.confirmTitle и текстом wishes.delete.confirmText; запроса DELETE нет', async () => {
+    const { fetchMock } = renderWithDelete(noContent);
+    const { dialog } = await openDeleteDialog();
+
+    expect(within(dialog).getByText(text('ru', 'wishes.delete.confirmText'))).toBeDefined();
+    expect(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
+    ).toBeDefined();
+    expect(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.cancel') }),
+    ).toBeDefined();
+    expect(writeRequests(fetchMock)).toEqual([]);
+  });
+
+  it('T042, FR-022, SC-011: «Отмена» закрывает диалог без DELETE, фокус возвращается на «Удалить»', async () => {
+    const { fetchMock, queryClient } = renderWithDelete(noContent);
+    const { trigger, dialog } = await openDeleteDialog();
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.cancel') }),
+    );
+
+    await waitFor(() => {
+      expect(queryDialog()).toBeNull();
+    });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
+    expect(writeRequests(fetchMock)).toEqual([]);
+    expect(document.activeElement).toBe(trigger);
+    expect(screen.getByRole('heading', { level: 1, name: CONCRETE.title })).toBeDefined();
+    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+  });
+
+  it("T042, AC-5, FR-023, R-15: подтверждение отправляет DELETE без тела, инвалидирует ['wishes'] и ведёт на /wishes", async () => {
+    const { fetchMock, queryClient } = renderWithDelete(noContent);
+    const { dialog } = await openDeleteDialog();
+    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
+    );
+
+    expect(await screen.findByText(POOL_PAGE)).toBeDefined();
+    const deletes = requestsTo(fetchMock, 'DELETE', `/api/wishes/${CONCRETE_ID}`);
+    expect(deletes).toHaveLength(1);
+    expectNoBody(deletes[0]);
+    expect(writeRequests(fetchMock)).toEqual([`DELETE /api/wishes/${CONCRETE_ID}`]);
+    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(true);
+  });
+
+  it('T042, FR-024: 404 при удалении — текст errors.notFound, перехода на /wishes нет', async () => {
+    const { fetchMock } = renderWithDelete(() => errorResponse(404, 'NOT_FOUND'));
+    const { dialog } = await openDeleteDialog();
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
+    );
+
+    await findAlert(text('ru', 'errors.notFound'));
+    expect(requestsTo(fetchMock, 'DELETE', `/api/wishes/${CONCRETE_ID}`)).toHaveLength(1);
+    expect(screen.queryByText(POOL_PAGE)).toBeNull();
   });
 });
