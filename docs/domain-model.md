@@ -1,6 +1,6 @@
 # Family Wishlist — доменная модель
 
-Статус: черновик · 2026-11-14. Основа: `docs/prd.md` (R-…), ADR-003, ADR-004.
+Статус: черновик · 2026-12-05. Основа: `docs/prd.md` (R-…), ADR-003, ADR-004.
 
 ## 1. Сущности
 
@@ -11,7 +11,7 @@
 | **Family** | Семья (= organization Better Auth) | `id`, `name` |
 | **Profile** | Член семьи, владелец пула | `id`, `family_id`, `user_id?`, `managed_by_profile_id?`, `display_name`, `language?` (ru/en), `avatar_url?` |
 | **FamilyInvitation** | Приглашение взрослого в семью (ADR-007) | `id`, `family_id`, `token_hash`, `created_by_profile_id`, `created_at`, `expires_at`, `used_at?`, `used_by_profile_id?`, `revoked_at?` |
-| **Wish** | Желание | `id`, `family_id`, `owner_profile_id`, `kind` (concrete/abstract), `title`, `description?`, `url?`, `price?`, `currency?`, `image_url?`, `store?`, `parse_status`, `status`, `deleted_at?` |
+| **Wish** | Желание | `id`, `family_id`, `owner_profile_id`, `title`, `description?`, `url?`, `price?`, `currency?`, `created_at`, `deleted_at?`; с F3: `image_url?`, `store?`, `parse_status` (Q-25) |
 | **Wishlist** | Подборка | `id`, `family_id`, `owner_profile_id`, `title`, `event_id?`, `status` (active/archived) |
 | **WishlistItem** | Желание в вишлисте | `wishlist_id`, `wish_id`, `position` |
 | **WishlistShare** | Доступ пользователю | `wishlist_id`, `recipient_profile_id`, `created_at` |
@@ -68,6 +68,8 @@
 
 «Свободно / Занято» не хранится, а вычисляется из Reservation. Владелец видит желание всегда как «Свободно» (R-RES-01).
 
+Вид желания не хранится: `url` задан ⇔ конкретное, иначе абстрактное (глоссарий PRD, Q-23). Поля состояния у Wish нет (Q-26).
+
 **Вишлист**
 
 | Состояние | Условие |
@@ -83,3 +85,7 @@
 - ✅ Q-09 → А: напоминания получают только пользователи, которым открыт вишлист, привязанный к событию. Нет привязанного вишлиста — нет напоминаний.
 - ✅ Q-10 → А: у каждого желания своя валюта (`price` + `currency`), без конвертации. Бюджет абстрактного желания — так же.
 - ✅ Q-11 → В: приоритета у желания нет.
+- ✅ Q-23 → А: поля `kind` нет; вид вычисляется по `url` (`briefs/F2-wish-pool.md`).
+- ✅ Q-25 → А: `image_url`, `store`, `parse_status` вводятся в F3 (`briefs/F2-wish-pool.md`).
+- ✅ Q-26 → А: поля `status` у Wish нет; состояние — раздел 4 (`briefs/F2-wish-pool.md`).
+- ✅ Q-29 → А: пул упорядочен по `Wish.created_at`, новые первыми (`briefs/F2-wish-pool.md`; `specs/002-wish-pool/data-model.md`).

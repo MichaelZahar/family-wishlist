@@ -4,6 +4,10 @@ import { z } from 'zod';
 export * from './auth/errors.js';
 export * from './auth/schemas.js';
 
+// Контракт F2 «Пул желаний» — specs/002-wish-pool/contracts/api.md.
+export * from './wishes/currencies.js';
+export * from './wishes/schemas.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

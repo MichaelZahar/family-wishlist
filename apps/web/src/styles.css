@@ -66,6 +66,7 @@ body {
 }
 
 .form input,
+.form textarea,
 .form button {
   width: 100%;
   min-height: 2.75rem;
@@ -73,7 +74,9 @@ body {
   font: inherit;
 }
 
-.form input[aria-invalid='true'] {
+.form input[aria-invalid='true'],
+.form textarea[aria-invalid='true'],
+.form select[aria-invalid='true'] {
   border-color: #b00020;
 }
 
@@ -227,4 +230,24 @@ body {
 
 .dialog p {
   margin: 0;
+}
+
+.form textarea {
+  resize: vertical;
+}
+
+/* Элемент пула: длинные название и ссылка переносятся (N-UX-01). */
+.wish-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wish-title {
+  font-weight: 700;
+}
+
+/* Описание желания: переносы строк из ввода сохраняются. */
+.wish-description {
+  white-space: pre-wrap;
 }

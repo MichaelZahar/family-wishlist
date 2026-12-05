@@ -42,20 +42,20 @@
 | `apps/api/src/observability` | Sentry API: `scrub.ts` — очистка событий, `sentry-options.ts` — опции                                                                                                                                                                                                                                      |
 | `apps/api/src/instrument.ts` | Инициализация Sentry; подключается через `node --import`                                                                                                                                                                                                                                                   |
 | `apps/api/src/shutdown.ts`   | Остановка по `SIGTERM`/`SIGINT`: `app.close()`, пул БД                                                                                                                                                                                                                                                     |
-| `apps/api/src/modules/*`     | Роуты: `health`, `registration`, `me`, `family`, `invitations`                                                                                                                                                                                                                                             |
+| `apps/api/src/modules/*`     | Роуты: `health`, `registration`, `me`, `family`, `invitations`, `wishes` (F2)                                                                                                                                                                                                                              |
 | `apps/api/src/test`          | Помощники тестов API, см. «Тесты»                                                                                                                                                                                                                                                                          |
 | `apps/api/src/db`            | Drizzle: `client.ts`, `schema/`, `migrate.ts`. Миграции — `apps/api/drizzle`                                                                                                                                                                                                                               |
 | `apps/web`                   | React + Vite. Прокси `/api` → API в `vite.config.ts`                                                                                                                                                                                                                                                       |
 | `apps/web/src/api`           | Клиент API, клиент Better Auth, TanStack Query: `query-client.ts`, `query-keys.ts`                                                                                                                                                                                                                         |
 | `apps/web/src/auth`          | Сессия в UI: `SessionGate`, `RequireAuth`, `RequireGuest`, `use-me.ts`, `language-sync.ts`, `session-cache.ts` — очистка кэша прежней сессии                                                                                                                                                               |
-| `apps/web/src/components`    | Общие компоненты: `FormField`, `ConfirmDialog`, `DateTime`, `SecretLinkPanel`, `AppErrorBoundary`                                                                                                                                                                                                          |
+| `apps/web/src/components`    | Общие компоненты: `FormField`, `ConfirmDialog`, `DateTime`, `SecretLinkPanel`, `AppErrorBoundary`; F2 — `WishForm`, `Price`, `WishUrl`                                                                                                                                                                     |
 | `apps/web/src/observability` | Sentry web: `scrub.ts` — очистка событий, `sentry-options.ts` — опции                                                                                                                                                                                                                                      |
-| `apps/web/src/pages`         | Страницы и `Layout.tsx`                                                                                                                                                                                                                                                                                    |
+| `apps/web/src/pages`         | Страницы и `Layout.tsx`. F2: `PoolPage`, `WishPage`, `WishCreatePage`, `WishEditPage`                                                                                                                                                                                                                      |
 | `apps/web/src/test`          | Помощники тестов web: `setup.ts`, `render.tsx`, `page.ts`                                                                                                                                                                                                                                                  |
-| `packages/shared`            | Контракт API: zod-схемы и типы                                                                                                                                                                                                                                                                             |
+| `packages/shared`            | Контракт API: zod-схемы и типы. `src/auth` — F1, `src/wishes` — F2                                                                                                                                                                                                                                         |
 | `scripts`                    | Служебные скрипты (`db-seed.ts`)                                                                                                                                                                                                                                                                           |
 | `e2e`                        | Тесты Playwright; конфигурация — `playwright.config.ts`. Проекты: `setup` → `chromium`                                                                                                                                                                                                                     |
-| `e2e/support`                | `app.ts` — фикстуры и шаги сценариев, `i18n.ts` — тексты из локалей, `shared-family.ts` — общая семья прогона                                                                                                                                                                                              |
+| `e2e/support`                | `app.ts` — фикстуры и шаги сценариев, `i18n.ts` — тексты из локалей, `shared-family.ts` — общая семья прогона, `wishes.ts` — создание желаний через W-2                                                                                                                                                    |
 | `docker/postgres/init`       | SQL, выполняемый при первом создании volume                                                                                                                                                                                                                                                                |
 | `docs`                       | Оглавление и статусы документов — `docs/README.md`                                                                                                                                                                                                                                                         |
 | `specs/NNN-feature`          | Спеки фич Spec Kit: `spec.md`, `plan.md`, `contracts/`, `tasks.md`                                                                                                                                                                                                                                         |
@@ -92,13 +92,13 @@
 - Тесты API НЕ ДОЛЖНЫ запускаться двумя агентами одновременно в одном worktree: БД общая.
 - Помощники тестов API — `apps/api/src/test/`:
 
-| Файл           | Содержание                                                        |
-| -------------- | ----------------------------------------------------------------- |
-| `factories.ts` | Семьи, участники, приглашения, cookie сессии                      |
-| `app.ts`       | `createTestApp(options, overrides)`                               |
-| `http.ts`      | Cookie ответа, `expectEnvelope` — проверка конверта ошибки        |
-| `isolation.ts` | `expectIsolated`, список `ISOLATION_COVERED_ROUTES` (N-SEC-02)    |
-| `routes.ts`    | `recordRoutes`, `listRoutes` — перечень зарегистрированных роутов |
+| Файл           | Содержание                                                           |
+| -------------- | -------------------------------------------------------------------- |
+| `factories.ts` | Семьи, участники, приглашения, желания (`createWish`), cookie сессии |
+| `app.ts`       | `createTestApp(options, overrides)`                                  |
+| `http.ts`      | Cookie ответа, `expectEnvelope` — проверка конверта ошибки           |
+| `isolation.ts` | `expectIsolated`, список `ISOLATION_COVERED_ROUTES` (N-SEC-02)       |
+| `routes.ts`    | `recordRoutes`, `listRoutes` — перечень зарегистрированных роутов    |
 
 - Роут с параметром пути ДОЛЖЕН иметь запись в `ISOLATION_COVERED_ROUTES` и вызов `expectIsolated` в названном там файле; иначе падает `apps/api/src/modules/route-coverage.test.ts`.
 - `apps/web/src/test/setup.ts`: запрос без заглушки `fetch` отклоняется; тесты web в сеть не ходят.
@@ -140,12 +140,13 @@
 
 ## Состояние
 
-Фаза 3 «Walking skeleton» завершена: прод на Railway — `https://family-wishlist-production-30258392.up.railway.app`, деплой из `main` после зелёного CI (PR #4, #5; ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, таблицы Better Auth.
+Фаза 3 «Walking skeleton» завершена: прод на Railway — `https://family-wishlist-production-30258392.up.railway.app`, деплой из `main` после зелёного CI (PR #4, #5; ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, `wish`, таблицы Better Auth.
 
 - F1 (`specs/001-auth-family`) реализована и смержена (PR #2). Запись о процессе — `docs/process-log.md`.
 - Защита `main` включена: merge только через PR с зелёным CI; правило действует и для admin.
 - Известные ограничения F1 — `specs/001-auth-family/research.md`, «Известные ограничения F1».
-- Следующая фича — F2 «Пул желаний» (`docs/prd.md`, раздел 8); спеки нет.
+- F2 «Пул желаний» (`specs/002-wish-pool`) реализована на ветке `002-wish-pool`; PR не создан. Запись о процессе — `docs/process-log.md`.
+- Следующая фича — по `docs/plan.md`.
 
 | Не настроено                                      | Когда                                    |
 | ------------------------------------------------- | ---------------------------------------- |
