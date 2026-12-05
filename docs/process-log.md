@@ -276,7 +276,7 @@ T082. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | --- | --- | --- |
 | Бриф | 2026-12-05 | `architect` — 2 |
 | specify | 2026-12-05 | `architect` — 1 |
-| plan | TBD | TBD |
+| plan | 2026-12-05 | `architect` — 1 |
 | tasks | TBD | TBD |
 | implement, US1 | TBD | TBD |
 | Ревью | TBD | TBD |
