@@ -52,7 +52,7 @@
 
 | #   | Метод и путь             | Действие `assertCan` | Тело или query      | Успех                  | Ошибки                     | Требования                     |
 | --- | ------------------------ | -------------------- | ------------------- | ---------------------- | -------------------------- | ------------------------------ |
-| W-1 | `GET /wishes`            | `wishPool.view`      | query `{ cursor? }` | `200 WishPoolResponse` | `400`, `401`               | FR-013, FR-014, FR-016, FR-017 |
+| W-1 | `GET /wishes`            | `wishPool.view`      | query `{ cursor? }` | `200 WishPoolResponse` | `400`, `401`, `403`        | FR-013, FR-014, FR-016, FR-017 |
 | W-2 | `POST /wishes`           | `wishPool.edit`      | `WishInput`         | `201 Wish`             | `400`, `401`, `403`        | FR-001…FR-012, FR-033          |
 | W-3 | `GET /wishes/:wishId`    | `wishPool.view`      | —                   | `200 Wish`             | `400`, `401`, `403`, `404` | FR-015, FR-027…FR-029          |
 | W-4 | `PUT /wishes/:wishId`    | `wishPool.edit`      | `WishInput`         | `200 Wish`             | `400`, `401`, `403`, `404` | FR-020, FR-021, FR-025, FR-033 |
@@ -60,7 +60,7 @@
 
 Уточнения:
 
-- W-1: без `cursor` — первая страница. `cursor` не декодируется или содержит невалидные дату и UUID — `400 VALIDATION_ERROR`, `fields: [{ "path": "cursor", "code": "invalid_format" }]`.
+- W-1: без `cursor` — первая страница. `cursor` не декодируется или содержит невалидные дату и UUID — `400 VALIDATION_ERROR`, `fields: [{ "path": "cursor", "code": "invalid_format" }]`; `cursor` длиннее 128 символов — `fields: [{ "path": "cursor", "code": "too_big" }]`.
 - W-1: курсор проверяет схема query роута до обработчика (`research.md`, R-3): невалидный `cursor` — `400` и без сессии.
 - W-1: следующая страница продолжает после желания, от которого выдан курсор, даже если оно удалено или после выдачи создавались другие желания (FR-017).
 - W-1: прочие параметры query-строки игнорируются.
@@ -70,7 +70,7 @@
 - W-5: строка остаётся в БД с `deleted_at` (D-09, FR-023). Подтверждение — на стороне web («Страницы web»).
 - W-4, W-5: условий о бронях нет (FR-025).
 - W-3, W-4, W-5: `400` — `wishId` длиннее 100 символов (ошибка маршрутизатора F1: `VALIDATION_ERROR`, `fields: []`) или, для W-4, невалидное тело. `wishId` не в формате UUID — `404`.
-- W-3, W-4, W-5: `403` — отказ `assertCan` (`FORBIDDEN`), для W-4, W-5 также `ORIGIN_NOT_ALLOWED`.
+- W-1…W-5: `403` — отказ `assertCan` (`FORBIDDEN`), для W-2, W-4, W-5 также `ORIGIN_NOT_ALLOWED`.
 - `HEAD /wishes` и `HEAD /wishes/:wishId` создаёт Fastify для `GET`; поведение — как у `GET` без тела.
 
 Примеры ошибок валидации:

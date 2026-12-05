@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import type * as Policy from '../../authz/policy.js';
 import * as policy from '../../authz/policy.js';
+import { wish } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import { createTwoFamilies, createWish, resetDb, sessionCookie } from '../../test/factories.js';
@@ -196,3 +197,115 @@ describe.each([
     );
   },
 );
+
+// F2 R-2 (ревью T058), C19. Источник: contracts/api.md W-1, W-2, «Общие правила» («Порядок
+// отказов», «403 FORBIDDEN — отказ assertCan … проверяется тестом с подменой assertCan»);
+// research.md R-2, R-18. Отказ `assertCan` на W-1 — без данных пула; на W-2 — строк желаний
+// не прибавилось.
+describe('F2 R-2 C19 W-1, W-2: отказ assertCan → 403 FORBIDDEN', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    assertCan.mockImplementation(actual.assertCan);
+  });
+
+  afterEach(() => {
+    assertCan.mockReset();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  const NEW_TITLE = 'Создано при отказе';
+
+  function getPool(cookie: string) {
+    return ctx.app.inject({ method: 'GET', url: '/api/wishes', headers: { cookie } });
+  }
+
+  function createOne(cookie: string) {
+    return ctx.app.inject({
+      method: 'POST',
+      url: '/api/wishes',
+      headers: { cookie, origin: ctx.config.appUrl },
+      payload: { title: NEW_TITLE },
+    });
+  }
+
+  async function setup() {
+    const { a, b } = await createTwoFamilies(ctx);
+    const own = await createWish(ctx, { family: a.family, profileId: a.member.profileId });
+    const sameFamily = await createWish(ctx, { family: a.family, profileId: a.admin.profileId });
+    const otherFamily = await createWish(ctx, { family: b.family, profileId: b.admin.profileId });
+
+    return { own, sameFamily, otherFamily, cookie: await sessionCookie(ctx, a.member) };
+  }
+
+  it('F2 R-2 контроль: с настоящим assertCan W-1 → 200 со своим желанием, assertCan вызван с wishPool.view', async () => {
+    const { own, cookie } = await setup();
+
+    const response = await getPool(cookie);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain(own.title);
+    expect(assertCan).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'member' }),
+      'wishPool.view',
+    );
+  });
+
+  it('F2 R-2 контроль: с настоящим assertCan W-2 → 201, assertCan вызван с wishPool.edit', async () => {
+    const { cookie } = await setup();
+
+    const response = await createOne(cookie);
+
+    expect(response.statusCode).toBe(201);
+    expect(assertCan).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'member' }),
+      'wishPool.edit',
+    );
+  });
+
+  it('F2 R-2 C19 W-1: assertCan отказывает → 403 FORBIDDEN, данных пула нет, БД без изменений', async () => {
+    const wishes = await setup();
+    const before = await dbSnapshot(ctx.db);
+    denyAll();
+
+    const response = await getPool(wishes.cookie);
+
+    expectEnvelope(response, 403, 'FORBIDDEN');
+    expect(response.json<unknown>()).toEqual({
+      error: { code: 'FORBIDDEN', message: 'FORBIDDEN' },
+    });
+    for (const item of [wishes.own, wishes.sameFamily, wishes.otherFamily]) {
+      expect(response.body).not.toContain(item.title);
+      expect(response.body).not.toContain(item.id);
+    }
+    expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'wishPool.view');
+    expect(await dbSnapshot(ctx.db)).toEqual(before);
+  });
+
+  it('F2 R-2 C19 W-2: assertCan отказывает → 403 FORBIDDEN, желание не создано, БД без изменений', async () => {
+    const { cookie } = await setup();
+    const before = await dbSnapshot(ctx.db);
+    const wishesBefore = await ctx.db.select({ id: wish.id }).from(wish);
+    denyAll();
+
+    const response = await createOne(cookie);
+
+    expectEnvelope(response, 403, 'FORBIDDEN');
+    expect(response.json<unknown>()).toEqual({
+      error: { code: 'FORBIDDEN', message: 'FORBIDDEN' },
+    });
+    expect(response.body).not.toContain(NEW_TITLE);
+    expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'wishPool.edit');
+    expect(await ctx.db.select({ id: wish.id }).from(wish)).toHaveLength(wishesBefore.length);
+    expect(await dbSnapshot(ctx.db)).toEqual(before);
+  });
+});

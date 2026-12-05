@@ -321,3 +321,46 @@ describe('F2 T031 приватность пула: W-1, W-2 (US2)', () => {
     expect(await poolIds(await sessionCookie(ctx, b.member))).toEqual([]);
   });
 });
+
+// F2 ревью T058. Источник: contracts/api.md «Уточнения»: `HEAD /wishes` создаёт Fastify для `GET`;
+// поведение — как у `GET` без тела.
+describe('F2 W-1 HEAD /api/wishes', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it('F2 W-1, contracts/api.md «Уточнения»: HEAD со своей сессией → 200 как GET, тело пустое', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const own = await createWish(ctx, { family, profileId: admin.profileId, title: 'Для HEAD' });
+    const cookie = await sessionCookie(ctx, admin);
+
+    const get = await ctx.app.inject({ method: 'GET', url: '/api/wishes', headers: { cookie } });
+    const head = await ctx.app.inject({ method: 'HEAD', url: '/api/wishes', headers: { cookie } });
+
+    expect(get.statusCode).toBe(200);
+    expect(get.body).toContain(own.title);
+    expect(head.statusCode).toBe(get.statusCode);
+    expect(head.body).toBe('');
+    expect(head.headers['content-type']).toBe(get.headers['content-type']);
+  });
+
+  it('F2 W-1, FR-030: HEAD без сессии → 401, как GET, тело пустое', async () => {
+    const get = await ctx.app.inject({ method: 'GET', url: '/api/wishes' });
+    const head = await ctx.app.inject({ method: 'HEAD', url: '/api/wishes' });
+
+    expect(get.statusCode).toBe(401);
+    expect(head.statusCode).toBe(401);
+    expect(head.body).toBe('');
+  });
+});

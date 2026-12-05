@@ -345,3 +345,64 @@ describe('F2 T030 W-3 GET /api/wishes/:wishId', () => {
     );
   });
 });
+
+// F2 ревью T058. Источник: contracts/api.md «Уточнения»: `HEAD /wishes/:wishId` создаёт Fastify
+// для `GET`; поведение — как у `GET` без тела. Чужое желание — 404, как у GET (FR-029).
+describe('F2 W-3 HEAD /api/wishes/:wishId', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(method: 'GET' | 'HEAD', wishId: string, cookie: string) {
+    return ctx.app.inject({ method, url: `/api/wishes/${wishId}`, headers: { cookie } });
+  }
+
+  it('F2 W-3, FR-015: HEAD своего желания → 200 как GET, тело пустое', async () => {
+    const { a } = await createTwoFamilies(ctx);
+    const own = await createWish(ctx, { family: a.family, profileId: a.member.profileId });
+    const cookie = await sessionCookie(ctx, a.member);
+
+    const get = await send('GET', own.id, cookie);
+    const head = await send('HEAD', own.id, cookie);
+
+    expect(get.statusCode).toBe(200);
+    expect(head.statusCode).toBe(200);
+    expect(head.body).toBe('');
+    expect(head.headers['content-type']).toBe(get.headers['content-type']);
+  });
+
+  it.each([
+    ['желание другого профиля семьи', 'sameFamily'],
+    ['желание другой семьи', 'otherFamily'],
+  ] as const)(
+    'F2 W-3, FR-029, N-SEC-02: HEAD, %s → 404 как GET, тело пустое, БД без изменений',
+    async (_title, key) => {
+      const { a, b } = await createTwoFamilies(ctx);
+      const foreign = {
+        sameFamily: await createWish(ctx, { family: a.family, profileId: a.admin.profileId }),
+        otherFamily: await createWish(ctx, { family: b.family, profileId: b.admin.profileId }),
+      }[key];
+      const cookie = await sessionCookie(ctx, a.member);
+      const before = await dbSnapshot(ctx.db);
+
+      const get = await send('GET', foreign.id, cookie);
+      const head = await send('HEAD', foreign.id, cookie);
+
+      expect(get.statusCode).toBe(404);
+      expect(head.statusCode).toBe(404);
+      expect(head.body).toBe('');
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    },
+  );
+});

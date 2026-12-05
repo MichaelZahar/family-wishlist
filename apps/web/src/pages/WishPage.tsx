@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { useDeleteWish, useWish } from '../api/wishes';
+import { isNotFoundError, useDeleteWish, useWish } from '../api/wishes';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Price } from '../components/Price';
 import { WishUrl } from '../components/WishUrl';
@@ -19,6 +19,8 @@ export function WishPage() {
   const deleteWish = useDeleteWish();
   const [confirming, setConfirming] = useState(false);
   const [deleteError, setDeleteError] = useState<ErrorMessageKey | null>(null);
+  // `404` на W-5: желание удалено в другой вкладке; страница — как при `404` на W-3 (R-5).
+  const [gone, setGone] = useState(false);
 
   async function handleDelete() {
     if (deleteWish.isPending) return;
@@ -27,11 +29,14 @@ export function WishPage() {
       await deleteWish.mutateAsync(wishId);
     } catch (error) {
       setConfirming(false);
-      setDeleteError(errorMessageKey(error));
+      if (isNotFoundError(error)) setGone(true);
+      else setDeleteError(errorMessageKey(error));
       return;
     }
     await navigate('/wishes');
   }
+
+  if (gone) return <WishNotAvailable messageKey="errors.notFound" />;
 
   if (query.status === 'pending') {
     return (
@@ -42,16 +47,7 @@ export function WishPage() {
   }
 
   if (query.status === 'error') {
-    return (
-      <main className="page">
-        <p role="alert" className="form-error">
-          {t(errorMessageKey(query.error))}
-        </p>
-        <p className="form-footer">
-          <Link to="/wishes">{t('wishes.view.backToPool')}</Link>
-        </p>
-      </main>
-    );
+    return <WishNotAvailable messageKey={errorMessageKey(query.error)} />;
   }
 
   const wish = query.data;
@@ -106,6 +102,21 @@ export function WishPage() {
           <p>{t('wishes.delete.confirmText')}</p>
         </ConfirmDialog>
       )}
+    </main>
+  );
+}
+
+// Отказ W-3 или W-5 без данных желания и действий над ним (FR-029).
+function WishNotAvailable({ messageKey }: { messageKey: ErrorMessageKey }) {
+  const { t } = useTranslation();
+  return (
+    <main className="page">
+      <p role="alert" className="form-error">
+        {t(messageKey)}
+      </p>
+      <p className="form-footer">
+        <Link to="/wishes">{t('wishes.view.backToPool')}</Link>
+      </p>
     </main>
   );
 }

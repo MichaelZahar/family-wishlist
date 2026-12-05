@@ -293,4 +293,53 @@ describe('WishPage', () => {
     expect(requestsTo(fetchMock, 'DELETE', `/api/wishes/${CONCRETE_ID}`)).toHaveLength(1);
     expect(screen.queryByText(POOL_PAGE)).toBeNull();
   });
+
+  // R-5 (ревью T058). Источник: spec.md Edge Cases («удаляет желание в одной вкладке …»),
+  // US4 сценарий 3, FR-024, FR-029; contracts/api.md «Страницы web» («Желание `404` на
+  // `/wishes/:wishId` — текст `errors.notFound` и ссылка на пул»), R-15. Желание удалено в другой
+  // вкладке: W-5 отвечает `404`, повторное чтение W-3 — тоже `404`. Страница не показывает данных
+  // удалённого желания и действий над ним; кэш желания и пула устарел.
+  it('R-5, FR-024, FR-029: 404 на W-5 (удалено в другой вкладке) — errors.notFound, данных и действий удалённого желания нет, кэш желания и пула устарел', async () => {
+    let deleted = false;
+    const { fetchMock, queryClient } = renderWithProviders(<TestRoutes />, {
+      route: `/wishes/${CONCRETE_ID}`,
+      handlers: {
+        [`GET /api/wishes/${CONCRETE_ID}`]: () =>
+          deleted ? errorResponse(404, 'NOT_FOUND') : jsonResponse(200, CONCRETE),
+        [`DELETE /api/wishes/${CONCRETE_ID}`]: () => errorResponse(404, 'NOT_FOUND'),
+      },
+    });
+    queryClient.setQueryData(wishesQueryKey, CACHED_POOL);
+    const { dialog } = await openDeleteDialog();
+    // Другая вкладка удалила желание.
+    deleted = true;
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
+    );
+
+    await findAlert(text('ru', 'errors.notFound'));
+    expect(requestsTo(fetchMock, 'DELETE', `/api/wishes/${CONCRETE_ID}`)).toHaveLength(1);
+    await waitFor(() => {
+      expect(queryDialog()).toBeNull();
+      expectNoWishData();
+      expect(screen.queryByRole('heading', { level: 1, name: CONCRETE.title })).toBeNull();
+      expect(screen.queryByRole('link', { name: text('ru', 'wishes.view.edit') })).toBeNull();
+      expect(screen.queryByRole('button', { name: text('ru', 'wishes.view.delete') })).toBeNull();
+    });
+    expect(screen.getByRole('link', { name: text('ru', 'wishes.view.backToPool') })).toBeDefined();
+
+    // Кэш `['wishes', wishId]`: удалён, без данных или помечен устаревшим.
+    const wishState = queryClient.getQueryState(wishQueryKey(CONCRETE_ID));
+    expect(
+      wishState === undefined || wishState.data === undefined || wishState.isInvalidated,
+      'данные удалённого желания остались свежими в кэше',
+    ).toBe(true);
+    // Пул: удалён или помечен устаревшим.
+    const poolState = queryClient.getQueryState(wishesQueryKey);
+    expect(
+      poolState === undefined || poolState.isInvalidated,
+      'пул с удалённым желанием остался свежим в кэше',
+    ).toBe(true);
+  });
 });

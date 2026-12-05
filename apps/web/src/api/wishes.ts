@@ -7,7 +7,7 @@ import {
 } from '@family-wishlist/shared';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import { wishesQueryKey, wishQueryKey } from './query-keys';
 
 // Пул желаний, создание, просмотр, изменение и удаление (contracts/api.md, W-1…W-5; research.md, R-15).
@@ -81,14 +81,23 @@ export function useUpdateWish() {
   });
 }
 
-// W-5: удалённое желание убирается из кэша, пул перезапрашивается (FR-020).
+export function isNotFoundError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'NOT_FOUND';
+}
+
+// W-5: удалённое желание убирается из кэша, пул перезапрашивается (FR-020). `404` — желание уже
+// удалено (другая вкладка): кэш желания и пула так же устарел (R-5, FR-024, FR-029).
 export function useDeleteWish() {
   const queryClient = useQueryClient();
+  async function forget(wishId: string) {
+    queryClient.removeQueries({ queryKey: wishQueryKey(wishId), exact: true });
+    await queryClient.invalidateQueries({ queryKey: wishesQueryKey });
+  }
   return useMutation({
     mutationFn: deleteWish,
-    onSuccess: async (_data, wishId) => {
-      queryClient.removeQueries({ queryKey: wishQueryKey(wishId), exact: true });
-      await queryClient.invalidateQueries({ queryKey: wishesQueryKey });
+    onSuccess: (_data, wishId) => forget(wishId),
+    onError: async (error, wishId) => {
+      if (isNotFoundError(error)) await forget(wishId);
     },
   });
 }

@@ -461,7 +461,7 @@ test.describe('US5: большой пул', () => {
 
   const TOTAL = 120;
 
-  test('AC-3: пул показывает 50, «Показать ещё» — 100, ещё раз — 120; кнопки больше нет, повторов нет', async ({
+  test('AC-3: пул показывает 50, «Показать ещё» — 100, ещё раз — 120; кнопки больше нет, повторов нет, новые первыми', async ({
     page,
   }) => {
     const suffix = uniqueSuffix();
@@ -505,6 +505,13 @@ test.describe('US5: большой пул', () => {
       expect(shown).toHaveLength(TOTAL);
       expect(new Set(shown).size).toBe(TOTAL);
       expect([...shown].sort()).toEqual([...titles].sort());
+    });
+
+    await test.step('FR-013, ✅ Q-29: порядок — новые первыми, обратный порядку создания', async () => {
+      // Желания создаются последовательно, каждое — отдельным запросом W-2: время создания
+      // (`timestamptz(3)`) строго растёт, порядок пула однозначен.
+      const shown = await items.getByRole('link').allTextContents();
+      expect(shown).toEqual(created.map((wish) => wish.title).reverse());
     });
   });
 });

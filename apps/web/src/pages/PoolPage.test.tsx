@@ -4,7 +4,7 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '../i18n';
-import { deferredResponse, findButton, requestsTo, text, urlOf } from '../test/page';
+import { deferredResponse, findAlert, findButton, requestsTo, text, urlOf } from '../test/page';
 import {
   errorResponse,
   jsonResponse,
@@ -338,5 +338,43 @@ describe('PoolPage', () => {
     pending.resolve(jsonResponse(200, page(['Второе'], null)));
     await screen.findByRole('link', { name: 'Второе' });
     expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toHaveLength(2);
+  });
+
+  // R-6 (ревью T058). Источник: contracts/api.md «Страницы web» (код ошибки → i18n-ключ,
+  // `errorMessageKey`), W-1; FR-016, FR-030. Ошибка объявляется в `role="alert"`.
+  it.each([
+    ['500 INTERNAL_ERROR', 'errors.generic', () => errorResponse(500, 'INTERNAL_ERROR')],
+    ['500 без конверта', 'errors.generic', () => new Response('oops', { status: 500 })],
+    ['401 UNAUTHENTICATED', 'errors.unauthenticated', () => errorResponse(401, 'UNAUTHENTICATED')],
+  ] as const)(
+    'R-6, W-1, FR-030: ошибка первой страницы (%s) — текст %s в role="alert", пула и «Показать ещё» нет',
+    async (_title, key, respond) => {
+      renderWithProviders(<TestRoutes />, {
+        route: '/wishes',
+        handlers: { [POOL_ROUTE]: () => respond() },
+      });
+
+      await findTitle();
+      await findAlert(text('ru', key));
+      expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+      expect(screen.queryByText(text('ru', 'wishes.pool.empty'))).toBeNull();
+      expect(screen.queryByRole('button', { name: text('ru', 'wishes.pool.loadMore') })).toBeNull();
+      expect(screen.queryByRole('status')).toBeNull();
+    },
+  );
+
+  it('R-6, FR-016: ошибка второй страницы (500) — загруженные желания остаются в прежнем порядке, показан errors.generic в role="alert"', async () => {
+    const { fetchMock } = renderPages(
+      { '': page(['Первое', 'Второе'], CURSOR_1) },
+      { [CURSOR_1]: () => errorResponse(500, 'INTERNAL_ERROR') },
+    );
+    await findItems();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.click(await findButton(text('ru', 'wishes.pool.loadMore')));
+
+    await findAlert(text('ru', 'errors.generic'));
+    expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toHaveLength(2);
+    expect(titlesInOrder()).toEqual(['Первое', 'Второе']);
   });
 });
