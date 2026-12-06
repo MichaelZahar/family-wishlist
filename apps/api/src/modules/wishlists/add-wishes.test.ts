@@ -27,6 +27,17 @@ const FOREIGN_ORIGIN = 'https://evil.example.com';
 const NOT_FOUND_BODY = { error: { code: 'NOT_FOUND', message: 'NOT_FOUND' } };
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
 
+// Код Postgres отказа вставки; `'inserted'` — строка вставлена. Drizzle кладёт ошибку драйвера в cause.
+async function dbErrorCode(query: PromiseLike<unknown>): Promise<string | undefined> {
+  try {
+    await query;
+    return 'inserted';
+  } catch (error) {
+    const source = error instanceof Error && error.cause ? error.cause : error;
+    return (source as { code?: string }).code;
+  }
+}
+
 type Owner = { family: TestFamily; profileId: string };
 type SendOptions = { cookie?: string; origin?: string | null };
 
@@ -364,7 +375,7 @@ describe('F4 T026 L-7 POST /api/wishlists/:wishlistId/wishes', () => {
       },
     );
 
-    it('F4 T026 C5, R-6, D2: строка состава с тем же wishlist_id и family_id другой семьи не влияет на max(position) и «уже входит»', async () => {
+    it('F4 T026 S-1, C5, R-6, D2: строка состава с тем же wishlist_id и family_id другой семьи отклоняется БД (23503); max(position) и «уже входит» не меняются', async () => {
       const { a, b } = await createTwoFamilies(ctx);
       const owner = { family: a.family, profileId: a.admin.profileId };
       const cookie = await sessionCookie(ctx, a.admin);
@@ -376,14 +387,20 @@ describe('F4 T026 L-7 POST /api/wishlists/:wishlistId/wishes', () => {
         familyId: a.family.id,
         position: 1,
       });
-      // Подложная строка: тот же вишлист, family_id другой семьи, большая позиция.
+      // Подложная строка: тот же вишлист, family_id другой семьи, большая позиция. S-1: составной
+      // внешний ключ wishlist_item(wishlist_id, family_id) → wishlist(id, family_id) её отклоняет.
       const foreignWish = await createWish(ctx, { family: b.family, profileId: b.admin.profileId });
-      await addToWishlist(ctx, {
-        wishlistId: list.id,
-        wishId: foreignWish.id,
-        familyId: b.family.id,
-        position: 100,
-      });
+      await expect(
+        dbErrorCode(
+          addToWishlist(ctx, {
+            wishlistId: list.id,
+            wishId: foreignWish.id,
+            familyId: b.family.id,
+            position: 100,
+          }),
+        ),
+      ).resolves.toBe('23503');
+      expect((await items(list.id)).map((row) => row.wishId)).toEqual([existing.id]);
       const added = await createWish(ctx, owner);
 
       expectNoContent(await postWishes(list.id, { wishIds: [added.id] }, { cookie }));
@@ -392,7 +409,7 @@ describe('F4 T026 L-7 POST /api/wishlists/:wishlistId/wishes', () => {
         .select({ position: wishlistItem.position })
         .from(wishlistItem)
         .where(eq(wishlistItem.wishId, added.id));
-      // max(position) области семьи А — 1; строка семьи Б с позицией 100 не учитывается.
+      // max(position) области семьи А — 1: подложной строки нет.
       expect(row?.position).toBe(2);
     });
   });

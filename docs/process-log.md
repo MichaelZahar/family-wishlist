@@ -477,8 +477,7 @@ T060. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | clarify | 2026-12-05 | Коммит `2f3813c` | `architect` — 1 |
 | plan | 2026-12-05 | Коммит `d9cf407` | `architect` — 2 (plan, решения R-21, R-23) |
 | tasks | 2026-12-06 | Коммит `3c06a91` | `architect` — 1 |
-| analyze | 2026-12-06 | TBD: коммит | `reviewer` — 1, `architect` — 1 (исправления) |
-| analyze | TBD | TBD | TBD |
+| analyze | 2026-12-06 | Коммит `be5e802` | `reviewer` — 1, `architect` — 1 (исправления) |
 | implement | TBD | TBD | TBD |
 | Ревью | TBD | TBD | TBD |
 | Финальная проверка | TBD | TBD | TBD |
@@ -486,3 +485,14 @@ T060. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 Строки implement — по одной на user story или волну (P-7); добавляются после tasks.
 
 ✅ Спека, план и задачи утверждены человеком 2026-12-06 после исправления находок `/speckit-analyze` (MEDIUM: F2…F5, C1, D1, D2, E4; LOW: A1, B1…B4, C3, E1…E3, E5, E6, F1, F6, F7; `specs/003-wishlists/research.md`, «Правки по `/speckit-analyze`»).
+
+### Находки ревью
+
+Ревью US1 (T039), `security-reviewer`: HIGH и MEDIUM нет.
+
+| # | Уровень | Находка | Решение |
+| --- | --- | --- | --- |
+| S-1 | LOW | Равенство `wishlist_item.family_id` = `wishlist.family_id` не закреплено в БД (R-13); при повреждённых данных L-7 отвечает `500` (PK и `wishlist_item_position_uidx`) | Решение человека 2026-12-06: составной FK `wishlist_item (wishlist_id, family_id)` → `wishlist (id, family_id)`, миграция `0003`; `research.md`, R-13. Исправление — тест `test-engineer`, схема и миграция `backend-dev` |
+| S-2 | LOW | L-2 молча игнорирует `eventId` и `newEvent` до T067 | Закрывается T067; US1 не выпускается без US5 |
+| S-3 | INFO | Гонка: желание удалено между проверкой и `INSERT` в L-7 — `204` вместо `404` | Не исправляется |
+| S-4 | INFO | Не-UUID отвечает `404` быстрее, без запроса к БД | Не исправляется |

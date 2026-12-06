@@ -47,28 +47,31 @@ PK — `(wishlist_id, wish_id)`: желание входит в вишлист �
 
 Второй рубеж после zod-схем `packages/shared`:
 
-| Ограничение                    | Условие                                                         | Требование     |
-| ------------------------------ | --------------------------------------------------------------- | -------------- |
-| `event_type_check`             | `type IN ('birthday', 'anniversary', 'custom')`                 | FR-031         |
-| `event_title_check`            | `char_length(title) BETWEEN 1 AND 200 AND title = btrim(title)` | FR-031         |
-| `event_date_check`             | `date BETWEEN '1900-01-01' AND '2100-12-31'`                    | R-8            |
-| `wishlist_title_check`         | `char_length(title) BETWEEN 1 AND 200 AND title = btrim(title)` | FR-005         |
-| `wishlist_item_position_check` | `position > 0`                                                  | R-6            |
-| `wishlist_item_position_uidx`  | `UNIQUE (wishlist_id, position)`                                | FR-013, FR-019 |
+| Ограничение                        | Условие                                                                                      | Требование     |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- | -------------- |
+| `event_type_check`                 | `type IN ('birthday', 'anniversary', 'custom')`                                              | FR-031         |
+| `event_title_check`                | `char_length(title) BETWEEN 1 AND 200 AND title = btrim(title)`                              | FR-031         |
+| `event_date_check`                 | `date BETWEEN '1900-01-01' AND '2100-12-31'`                                                 | R-8            |
+| `wishlist_title_check`             | `char_length(title) BETWEEN 1 AND 200 AND title = btrim(title)`                              | FR-005         |
+| `wishlist_item_position_check`     | `position > 0`                                                                               | R-6            |
+| `wishlist_item_position_uidx`      | `UNIQUE (wishlist_id, position)`                                                             | FR-013, FR-019 |
+| `wishlist_id_family_uidx`          | `UNIQUE (id, family_id)` на `wishlist` — цель составного FK                                  | S-1, R-13      |
+| `wishlist_item_wishlist_family_fk` | `FOREIGN KEY (wishlist_id, family_id) REFERENCES wishlist (id, family_id) ON DELETE CASCADE` | S-1, R-13      |
 
 - Правило «разовое событие не в прошлом» (D-16, D-18) в БД не проверяется: `CHECK` не может зависеть от текущей даты. Проверка — API (R-8).
-- D-02, D-13 и равенство `wishlist_item.family_id` = `wishlist.family_id` держит путь записи (R-13); составных ключей нет.
+- D-02 и D-13 держит путь записи (R-13). Равенство `wishlist_item.family_id` = `wishlist.family_id` держит составной FK `wishlist_item_wishlist_family_fk` (S-1, миграция `0003`).
 - Лимиты D-15, D-17 держит транзакция с блокировкой строки профиля (R-7); ограничения БД нет.
 
 ## Индексы
 
-| Индекс                        | Столбцы                                                   | Условие                | Назначение                                     |
-| ----------------------------- | --------------------------------------------------------- | ---------------------- | ---------------------------------------------- |
-| `event_owner_idx`             | `(family_id, profile_id, created_at DESC, id DESC)`       | —                      | EV-1; поиск и счёт в области (R-4, R-7)        |
-| `wishlist_owner_idx`          | `(family_id, owner_profile_id, created_at DESC, id DESC)` | —                      | L-1; поиск и счёт в области (R-4, R-7)         |
-| `wishlist_event_idx`          | `(event_id)`                                              | `event_id IS NOT NULL` | `ON DELETE SET NULL` при EV-5                  |
-| `wishlist_item_position_uidx` | `(wishlist_id, position)`                                 | —                      | L-6 страницы; `max(position)` в L-7 (R-5, R-6) |
-| `wishlist_item_wish_idx`      | `(wish_id)`                                               | —                      | L-10, `inWishlist` в L-9; каскад от `wish`     |
+| Индекс                        | Столбцы                                                   | Условие                | Назначение                                       |
+| ----------------------------- | --------------------------------------------------------- | ---------------------- | ------------------------------------------------ |
+| `event_owner_idx`             | `(family_id, profile_id, created_at DESC, id DESC)`       | —                      | EV-1; поиск и счёт в области (R-4, R-7)          |
+| `wishlist_owner_idx`          | `(family_id, owner_profile_id, created_at DESC, id DESC)` | —                      | L-1; поиск и счёт в области (R-4, R-7)           |
+| `wishlist_event_idx`          | `(event_id)`                                              | `event_id IS NOT NULL` | `ON DELETE SET NULL` при EV-5                    |
+| `wishlist_item_position_uidx` | `(wishlist_id, position)`                                 | —                      | L-6 страницы; `max(position)` в L-7 (R-5, R-6)   |
+| `wishlist_id_family_uidx`     | `(id, family_id)`                                         | —                      | Цель FK `wishlist_item_wishlist_family_fk` (S-1) |
+| `wishlist_item_wish_idx`      | `(wish_id)`                                               | —                      | L-10, `inWishlist` в L-9; каскад от `wish`       |
 
 PK `(wishlist_id, wish_id)` обслуживает проверку «уже в вишлисте» (FR-012) и L-8.
 
@@ -117,6 +120,7 @@ PK `(wishlist_id, wish_id)` обслуживает проверку «уже в 
 - Только добавление: таблицы новые, `wish`, `profile` не меняются. Обратная совместимость с кодом F2 (N-BAK-03).
 - Номер может совпасть с миграцией F3 или F7 (волна 1): вторая ветка делает rebase на `main` и `pnpm db:generate` заново (`docs/plan.md`, 5.2).
 - Откат — `DROP TABLE wishlist_item, wishlist, event` вручную.
+- `0003_*.sql` (S-1, решение человека 2026-12-06): `UNIQUE (id, family_id)` на `wishlist` и составной FK `wishlist_item (wishlist_id, family_id)` → `wishlist (id, family_id) ON DELETE CASCADE`. Только добавление ограничений; существующие строки удовлетворяют им по пути записи (N-BAK-03).
 
 ## Изменения в документах
 

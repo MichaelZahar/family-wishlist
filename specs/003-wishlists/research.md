@@ -188,6 +188,7 @@
 - Тесты: L-7 с желанием другого профиля семьи и другой семьи — `404`, снимок БД без изменений; L-2, L-4 с чужим `eventId` — `404`.
 - **Rationale**: конституция VI. Составной ключ `(event_id, owner_profile_id) → event(id, profile_id)` с `ON DELETE SET NULL (event_id)` требует ручного SQL в миграции: `onDelete` в `drizzle-orm` 0.45.4 принимает только действие, без списка столбцов (`pg-core/foreign-keys.d.ts`), а простой `SET NULL` обнулил бы и `owner_profile_id`.
 - **Alternatives considered**: составные внешние ключи для D-02 (`wishlist_item.owner_profile_id`) и D-13 — второй рубеж ценой лишних столбцов и ручной миграции. Пересмотр — если владелец ресурса станет изменяемым (F8, F12).
+- ✅ **Решение S-1** (ревью US1, T039; решение человека 2026-12-06): равенство `wishlist_item.family_id` = `wishlist.family_id` закрепляется в БД. `wishlist` получает `UNIQUE (id, family_id)`; `wishlist_item (wishlist_id, family_id)` → `wishlist (id, family_id)` — составной FK с `ON DELETE CASCADE`. Без него повреждённые данные давали `500` в L-7 (PK и `wishlist_item_position_uidx`). Миграция `0003`: `0002` уже в коммите, правку запрещает hook `guard-files.mjs`. Для `CASCADE` список столбцов не нужен — ограничение `drizzle-orm` из Rationale здесь не мешает. D-02 и D-13 по-прежнему держит путь записи.
 
 ## R-14. Вишлисты желания на странице желания (✅ Q-36)
 

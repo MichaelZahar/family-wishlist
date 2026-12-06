@@ -6,6 +6,7 @@ import {
 } from '@family-wishlist/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { wishlistItem } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
@@ -28,6 +29,17 @@ import { expectIsolated } from '../../test/isolation.js';
 const POOL_WISH_KEYS = [...Object.keys(wishSchema.shape), 'inWishlist'].sort();
 const NOT_FOUND_BODY = { error: { code: 'NOT_FOUND', message: 'NOT_FOUND' } };
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+
+// Код Postgres отказа вставки; `'inserted'` — строка вставлена. Drizzle кладёт ошибку драйвера в cause.
+async function dbErrorCode(query: PromiseLike<unknown>): Promise<string | undefined> {
+  try {
+    await query;
+    return 'inserted';
+  } catch (error) {
+    const source = error instanceof Error && error.cause ? error.cause : error;
+    return (source as { code?: string }).code;
+  }
+}
 
 type Owner = { family: TestFamily; profileId: string };
 
@@ -212,13 +224,19 @@ describe('F4 T027 L-9 GET /api/wishlists/:wishlistId/pool, первая стра
     expect(body.wishes.map((item) => item.id)).toEqual([own.id]);
   });
 
-  it('F4 T027 C5, R-15: строка wishlist_item с чужим family_id не даёт inWishlist: true', async () => {
+  it('F4 T027 S-1, C5, R-15: строка wishlist_item с чужим family_id отклоняется БД (23503); inWishlist: false', async () => {
     const { a, b } = await createTwoFamilies(ctx);
     const owner = { family: a.family, profileId: a.admin.profileId };
     const list = await createWishlist(ctx, owner);
     const item = await createWish(ctx, owner);
-    // Подложная строка: тот же вишлист и желание, family_id другой семьи.
-    await addToWishlist(ctx, { wishlistId: list.id, wishId: item.id, familyId: b.family.id });
+    // Подложная строка: тот же вишлист и желание, family_id другой семьи. S-1: составной внешний
+    // ключ wishlist_item(wishlist_id, family_id) → wishlist(id, family_id) её отклоняет.
+    await expect(
+      dbErrorCode(
+        addToWishlist(ctx, { wishlistId: list.id, wishId: item.id, familyId: b.family.id }),
+      ),
+    ).resolves.toBe('23503');
+    expect(await ctx.db.select().from(wishlistItem)).toEqual([]);
 
     const body = expectPool(await getPool(list.id, await sessionCookie(ctx, a.admin)));
 

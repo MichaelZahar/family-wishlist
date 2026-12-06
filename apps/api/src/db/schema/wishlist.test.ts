@@ -258,6 +258,61 @@ describe('F4 T008 ограничения таблиц wishlist и wishlist_item'
       expect(result).toMatchObject({ code: '23502' });
     });
 
+    // Находка ревью S-1 (решение человека): составной внешний ключ
+    // wishlist_item(wishlist_id, family_id) → wishlist(id, family_id) ON DELETE CASCADE,
+    // UNIQUE (id, family_id) на wishlist. family_id состава равен family_id вишлиста (C5, D-01).
+    it('F4 S-1 C5: family_id другой семьи при существующих вишлисте и желании той семьи → 23503, строки нет', async () => {
+      const wishlistId = await newWishlistId();
+      const other = await createFamily(ctx);
+      const otherWish = await createWish(ctx, {
+        family: other.family,
+        profileId: other.admin.profileId,
+      });
+
+      const result = await failureOf(
+        insertItem({ wishlistId, wishId: otherWish.id, familyId: other.family.id, position: 1 }),
+      );
+
+      expect(result).toMatchObject({ code: '23503' });
+      expect(await ctx.db.select().from(wishlistItem)).toEqual([]);
+    });
+
+    it('F4 S-1 C5: family_id другой семьи при желании своей семьи → 23503', async () => {
+      const wishlistId = await newWishlistId();
+      const wishId = await newWishId();
+      const other = await createFamily(ctx);
+
+      const result = await failureOf(
+        insertItem({ wishlistId, wishId, familyId: other.family.id, position: 1 }),
+      );
+
+      expect(result).toMatchObject({ code: '23503' });
+      expect(await ctx.db.select().from(wishlistItem)).toEqual([]);
+    });
+
+    it('F4 S-1: family_id, совпадающий с вишлистом, вставляется при существующей второй семье', async () => {
+      const wishlistId = await newWishlistId();
+      const wishId = await newWishId();
+      await createFamily(ctx);
+
+      await expect(
+        failureOf(insertItem({ wishlistId, wishId, familyId, position: 1 })),
+      ).resolves.toBe('inserted');
+    });
+
+    it('F4 S-1 D-14: при составном ключе удаление вишлиста по-прежнему удаляет только его состав', async () => {
+      const keep = await newWishlistId();
+      const removed = await newWishlistId();
+      const wishId = await newWishId();
+      await insertItem({ wishlistId: keep, wishId, position: 1 });
+      await insertItem({ wishlistId: removed, wishId, position: 1 });
+
+      await ctx.db.delete(wishlist).where(eq(wishlist.id, removed));
+
+      const rows = await ctx.db.select({ wishlistId: wishlistItem.wishlistId }).from(wishlistItem);
+      expect(rows).toEqual([{ wishlistId: keep }]);
+    });
+
     it('F4 T008 D-14 Q-35: удаление вишлиста удаляет его состав (ON DELETE CASCADE)', async () => {
       const wishlistId = await newWishlistId();
       const wishId = await newWishId();
