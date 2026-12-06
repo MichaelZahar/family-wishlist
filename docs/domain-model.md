@@ -12,12 +12,12 @@
 | **Profile** | Член семьи, владелец пула | `id`, `family_id`, `user_id?`, `managed_by_profile_id?`, `display_name`, `language?` (ru/en), `avatar_url?` |
 | **FamilyInvitation** | Приглашение взрослого в семью (ADR-007) | `id`, `family_id`, `token_hash`, `created_by_profile_id`, `created_at`, `expires_at`, `used_at?`, `used_by_profile_id?`, `revoked_at?` |
 | **Wish** | Желание | `id`, `family_id`, `owner_profile_id`, `title`, `description?`, `url?`, `price?`, `currency?`, `created_at`, `deleted_at?`; с F3: `image_url?`, `store?`, `parse_status` (Q-25) |
-| **Wishlist** | Подборка | `id`, `family_id`, `owner_profile_id`, `title`, `event_id?`, `status` (active/archived), `created_at`; описания нет (Q-39) |
-| **WishlistItem** | Желание в вишлисте | `wishlist_id`, `wish_id`, `position` — порядок добавления (Q-37) |
+| **Wishlist** | Подборка | `id`, `family_id`, `owner_profile_id`, `title`, `event_id?`, `created_at`; с F9: `status` (active/archived); описания нет (Q-39) |
+| **WishlistItem** | Желание в вишлисте | `wishlist_id`, `wish_id`, `family_id`, `position` — порядок добавления (Q-37) |
 | **WishlistShare** | Доступ пользователю | `wishlist_id`, `recipient_profile_id`, `created_at` |
 | **ShareLink** | Доступ по ссылке | `id`, `wishlist_id`, `token_hash`, `created_at`, `revoked_at?` |
 | **Reservation** | Бронь | `id`, `family_id`, `wish_id`, `reserver_profile_id?`, `guest_name?`, `guest_token_hash?`, `share_link_id?`, `status` (active/cancelled/gifted), `created_at` |
-| **Event** | Повод профиля | `id`, `family_id`, `profile_id`, `type` (birthday/anniversary/custom; holiday — с Holiday, Q-31), `holiday_id?`, `title`, `date`, `yearly` |
+| **Event** | Повод профиля | `id`, `family_id`, `profile_id`, `type` (birthday/anniversary/custom; holiday — с Holiday, Q-31), `title`, `date`, `yearly`, `created_at`; с F15: `holiday_id?` |
 | **Holiday** | Системный каталог праздников (без `family_id`, исключение из D-01); не в F4 (Q-31) | `id`, `title`, `date_rule`, `region?` |
 | **Reminder** | Напоминание получателю | `id`, `event_id`, `occurrence_date`, `recipient_profile_id`, `offset_days` (14/3), `seen_at?` |
 | **FeedEntry** | Запись ленты | `id`, `family_id`, `wishlist_id`, `wish_id`, `type` (wish_added/wish_updated/wish_removed), `created_at` |

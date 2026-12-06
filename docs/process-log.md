@@ -463,3 +463,23 @@ T060. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | P-7 | User story приоритета P2 и ниже с общими файлами СЛЕДУЕТ выполнять волнами «тесты → реализация → e2e», один агент на зону | `docs/plan.md`, development flow | US3–US5: 5 запусков на три user story | ✅ `docs/plan.md`, 4.1 |
 | P-8 | Когда реализация уже есть, падение теста до реализации ДОЛЖНО подтверждаться временной поломкой продукта; результат — в отчёте `test-engineer` | Конституция III | Итерации 1, 3 | ✅ Конституция 1.2.0, принцип III; `.claude/agents/test-engineer.md` |
 | P-9 | Запуск одного файла e2e — `pnpm exec playwright test <file>`; дифф ревью — против `origin/main` | `CLAUDE.md`, «Команды»; агенты `reviewer`, `security-reviewer` | Итерации 4, 5 | ✅ `CLAUDE.md`, «Команды»; `.claude/agents/reviewer.md`, `.claude/agents/security-reviewer.md`, «Вход» |
+
+## F4. Вишлисты
+
+Бриф — `docs/briefs/F4-wishlists.md`. Спека — `specs/003-wishlists`. Ветка — `003-wishlists`, worktree `pnpm wt:new 003-wishlists` (ADR-006).
+
+### Время
+
+| Этап | Дата, время | Источник | Запуски субагентов по типам |
+| --- | --- | --- | --- |
+| Бриф | 2026-12-05 | Коммит `605902b` | `architect` — 2 (черновик, ответы на Q-31…Q-42) |
+| specify | 2026-12-05 | Коммит `ef45fce` | `architect` — 2 (спека, ответ на FR-029) |
+| clarify | 2026-12-05 | Коммит `2f3813c` | `architect` — 1 |
+| plan | 2026-12-05 | TBD: коммит | `architect` — 1 |
+| tasks | TBD | TBD | TBD |
+| analyze | TBD | TBD | TBD |
+| implement | TBD | TBD | TBD |
+| Ревью | TBD | TBD | TBD |
+| Финальная проверка | TBD | TBD | TBD |
+
+Строки implement — по одной на user story или волну (P-7); добавляются после tasks.
