@@ -122,6 +122,10 @@
       "price": "Price",
       "currency": "Currency",
       "currencyNone": "No currency",
+      "store": "Store",
+      "image": "Picture",
+      "parsing": "Filling in from the link…",
+      "parseFailed": "Couldn't fill in from the link. Fill in the fields manually.",
       "save": "Save",
       "errors": {
         "titleRequired": "Enter a title.",

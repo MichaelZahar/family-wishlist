@@ -15,9 +15,11 @@ import { familyRoutes } from './modules/family/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { invitationAdminRoutes } from './modules/invitations/admin-routes.js';
 import { invitationPublicRoutes } from './modules/invitations/public-routes.js';
+import { linkParseRoutes } from './modules/link-parse/routes.js';
 import { meRoutes } from './modules/me/routes.js';
 import { registrationRoutes } from './modules/registration/routes.js';
 import { wishRoutes } from './modules/wishes/routes.js';
+import { createResolveHost, type ResolveHost } from './outbound/safe-fetch.js';
 import {
   buildLoggerOptions,
   createFrameworkErrors,
@@ -40,6 +42,9 @@ export interface AppDeps {
   config: Config;
   // Отправка ошибок с ответом 5xx (Sentry, D5). Не задана — ошибки только в лог.
   reportError?: ReportError | undefined;
+  // DNS разбора ссылок (F3 R-12, L-2): только для тестов API, из env не читается. Не задана —
+  // c-ares `createResolveHost()`.
+  resolveHost?: ResolveHost | undefined;
 }
 
 // `logger: true` заменяется настройкой с `redact` (N-PRV-03, C14).
@@ -48,7 +53,7 @@ function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOpti
 }
 
 export async function buildApp(
-  { db, auth, config, reportError }: AppDeps,
+  { db, auth, config, reportError, resolveHost }: AppDeps,
   options: FastifyServerOptions = {},
 ) {
   const helmetOptions = buildHelmetOptions(config);
@@ -103,6 +108,10 @@ export async function buildApp(
   app.register(invitationAdminRoutes, { db, config });
   app.register(invitationPublicRoutes, { db, auth });
   app.register(wishRoutes, { db });
+  app.register(linkParseRoutes, {
+    allowLoopback: config.linkParseAllowLoopback,
+    resolveHost: resolveHost ?? createResolveHost(),
+  });
 
   // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.
   if (webDistDir !== undefined) await registerStatic(base, webDistDir);
