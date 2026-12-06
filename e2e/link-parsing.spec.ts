@@ -12,6 +12,7 @@ import {
   pasteUrl,
   routeLinkImages,
   test,
+  WIDE_IMAGE_FILE,
   TITLE_ONLY_PAGE,
   urlField,
   waitForParse,
@@ -701,6 +702,161 @@ test.describe('US3: картинка и магазин в пуле и на ст�
       await expect(main.locator('img')).toHaveCount(0);
       await expect(main.locator('dl.wish-meta dd')).toHaveText(store);
     });
+  });
+  // Ревью R1, R2 (T062): строка пула на 360 px — рамка фокуса ссылки названия не обрезается,
+  // интервалы WCAG 1.4.12 не обрезают сведения, строки одной высоты.
+  test('N-UX-01, WCAG 2.4.7, 1.4.12 (ревью R1, R2): 360 × 740 — фокус названия не обрезан, сведения не обрезаны, строки одной высоты', async ({
+    openContext,
+  }) => {
+    // 0 × W-6.
+    const context = await openContext({
+      storageState: SHARED_PARSE_MEMBER_1_STATE,
+      viewport: { width: 360, height: 740 },
+    });
+    const page = await context.newPage();
+    await routeLinkImages(context);
+    const run = uniqueSuffix();
+    const title = `Полная строка ${run}`;
+    const bareTitle = `Только название ${run}`;
+    await page.goto('/wishes');
+    // Последнее созданное — первое в пуле: полная строка первая, строка без сведений — вторая.
+    await createWishesViaApi(page, [
+      { title: bareTitle },
+      {
+        title,
+        url: shopUrl(run),
+        price: '34990',
+        currency: 'RUB',
+        imageUrl: wishImageUrl(`row-${run}`),
+        store: `Магазин ${run}`,
+        parseStatus: 'success',
+      },
+    ]);
+    await openPool(page, title);
+    const item = poolItem(page, title);
+    await expectImageLoaded(item.locator('img'));
+    await expect(item.locator('p.wish-store')).toBeVisible();
+    await expect(item.getByRole('link', { name: shopUrl(run), exact: true })).toBeVisible();
+    const titleLink = item.getByRole('link', { name: title, exact: true });
+
+    await test.step('(c) без переопределения: строки пула одной высоты', async () => {
+      const bare = poolItem(page, bareTitle);
+      await expect(bare).toBeVisible();
+      const full = (await item.boundingBox())?.height ?? 0;
+      const short = (await bare.boundingBox())?.height ?? -1;
+      expect(full).toBeGreaterThan(0);
+      expect(short, 'высота строки без сведений = высота полной строки').toBe(full);
+    });
+
+    // (a) и (b) — `expect.soft`: сбой (a) не скрывает результат (b).
+    await test.step('(a) Tab на ссылку названия: предки до li рамку фокуса не обрезают', async () => {
+      // Перед первой строкой пула в порядке Tab — ссылка «Создать желание».
+      await page.getByRole('link', { name: t('wishes.pool.create') }).focus();
+      await page.keyboard.press('Tab');
+      await expect(titleLink).toBeFocused();
+      const focus = await titleLink.evaluate((link) => {
+        const view = globalThis as unknown as {
+          getComputedStyle(element: unknown): {
+            overflowX: string;
+            overflowY: string;
+            outlineStyle: string;
+            outlineOffset: string;
+          };
+        };
+        type Node = { tagName: string; className: string; parentElement: Node | null };
+        const own = view.getComputedStyle(link);
+        const clipping: string[] = [];
+        let node = (link as unknown as Node).parentElement;
+        while (node) {
+          const style = view.getComputedStyle(node);
+          if (
+            ['hidden', 'clip'].includes(style.overflowX) ||
+            ['hidden', 'clip'].includes(style.overflowY)
+          ) {
+            clipping.push(`${node.tagName.toLowerCase()}.${node.className}`);
+          }
+          if (node.tagName === 'LI') break;
+          node = node.parentElement;
+        }
+        return {
+          outlineStyle: own.outlineStyle,
+          outlineOffset: Number.parseFloat(own.outlineOffset),
+          clipping,
+        };
+      });
+      expect(focus.outlineStyle, 'рамка фокуса видна (:focus-visible)').not.toBe('none');
+      if (focus.outlineOffset >= 0) {
+        expect
+          .soft(focus.clipping, 'предки ссылки с overflow: hidden обрезают outline')
+          .toEqual([]);
+      }
+    });
+
+    await test.step('(b) интервалы WCAG 1.4.12: содержимое сведений не обрезано', async () => {
+      await page.addStyleTag({
+        content:
+          '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }',
+      });
+      // Контейнер сведений — родитель ссылки названия (название, магазин, цена, ссылка).
+      // Проверяются он и каждая его строка: строки с `overflow: hidden` во flex-колонке сжимаются
+      // до высоты контейнера, и обрезка видна только по `scrollHeight` самой строки.
+      const info = titleLink.locator('xpath=..');
+      const boxes = await info.evaluate((element) => {
+        type Box = {
+          tagName: string;
+          className: string;
+          scrollHeight: number;
+          clientHeight: number;
+          children: ArrayLike<Box>;
+        };
+        const container = element as unknown as Box;
+        return [container, ...Array.from(container.children)].map((box) => ({
+          name: `${box.tagName.toLowerCase()}.${box.className}`,
+          scrollHeight: box.scrollHeight,
+          clientHeight: box.clientHeight,
+        }));
+      });
+      expect(boxes, 'контейнер сведений и 4 строки').toHaveLength(5);
+      for (const box of boxes) {
+        expect(box.clientHeight, box.name).toBeGreaterThan(0);
+        expect
+          .soft(box.scrollHeight, `${box.name}: scrollHeight ≤ clientHeight — не обрезано`)
+          .toBeLessThanOrEqual(box.clientHeight);
+      }
+    });
+  });
+
+  // Ревью R5 (T071): область картинки страницы желания — 240 × 180 при любых пропорциях.
+  test('R-22 (ревью R5): картинка 100 × 20 на странице желания — высота элемента img 180 px', async ({
+    openContext,
+  }) => {
+    // 0 × W-6.
+    const context = await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE });
+    const page = await context.newPage();
+    await routeLinkImages(context, { file: WIDE_IMAGE_FILE });
+    const run = uniqueSuffix();
+    const title = `Широкая картинка ${run}`;
+    await page.goto('/wishes');
+    const wish = await createWishViaApi(page, {
+      title,
+      url: shopUrl(run),
+      imageUrl: wishImageUrl(`wide-${run}`),
+      store: `Магазин ${run}`,
+      parseStatus: 'success',
+    });
+
+    await page.goto(`/wishes/${wish.id}`);
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    const image = main.locator('img');
+    await expectImageLoaded(image);
+    expect(
+      await image.evaluate(
+        (element) => (element as unknown as { naturalHeight: number }).naturalHeight,
+      ),
+    ).toBe(20);
+    const box = await image.boundingBox();
+    expect(box?.height, 'высота img после загрузки, px').toBe(180);
   });
 });
 

@@ -487,6 +487,42 @@ describe('F3 T067 US5, AC-11, FR-043, SC-008: одна запись link_parse �
     expectConsoleSilent();
   });
 
+  // Ревью R3: `host` пишется только для `http:`/`https:` и при длине имени ≤ 253.
+  it('R-20, FR-044, C14 (ревью R3): редирект на foo://john%40mail.com/ → bad_redirect без host; ни %40, ни john в журнале', async () => {
+    const location = 'foo://john%40mail.com/';
+    const link = `${pages.url('/redirect-to', HOST)}?location=${encodeURIComponent(location)}`;
+
+    const { entry } = await attempt(link);
+
+    expect(entry).toMatchObject({ outcome: 'failed', reason: 'bad_redirect', redirects: 1 });
+    expect(entry).not.toHaveProperty('host');
+    const output = logged.lines.join('');
+    expect(output).not.toContain('%40');
+    expect(output).not.toContain('john');
+    expectNoRawErrors(logged.lines);
+  });
+
+  it('R-20 (ревью R3): редирект на https:// с именем хоста длиннее 253 символов → запись без host', async () => {
+    const label = 'a'.repeat(63);
+    const longHost = `${label}.${label}.${label}.${label}.test`;
+    expect(longHost.length).toBeGreaterThan(253);
+    const link =
+      `${pages.url('/redirect-to', HOST)}?location=` + encodeURIComponent(`https://${longHost}/`);
+
+    const { entry } = await attempt(link);
+
+    expect(entry).toMatchObject({ outcome: 'failed', redirects: 1 });
+    expect(entry).not.toHaveProperty('host');
+    expect(logged.lines.join('')).not.toContain(label);
+  });
+
+  it('R-20 (ревью R3): ссылка http://[2001:db8::1]/ → запись без host', async () => {
+    const { entry } = await attempt('http://[2001:db8::1]/');
+
+    expect(entry).toMatchObject({ outcome: 'failed', reason: 'blocked_address', redirects: 0 });
+    expect(entry).not.toHaveProperty('host');
+  });
+
   it('R-2, R-20: отказы 400, 401, 403 ORIGIN_NOT_ALLOWED, 403 FORBIDDEN записи link_parse не создают', async () => {
     const link = pages.url('/full', HOST);
 

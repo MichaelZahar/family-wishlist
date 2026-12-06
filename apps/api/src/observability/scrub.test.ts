@@ -105,7 +105,8 @@ describe('D5 API scrubEvent (beforeSend)', () => {
 
   // F3 T068 (specs/004-link-parsing/research.md, R-20; находка M-1): второй рубеж после
   // `httpIntegration({ breadcrumbs: false })` — `url` удаляется из `data` каждого breadcrumb.
-  it('T068 M-1, R-20: url удалён из data каждого breadcrumb; остальные поля breadcrumb не меняются', () => {
+  // Ревью R6: принято строгое поведение — `data` breadcrumb удаляется целиком.
+  it('T068 M-1, R-20: data каждого breadcrumb удалено целиком; остальные поля breadcrumb не меняются', () => {
     const PAGE_URL = `https://shop.example.test/item?ref=${QUERY_SECRET}#${FRAGMENT_SECRET}`;
     const breadcrumbs = [
       {
@@ -138,8 +139,7 @@ describe('D5 API scrubEvent (beforeSend)', () => {
 
     expect(scrubbed.breadcrumbs).toHaveLength(breadcrumbs.length);
     scrubbed.breadcrumbs?.forEach((breadcrumb, index) => {
-      const data = breadcrumb.data as Record<string, unknown> | undefined;
-      expect(data?.url, `breadcrumb ${index}: data.url`).toBeUndefined();
+      expect(breadcrumb.data, `breadcrumb ${index}: data`).toBeUndefined();
 
       const rest: Record<string, unknown> = { ...breadcrumb };
       delete rest.data;

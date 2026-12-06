@@ -1257,4 +1257,23 @@ describe('WishForm F3 T057: картинка и магазин', () => {
     await flush();
     expect(calls).toHaveLength(0);
   });
+
+  // Ревью R4: кнопка исчезает вместе с картинкой — фокус не должен уйти на body.
+  it('T057, FR-011, a11y (ревью R4): после «Убрать картинку» фокус на поле «Магазин» (name="store")', async () => {
+    const { container } = renderEditForm();
+    await findField('ru', 'url');
+
+    const button = await findButton(text('ru', 'wishes.form.removeImage'));
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(thumbnail(container)).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute('name')).toBe('store');
+    });
+    expect(document.activeElement).toBe(await findStore());
+  });
 });

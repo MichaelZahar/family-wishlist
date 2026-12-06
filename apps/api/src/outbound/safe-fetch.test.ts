@@ -389,6 +389,27 @@ describe('F3 T020 FR-030: DNS rebinding — одно разрешение име
     expect(result.redirects).toBe(3);
     expect(resolveHost).toHaveBeenCalledTimes(4);
   });
+
+  it('T020 R-20 (ревью T066): onTarget — на каждом переходе по порядку; результат без лишних полей', async () => {
+    const onTarget = vi.fn<(url: URL) => void>();
+
+    const result = success(
+      await safeFetch(pages.url('/redirect/3', HOST), {
+        ...LOOPBACK,
+        resolveHost: fakeDns(),
+        onTarget,
+      }),
+    );
+
+    expect(onTarget).toHaveBeenCalledTimes(4);
+    expect(onTarget.mock.calls.map(([url]) => url.href)).toEqual([
+      pages.url('/redirect/3', HOST),
+      pages.url('/redirect/2', HOST),
+      pages.url('/redirect/1', HOST),
+      pages.url('/full', HOST),
+    ]);
+    expect(Object.keys(result).sort()).toEqual(['body', 'contentType', 'ok', 'redirects', 'url']);
+  });
 });
 
 describe('F3 T020 R-9 FR-032: редиректы', () => {
