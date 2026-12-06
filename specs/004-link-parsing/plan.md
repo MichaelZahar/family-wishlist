@@ -130,7 +130,6 @@ apps/api/
     ├── modules/wishes/
     │   └── repository.ts        # + новые столбцы в INSERT, UPDATE, SELECT; no-outbound.test.ts без изменений
     ├── test/
-    │   ├── app.ts               # overrides: resolveHost
     │   ├── link-pages.ts        # локальный сервер страниц на 127.0.0.1:0
     │   └── factories.ts         # createWish с imageUrl, store, parseStatus
     └── performance.test.ts      # W-1, W-3 с картинкой и магазином (R-24)

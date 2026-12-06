@@ -94,7 +94,7 @@ RUN_PERF=1 pnpm vitest run --project api performance
 - Предел одновременных разборов (R-3): разбор сверх предела — `failed` без запроса к серверу страниц.
 - Sentry (R-20): сервер страниц не получает `sentry-trace`, `baggage`, `traceparent`.
 - Проверка `imageUrl` в W-2, W-4: примеры ошибок `contracts/api.md`.
-- Обход loopback: `LINK_PARSE_ALLOW_LOOPBACK=true` при `NODE_ENV=production` — ошибка конфигурации при старте.
+- Обход loopback: `LINK_PARSE_ALLOW_LOOPBACK=true` вместе с `NODE_ENV=production`, заданной `RAILWAY_ENVIRONMENT_ID` или `WEB_DIST_DIR` — ошибка конфигурации при старте (R-12, L-2).
 
 ## Проверка журнала (FR-043, FR-044, N-PRV-03)
 
