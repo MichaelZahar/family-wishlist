@@ -22,12 +22,22 @@ export const SHARED_ADMIN_STATE = `${DIRECTORY}admin.json`;
 // выходить из неё, менять её язык и имя.
 export const SHARED_EMPTY_POOL_STATE = `${DIRECTORY}empty-pool.json`;
 
+// F3, T050: сессии участников общей семьи для сценариев разбора ссылок (`link-parsing.spec.ts`).
+// Лимит W-6 — 30 / мин на пользователя: участник 1 — US1, US3, US4, участник 2 — US2; каждый
+// делает ≤ 15 запросов разбора за прогон, с повтором в CI — ≤ 30 (quickstart.md F3, «Правила
+// e2e F3»). Сценарии НЕ ДОЛЖНЫ выходить из этих сессий, менять их язык и имя.
+export const SHARED_PARSE_MEMBER_1_STATE = `${DIRECTORY}parse-member-1.json`;
+export const SHARED_PARSE_MEMBER_2_STATE = `${DIRECTORY}parse-member-2.json`;
+
 export interface SharedFamily {
   admin: Account & { familyName: string };
   // Участник, вступивший по приглашению. Его сессия не сохраняется.
   member: Account;
   // Участник с пустым пулом; сессия — `SHARED_EMPTY_POOL_STATE`.
   emptyPoolMember: Account;
+  // Участники для разбора ссылок; сессии — `SHARED_PARSE_MEMBER_1_STATE`, `…_2_STATE`.
+  parseMember1: Account;
+  parseMember2: Account;
 }
 
 export function writeSharedFamily(family: SharedFamily): void {

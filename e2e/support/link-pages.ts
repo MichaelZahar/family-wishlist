@@ -1,0 +1,146 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { expect, type BrowserContext, type Page, type Response } from '@playwright/test';
+
+import {
+  LINK_PAGE_IMAGE_ORIGIN,
+  startLinkPages,
+  type LinkPages,
+} from '../../apps/api/src/test/link-pages.ts';
+import { t, test as appTest } from './app.ts';
+
+// F3 T050: страницы для разбора ссылок в e2e (specs/004-link-parsing/quickstart.md, «Правила e2e
+// F3»; research.md, R-12, R-23). Сервер `node:http` на `127.0.0.1`, порт выбирает ОС; набор
+// страниц — общий с тестами API (`apps/api/src/test/link-pages.ts`). Интернета нет: API разбирает
+// локальные страницы только при `LINK_PARSE_ALLOW_LOOPBACK=true` (`playwright.config.ts`,
+// `webServer.env`).
+//
+// Ручная проверка (quickstart.md, «Ручной сценарий»): `node e2e/support/link-pages.ts` — сервер
+// печатает свой адрес и работает до Ctrl+C.
+
+export {
+  CP1251_PAGE,
+  FULL_PAGE,
+  TITLE_ONLY_PAGE,
+  XSS_PAGE,
+  type LinkPages,
+} from '../../apps/api/src/test/link-pages.ts';
+
+// Сервер страниц на воркер: сценарии файла идут по очереди в одном воркере.
+export const test = appTest.extend<object, { linkPages: LinkPages }>({
+  linkPages: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright требует деструктуризацию фикстур.
+    async ({}, use) => {
+      const pages = await startLinkPages();
+      await use(pages);
+      await pages.close();
+    },
+    { scope: 'worker' },
+  ],
+});
+
+export { expect };
+
+// W-6 `POST /api/wishes/parse`.
+const PARSE_PATH = '/api/wishes/parse';
+
+export function isParseRequest(url: string, method: string): boolean {
+  return new URL(url).pathname === PARSE_PATH && method === 'POST';
+}
+
+// Ответ W-6 на следующий запрос разбора страницы.
+export function waitForParse(page: Page): Promise<Response> {
+  return page.waitForResponse((response) =>
+    isParseRequest(response.url(), response.request().method()),
+  );
+}
+
+// Картинки страниц — `https://images.example.test/…` (R-23): ответ из локального файла, в сеть
+// запрос не уходит. Каждый запрос записывается вместе с заголовком `Referer` (FR-017, N-PRV-04).
+const IMAGE_FILE = fileURLToPath(new URL('./link-image.png', import.meta.url));
+
+export interface ImageRequest {
+  path: string;
+  referer: string | undefined;
+}
+
+export interface LinkImages {
+  readonly requests: readonly ImageRequest[];
+  // Запросы картинки по пути (`/full.jpg`).
+  count(path: string): number;
+  // Ни один запрос картинки не нёс `Referer`.
+  expectNoReferer(): void;
+}
+
+export async function routeLinkImages(
+  context: BrowserContext,
+  options: { abort?: boolean } = {},
+): Promise<LinkImages> {
+  const body = readFileSync(IMAGE_FILE);
+  const requests: ImageRequest[] = [];
+  await context.route(`${LINK_PAGE_IMAGE_ORIGIN}/**`, async (route) => {
+    const request = route.request();
+    // `allHeaders()` — заголовки, которые браузер отправил бы в сеть, включая `Referer`.
+    const headers = await request.allHeaders();
+    requests.push({ path: new URL(request.url()).pathname, referer: headers.referer });
+    if (options.abort) {
+      await route.abort();
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'image/png', body });
+  });
+  return {
+    get requests() {
+      return requests;
+    },
+    count: (path) => requests.filter((request) => request.path === path).length,
+    expectNoReferer: () => {
+      expect(
+        requests.filter((request) => request.referer !== undefined).map(({ path }) => path),
+        'запросы картинок с заголовком Referer',
+      ).toEqual([]);
+    },
+  };
+}
+
+// Поле «Ссылка» формы желания.
+export function urlField(page: Page) {
+  return page.getByLabel(t('wishes.form.url'), { exact: true });
+}
+
+// Вставка ссылки из буфера обмена (quickstart.md: «вставить ссылку»): форма начинает разбор
+// по событию вставки (research.md, R-21). Контексту нужны права `CLIPBOARD_PERMISSIONS`.
+export async function pasteUrl(page: Page, url: string) {
+  const field = urlField(page);
+  await field.fill('');
+  await field.focus();
+  // Типы e2e — без DOM: `navigator.clipboard` описан здесь.
+  await page.evaluate(
+    (text) => (globalThis as unknown as BrowserGlobals).navigator.clipboard.writeText(text),
+    url,
+  );
+  await page.keyboard.press('ControlOrMeta+V');
+  await expect(field).toHaveValue(url);
+}
+
+interface BrowserGlobals {
+  navigator: { clipboard: { writeText(text: string): Promise<void> } };
+}
+
+export const CLIPBOARD_PERMISSIONS = ['clipboard-read', 'clipboard-write'];
+
+// Строка состояния разбора под полем ссылки: индикатор и сообщение о сбое (R-21).
+export function parseStatus(page: Page) {
+  return page.getByRole('main').getByRole('status');
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const pages = await startLinkPages();
+  process.stdout.write(`Страницы для разбора: ${pages.origin}/full, /title-only, /no-meta, …\n`);
+  const stop = () => {
+    void pages.close().then(() => process.exit(0));
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
