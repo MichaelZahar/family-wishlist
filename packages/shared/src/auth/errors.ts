@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 // Контракт F1: specs/001-auth-family/contracts/api.md, «Общие правила» и «Коды ошибок».
+// F4: specs/003-wishlists/contracts/api.md, «Общие правила» — коды лимитов, оба 409 (R-3).
 
 export const ERROR_CODES = [
   'VALIDATION_ERROR',
@@ -16,6 +17,8 @@ export const ERROR_CODES = [
   'INVALID_TOKEN',
   'RATE_LIMITED',
   'INTERNAL_ERROR',
+  'WISHLIST_LIMIT_REACHED',
+  'EVENT_LIMIT_REACHED',
 ] as const;
 
 export const errorCodeSchema = z.enum(ERROR_CODES);

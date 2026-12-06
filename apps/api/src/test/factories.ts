@@ -6,7 +6,14 @@ import { type Auth, createAuth } from '../auth/auth.js';
 import { runWithProfileInput } from '../auth/profile-context.js';
 import { type Config, loadConfig } from '../config.js';
 import type { Db } from '../db/client.js';
-import { familyInvitation, profile, wish } from '../db/schema/index.js';
+import {
+  event,
+  familyInvitation,
+  profile,
+  wish,
+  wishlist,
+  wishlistItem,
+} from '../db/schema/index.js';
 import { createTestDb } from './db.js';
 
 // Тестовые фабрики (T013). Данные создаются через auth.api.* экземпляра из createAuth(),
@@ -296,6 +303,100 @@ export async function createWish(
 
   if (!row) {
     throw new Error('Фабрика: желание не создано');
+  }
+
+  return row;
+}
+
+// --- События и вишлисты (F4, T016) ---
+
+export type TestEvent = typeof event.$inferSelect;
+export type TestWishlist = typeof wishlist.$inferSelect;
+export type TestWishlistItem = typeof wishlistItem.$inferSelect;
+
+type EventFields = Partial<
+  Pick<typeof event.$inferInsert, 'type' | 'title' | 'date' | 'yearly' | 'createdAt'>
+>;
+
+// Событие профиля. Прямая вставка: прошедшая дата и заданное `createdAt` через API не получить.
+// Без переопределений — ежегодный день рождения: валиден при любой текущей дате (D-16).
+export async function createEvent(
+  ctx: TestContext,
+  opts: { family: TestFamily; profileId: string } & EventFields,
+): Promise<TestEvent> {
+  const { family, profileId, ...fields } = opts;
+  sequence += 1;
+
+  const [row] = await ctx.db
+    .insert(event)
+    .values({
+      familyId: family.id,
+      profileId,
+      type: 'birthday',
+      title: `Event ${sequence}`,
+      date: '1990-06-15',
+      yearly: true,
+      ...fields,
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: событие не создано');
+  }
+
+  return row;
+}
+
+// Вишлист профиля. Без переопределений — без события.
+export async function createWishlist(
+  ctx: TestContext,
+  opts: {
+    family: TestFamily;
+    profileId: string;
+    eventId?: string | null;
+    title?: string;
+    createdAt?: Date;
+  },
+): Promise<TestWishlist> {
+  const { family, profileId, ...fields } = opts;
+  sequence += 1;
+
+  const [row] = await ctx.db
+    .insert(wishlist)
+    .values({
+      familyId: family.id,
+      ownerProfileId: profileId,
+      title: `Wishlist ${sequence}`,
+      ...fields,
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: вишлист не создан');
+  }
+
+  return row;
+}
+
+// Желание в вишлисте. Без `position` — следующий номер после максимума вишлиста (R-6).
+// Согласованность семьи и владельца не проверяется: тесты изоляции создают и нарушения.
+export async function addToWishlist(
+  ctx: TestContext,
+  opts: { wishlistId: string; wishId: string; familyId: string; position?: number },
+): Promise<TestWishlistItem> {
+  const { wishlistId, wishId, familyId } = opts;
+  const position =
+    opts.position ??
+    sql<number>`(SELECT COALESCE(MAX(${wishlistItem.position}), 0) + 1 FROM ${wishlistItem}
+      WHERE ${wishlistItem.wishlistId} = ${wishlistId})`;
+
+  const [row] = await ctx.db
+    .insert(wishlistItem)
+    .values({ wishlistId, wishId, familyId, position })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: желание не добавлено в вишлист');
   }
 
   return row;

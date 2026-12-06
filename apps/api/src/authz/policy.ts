@@ -1,7 +1,7 @@
 import { AppError } from '../plugins/errors.js';
 
-// Единственное место проверки прав (конституция V, C12). Источник — docs/permissions.md, блоки «Семья»
-// и «Пул желаний».
+// Единственное место проверки прав (конституция V, C12). Источник — docs/permissions.md, блоки «Семья»,
+// «Пул желаний», «Вишлисты», «События и напоминания».
 
 export type Role = 'admin' | 'member';
 
@@ -19,7 +19,11 @@ export type Action =
   | 'invitation.revoke'
   | 'passwordReset.issue'
   | 'wishPool.view'
-  | 'wishPool.edit';
+  | 'wishPool.edit'
+  | 'wishlist.view'
+  | 'wishlist.edit'
+  | 'event.view'
+  | 'event.edit';
 
 // Таблица прав — данные: строка = действие, значение = роли, которым оно разрешено.
 const PERMISSIONS: Record<Action, readonly Role[]> = {
@@ -31,6 +35,12 @@ const PERMISSIONS: Record<Action, readonly Role[]> = {
   // Пул желаний: столбец «Владелец». Чужой пул вне области ownPool — 404 (specs/002-wish-pool/research.md, R-1).
   'wishPool.view': ['member', 'admin'],
   'wishPool.edit': ['member', 'admin'],
+  // Вишлисты, события: столбец «Владелец». Чужой профиль вне области ownProfile — 404
+  // (specs/003-wishlists/research.md, R-1, R-22).
+  'wishlist.view': ['member', 'admin'],
+  'wishlist.edit': ['member', 'admin'],
+  'event.view': ['member', 'admin'],
+  'event.edit': ['member', 'admin'],
 };
 
 export function can(actor: Actor, action: Action): boolean {
@@ -55,4 +65,19 @@ export type WishScope = {
 
 export function ownPool(actor: Actor): WishScope {
   return { familyId: actor.familyId, ownerProfileId: actor.profileId } as WishScope;
+}
+
+declare const profileScopeBrand: unique symbol;
+
+// Область поиска вишлистов и событий: только свой профиль (specs/003-wishlists/research.md, R-1;
+// ✅ Q-40, ✅ Q-41). Брендированный тип — значение создаёт только authz через ownProfile;
+// репозитории вишлистов и событий принимают его первым аргументом.
+export type ProfileScope = {
+  readonly familyId: string;
+  readonly profileId: string;
+  readonly [profileScopeBrand]: true;
+};
+
+export function ownProfile(actor: Actor): ProfileScope {
+  return { familyId: actor.familyId, profileId: actor.profileId } as ProfileScope;
 }
