@@ -7,7 +7,7 @@ import {
   type Wishlist,
   type WishlistsResponse,
 } from '@family-wishlist/shared';
-import { count, eq } from 'drizzle-orm';
+import { count, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { event, wishlist } from '../../db/schema/index.js';
@@ -561,5 +561,85 @@ describe('F4 T061 L-2 и L-4 с событием', () => {
 
       expect(body.event).toMatchObject(NEW_EVENT);
     });
+  });
+
+  // --- Находки финального ревью S-6, S-5 (specs/003-wishlists/tasks.md T083; research.md R-13;
+  // data-model.md D-13, D-14). Чередование транзакций задаётся детерминированно: удерживающая
+  // транзакция теста держит блокировку строки, запросы приложения встают в очередь, тест ждёт по
+  // `pg_stat_activity`, пока они не начнут ждать, и только затем фиксирует удерживающую транзакцию.
+  // Очередь ожидания блокировки строки в PostgreSQL — по порядку прихода (блокировка кортежа).
+
+  describe('гонки привязки события (S-6, S-5)', () => {
+    const RACE_TIMEOUT_MS = 20_000;
+
+    // Ждём, пока `waiters` сеансов базы ждут блокировку; иначе — провал с числом.
+    async function waitForLockWaiters(waiters: number): Promise<void> {
+      const deadline = Date.now() + 5_000;
+      let current = 0;
+      while (Date.now() < deadline) {
+        const result = await ctx.db.execute<{ waiting: number }>(
+          sql`SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        current = result.rows[0]?.waiting ?? 0;
+        if (current >= waiters) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error(`ждут блокировку ${current} сеансов, ожидалось ${waiters}`);
+    }
+
+    it(
+      'F4 S-6, R-13, D-13: L-2 с eventId события, удаление которого не зафиксировано — после фиксации удаления 404, не 500; вишлист не создан',
+      async () => {
+        const { owner, cookie } = await actor();
+        const own = await createEvent(ctx, owner);
+        let pending: Promise<TestResponse> | undefined;
+
+        await ctx.db.transaction(async (tx) => {
+          await tx.delete(event).where(eq(event.id, own.id));
+          // L-2 читает событие, пока удаление не зафиксировано, и встаёт в очередь за ним.
+          pending = postWishlist({ title: 'Гонка с удалением', eventId: own.id }, cookie);
+          await waitForLockWaiters(1);
+        });
+        const response = await pending!;
+
+        expectNotFound(response);
+        expect(await wishlistCount()).toBe(0);
+      },
+      RACE_TIMEOUT_MS,
+    );
+
+    it(
+      'F4 S-5, D-14: L-4 с текущей привязкой и одновременный EV-5 того же события — без взаимной блокировки: EV-5 → 204, L-4 → 200 или 404, у вишлиста event: null',
+      async () => {
+        const { owner, cookie } = await actor();
+        const own = await createEvent(ctx, owner);
+        const list = await createWishlist(ctx, { ...owner, eventId: own.id, title: 'Прежнее' });
+        let update: Promise<TestResponse> | undefined;
+        let remove: Promise<TestResponse> | undefined;
+
+        // Чередование находки: L-4 держит строку вишлиста и просит событие; EV-5 держит событие
+        // и через ON DELETE SET NULL просит строку вишлиста.
+        await ctx.db.transaction(async (tx) => {
+          await tx.execute(sql`SELECT id FROM wishlist WHERE id = ${list.id} FOR NO KEY UPDATE`);
+          update = putWishlist(list.id, { title: 'Новое', eventId: own.id }, cookie);
+          await waitForLockWaiters(1);
+          remove = ctx.app.inject({
+            method: 'DELETE',
+            url: `/api/events/${own.id}`,
+            headers: { cookie, origin: ctx.config.appUrl },
+          });
+          await waitForLockWaiters(2);
+        });
+        const [updated, removed] = await Promise.all([update!, remove!]);
+
+        // Взаимная блокировка (40P01) даёт 500 одному из запросов.
+        expect(removed.statusCode, `EV-5: ${removed.body}`).toBe(204);
+        expect([200, 404], `L-4: ${updated.body}`).toContain(updated.statusCode);
+        expect(await boundEventId(list.id)).toBeNull();
+        expect(await eventCount()).toBe(0);
+      },
+      RACE_TIMEOUT_MS,
+    );
   });
 });
