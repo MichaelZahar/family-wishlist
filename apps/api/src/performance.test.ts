@@ -215,6 +215,11 @@ describe('T074 время ответа входа, регистрации и п�
 // 150 000 строк одним махом её не успевает обновить. Методика — как у T074: 50 одновременных
 // запросов через `app.inject`, по одному на профиль, каждый в своём пуле; p95 — метод
 // ближайшего ранга. Перед замером — по одному прогревающему запросу W-1…W-5.
+//
+// F3 T073. Источник: specs/004-link-parsing/tasks.md T073; research.md R-24; spec.md SC-010;
+// docs/nfr.md N-PERF-01. То же заполнение, у половины желаний (нечётный номер) — ссылка,
+// `image_url` 300 символов, `store` и `parse_status`. W-2 и W-4 шлют `imageUrl` 300 символов,
+// `store` и `parseStatus`. Пороги F2 R-17 без изменений: чтение p95 ≤ 300 мс, запись ≤ 500 мс.
 
 const WISH_FAMILIES = 10;
 const PROFILES_PER_FAMILY = 30;
@@ -231,27 +236,42 @@ const SEED_TIMEOUT_MS = 600_000;
 const WISH_BASE_MS = Date.parse('2026-01-01T00:00:00.000Z');
 // Фиктивный пароль только для тестов (C14).
 const WISH_PASSWORD = 'perf-wish-password-0001';
+// F3 R-24: длина адреса картинки в заполнении и в телах W-2, W-4.
+const IMAGE_URL_LENGTH = 300;
+const IMAGE_URL_PREFIX = 'https://images.example.test/perf/';
+
+// Адрес картинки ровно 300 символов; номер в конце — адреса различаются.
+function imageUrlOf(key: string): string {
+  const tail = `-${key}.jpg`;
+
+  return `${IMAGE_URL_PREFIX}${'a'.repeat(IMAGE_URL_LENGTH - IMAGE_URL_PREFIX.length - tail.length)}${tail}`;
+}
 
 type PoolOwner = { family: TestFamily; user: TestUser; cookie: string };
 
 // Поля желания по номеру: абстрактные и со ссылкой, ценой, описанием вперемешку.
 function wishRow(family: TestFamily, profileId: string, index: number) {
   const withPrice = index % 2 === 0;
+  // F3 T073: у половины желаний — картинка 300 символов, магазин и состояние разбора.
+  const withImage = index % 2 === 1;
 
   return {
     familyId: family.id,
     ownerProfileId: profileId,
     title: `Perf wish ${index}`,
     description: index % 3 === 0 ? `Perf description ${index} `.repeat(10).trim() : null,
-    url: index % 4 === 0 ? `https://example.test/perf/item/${index}?ref=perf` : null,
+    url: index % 4 === 0 || withImage ? `https://example.test/perf/item/${index}?ref=perf` : null,
     price: withPrice ? `${(index % 1000) * 10}.50` : null,
     currency: withPrice ? 'RUB' : null,
+    imageUrl: withImage ? imageUrlOf(String(index)) : null,
+    store: withImage ? `Perf store ${index % 50}` : null,
+    parseStatus: withImage ? ('success' as const) : ('not_parsed' as const),
     // Разное время: порядок пула детерминирован, страницы не пересекаются.
     createdAt: new Date(WISH_BASE_MS + index * 60_000),
   };
 }
 
-describe('F2 T052 время ответа пула желаний W-1…W-5 на 150 000 желаний (R-17, SC-009; N-PERF-01, N-PERF-04)', () => {
+describe('F2 T052, F3 T073 время ответа пула желаний W-1…W-5 на 150 000 желаний, у половины imageUrl 300 символов и store (F2 R-17, SC-009; F3 R-24, SC-010; N-PERF-01, N-PERF-04)', () => {
   let ctx: TestApp;
   const owners: PoolOwner[] = [];
   let warmUpOwner: PoolOwner;
@@ -293,6 +313,15 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
 
     expect(stored?.value).toBe(WISH_ROWS);
 
+    const [withImage] = await ctx.db
+      .select({ value: count() })
+      .from(wish)
+      .where(
+        sql`char_length(${wish.imageUrl}) = ${IMAGE_URL_LENGTH} AND ${wish.store} IS NOT NULL`,
+      );
+
+    expect(withImage?.value).toBe(WISH_ROWS / 2);
+
     // По CONCURRENT / WISH_FAMILIES профилей из каждой семьи; прогрев — отдельным профилем.
     const perFamily = CONCURRENT / WISH_FAMILIES;
 
@@ -314,7 +343,8 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
     // Числа заполнения — в вывод прогона для `docs/process-log.md`. Данных пользователей нет.
     console.info(
       `T052 заполнение: ${WISH_FAMILIES * PROFILES_PER_FAMILY} профилей за ${Math.round(profilesMs)} мс, ` +
-        `${WISH_ROWS} желаний пачками по ${INSERT_BATCH} и ANALYZE за ${Math.round(insertMs)} мс`,
+        `${WISH_ROWS} желаний (${WISH_ROWS / 2} с imageUrl ${IMAGE_URL_LENGTH} символов и store) ` +
+        `пачками по ${INSERT_BATCH} и ANALYZE за ${Math.round(insertMs)} мс`,
     );
 
     // Прогрев вне замера: соединения пула, кэш сессий и планы запросов.
@@ -334,6 +364,7 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
     await ctx.close();
   });
 
+  // F3 T073: тело W-2 и W-4 с картинкой 300 символов, магазином и состоянием разбора.
   function input(title: string) {
     return {
       title,
@@ -341,7 +372,22 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
       url: 'https://example.test/perf/new?ref=perf',
       price: '1500.50',
       currency: 'EUR',
+      imageUrl: imageUrlOf(title.replaceAll(' ', '-')),
+      store: 'Perf store',
+      parseStatus: 'partial',
     };
+  }
+
+  // F3 T073: страница пула отдаёт картинки 300 символов и магазин.
+  function expectImages(wishes: Wish[]) {
+    const withImage = wishes.filter((item) => item.imageUrl !== null);
+
+    expect(withImage).toHaveLength(wishes.length / 2);
+    for (const item of withImage) {
+      expect(item.imageUrl).toHaveLength(IMAGE_URL_LENGTH);
+      expect(item.store).not.toBeNull();
+      expect(item.parseStatus).toBe('success');
+    }
   }
 
   function request(
@@ -409,7 +455,7 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
   }
 
   it(
-    'T052 SC-009, N-PERF-01: 50 одновременных W-1 GET /api/wishes, первая страница — все 200 по 50 желаний, p95 ≤ 300 мс',
+    'T052 SC-009, T073 SC-010, N-PERF-01: 50 одновременных W-1 GET /api/wishes, первая страница — все 200 по 50 желаний, половина с imageUrl 300 символов, p95 ≤ 300 мс',
     async () => {
       const { samples, responses } = await burst(
         owners.map((owner) => () => request(owner, 'GET', '/api/wishes')),
@@ -422,6 +468,7 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
 
         expect(page.wishes).toHaveLength(PAGE_SIZE);
         expect(page.nextCursor).not.toBeNull();
+        expectImages(page.wishes);
       }
       expect(result.p95).toBeLessThanOrEqual(READ_P95_LIMIT_MS);
     },
@@ -429,7 +476,7 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
   );
 
   it(
-    'T052 SC-009, N-PERF-01, N-PERF-04: 50 одновременных W-1 GET /api/wishes?cursor=, десятая страница — все 200, желания 451…500 пула, p95 ≤ 300 мс',
+    'T052 SC-009, T073 SC-010, N-PERF-01, N-PERF-04: 50 одновременных W-1 GET /api/wishes?cursor=, десятая страница — все 200, желания 451…500 пула, половина с imageUrl, p95 ≤ 300 мс',
     async () => {
       // Курсор десятой страницы — обходом девяти страниц через W-1, вне замера.
       const cursors = await Promise.all(
@@ -471,6 +518,7 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
         const page = response.json<WishPoolResponse>();
 
         expect(page.wishes.map((item) => item.id)).toEqual(expected[index]);
+        expectImages(page.wishes);
       });
       expect(result.p95).toBeLessThanOrEqual(READ_P95_LIMIT_MS);
     },
@@ -478,9 +526,9 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
   );
 
   it(
-    'T052 SC-009, N-PERF-01: 50 одновременных W-3 GET /api/wishes/:wishId — все 200, p95 ≤ 300 мс',
+    'T052 SC-009, T073 SC-010, N-PERF-01: 50 одновременных W-3 GET /api/wishes/:wishId с imageUrl 300 символов — все 200, p95 ≤ 300 мс',
     async () => {
-      // Желание из середины пула: не из первой страницы, прогретой W-1.
+      // Желание из середины пула: не из первой страницы, прогретой W-1; F3 — номер 249, с картинкой.
       const targets = await Promise.all(
         owners.map(async (owner) => (await poolIds(owner))[WISHES_PER_PROFILE / 2] ?? ''),
       );
@@ -492,7 +540,11 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
 
       expect(samples.map((sample) => sample.status)).toEqual(Array(CONCURRENT).fill(200));
       responses.forEach((response, index) => {
-        expect(response.json<Wish>().id).toBe(targets[index]);
+        const item = response.json<Wish>();
+
+        expect(item.id).toBe(targets[index]);
+        expect(item.imageUrl).toHaveLength(IMAGE_URL_LENGTH);
+        expect(item.store).not.toBeNull();
       });
       expect(result.p95).toBeLessThanOrEqual(READ_P95_LIMIT_MS);
     },
@@ -500,9 +552,9 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
   );
 
   it(
-    'T052 SC-009, N-PERF-01: 50 одновременных W-2 POST /api/wishes — все 201, p95 ≤ 500 мс',
+    'T052 SC-009, T073 SC-010, N-PERF-01: 50 одновременных W-2 POST /api/wishes с imageUrl 300 символов, store и parseStatus — все 201, p95 ≤ 500 мс',
     async () => {
-      const { samples } = await burst(
+      const { samples, responses } = await burst(
         owners.map(
           (owner, index) => () => request(owner, 'POST', '/api/wishes', input(`Perf new ${index}`)),
         ),
@@ -510,19 +562,26 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
       const result = report('W-2 создание, 50 одновременно', samples);
 
       expect(samples.map((sample) => sample.status)).toEqual(Array(CONCURRENT).fill(201));
+      for (const response of responses) {
+        const item = response.json<Wish>();
+
+        expect(item.imageUrl).toHaveLength(IMAGE_URL_LENGTH);
+        expect(item.store).toBe('Perf store');
+        expect(item.parseStatus).toBe('partial');
+      }
       expect(result.p95).toBeLessThanOrEqual(WRITE_P95_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );
 
   it(
-    'T052 SC-009, N-PERF-01: 50 одновременных W-4 PUT /api/wishes/:wishId — все 200, p95 ≤ 500 мс',
+    'T052 SC-009, T073 SC-010, N-PERF-01: 50 одновременных W-4 PUT /api/wishes/:wishId с imageUrl 300 символов, store и parseStatus — все 200, p95 ≤ 500 мс',
     async () => {
       const targets = await Promise.all(
         owners.map(async (owner) => (await poolIds(owner))[WISHES_PER_PROFILE / 4] ?? ''),
       );
 
-      const { samples } = await burst(
+      const { samples, responses } = await burst(
         owners.map(
           (owner, index) => () =>
             request(owner, 'PUT', `/api/wishes/${targets[index]}`, input(`Perf edit ${index}`)),
@@ -531,6 +590,13 @@ describe('F2 T052 время ответа пула желаний W-1…W-5 на
       const result = report('W-4 изменение, 50 одновременно', samples);
 
       expect(samples.map((sample) => sample.status)).toEqual(Array(CONCURRENT).fill(200));
+      for (const response of responses) {
+        const item = response.json<Wish>();
+
+        expect(item.imageUrl).toHaveLength(IMAGE_URL_LENGTH);
+        expect(item.store).toBe('Perf store');
+        expect(item.parseStatus).toBe('partial');
+      }
       expect(result.p95).toBeLessThanOrEqual(WRITE_P95_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,

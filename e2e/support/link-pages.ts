@@ -108,6 +108,50 @@ export async function routeLinkImages(
   };
 }
 
+// Ответы W-6 без сервера (T074, T075): `page.route` перехватывает `POST /api/wishes/parse`
+// до API, запрос держится до `respond`. Лимит W-6 не расходуется. Тело ответа — по контракту
+// `LinkParseResult` (specs/004-link-parsing/contracts/api.md).
+export interface ParseMock {
+  // Число перехваченных запросов W-6.
+  readonly count: number;
+  // Ответ 200 на самый ранний ожидающий запрос W-6 (или на следующий, если ожидающих нет).
+  respond(body: Record<string, unknown>): void;
+}
+
+export async function mockParse(page: Page): Promise<ParseMock> {
+  const bodies: Record<string, unknown>[] = [];
+  const waiting: ((body: Record<string, unknown>) => void)[] = [];
+  let count = 0;
+  await page.route(`**${PARSE_PATH}`, async (route) => {
+    const request = route.request();
+    if (!isParseRequest(request.url(), request.method())) {
+      await route.fallback();
+      return;
+    }
+    count += 1;
+    const body =
+      bodies.shift() ??
+      (await new Promise<Record<string, unknown>>((resolve) => {
+        waiting.push(resolve);
+      }));
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  });
+  return {
+    get count() {
+      return count;
+    },
+    respond: (body) => {
+      const next = waiting.shift();
+      if (next) next(body);
+      else bodies.push(body);
+    },
+  };
+}
+
 // Поле «Ссылка» формы желания.
 export function urlField(page: Page) {
   return page.getByLabel(t('wishes.form.url'), { exact: true });
