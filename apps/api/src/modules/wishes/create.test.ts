@@ -476,6 +476,17 @@ describe('F2 T016 W-2 POST /api/wishes', () => {
       });
     });
 
+    it('F3 T079 EC-2, FR-008 F2: ссылка с явным портом :8080 → 201; url сохранён и возвращён как есть', async () => {
+      const { cookie } = await actor();
+      const url = 'https://shop.test:8080/item';
+
+      const body = expectCreated(await postWish({ title: 'Порт', url }, { cookie }));
+
+      expect(body.url).toBe(url);
+      const [row] = await ctx.db.select({ url: wish.url }).from(wish).where(eq(wish.id, body.id));
+      expect(row?.url).toBe(url);
+    });
+
     it.each([
       // contracts/api.md, «Примеры ошибок валидации», строки W-2.
       [

@@ -927,8 +927,16 @@ describe('F3 T020 L-4: опции TLS и разборщика HTTP заданы 
         key: readFileSync(join(certDir, 'key.pem')),
         cert: readFileSync(join(certDir, 'cert.pem')),
       },
-      (_request, response) => {
+      (request, response) => {
         tlsRequests += 1;
+        // `/redirect-to?location=…` — 302 на адрес из query (EC-13); иначе — страница.
+        const { pathname, searchParams } = new URL(request.url ?? '/', 'https://localhost');
+        const location = searchParams.get('location');
+        if (pathname === '/redirect-to' && location !== null) {
+          response.writeHead(302, { Location: location });
+          response.end();
+          return;
+        }
         response.writeHead(200, { 'Content-Type': 'text/html' });
         response.end(FULL_HTML);
       },
@@ -1004,6 +1012,33 @@ describe('F3 T020 L-4: опции TLS и разборщика HTTP заданы 
       );
       // Запрос HTTP не ушёл: сбой — на событии соединения, до конца рукопожатия TLS.
       expect(tlsRequests).toBe(0);
+    } finally {
+      tls.setDefaultCACertificates(defaults);
+    }
+  });
+
+  // EC-13: переход https → http разрешён и проверяется заново. По FR-028 цель — порт 80, но
+  // тестовый сервер на 80 не сядет; ближайший вариант — http на порту сервера страниц, который
+  // допускает только обход R-12 (`checkUrl`/`checkAddresses` с `allowLoopback`). Проверяется
+  // переход между схемами; пара «http + 80» без обхода — в address-policy.test.ts.
+  it('T079 EC-13, FR-032: редирект https → http разрешён; цель проверяется заново и загружается', async () => {
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(join(certDir, 'cert.pem'), 'utf8')]);
+    try {
+      tlsRequests = 0;
+      const target = pages.url('/full', HOST);
+      const url = `https://${HOST}:${tlsPort}/redirect-to?location=${encodeURIComponent(target)}`;
+      const resolveHost = fakeDns();
+
+      const result = success(await safeFetch(url, { ...LOOPBACK, resolveHost }));
+
+      expect(result.url.href).toBe(target);
+      expect(result.redirects).toBe(1);
+      expect(result.body.toString('utf8')).toBe(FULL_HTML);
+      expect(tlsRequests).toBe(1);
+      expect(pages.requests.map((request) => request.path)).toEqual(['/full']);
+      // Переход проверяется заново: второе разрешение имени.
+      expect(resolveHost).toHaveBeenCalledTimes(2);
     } finally {
       tls.setDefaultCACertificates(defaults);
     }
