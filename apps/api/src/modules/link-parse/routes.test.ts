@@ -466,11 +466,15 @@ describe('F3 T053 R53-4, T054 S-1 W-6: результат вне контрак�
     sanitizeMock.mockImplementation(actualSanitize);
   });
 
-  // Записи журнала, кроме штатных записей Fastify о запросе.
-  function unexpectedLogEntries(): { level: number; msg?: unknown }[] {
+  // Записи журнала, кроме штатных записей Fastify о запросе и записи разбора `link_parse`
+  // (R-20, S-1: проверка схемой пишет только её; её формат — `logging.test.ts`, T067).
+  function unexpectedLogEntries(): { level: number; msg?: unknown; event?: unknown }[] {
     return logLines
-      .map((line) => JSON.parse(line) as { level: number; msg?: unknown })
-      .filter(({ msg }) => msg !== 'incoming request' && msg !== 'request completed');
+      .map((line) => JSON.parse(line) as { level: number; msg?: unknown; event?: unknown })
+      .filter(
+        ({ msg, event }) =>
+          msg !== 'incoming request' && msg !== 'request completed' && event !== 'link_parse',
+      );
   }
 
   it.each<[string, Partial<SanitizeModule.ParsedFields>]>([

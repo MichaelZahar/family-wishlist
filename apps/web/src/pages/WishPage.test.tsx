@@ -349,3 +349,150 @@ describe('WishPage', () => {
     ).toBe(true);
   });
 });
+
+// T056 · F3 User Story 3: картинка и магазин на странице желания (specs/004-link-parsing/
+// research.md, R-22; spec.md FR-016, FR-019; AC-9; ADR-008, C24).
+// Интерфейс, зафиксированный тестом:
+//   - при `imageUrl` — `WishImage` с `loading="eager"`: `<img width≤240 height loading="eager"
+//     referrerpolicy="no-referrer" alt="">`; ошибка загрузки — заглушка `aria-hidden="true"`
+//     того же inline-размера;
+//   - без картинки — ни `<img>`, ни заглушки;
+//   - магазин — подпись `wishes.view.store` и текст магазина в одном элементе (строке);
+//     без магазина подписи нет.
+const IMAGE_WISH_ID = '00000000-0000-4000-8000-000000000211';
+const STORE_ONLY_ID = '00000000-0000-4000-8000-000000000212';
+const IMAGE_SRC = 'https://img.shop.test/page-a.jpg';
+// Текст магазина не содержит подписи `wishes.view.store` ни в одной локали.
+const STORE = 'Кофейная лавка';
+const PARTIAL_STORE = 'shop.test';
+
+const IMAGE_WISH: Wish = wishSchema.parse({
+  id: IMAGE_WISH_ID,
+  title: 'Кофемолка',
+  description: null,
+  url: 'https://www.shop.test/item/a',
+  price: '12990.50',
+  currency: 'EUR',
+  imageUrl: IMAGE_SRC,
+  store: STORE,
+  parseStatus: 'success',
+  createdAt: '2026-12-06T10:00:00.000Z',
+});
+
+const STORE_ONLY: Wish = wishSchema.parse({
+  id: STORE_ONLY_ID,
+  title: 'Только название',
+  description: null,
+  url: 'https://shop.test/item/b',
+  price: null,
+  currency: null,
+  imageUrl: null,
+  store: PARTIAL_STORE,
+  parseStatus: 'partial',
+  createdAt: '2026-12-06T10:00:01.000Z',
+});
+
+function placeholdersIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[aria-hidden="true"]')).filter(
+    (element) => element.style.width !== '' && element.style.height !== '',
+  );
+}
+
+function normalized(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+// Наименьший элемент, содержащий и подпись, и магазин: строка «<подпись> <магазин>»
+// с разделителем не длиннее нескольких символов.
+function storeLine(label: string, store: string): HTMLElement | undefined {
+  const candidates = Array.from(document.body.querySelectorAll<HTMLElement>('*')).filter(
+    (element) => {
+      const content = normalized(element.textContent);
+      return content.includes(label) && content.includes(store);
+    },
+  );
+  const deepest = candidates.filter(
+    (element) => !candidates.some((other) => other !== element && element.contains(other)),
+  );
+  return deepest[0];
+}
+
+function expectStoreLine(label: string, store: string) {
+  const line = storeLine(label, store);
+  expect(store.includes(label), 'магазин фикстуры содержит подпись').toBe(false);
+  expect(line, `нет строки с подписью «${label}» и магазином «${store}»`).toBeDefined();
+  expect(normalized(line?.textContent).length).toBeLessThanOrEqual(label.length + store.length + 3);
+}
+
+describe('WishPage F3 T056: картинка и магазин', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T056, R-22, FR-016, FR-018, AC-9, C24: картинка — <img> шириной до 240 px, loading="eager", referrerpolicy="no-referrer", alt=""', async () => {
+    renderWish(IMAGE_WISH_ID, () => jsonResponse(200, IMAGE_WISH));
+    await findWishTitle(IMAGE_WISH.title);
+
+    const images = Array.from(document.querySelectorAll('img'));
+    expect(images).toHaveLength(1);
+    const img = images[0];
+    expect(img?.getAttribute('src')).toBe(IMAGE_SRC);
+    const width = Number(img?.getAttribute('width'));
+    expect(width).toBeGreaterThan(0);
+    expect(width).toBeLessThanOrEqual(240);
+    expect(Number(img?.getAttribute('height'))).toBeGreaterThan(0);
+    expect(img?.getAttribute('loading')).toBe('eager');
+    expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(img?.getAttribute('alt')).toBe('');
+    expect(placeholdersIn(document.body)).toHaveLength(0);
+  });
+
+  it('T056, FR-019, N-UX-06, AC-9: ошибка загрузки картинки — заглушка того же размера, магазин виден', async () => {
+    renderWish(IMAGE_WISH_ID, () => jsonResponse(200, IMAGE_WISH));
+    await findWishTitle(IMAGE_WISH.title);
+    const img = document.querySelector('img');
+    expect(img).not.toBeNull();
+    const width = img?.getAttribute('width') ?? '';
+    const height = img?.getAttribute('height') ?? '';
+
+    fireEvent.error(img as HTMLImageElement);
+
+    await waitFor(() => {
+      expect(document.querySelector('img')).toBeNull();
+    });
+    const placeholders = placeholdersIn(document.body);
+    expect(placeholders).toHaveLength(1);
+    expect(placeholders[0]?.style.width).toBe(`${width}px`);
+    expect(placeholders[0]?.style.height).toBe(`${height}px`);
+    expectStoreLine(text('ru', 'wishes.view.store'), STORE);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T056, R-22, FR-016, C15: магазин — с подписью wishes.view.store (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderWish(IMAGE_WISH_ID, () => jsonResponse(200, IMAGE_WISH));
+      await findWishTitle(IMAGE_WISH.title);
+
+      expectStoreLine(text(language, 'wishes.view.store'), STORE);
+    },
+  );
+
+  it('T056, R-22, FR-016: желание без картинки, с магазином — ни картинки, ни заглушки; магазин с подписью', async () => {
+    renderWish(STORE_ONLY_ID, () => jsonResponse(200, STORE_ONLY));
+    await findWishTitle(STORE_ONLY.title);
+
+    expectStoreLine(text('ru', 'wishes.view.store'), PARTIAL_STORE);
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+    expect(placeholdersIn(document.body)).toHaveLength(0);
+  });
+
+  it('T056, FR-020: желание F2 (imageUrl: null, store: null) — ни картинки, ни заглушки, ни подписи магазина', async () => {
+    renderWish(CONCRETE_ID, () => jsonResponse(200, CONCRETE));
+    await findWishTitle(CONCRETE.title);
+
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+    expect(placeholdersIn(document.body)).toHaveLength(0);
+    expect(document.body.textContent).not.toContain(text('ru', 'wishes.view.store'));
+  });
+});

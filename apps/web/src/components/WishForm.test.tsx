@@ -14,7 +14,7 @@ import {
   type Language,
 } from '../test/page';
 import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
-import { WishForm } from './WishForm';
+import { WishForm, type WishFormInitial } from './WishForm';
 
 // T019 · FR-006…FR-012; contracts/api.md, «Страницы web», «Ошибки полей формы».
 // Контракт компонента, зафиксированный тестом: `onSubmit(input: WishInput): Promise<unknown>`;
@@ -1032,5 +1032,229 @@ describe('WishForm F3 T038: разбор ссылки', () => {
         expect(fieldErrorText(await findStore())).toBeUndefined();
       },
     );
+  });
+});
+
+// T057 · F3 User Story 3: «Убрать картинку», поле «Магазин», нет поля адреса картинки
+// (specs/004-link-parsing/spec.md FR-011, FR-012; AC-15; ✅ Q-34; contracts/api.md, «Страницы web»).
+// Интерфейс, зафиксированный тестом:
+//   - при картинке — миниатюра `WishImage` и кнопка `type="button"` с текстом
+//     `wishes.form.removeImage` рядом с ней: их общий контейнер не содержит полей формы;
+//   - нажатие очищает `imageUrl` (миниатюры нет, `onSubmit` получает `imageUrl: null`),
+//     `parseStatus` и магазин не меняет; запроса W-6 и отправки формы нет;
+//   - без картинки кнопки нет;
+//   - элементы формы — только `title`, `description`, `url`, `price`, `currency`, `store`.
+
+const FORM_CONTROL_NAMES = ['title', 'description', 'url', 'price', 'currency', 'store'];
+
+// Желание с картинкой и магазином для формы изменения.
+const INITIAL_WITH_IMAGE = {
+  title: 'Наушники A',
+  description: null,
+  url: LINK_A,
+  price: '34990',
+  currency: 'RUB',
+  imageUrl: 'https://img.shop.test/initial-a.jpg',
+  store: 'Магазин A',
+  parseStatus: 'success',
+} as const satisfies WishFormInitial;
+
+function renderEditForm(
+  initial: WishFormInitial = INITIAL_WITH_IMAGE,
+  onSubmit: SubmitMock = vi.fn(() => Promise.resolve()),
+) {
+  const calls: ParseCall[] = [];
+  const result = renderWithProviders(<WishForm initial={initial} onSubmit={onSubmit} />, {
+    handlers: {
+      [PARSE_ROUTE]: (init) =>
+        new Promise<Response>((resolve, reject) => {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            url: string;
+          };
+          calls.push({ url: body.url, signal: init?.signal, respond: resolve, fail: reject });
+        }),
+    },
+  });
+  return { ...result, onSubmit, calls };
+}
+
+function queryRemoveImage(language: Language = 'ru'): HTMLElement | null {
+  return screen.queryByRole('button', { name: text(language, 'wishes.form.removeImage') });
+}
+
+// Кнопка «Убрать картинку» — у миниатюры: наименьший общий контейнер без полей формы.
+function expectNextToThumbnail(button: HTMLElement, img: HTMLImageElement) {
+  let container: HTMLElement | null = button.parentElement;
+  while (container && !container.contains(img)) container = container.parentElement;
+  expect(container, 'кнопка и миниатюра без общего контейнера').not.toBeNull();
+  expect(
+    container?.querySelectorAll('input, textarea, select'),
+    'кнопка не у миниатюры: в общем контейнере поля формы',
+  ).toHaveLength(0);
+}
+
+// Элементы формы — только поля таблицы; адреса картинки нет ни в имени, ни в значении.
+function expectNoImageUrlField(form: HTMLElement, imageUrl: string) {
+  const controls = Array.from(
+    form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      'input, textarea, select',
+    ),
+  );
+  expect(controls.map((control) => control.name).sort()).toEqual([...FORM_CONTROL_NAMES].sort());
+  for (const control of controls) {
+    expect(control.value, control.name).not.toContain(imageUrl);
+  }
+}
+
+function formOf(container: HTMLElement): HTMLElement {
+  const form = container.querySelector('form');
+  expect(form).not.toBeNull();
+  return form as HTMLElement;
+}
+
+describe('WishForm F3 T057: картинка и магазин', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T057, FR-011, C15: после разбора с картинкой — кнопка wishes.form.removeImage (%s) у миниатюры, type="button"',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { calls, container } = renderParseForm();
+      const input = await screen.findByLabelText(text(language, 'wishes.form.url'));
+      fireEvent.paste(input, { clipboardData: { getData: () => LINK_A } });
+      fireEvent.change(input, { target: { value: LINK_A } });
+      await waitForCalls(calls, 1);
+      calls[0]?.respond(found(FOUND_A));
+
+      const button = await screen.findByRole('button', {
+        name: text(language, 'wishes.form.removeImage'),
+      });
+      expect(button.getAttribute('type')).toBe('button');
+      const img = thumbnail(container);
+      expect(img?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+      expectNextToThumbnail(button, img as HTMLImageElement);
+    },
+  );
+
+  it('T057, FR-011, ✅ Q-34: «Убрать картинку» очищает картинку; parseStatus и магазин не меняются; W-6 и отправки нет', async () => {
+    const { calls, container, onSubmit } = renderParseForm();
+    await pasteUrl(LINK_A);
+    await waitForCalls(calls, 1);
+    calls[0]?.respond(found(FOUND_A));
+    await expectFilledWith(FOUND_A);
+
+    fireEvent.click(await findButton(text('ru', 'wishes.form.removeImage')));
+
+    await waitFor(() => {
+      expect(thumbnail(container)).toBeNull();
+    });
+    expect(queryRemoveImage()).toBeNull();
+    expect((await findStore()).value).toBe(FOUND_A.store);
+    expect(await valueOf('url')).toBe(LINK_A);
+    expect(onSubmit).not.toHaveBeenCalled();
+    await flush();
+    expect(calls).toHaveLength(1);
+
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const input = onSubmit.mock.calls[0]?.[0];
+    expect(input?.imageUrl).toBeNull();
+    expect(input?.parseStatus).toBe('success');
+    expect(input?.store).toBe(FOUND_A.store);
+    expect(input?.url).toBe(LINK_A);
+  });
+
+  it('T057, AC-15, US3-3, FR-011, FR-012: убрать картинку, изменить магазин, сохранить — imageUrl: null, магазин введённый после обрезки пробелов', async () => {
+    const { calls, onSubmit } = renderParseForm();
+    await pasteUrl(LINK_A);
+    await waitForCalls(calls, 1);
+    calls[0]?.respond(found(FOUND_A));
+    await expectFilledWith(FOUND_A);
+
+    fireEvent.click(await findButton(text('ru', 'wishes.form.removeImage')));
+    fireEvent.change(await findStore(), { target: { value: '  Мой  магазин  ' } });
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const input = onSubmit.mock.calls[0]?.[0];
+    expect(input?.imageUrl).toBeNull();
+    // Как введён: обрезаются только пробелы по краям.
+    expect(input?.store).toBe('Мой  магазин');
+    expect(input?.parseStatus).toBe('success');
+    expect(input?.title).toBe(FOUND_A.title);
+  });
+
+  it('T057, FR-011: без картинки кнопки wishes.form.removeImage нет — пустая форма и ответ partial', async () => {
+    const { calls, container } = renderParseForm();
+    await findField('ru', 'url');
+    expect(queryRemoveImage()).toBeNull();
+    // Ключ есть в локали: отсутствие кнопки — не отсутствие ключа.
+    text('ru', 'wishes.form.removeImage');
+
+    await pasteUrl(LINK_A);
+    await waitForCalls(calls, 1);
+    calls[0]?.respond(found(PARTIAL));
+    await expectFilledWith(PARTIAL);
+
+    expect(thumbnail(container)).toBeNull();
+    expect(queryRemoveImage()).toBeNull();
+  });
+
+  it('T057, FR-011, ✅ Q-34: форма создания — поля адреса картинки нет до и после разбора; картинка — только миниатюра с «Убрать картинку»', async () => {
+    const { calls, container } = renderParseForm();
+    await findField('ru', 'url');
+    expectNoImageUrlField(formOf(container), FOUND_A.imageUrl ?? '');
+
+    await pasteUrl(LINK_A);
+    await waitForCalls(calls, 1);
+    calls[0]?.respond(found(FOUND_A));
+    await expectFilledWith(FOUND_A);
+
+    expectNoImageUrlField(formOf(container), FOUND_A.imageUrl ?? '');
+    expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+    expect(await findButton(text('ru', 'wishes.form.removeImage'))).toBeDefined();
+  });
+
+  it('T057, FR-011, ✅ Q-34: форма изменения с картинкой — миниатюра и «Убрать картинку», поля адреса картинки нет', async () => {
+    const { container } = renderEditForm();
+    await findField('ru', 'url');
+
+    expectNoImageUrlField(formOf(container), INITIAL_WITH_IMAGE.imageUrl);
+    const img = thumbnail(container);
+    expect(img?.getAttribute('src')).toBe(INITIAL_WITH_IMAGE.imageUrl);
+    expectNextToThumbnail(
+      await findButton(text('ru', 'wishes.form.removeImage')),
+      img as HTMLImageElement,
+    );
+  });
+
+  it('T057, FR-011, AC-15: форма изменения — «Убрать картинку» и изменённый магазин уходят в onSubmit; parseStatus желания не меняется, W-6 нет', async () => {
+    const { calls, container, onSubmit } = renderEditForm();
+    await findField('ru', 'url');
+
+    fireEvent.click(await findButton(text('ru', 'wishes.form.removeImage')));
+    await waitFor(() => {
+      expect(thumbnail(container)).toBeNull();
+    });
+    fireEvent.change(await findStore(), { target: { value: ' Другой магазин ' } });
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const input = onSubmit.mock.calls[0]?.[0];
+    expect(input?.url).toBe(INITIAL_WITH_IMAGE.url);
+    expect(input?.imageUrl).toBeNull();
+    expect(input?.store).toBe('Другой магазин');
+    expect(input?.parseStatus).toBe(INITIAL_WITH_IMAGE.parseStatus);
+    await flush();
+    expect(calls).toHaveLength(0);
   });
 });

@@ -103,6 +103,56 @@ describe('D5 API scrubEvent (beforeSend)', () => {
     expect(() => scrubEvent({ exception: { values: [{}] } })).not.toThrow();
   });
 
+  // F3 T068 (specs/004-link-parsing/research.md, R-20; находка M-1): второй рубеж после
+  // `httpIntegration({ breadcrumbs: false })` — `url` удаляется из `data` каждого breadcrumb.
+  it('T068 M-1, R-20: url удалён из data каждого breadcrumb; остальные поля breadcrumb не меняются', () => {
+    const PAGE_URL = `https://shop.example.test/item?ref=${QUERY_SECRET}#${FRAGMENT_SECRET}`;
+    const breadcrumbs = [
+      {
+        type: 'http',
+        category: 'http',
+        level: 'info',
+        timestamp: 1_765_000_000,
+        message: 'GET request',
+        data: { url: PAGE_URL, method: 'GET', status_code: 200 },
+      },
+      {
+        type: 'default',
+        category: 'console',
+        level: 'warning',
+        timestamp: 1_765_000_001,
+        message: 'parse attempt',
+        data: { url: `http://10.0.0.1/${QUERY_SECRET}` },
+      },
+      { type: 'navigation', category: 'navigation', timestamp: 1_765_000_002 },
+    ];
+    const expectedRest = breadcrumbs.map(({ type, category, level, timestamp, message }) => ({
+      type,
+      category,
+      level,
+      timestamp,
+      message,
+    }));
+
+    const scrubbed = scrubEvent({ breadcrumbs: structuredClone(breadcrumbs) });
+
+    expect(scrubbed.breadcrumbs).toHaveLength(breadcrumbs.length);
+    scrubbed.breadcrumbs?.forEach((breadcrumb, index) => {
+      const data = breadcrumb.data as Record<string, unknown> | undefined;
+      expect(data?.url, `breadcrumb ${index}: data.url`).toBeUndefined();
+
+      const rest: Record<string, unknown> = { ...breadcrumb };
+      delete rest.data;
+      expect(JSON.parse(JSON.stringify(rest)), `breadcrumb ${index}: прочие поля`).toEqual(
+        JSON.parse(JSON.stringify(expectedRest[index])),
+      );
+    });
+    const serialized = JSON.stringify(scrubbed);
+    expect(serialized).not.toContain('shop.example.test');
+    expect(serialized).not.toContain(QUERY_SECRET);
+    expect(serialized).not.toContain(FRAGMENT_SECRET);
+  });
+
   it('D5: URL без query остаётся прежним', () => {
     const scrubbed = scrubEvent({
       request: { url: 'https://app.example.test/api/health' },

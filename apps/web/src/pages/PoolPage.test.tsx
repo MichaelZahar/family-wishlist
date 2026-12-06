@@ -390,3 +390,171 @@ describe('PoolPage', () => {
     expect(titlesInOrder()).toEqual(['Первое', 'Второе']);
   });
 });
+
+// T055 · F3 User Story 3: миниатюра и магазин в пуле (specs/004-link-parsing/research.md, R-22;
+// spec.md FR-016, FR-017, FR-019, FR-020; AC-9; решение M3 2026-12-06).
+// Интерфейс, зафиксированный тестом:
+//   - у КАЖДОГО желания пула — `WishImage` 64 × 64 с `loading="lazy"`: при `imageUrl` —
+//     `<img width="64" height="64" loading="lazy" referrerpolicy="no-referrer" alt="">`, без
+//     картинки (включая желания F2) и при ошибке загрузки — заглушка `aria-hidden="true"` с
+//     inline-размером 64px × 64px;
+//   - магазин — отдельный элемент с текстом магазина без подписи, после ссылки-названия и вне её;
+//     без магазина (`store: null`) элемента магазина нет.
+const IMAGE_ID = '00000000-0000-4000-8000-000000000111';
+const STORE_ONLY_ID = '00000000-0000-4000-8000-000000000112';
+const LEGACY_ID = '00000000-0000-4000-8000-000000000113';
+const IMAGE_SRC = 'https://img.shop.test/pool-a.jpg';
+const IMAGE_STORE = 'Магазин A';
+const PARTIAL_STORE = 'shop.test';
+
+const F3_POOL: WishPoolResponse = wishPoolResponseSchema.parse({
+  wishes: [
+    {
+      id: IMAGE_ID,
+      title: 'Кофемолка',
+      description: null,
+      url: 'https://www.shop.test/item/a',
+      price: null,
+      currency: null,
+      imageUrl: IMAGE_SRC,
+      store: IMAGE_STORE,
+      parseStatus: 'success',
+      createdAt: '2026-12-06T10:00:02.000Z',
+    },
+    {
+      id: STORE_ONLY_ID,
+      title: 'Только название',
+      description: null,
+      url: 'https://shop.test/item/b',
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: PARTIAL_STORE,
+      parseStatus: 'partial',
+      createdAt: '2026-12-06T10:00:01.000Z',
+    },
+    {
+      // Желание F2: без ссылки, картинки и магазина (FR-020).
+      id: LEGACY_ID,
+      title: 'Желание до F3',
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
+      createdAt: '2026-12-06T10:00:00.000Z',
+    },
+  ],
+  nextCursor: null,
+});
+
+// Заглушка `WishImage`: `aria-hidden="true"` с inline-размером.
+function placeholdersIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[aria-hidden="true"]')).filter(
+    (element) => element.style.width !== '' && element.style.height !== '',
+  );
+}
+
+function imagesIn(root: HTMLElement): HTMLImageElement[] {
+  return Array.from(root.querySelectorAll('img'));
+}
+
+function expectPlaceholder64(item: HTMLElement, title: string) {
+  expect(imagesIn(item), `${title}: <img> вместо заглушки`).toHaveLength(0);
+  const placeholders = placeholdersIn(item);
+  expect(placeholders, `${title}: заглушка 64 × 64 с aria-hidden="true"`).toHaveLength(1);
+  expect(placeholders[0]?.style.width).toBe('64px');
+  expect(placeholders[0]?.style.height).toBe('64px');
+}
+
+// Магазин — текст после названия, вне ссылки-названия.
+function expectStoreUnderTitle(item: HTMLElement, title: string, store: string) {
+  const titleLink = within(item).getByRole('link', { name: title });
+  const storeElement = within(item).getByText(store);
+  expect(titleLink.contains(storeElement), 'магазин внутри ссылки-названия').toBe(false);
+  expect(
+    titleLink.compareDocumentPosition(storeElement) & Node.DOCUMENT_POSITION_FOLLOWING,
+    'магазин не после названия',
+  ).toBeTruthy();
+}
+
+describe('PoolPage F3 T055: миниатюра и магазин', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T055, R-22, FR-016, FR-017, FR-018, AC-9: желание с картинкой — <img> 64 × 64, loading="lazy", referrerpolicy="no-referrer", alt=""', async () => {
+    renderPool(F3_POOL);
+    await findItems();
+
+    const images = imagesIn(itemOf('Кофемолка'));
+    expect(images).toHaveLength(1);
+    const img = images[0];
+    expect(img?.getAttribute('src')).toBe(IMAGE_SRC);
+    expect(img?.getAttribute('width')).toBe('64');
+    expect(img?.getAttribute('height')).toBe('64');
+    expect(img?.getAttribute('loading')).toBe('lazy');
+    expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(img?.getAttribute('alt')).toBe('');
+    expect(placeholdersIn(itemOf('Кофемолка'))).toHaveLength(0);
+  });
+
+  it('T055, R-22, FR-020, решение M3: у каждого желания — ровно одна миниатюра 64 × 64: картинка или заглушка; желания без картинки, включая F2, — заглушка', async () => {
+    renderPool(F3_POOL);
+    const items = await findItems();
+
+    for (const item of items) {
+      const count = imagesIn(item).length + placeholdersIn(item).length;
+      expect(count, item.textContent).toBe(1);
+    }
+    expectPlaceholder64(itemOf('Только название'), 'Только название');
+    expectPlaceholder64(itemOf('Желание до F3'), 'Желание до F3');
+    // Ни одной картинки, кроме картинки желания: адрес из ответа — только в src.
+    expect(imagesIn(document.body).map((img) => img.getAttribute('src'))).toEqual([IMAGE_SRC]);
+  });
+
+  it('T055, R-22, FR-020, решение M3: пул желаний F2 (POOL) — заглушка у каждого желания', async () => {
+    renderPool(POOL);
+    const items = await findItems();
+
+    expect(items).toHaveLength(POOL.wishes.length);
+    for (const wish of POOL.wishes) {
+      expectPlaceholder64(itemOf(wish.title), wish.title);
+    }
+  });
+
+  it('T055, FR-019, N-UX-06, AC-9: ошибка загрузки картинки — заглушка 64 × 64, магазин виден', async () => {
+    renderPool(F3_POOL);
+    await findItems();
+    const img = imagesIn(itemOf('Кофемолка'))[0];
+    expect(img).toBeDefined();
+
+    fireEvent.error(img as HTMLImageElement);
+
+    await waitFor(() => {
+      expectPlaceholder64(itemOf('Кофемолка'), 'Кофемолка');
+    });
+    expectStoreUnderTitle(itemOf('Кофемолка'), 'Кофемолка', IMAGE_STORE);
+  });
+
+  it('T055, R-22, FR-016: магазин — текст под названием у желаний с картинкой и без неё', async () => {
+    renderPool(F3_POOL);
+    await findItems();
+
+    expectStoreUnderTitle(itemOf('Кофемолка'), 'Кофемолка', IMAGE_STORE);
+    expectStoreUnderTitle(itemOf('Только название'), 'Только название', PARTIAL_STORE);
+  });
+
+  it('T055, FR-020: желание F2 (imageUrl: null, store: null) — заглушка картинки, магазина нет', async () => {
+    renderPool(F3_POOL);
+    await findItems();
+
+    const legacy = itemOf('Желание до F3');
+    expectPlaceholder64(legacy, 'Желание до F3');
+    // Без ссылки, цены и магазина в элементе — только название.
+    expect(legacy.textContent.trim()).toBe('Желание до F3');
+    expect(legacy.textContent).not.toContain('null');
+  });
+});
