@@ -296,7 +296,7 @@ US3, US4, US5 выполняются волнами «тесты → реали�
 
 ### Выпуск
 
-- [ ] T082 Описание PR `004-link-parsing` → `main` по `docs/style-guide.md`: состав F3, включая показ картинки и магазина в вишлисте F4 (FR-049, R-29), ссылки на спеку и задачи, ADR-008; ⚠️ шесть принятых рисков `research.md`, R-25, с условиями пересмотра и ограничение dev-окружения L-2 (P-5, DoD); новые зависимости `htmlparser2`, `html-encoding-sniffer`; переменная `LINK_PARSE_ALLOW_LOOPBACK` в Railway не задаётся; результаты гейтов 2 и 3; раздел «После мержа» для `/release`: через месяц после выпуска посчитать по журналу Railway долю записей `link_parse` с `outcome: "success"` (SC-003, цель ≥ 70%) и долю `reason: "too_large"` (R-25); результат — в `docs/process-log.md`, F3
+- [x] T082 Описание PR `004-link-parsing` → `main` по `docs/style-guide.md`: состав F3, включая показ картинки и магазина в вишлисте F4 (FR-049, R-29), ссылки на спеку и задачи, ADR-008; ⚠️ шесть принятых рисков `research.md`, R-25, с условиями пересмотра и ограничение dev-окружения L-2 (P-5, DoD); новые зависимости `htmlparser2`, `html-encoding-sniffer`; переменная `LINK_PARSE_ALLOW_LOOPBACK` в Railway не задаётся; результаты гейтов 2 и 3; раздел «После мержа» для `/release`: через месяц после выпуска посчитать по журналу Railway долю записей `link_parse` с `outcome: "success"` (SC-003, цель ≥ 70%) и долю `reason: "too_large"` (R-25); результат — в `docs/process-log.md`, F3
 
 ---
 
