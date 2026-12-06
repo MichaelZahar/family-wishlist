@@ -475,8 +475,8 @@ T060. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | Бриф | 2026-12-05 | Коммит `605902b` | `architect` — 2 (черновик, ответы на Q-31…Q-42) |
 | specify | 2026-12-05 | Коммит `ef45fce` | `architect` — 2 (спека, ответ на FR-029) |
 | clarify | 2026-12-05 | Коммит `2f3813c` | `architect` — 1 |
-| plan | 2026-12-05 | TBD: коммит | `architect` — 1 |
-| tasks | TBD | TBD | TBD |
+| plan | 2026-12-05 | Коммит `d9cf407` | `architect` — 2 (plan, решения R-21, R-23) |
+| tasks | 2026-12-06 | TBD: коммит | `architect` — 1 |
 | analyze | TBD | TBD | TBD |
 | implement | TBD | TBD | TBD |
 | Ревью | TBD | TBD | TBD |
