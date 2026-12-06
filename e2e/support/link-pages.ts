@@ -159,7 +159,8 @@ export function urlField(page: Page) {
 
 // Вставка ссылки из буфера обмена (quickstart.md: «вставить ссылку»): форма начинает разбор
 // по событию вставки (research.md, R-21). Контексту нужны права `CLIPBOARD_PERMISSIONS`.
-export async function pasteUrl(page: Page, url: string) {
+// `expected` — значение поля после вставки: ссылка без схемы дополняется (FR-046, R-26).
+export async function pasteUrl(page: Page, url: string, expected: string = url) {
   const field = urlField(page);
   await field.fill('');
   await field.focus();
@@ -169,7 +170,7 @@ export async function pasteUrl(page: Page, url: string) {
     url,
   );
   await page.keyboard.press('ControlOrMeta+V');
-  await expect(field).toHaveValue(url);
+  await expect(field).toHaveValue(expected);
 }
 
 interface BrowserGlobals {

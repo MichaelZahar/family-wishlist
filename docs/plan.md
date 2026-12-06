@@ -119,6 +119,8 @@ ID и приоритеты — `docs/prd.md`, раздел 8.
 
 Перенесено в F5: единое правило `\p{Cf}` для `title` и `store` на входе W-2 и W-4 (`docs/process-log.md`, F3, T054, S-3).
 
+Будущая работа, фича не выбрана: видимый хост ссылки желания совпадает с реальным — `wishUrlSchema` отклоняет `%` и не-ASCII в authority, или `WishUrl` показывает хост в punycode (`specs/004-link-parsing/research.md`, R-28; ревью T091, S-1).
+
 ### 5.2 Параллельность
 
 - Каждая фича — отдельный git worktree со своими БД и портами: `pnpm wt:new <branch>` (ADR-006).

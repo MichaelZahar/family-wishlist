@@ -24,8 +24,8 @@ import { WishImage } from './WishImage';
 // Форма создания и изменения желания (contracts/api.md, «Страницы web»; FR-006…FR-012).
 // F3: разбор ссылки W-6 при фиксации ссылки (specs/004-link-parsing/research.md, R-21, R-22).
 
-// Порядок — порядок полей в форме: фокус на первое поле с ошибкой.
-const FIELDS = ['title', 'description', 'url', 'price', 'currency', 'store'] as const;
+// Порядок — порядок полей в форме: фокус на первое поле с ошибкой (FR-047, R-27).
+const FIELDS = ['url', 'title', 'description', 'price', 'currency', 'store'] as const;
 type WishField = (typeof FIELDS)[number];
 type WishValues = Record<WishField, string>;
 
@@ -90,6 +90,41 @@ function normalize(values: WishValues): WishValues {
   };
 }
 
+// Ссылка без схемы (FR-046, R-26): обрезка пробелов, затем `https://` + значение,
+// `//…` → `https:` + значение. Не дополняются: значение со схемой; значение с ведущим `/` или `\`,
+// кроме `//` и третьего символа не `/` и не `\` (WHATWG URL пропускает лишние `/` и `\` перед
+// хостом); значение с `@` до начала пути (имя пользователя на чужом хосте). Страховка: дополненное
+// значение, которое `new URL` не разбирает или разбирает с именем пользователя или паролем, не
+// дополняется. Остальное проверяет `wishUrlSchema`.
+const SCHEME = /^[a-z][a-z0-9+-]*:/i;
+const SLASH = /^[/\\]/;
+const PROTOCOL_RELATIVE = /^\/\/[^/\\]/;
+
+function completeUrl(value: string): string {
+  const url = value.trim();
+  if (url === '' || SCHEME.test(url)) return url;
+  const relative = PROTOCOL_RELATIVE.test(url);
+  if (!relative && SLASH.test(url)) return url;
+  const authority = (relative ? url.slice(2) : url).split(/[/?#]/, 1)[0] ?? '';
+  if (authority.includes('@')) return url;
+  const completed = relative ? `https:${url}` : `https://${url}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(completed);
+  } catch {
+    return url;
+  }
+  if (parsed.username !== '' || parsed.password !== '') return url;
+  return completed;
+}
+
+// Первые пункты списка валют; остальные — `CURRENCY_CODES` по порядку, без повторов (FR-048).
+const FIRST_CURRENCIES = ['EUR', 'USD'] as const;
+const CURRENCY_ORDER: readonly string[] = [
+  ...FIRST_CURRENCIES,
+  ...CURRENCY_CODES.filter((code) => !(FIRST_CURRENCIES as readonly string[]).includes(code)),
+];
+
 // Подпись пункта валюты: «<код> — <название>»; без названия — код (R-7).
 function useCurrencyOptions(language: string) {
   return useMemo(() => {
@@ -99,7 +134,7 @@ function useCurrencyOptions(language: string) {
     } catch {
       names = undefined;
     }
-    return CURRENCY_CODES.map((code) => {
+    return CURRENCY_ORDER.map((code) => {
       const name = names?.of(code);
       return { code, label: name && name !== code ? `${code} — ${name}` : code };
     });
@@ -228,7 +263,9 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
 
   // Фиксация ссылки (R-21). Возвращает `true`, если ссылка сменилась.
   function commitUrl(value: string, submitting: boolean): boolean {
-    const url = value.trim();
+    const url = completeUrl(value);
+    // Итоговое значение — в поле при каждой фиксации: обрезанное или дополненное (R-26).
+    if (url !== value) setValue('url', url);
     if (url === sourceUrl.current) return false;
     sourceUrl.current = url;
     cancelParse();
@@ -259,6 +296,8 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
     setFormError(null);
 
     const normalized = normalize(values);
+    // Отправка через Enter без ухода из поля: дополнение до проверки (FR-046).
+    normalized.url = completeUrl(normalized.url);
     // Ссылка сменилась без фиксации — картинка и магазин прежней ссылки не уходят (FR-014, FR-015).
     const changed = commitUrl(normalized.url, true);
     if (changed) normalized.store = '';
@@ -317,36 +356,6 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
       }}
     >
       <FormField
-        id="wish-title"
-        label={t('wishes.form.title')}
-        name="title"
-        type="text"
-        value={values.title}
-        onChange={(event) => {
-          setValue('title', event.target.value);
-        }}
-        error={errorText('title')}
-      />
-      <div className="form-field">
-        <label htmlFor="wish-description">{t('wishes.form.description')}</label>
-        <textarea
-          id="wish-description"
-          name="description"
-          rows={4}
-          value={values.description}
-          onChange={(event) => {
-            setValue('description', event.target.value);
-          }}
-          aria-invalid={descriptionError ? true : undefined}
-          aria-describedby={descriptionError ? 'wish-description-error' : undefined}
-        />
-        {descriptionError && (
-          <p id="wish-description-error" role="alert" className="form-error">
-            {descriptionError}
-          </p>
-        )}
-      </div>
-      <FormField
         id="wish-url"
         label={t('wishes.form.url')}
         name="url"
@@ -401,6 +410,36 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
           </button>
         </figure>
       )}
+      <FormField
+        id="wish-title"
+        label={t('wishes.form.title')}
+        name="title"
+        type="text"
+        value={values.title}
+        onChange={(event) => {
+          setValue('title', event.target.value);
+        }}
+        error={errorText('title')}
+      />
+      <div className="form-field">
+        <label htmlFor="wish-description">{t('wishes.form.description')}</label>
+        <textarea
+          id="wish-description"
+          name="description"
+          rows={4}
+          value={values.description}
+          onChange={(event) => {
+            setValue('description', event.target.value);
+          }}
+          aria-invalid={descriptionError ? true : undefined}
+          aria-describedby={descriptionError ? 'wish-description-error' : undefined}
+        />
+        {descriptionError && (
+          <p id="wish-description-error" role="alert" className="form-error">
+            {descriptionError}
+          </p>
+        )}
+      </div>
       <FormField
         id="wish-price"
         label={t('wishes.form.price')}

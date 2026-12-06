@@ -8,6 +8,7 @@ import {
   FULL_PAGE,
   isParseRequest,
   LINK_PAGE_IMAGE_ORIGIN,
+  mockParse,
   parseStatus,
   pasteUrl,
   routeLinkImages,
@@ -86,6 +87,7 @@ async function readWish(page: Page, path: string) {
 test.describe('US1: заполнение формы по ссылке', () => {
   // T051 · User Story 1 · quickstart.md, шаги 1–8 (AC-1…AC-4, AC-12, AC-16; FR-003, FR-005,
   // FR-006, FR-009, FR-013; US1, сценарий 7). Участник 1 общей семьи (T050).
+  // T085 (FR-046) — ответ W-6 подменён.
   // Расход лимитов: 0 × E-1, 0 × E-10, 7 × W-6 (участник 1).
 
   let page: Page;
@@ -300,6 +302,49 @@ test.describe('US1: заполнение формы по ссылке', () => {
     await expect(page.getByRole('main').getByRole('link', { name: url, exact: true })).toHaveCount(
       0,
     );
+  });
+  test('T085, US1 сценарий 8, FR-046: вставка 127.0.0.1:<порт>/full без схемы — поле и W-6 с https://, желание со ссылкой https://', async ({
+    linkPages,
+  }) => {
+    // 0 × W-6: ответ подменён до сервера (`page.route`); сервер страниц по `https` не отвечает.
+    const run = uniqueSuffix();
+    const typed = `127.0.0.1:${String(linkPages.port)}/full?run=${run}`;
+    const completed = `https://${typed}`;
+    const title = `Без схемы ${run}`;
+    const parse = await mockParse(page);
+    await openCreateForm(page);
+
+    await test.step('FR-046: вставка — в поле ссылка с https://, тело W-6 с тем же значением', async () => {
+      const request = page.waitForRequest((candidate) =>
+        isParseRequest(candidate.url(), candidate.method()),
+      );
+      await pasteUrl(page, typed, completed);
+      expect((await request).postDataJSON()).toEqual({ url: completed });
+      expect(parse.count).toBe(1);
+      parse.respond({
+        status: 'partial',
+        title,
+        price: null,
+        currency: null,
+        imageUrl: null,
+        store: '127.0.0.1',
+      });
+      await expect(titleField(page)).toHaveValue(title);
+      await expect(urlField(page)).toHaveValue(completed);
+      await expect(parseStatus(page)).toHaveText('');
+    });
+
+    await test.step('FR-009, FR-046: сохранить — ссылка желания с https://', async () => {
+      await saveButton(page).click();
+      const path = await expectFirstInPool(page, title, completed);
+      expect(await readWish(page, path)).toMatchObject({
+        status: 200,
+        title,
+        url: completed,
+        parseStatus: 'partial',
+      });
+      expect(parse.count).toBe(1);
+    });
   });
 });
 

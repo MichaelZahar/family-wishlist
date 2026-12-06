@@ -100,18 +100,9 @@ describe('WishForm', () => {
     },
   );
 
-  it('T019, FR-011, ✅ Q-24: список валют — CURRENCY_CODES по порядку, первый пункт пустой и выбран', async () => {
-    renderForm();
-    const select = await findCurrency('ru');
-    const options = Array.from(select.options);
-
-    expect(options).toHaveLength(CURRENCY_CODES.length + 1);
-    expect(options[0]?.value).toBe('');
-    expect(options[0]?.textContent.trim()).toBe(text('ru', 'wishes.form.currencyNone'));
-    expect(options[0]?.selected).toBe(true);
-    expect(select.value).toBe('');
-    expect(options.slice(1).map((option) => option.value)).toEqual([...CURRENCY_CODES]);
-  });
+  // Тест T019 «список валют — CURRENCY_CODES по порядку» заменён проверкой F3 FR-048 в блоке
+  // «WishForm F3 T087»: требование изменено решением человека (specs/004-link-parsing/spec.md
+  // FR-048; research.md, R-27), тест не ослаблен (C11).
 
   it.each(['ru', 'en'] as const)(
     'T019, R-7: подпись пункта валюты — «<код> — <название Intl.DisplayNames>» в локали %s',
@@ -208,9 +199,10 @@ describe('WishForm', () => {
       'url',
       'wishes.form.errors.urlInvalid',
     ],
+    // F3 FR-046: ссылка без схемы дополняется `https://`; без дополнения — только с `@` до пути.
     [
-      'ссылка без схемы',
-      { title: 'A', url: 'example.test/a' },
+      'ссылка без схемы с @ до пути',
+      { title: 'A', url: 'user@example.test/a' },
       'url',
       'wishes.form.errors.urlInvalid',
     ],
@@ -498,7 +490,8 @@ describe('WishForm F3 T038: разбор ссылки', () => {
 
     it.each([
       ['ftp://', 'ftp://example.test/item'],
-      ['без схемы', 'shop.test/item'],
+      // FR-046: без схемы и с `@` до пути — не дополняется.
+      ['без схемы с @ до пути', 'user@shop.test/item'],
       ['длиннее 2048', `https://shop.test/${'a'.repeat(2048)}`],
     ])('R-21: невалидная по wishUrlSchema ссылка (%s) — W-6 не вызывается', async (_title, url) => {
       const { calls } = renderParseForm();
@@ -1275,5 +1268,471 @@ describe('WishForm F3 T057: картинка и магазин', () => {
       expect(document.activeElement?.getAttribute('name')).toBe('store');
     });
     expect(document.activeElement).toBe(await findStore());
+  });
+});
+
+// T083 · FR-046, R-26; US1 сценарий 8; Edge Cases «Ссылка без схемы».
+// Интерфейс, зафиксированный тестом: при вставке, уходе из поля ссылки и отправке формы (Enter без
+// ухода из поля) значение поля обрезается; непустое без схемы (`^[a-z][a-z0-9+-]*:` без учёта
+// регистра) заменяется на `https://` + значение, начинающееся с `//` — на `https:` + значение.
+// С `@` до первого `/`, `?`, `#` после ведущих `//` — не дополняется. Дополненное значение — в поле,
+// в теле W-6 и в `onSubmit`. Данные вымышленные (C14): `ivan@mail.example` вместо адреса из спеки.
+
+type Trigger = 'вставка' | 'уход из поля' | 'Enter';
+const TRIGGERS: readonly Trigger[] = ['вставка', 'уход из поля', 'Enter'];
+
+type FormKind = 'создания' | 'изменения';
+const FORM_KINDS: readonly FormKind[] = ['создания', 'изменения'];
+
+function renderKind(kind: FormKind) {
+  return kind === 'создания' ? renderParseForm() : renderEditForm();
+}
+
+// Название для отправки формы создания; у формы изменения название есть.
+async function prepare(kind: FormKind) {
+  if (kind === 'создания') await fill({ title: 'Моё' });
+}
+
+// Ввод ссылки и фиксация по `trigger`. Enter в поле — отправка формы без события `blur`:
+// jsdom не выполняет неявную отправку, событие `submit` формы — то, что даёт браузер.
+async function enterUrl(trigger: Trigger, value: string, container: HTMLElement) {
+  if (trigger === 'вставка') {
+    await pasteUrl(value);
+    return;
+  }
+  fireEvent.change(await findField('ru', 'url'), { target: { value } });
+  if (trigger === 'уход из поля') await blurUrl();
+  else fireEvent.submit(formOf(container));
+}
+
+function cases<T extends unknown[]>(rows: readonly T[]): [FormKind, Trigger, ...T][] {
+  return FORM_KINDS.flatMap((kind) =>
+    TRIGGERS.flatMap((trigger) =>
+      rows.map((row): [FormKind, Trigger, ...T] => [kind, trigger, ...row]),
+    ),
+  );
+}
+
+const COMPLETED: readonly [string, string][] = [
+  ['amazon.com/dp/B0', 'https://amazon.com/dp/B0'],
+  ['  www.ozon.ru/p  ', 'https://www.ozon.ru/p'],
+  ['amazon.com:8080/x', 'https://amazon.com:8080/x'],
+  ['//shop.example/p', 'https://shop.example/p'],
+  ['medium.com/@user/p', 'https://medium.com/@user/p'],
+];
+
+const NOT_COMPLETED: readonly [string][] = [
+  ['mailto:a@b.c'],
+  ['javascript:alert(1)'],
+  ['ftp://a.b'],
+  ['localhost:3000/x'],
+  ['ivan@mail.example'],
+  ['shop.example@evil.example/p'],
+  ['//user@evil.example'],
+];
+
+const UNCHANGED: readonly [string][] = [['http://a.b'], ['HTTPS://A.B']];
+
+describe('WishForm F3 T083: ссылка без схемы (FR-046, R-26)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(cases(COMPLETED))(
+    'T083, FR-046, US1 сценарий 8: форма %s, %s — «%s» дополняется до «%s» в поле, в W-6 и в onSubmit',
+    async (kind, trigger, value, expected) => {
+      const { calls, container, onSubmit } = renderKind(kind);
+      await prepare(kind);
+
+      await enterUrl(trigger, value, container);
+
+      await waitFor(async () => {
+        expect(await valueOf('url')).toBe(expected);
+      });
+      if (trigger === 'Enter') {
+        // Отправка W-6 не запускает (R-21).
+        await waitFor(() => {
+          expect(onSubmit).toHaveBeenCalledTimes(1);
+        });
+        await flush();
+        expect(calls).toHaveLength(0);
+      } else {
+        await waitForCalls(calls, 1);
+        expect(calls[0]?.url).toBe(expected);
+        await submit();
+        await waitFor(() => {
+          expect(onSubmit).toHaveBeenCalledTimes(1);
+        });
+      }
+      expect(onSubmit.mock.calls[0]?.[0].url).toBe(expected);
+      expect(fieldErrorText(await findField('ru', 'url'))).toBeUndefined();
+    },
+  );
+
+  it.each(cases(NOT_COMPLETED))(
+    'T083, FR-046, Edge Cases: форма %s, %s — «%s» не дополняется, W-6 нет, при отправке — ошибка поля ссылки F2',
+    async (kind, trigger, value) => {
+      const { calls, container, onSubmit } = renderKind(kind);
+      await prepare(kind);
+
+      await enterUrl(trigger, value, container);
+      if (trigger !== 'Enter') await submit();
+
+      await expectFieldError('url', 'wishes.form.errors.urlInvalid');
+      expect(await valueOf('url')).toBe(value);
+      expect(onSubmit).not.toHaveBeenCalled();
+      await flush();
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it.each(cases(UNCHANGED))(
+    'T083, FR-046: форма %s, %s — «%s» со схемой не меняется',
+    async (kind, trigger, value) => {
+      const { calls, container, onSubmit } = renderKind(kind);
+      await prepare(kind);
+
+      await enterUrl(trigger, value, container);
+      if (trigger === 'Enter') {
+        await flush();
+        expect(calls).toHaveLength(0);
+      } else {
+        await waitForCalls(calls, 1);
+        expect(calls[0]?.url).toBe(value);
+        await submit();
+      }
+
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+      expect(onSubmit.mock.calls[0]?.[0].url).toBe(value);
+      expect(await valueOf('url')).toBe(value);
+    },
+  );
+
+  it.each(cases<[string]>([[''], ['   ']]).filter(([, trigger]) => trigger !== 'вставка'))(
+    'T083, FR-046: форма %s, %s — «%s» остаётся пустым, W-6 нет',
+    async (kind, trigger, value) => {
+      const { calls, container, onSubmit } = renderKind(kind);
+      await prepare(kind);
+
+      await enterUrl(trigger, value, container);
+      if (trigger !== 'Enter') await submit();
+
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+      expectEmpty(onSubmit.mock.calls[0]?.[0].url);
+      expect(await valueOf('url')).toBe('');
+      await flush();
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it('T083, FR-002, FR-046: вставка «a.com/x», затем уход из поля — один запрос W-6 с дополненной ссылкой', async () => {
+    const { calls } = renderParseForm();
+
+    await pasteUrl('a.com/x');
+    await waitFor(async () => {
+      expect(await valueOf('url')).toBe('https://a.com/x');
+    });
+    await blurUrl();
+    await flush();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://a.com/x');
+  });
+
+  it.each(FORM_KINDS)(
+    'T083, FR-046, Edge Cases: форма %s — без схемы 2041 символ дополняется до 2049; W-6 нет, при отправке ошибка too_big',
+    async (kind) => {
+      const value = `a.com/${'a'.repeat(2041 - 'a.com/'.length)}`;
+      expect(value).toHaveLength(2041);
+      const { calls, onSubmit } = renderKind(kind);
+      await prepare(kind);
+
+      await pasteUrl(value);
+      await waitFor(async () => {
+        expect(await valueOf('url')).toBe(`https://${value}`);
+      });
+      expect(await valueOf('url')).toHaveLength(2049);
+      await blurUrl();
+      await submit();
+
+      await expectFieldError('url', 'errors.validation.too_big');
+      expect(onSubmit).not.toHaveBeenCalled();
+      await flush();
+      expect(calls).toHaveLength(0);
+    },
+  );
+});
+
+// T089 · FR-046, R-26; Edge Cases «Ссылка с ведущим `/` или `\`», «…имя пользователя или пароль»,
+// «Имя хоста без точки с портом», «Ссылка с пробелами по краям». Находки ревью T086.
+// Интерфейс, зафиксированный тестом: значение с ведущим `/` или `\` не дополняется, кроме `//` и
+// третьего символа не `/` и не `\`; дополненное значение, которое WHATWG URL не разбирает или
+// разбирает с непустым именем пользователя или паролем, не дополняется (табуляцию внутри значения
+// разбор удаляет). Обрезанное значение записывается в поле при каждой фиксации, даже без дополнения.
+// Ограничение jsdom: у `input type="url"` присваивание `value` (им пользуется `fireEvent.change`)
+// обрезает пробелы по краям, и в состояние формы они не доходят. Случай «  https://a.b  » здесь
+// проходит и без T090; запись обрезанного значения в поле видна только в браузере.
+
+const T089_NOT_COMPLETED: readonly [string][] = [
+  ['/user@evil.example'],
+  ['///user@evil.example'],
+  ['/\\user@evil.example'],
+  ['/shop.example/p'],
+  ['\\\\shop.example'],
+  ['//\t/user@evil.example'],
+  ['shop:8080/x'],
+  // Правило `@` FR-046: у `https://@evil.example` имя пользователя пустое, проверка разбора его не ловит (R-26).
+  ['@evil.example'],
+  ['@shop.example/p'],
+  // Обходы из ревью T091, S-2.
+  ['shop.example\\@evil.example'],
+  ['user%40evil.example'],
+  ['shop.example＠evil.example'],
+  ['shop.example⁄@evil.example'],
+  ['\u200B/user@evil.example'],
+  ['\u200B/shop.example/p'],
+];
+
+const T089_COMPLETED: readonly [string, string][] = [
+  ['127.0.0.1:8080/x', 'https://127.0.0.1:8080/x'],
+];
+
+describe('WishForm F3 T089: обходы дополнения схемы и обрезка (FR-046, R-26)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(cases(T089_NOT_COMPLETED))(
+    'T089, FR-046, Edge Cases: форма %s, %s — «%s» не дополняется, W-6 нет, при отправке — ошибка поля ссылки F2, W-2/W-4 нет',
+    async (kind, trigger, value) => {
+      const { calls, container, onSubmit } = renderKind(kind);
+      await prepare(kind);
+
+      await enterUrl(trigger, value, container);
+      if (trigger !== 'Enter') await submit();
+
+      await expectFieldError('url', 'wishes.form.errors.urlInvalid');
+      expect(await valueOf('url')).toBe(value);
+      expect(onSubmit).not.toHaveBeenCalled();
+      await flush();
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it.each(cases(T089_COMPLETED))(
+    'T089, FR-046, Edge Cases: форма %s, %s — адрес IP с портом «%s» дополняется до «%s» в поле, в W-6 и в onSubmit',
+    async (kind, trigger, value, expected) => {
+      const { calls, container, onSubmit } = renderKind(kind);
+      await prepare(kind);
+
+      await enterUrl(trigger, value, container);
+
+      await waitFor(async () => {
+        expect(await valueOf('url')).toBe(expected);
+      });
+      if (trigger === 'Enter') {
+        await waitFor(() => {
+          expect(onSubmit).toHaveBeenCalledTimes(1);
+        });
+        await flush();
+        expect(calls).toHaveLength(0);
+      } else {
+        await waitForCalls(calls, 1);
+        expect(calls[0]?.url).toBe(expected);
+        await submit();
+        await waitFor(() => {
+          expect(onSubmit).toHaveBeenCalledTimes(1);
+        });
+      }
+      expect(onSubmit.mock.calls[0]?.[0].url).toBe(expected);
+    },
+  );
+
+  it.each(FORM_KINDS)(
+    'T089, FR-046, Edge Cases: форма %s — «  https://a.b  » при уходе из поля: в поле «https://a.b», W-6 с «https://a.b»',
+    async (kind) => {
+      const { calls } = renderKind(kind);
+      await prepare(kind);
+
+      fireEvent.change(await findField('ru', 'url'), { target: { value: '  https://a.b  ' } });
+      await blurUrl();
+
+      await waitForCalls(calls, 1);
+      expect(calls[0]?.url).toBe('https://a.b');
+      await waitFor(async () => {
+        expect(await valueOf('url')).toBe('https://a.b');
+      });
+    },
+  );
+
+  it.each(FORM_KINDS)(
+    'T089, FR-046, Edge Cases: форма %s — «  /user@evil.example  » при уходе из поля: в поле «/user@evil.example», W-6 нет',
+    async (kind) => {
+      const { calls } = renderKind(kind);
+      await prepare(kind);
+
+      fireEvent.change(await findField('ru', 'url'), {
+        target: { value: '  /user@evil.example  ' },
+      });
+      await blurUrl();
+
+      await waitFor(async () => {
+        expect(await valueOf('url')).toBe('/user@evil.example');
+      });
+      await flush();
+      expect(calls).toHaveLength(0);
+    },
+  );
+});
+
+// T087 · FR-047, FR-048, R-27; US1 сценарии 9–11; contracts/api.md, «Страницы web».
+// Интерфейс, зафиксированный тестом:
+//   - поля формы в порядке DOM — `url`, `title`, `description`, `price`, `currency`, `store`;
+//     область `role="status"` — после поля ссылки и до поля названия; `tabindex` > 0 нет
+//     (порядок Tab = порядок DOM);
+//   - фокус после отправки с ошибками — на первое поле с ошибкой в этом порядке (N-UX-02);
+//   - список валют — пустой пункт, `EUR`, `USD`, затем `CURRENCY_CODES` без `EUR` и `USD`.
+// Изменение F2: там `title`, `description`, `url`, … и валюты в порядке `CURRENCY_CODES`.
+
+const FIELD_ORDER = ['url', 'title', 'description', 'price', 'currency', 'store'];
+const CURRENCY_ORDER = [
+  '',
+  'EUR',
+  'USD',
+  ...CURRENCY_CODES.filter((code) => code !== 'EUR' && code !== 'USD'),
+];
+
+const INITIAL_USD = {
+  title: 'Кружка',
+  description: null,
+  url: LINK_A,
+  price: '15',
+  currency: 'USD',
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
+} as const satisfies WishFormInitial;
+
+function controlsOf(form: HTMLElement) {
+  return Array.from(
+    form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      'input, textarea, select',
+    ),
+  );
+}
+
+function isBefore(a: Node, b: Node): boolean {
+  return (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
+describe('WishForm F3 T087: порядок полей и валют (FR-047, FR-048, R-27)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(FORM_KINDS)(
+    'T087, FR-047, US1 сценарий 9: форма %s — поля в порядке DOM url, title, description, price, currency, store',
+    async (kind) => {
+      const { container } = renderKind(kind);
+      await findField('ru', 'url');
+
+      expect(controlsOf(formOf(container)).map((control) => control.name)).toEqual(FIELD_ORDER);
+    },
+  );
+
+  it.each(FORM_KINDS)(
+    'T087, FR-047, R-27: форма %s — область role="status" после поля ссылки и до поля названия',
+    async (kind) => {
+      const { container } = renderKind(kind);
+      const url = await findField('ru', 'url');
+      const title = await findField('ru', 'title');
+      // Область пуста без разбора: ищется по роли в разметке, а не по тексту.
+      const regions = formOf(container).querySelectorAll('[role="status"]');
+      expect(regions).toHaveLength(1);
+      const status = regions[0] as HTMLElement;
+
+      expect(isBefore(url, status), 'role="status" не после поля ссылки').toBe(true);
+      expect(isBefore(status, title), 'role="status" не до поля названия').toBe(true);
+    },
+  );
+
+  it.each(FORM_KINDS)(
+    'T087, FR-047, WCAG 2.4.3: форма %s — элементов с tabindex > 0 нет',
+    async (kind) => {
+      const { container } = renderKind(kind);
+      await findField('ru', 'url');
+
+      const positive = Array.from(container.querySelectorAll('[tabindex]')).filter(
+        (element) => Number(element.getAttribute('tabindex')) > 0,
+      );
+      expect(positive).toHaveLength(0);
+    },
+  );
+
+  it.each(FORM_KINDS)(
+    'T087, FR-047, N-UX-02, US1 сценарий 10: форма %s — ссылка mailto:a@b.c и пустое название: фокус на поле ссылки, запроса нет',
+    async (kind) => {
+      const { calls, onSubmit } = renderKind(kind);
+      await fill({ title: '', url: 'mailto:a@b.c' });
+      await submit();
+
+      await expectFieldError('url', 'wishes.form.errors.urlInvalid');
+      await expectFieldError('title', 'wishes.form.errors.titleRequired');
+      await waitFor(() => {
+        expect(document.activeElement?.getAttribute('name')).toBe('url');
+      });
+      expect(onSubmit).not.toHaveBeenCalled();
+      await flush();
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it.each(FORM_KINDS)(
+    'T087, FR-047, N-UX-02: форма %s — пустое название и цена без валюты: фокус на поле названия, запроса нет',
+    async (kind) => {
+      const { calls, onSubmit } = renderKind(kind);
+      await fill({ title: '', price: '10', currency: '' });
+      await submit();
+
+      await expectFieldError('title', 'wishes.form.errors.titleRequired');
+      await expectFieldError('currency', 'wishes.form.errors.currencyRequired');
+      await waitFor(() => {
+        expect(document.activeElement?.getAttribute('name')).toBe('title');
+      });
+      expect(onSubmit).not.toHaveBeenCalled();
+      await flush();
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  // Заменяет тест F2 T019 «CURRENCY_CODES по порядку»: требование изменено (FR-048, R-27, C11).
+  it('T087, FR-048, US1 сценарий 11: список валют — пустой пункт (выбран), EUR, USD, затем CURRENCY_CODES без EUR и USD; без повторов', async () => {
+    renderForm();
+    const select = await findCurrency('ru');
+    const options = Array.from(select.options);
+    const values = options.map((option) => option.value);
+
+    expect(values).toEqual(CURRENCY_ORDER);
+    expect(options).toHaveLength(CURRENCY_CODES.length + 1);
+    expect(new Set(values).size).toBe(values.length);
+    expect(options[0]?.textContent.trim()).toBe(text('ru', 'wishes.form.currencyNone'));
+    expect(options[0]?.selected).toBe(true);
+    expect(select.value).toBe('');
+  });
+
+  it('T087, FR-048: форма изменения с currency "USD" — список в порядке FR-048, выбран USD', async () => {
+    renderEditForm(INITIAL_USD);
+    const select = await findCurrency('ru');
+    const options = Array.from(select.options);
+
+    expect(options.map((option) => option.value)).toEqual(CURRENCY_ORDER);
+    expect(select.value).toBe('USD');
+    expect(options.filter((option) => option.selected).map((option) => option.value)).toEqual([
+      'USD',
+    ]);
   });
 });
