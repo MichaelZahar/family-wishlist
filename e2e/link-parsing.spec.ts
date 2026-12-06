@@ -464,8 +464,10 @@ test.describe('US2: безопасный разбор', () => {
 
 // --- US3, US4: желания с картинкой и магазином ---
 
-// Набор полей формы желания: поля адреса картинки нет (AC-15, ✅ Q-34).
-const FORM_FIELD_NAMES = ['title', 'description', 'url', 'price', 'currency', 'store'];
+// Набор и порядок полей формы желания: поля адреса картинки нет (AC-15, ✅ Q-34).
+// Порядок — FR-047 (решение человека 2026-12-06; research.md, R-27): ссылка первая. Прежний
+// порядок F2 (`title, description, url, …`) — смена требования, не ослабление (C11).
+const FORM_FIELD_NAMES = ['url', 'title', 'description', 'price', 'currency', 'store'];
 
 async function formFieldNames(page: Page): Promise<string[]> {
   const controls = await page
@@ -720,6 +722,8 @@ test.describe('US3: картинка и магазин в пуле и на ст�
         .getByRole('button', { name: t('wishes.form.removeImage') })
         .click();
       await expect(formImage(page)).toHaveCount(0);
+      // FR-011, R-22 (решение человека 2026-12-06): фокус — на поле «Название».
+      await expect(titleField(page)).toBeFocused();
       await expect(storeField(page)).toHaveValue(FULL_PAGE.siteName);
       await expect(urlField(page)).toHaveValue(url);
       await expect(titleField(page)).toHaveValue(FULL_PAGE.title);

@@ -1252,23 +1252,39 @@ describe('WishForm F3 T057: картинка и магазин', () => {
   });
 
   // Ревью R4: кнопка исчезает вместе с картинкой — фокус не должен уйти на body.
-  it('T057, FR-011, a11y (ревью R4): после «Убрать картинку» фокус на поле «Магазин» (name="store")', async () => {
-    const { container } = renderEditForm();
-    await findField('ru', 'url');
+  // T092: требование изменено решением человека 2026-12-06 (находка R-2 ревью T086; FR-011;
+  // research.md, R-22, R-27): фокус — на поле «Название», следующее после миниатюры при порядке
+  // FR-047; прежнее ожидание — поле «Магазин». Смена требования, не ослабление (C11).
+  it.each(['создания', 'изменения'] as const)(
+    'T092, FR-011, US3-3, R-22 (ревью R4, R-2): форма %s — после «Убрать картинку» фокус на поле «Название» (name="title")',
+    async (kind) => {
+      let container: HTMLElement;
+      if (kind === 'создания') {
+        const rendered = renderParseForm();
+        container = rendered.container;
+        await pasteUrl(LINK_A);
+        await waitForCalls(rendered.calls, 1);
+        rendered.calls[0]?.respond(found(FOUND_A));
+        await expectFilledWith(FOUND_A);
+      } else {
+        container = renderEditForm().container;
+        await findField('ru', 'url');
+      }
 
-    const button = await findButton(text('ru', 'wishes.form.removeImage'));
-    button.focus();
-    expect(document.activeElement).toBe(button);
-    fireEvent.click(button);
+      const button = await findButton(text('ru', 'wishes.form.removeImage'));
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      fireEvent.click(button);
 
-    await waitFor(() => {
-      expect(thumbnail(container)).toBeNull();
-    });
-    await waitFor(() => {
-      expect(document.activeElement?.getAttribute('name')).toBe('store');
-    });
-    expect(document.activeElement).toBe(await findStore());
-  });
+      await waitFor(() => {
+        expect(thumbnail(container)).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement?.getAttribute('name')).toBe('title');
+      });
+      expect(document.activeElement).toBe(await findField('ru', 'title'));
+    },
+  );
 });
 
 // T083 · FR-046, R-26; US1 сценарий 8; Edge Cases «Ссылка без схемы».
