@@ -170,7 +170,7 @@ description: 'Task list for F4 · Вишлисты'
 ### Implementation for User Story 2
 
 - [x] T043 [US2] Реализовать в `apps/web/src/pages/WishlistPage.tsx` состояние `404`: текст `errors.notFound` и ссылка `wishlists.view.backToList` на `/wishlists`; ключ `wishlists.view.backToList` в `ru.json` и `en.json` (`frontend-dev`). Падения T040, T041 после восстановления продукта — только при расхождении кода US1 с тестом: правку вносит `backend-dev` в задаче T034. Тест T042 зелёный
-- [ ] T044 [US2] Дополнить e2e `e2e/wishlists.spec.ts`, блок US2 — шаги 15–16 (вишлист), 20 `quickstart.md`: два контекста (`openContext`) — admin общей семьи и участник общей семьи (`readSharedFamily().member`); member открывает адрес вишлиста admin — «не найдено» без данных (AC-13); каждый видит в списке только свои вишлисты; выход — только в контексте member, после выхода `/wishlists` ведёт на `/login`. Расход лимитов: 0 × E-1, 0 × E-10; входов member — 1
+- [x] T044 [US2] Дополнить e2e `e2e/wishlists.spec.ts`, блок US2 — шаги 15–16 (вишлист), 20 `quickstart.md`: два контекста (`openContext`) — admin общей семьи и участник общей семьи (`readSharedFamily().member`); member открывает адрес вишлиста admin — «не найдено» без данных (AC-13); каждый видит в списке только свои вишлисты; выход — только в контексте member, после выхода `/wishlists` ведёт на `/login`. Расход лимитов: 0 × E-1, 0 × E-10; входов member — 1
 
 **Checkpoint**: AC-12…AC-14 для L-1…L-3, L-6, L-7, L-9 проходят; `route-coverage.test.ts` зелёный
 

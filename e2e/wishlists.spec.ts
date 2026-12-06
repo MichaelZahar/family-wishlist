@@ -1,9 +1,26 @@
 import type { Page } from '@playwright/test';
 
-import { expect, t, test, uniqueSuffix } from './support/app.ts';
-import { SHARED_ADMIN_STATE, SHARED_EMPTY_POOL_STATE } from './support/shared-family.ts';
+import {
+  expect,
+  expectLoginPage,
+  signOut,
+  submitLogin,
+  t,
+  test,
+  uniqueSuffix,
+} from './support/app.ts';
+import {
+  readSharedFamily,
+  SHARED_ADMIN_STATE,
+  SHARED_EMPTY_POOL_STATE,
+} from './support/shared-family.ts';
 import { createWishesViaApi, poolItems } from './support/wishes.ts';
-import { listItems, listWishlistsViaApi, openWishlists } from './support/wishlists.ts';
+import {
+  createWishlistViaApi,
+  listItems,
+  listWishlistsViaApi,
+  openWishlists,
+} from './support/wishlists.ts';
 
 // F4 · Вишлисты (specs/003-wishlists). Вишлисты и желания создаются через UI или L-2, W-2 из
 // контекста страницы: лимитов частоты у этих роутов нет (quickstart.md, «Автоматическая проверка»).
@@ -168,5 +185,77 @@ test.describe('US1: вишлист из желаний пула', () => {
     await expect(field).toHaveAccessibleDescription(t('wishlists.form.errors.titleRequired'));
     await expect(page).toHaveURL('/wishlists/new');
     expect(await listWishlistsViaApi(page)).toEqual(before);
+  });
+});
+
+test.describe('US2: приватность вишлистов', () => {
+  // T044 · User Story 2 · quickstart.md, шаги 15–16 (вишлист), 20 (AC-13, FR-040, FR-043,
+  // ✅ Q-40). Два контекста: admin общей семьи (`SHARED_ADMIN_STATE`, из сессии не выходит)
+  // и участник общей семьи, вошедший по email. Выход — только в контексте участника.
+  // Вишлисты сценария не удаляются: L-5 появится в US4 (T058).
+  // Расход лимитов: 0 × E-1, 0 × E-10; входов участника — 1 (лимит B-1 — 5 в минуту).
+
+  test('AC-13, FR-040, FR-043: участник не видит вишлист admin по адресу; каждый видит только свои; после выхода /wishlists ведёт на /login', async ({
+    openContext,
+  }) => {
+    const { member } = readSharedFamily();
+    const suffix = uniqueSuffix();
+    const adminTitle = `Вишлист admin ${suffix}`;
+    const memberTitle = `Вишлист участника ${suffix}`;
+
+    const adminPage = await (await openContext({ storageState: SHARED_ADMIN_STATE })).newPage();
+    await adminPage.goto('/');
+    const adminWishlist = await createWishlistViaApi(adminPage, adminTitle);
+
+    const memberPage = await (await openContext()).newPage();
+    await memberPage.goto('/login');
+    expect(await submitLogin(memberPage, member.email, member.password)).toBe(200);
+    await expect(memberPage).toHaveURL('/');
+    const memberWishlist = await createWishlistViaApi(memberPage, memberTitle);
+
+    await test.step('quickstart, шаг 15 (AC-13, FR-040): участник открывает адрес вишлиста admin — «не найдено», данных нет', async () => {
+      await memberPage.goto(`/wishlists/${adminWishlist.id}`);
+
+      await expect(memberPage.getByRole('alert')).toHaveText(t('errors.notFound'));
+      await expect(
+        memberPage.getByRole('main').getByRole('link', { name: t('wishlists.view.backToList') }),
+      ).toHaveAttribute('href', '/wishlists');
+      await expect(memberPage.getByText(adminTitle)).toHaveCount(0);
+      await expect(
+        memberPage.getByRole('link', { name: t('wishlists.view.addWishes') }),
+      ).toHaveCount(0);
+    });
+
+    await test.step('quickstart, шаг 16 (✅ Q-40): каждый видит в списке только свои вишлисты', async () => {
+      await openWishlists(memberPage);
+      await expect(
+        listItems(memberPage).getByRole('link', { name: memberTitle, exact: true }),
+      ).toBeVisible();
+      await expect(memberPage.getByText(adminTitle)).toHaveCount(0);
+
+      await adminPage.goto('/');
+      await openWishlists(adminPage);
+      await expect(
+        listItems(adminPage).getByRole('link', { name: adminTitle, exact: true }),
+      ).toBeVisible();
+      await expect(adminPage.getByText(memberTitle)).toHaveCount(0);
+
+      // Адрес своего вишлиста участник открывает: «не найдено» выше — из-за чужого владельца.
+      await memberPage.goto(`/wishlists/${memberWishlist.id}`);
+      await expect(memberPage.getByRole('heading', { level: 1, name: memberTitle })).toBeVisible();
+    });
+
+    await test.step('quickstart, шаг 20 (FR-043): после выхода участника /wishlists ведёт на /login; сессия admin не затронута', async () => {
+      await signOut(memberPage);
+
+      await memberPage.goto('/wishlists');
+      await expectLoginPage(memberPage);
+
+      await adminPage.reload();
+      await expect(adminPage).toHaveURL('/wishlists');
+      await expect(
+        listItems(adminPage).getByRole('link', { name: adminTitle, exact: true }),
+      ).toBeVisible();
+    });
   });
 });
