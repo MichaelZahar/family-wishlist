@@ -180,6 +180,45 @@ describe('F4 T023 L-2 POST /api/wishlists без события', () => {
     });
   });
 
+  // spec.md Edge Cases, EC-4: названия вишлистов не обязаны быть уникальными.
+  describe('одинаковые названия (EC-4)', () => {
+    it('F4 EC-4: два L-2 с одинаковым названием → оба 201, в БД две строки с разными id', async () => {
+      const { cookie } = await actor();
+
+      const first = expectCreated(await postWishlist({ title: 'На день рождения' }, { cookie }));
+      const second = expectCreated(await postWishlist({ title: 'На день рождения' }, { cookie }));
+
+      expect(second.id).not.toBe(first.id);
+      const rows = await ctx.db
+        .select({ id: wishlist.id })
+        .from(wishlist)
+        .where(eq(wishlist.title, 'На день рождения'));
+      expect(rows.map((row) => row.id).sort()).toEqual([first.id, second.id].sort());
+    });
+
+    it('F4 EC-4: L-4 — переименование в название другого вишлиста → 200, у обоих одно название', async () => {
+      const { family, admin, cookie } = await actor();
+      const owner = { family, profileId: admin.profileId };
+      const other = await createWishlist(ctx, { ...owner, title: 'На Новый год' });
+      const renamed = await createWishlist(ctx, { ...owner, title: 'Прежнее' });
+
+      const response = await ctx.app.inject({
+        method: 'PUT',
+        url: `/api/wishlists/${renamed.id}`,
+        headers: { cookie, origin: ctx.config.appUrl },
+        payload: { title: 'На Новый год' },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json<Wishlist>().title).toBe('На Новый год');
+      const rows = await ctx.db
+        .select({ id: wishlist.id })
+        .from(wishlist)
+        .where(eq(wishlist.title, 'На Новый год'));
+      expect(rows.map((row) => row.id).sort()).toEqual([other.id, renamed.id].sort());
+    });
+  });
+
   describe('ошибки валидации (AC-15, FR-005)', () => {
     it.each([
       ['название из пробелов', { title: '   ' }, [{ path: 'title', code: 'too_small' }]],

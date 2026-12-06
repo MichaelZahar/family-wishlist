@@ -10,13 +10,15 @@ import {
 import { count, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { event, wishlist } from '../../db/schema/index.js';
+import { event, wishlist, wishlistItem } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
+  addToWishlist,
   createEvent,
   createFamily,
   createTwoFamilies,
+  createWish,
   createWishlist,
   resetDb,
   sessionCookie,
@@ -560,6 +562,92 @@ describe('F4 T061 L-2 и L-4 с событием', () => {
       );
 
       expect(body.event).toMatchObject(NEW_EVENT);
+    });
+  });
+
+  // spec.md Edge Cases, EC-15: вишлист с прошедшим разовым событием остаётся рабочим; отвязанное
+  // прошедшее событие снова не привязывается (FR-047, D-18, ✅ Q-44).
+  describe('вишлист с прошедшим разовым событием (EC-15)', () => {
+    it('F4 EC-15, ✅ Q-44: L-7 и L-8 у вишлиста, привязанного к прошедшему разовому событию → 204; привязка сохранена', async () => {
+      const { yesterday } = freezeClock();
+      const { owner, cookie } = await actor();
+      const past = await createEvent(ctx, {
+        ...owner,
+        type: 'custom',
+        date: yesterday,
+        yearly: false,
+      });
+      const list = await createWishlist(ctx, { ...owner, eventId: past.id });
+      const kept = await createWish(ctx, owner);
+      const removed = await createWish(ctx, owner);
+      await addToWishlist(ctx, {
+        wishlistId: list.id,
+        wishId: removed.id,
+        familyId: owner.family.id,
+      });
+
+      const added = await send(
+        'POST',
+        `/api/wishlists/${list.id}/wishes`,
+        { wishIds: [kept.id] },
+        cookie,
+      );
+      expect(added.statusCode, added.body).toBe(204);
+      const excluded = await ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/wishlists/${list.id}/wishes/${removed.id}`,
+        headers: { cookie, origin: ctx.config.appUrl },
+      });
+      expect(excluded.statusCode, excluded.body).toBe(204);
+
+      const items = await ctx.db
+        .select({ wishId: wishlistItem.wishId })
+        .from(wishlistItem)
+        .where(eq(wishlistItem.wishlistId, list.id));
+      expect(items.map((item) => item.wishId)).toEqual([kept.id]);
+      expect(await boundEventId(list.id)).toBe(past.id);
+    });
+
+    it('F4 EC-15, FR-047, D-18: L-4 отвязывает прошедшее разовое событие → 200; повторная привязка того же события → 400 { eventId, custom }, привязки нет', async () => {
+      const { yesterday } = freezeClock();
+      const { owner, cookie } = await actor();
+      const past = await createEvent(ctx, {
+        ...owner,
+        type: 'custom',
+        date: yesterday,
+        yearly: false,
+      });
+      const list = await createWishlist(ctx, { ...owner, eventId: past.id, title: 'Прежнее' });
+
+      const unbound = expectWishlist(
+        await putWishlist(list.id, { title: 'Прежнее', eventId: null }, cookie),
+        200,
+      );
+      expect(unbound.event).toBeNull();
+      const before = await dbSnapshot(ctx.db);
+
+      expectFields(await putWishlist(list.id, { title: 'Прежнее', eventId: past.id }, cookie), [
+        { path: 'eventId', code: 'custom' },
+      ]);
+      expect(await boundEventId(list.id)).toBeNull();
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+  });
+
+  // spec.md Edge Cases, EC-21: `eventId` не в формате UUID отклоняет схема тела — 400, а не 404.
+  describe('eventId не в формате UUID (EC-21)', () => {
+    it('F4 EC-21: L-2 и L-4 с eventId "not-a-uuid" → 400 { eventId, invalid_format }; БД без изменений', async () => {
+      const { owner, cookie } = await actor();
+      const list = await createWishlist(ctx, { ...owner, title: 'Прежнее' });
+      const before = await dbSnapshot(ctx.db);
+
+      expectFields(await postWishlist({ title: 'Новый', eventId: 'not-a-uuid' }, cookie), [
+        { path: 'eventId', code: 'invalid_format' },
+      ]);
+      expectFields(await putWishlist(list.id, { title: 'Новое', eventId: 'not-a-uuid' }, cookie), [
+        { path: 'eventId', code: 'invalid_format' },
+      ]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
     });
   });
 
