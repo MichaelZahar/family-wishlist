@@ -476,10 +476,13 @@ T060. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | specify | 2026-12-05 | Коммит `ef45fce` | `architect` — 2 (спека, ответ на FR-029) |
 | clarify | 2026-12-05 | Коммит `2f3813c` | `architect` — 1 |
 | plan | 2026-12-05 | Коммит `d9cf407` | `architect` — 2 (plan, решения R-21, R-23) |
-| tasks | 2026-12-06 | TBD: коммит | `architect` — 1 |
+| tasks | 2026-12-06 | Коммит `3c06a91` | `architect` — 1 |
+| analyze | 2026-12-06 | TBD: коммит | `reviewer` — 1, `architect` — 1 (исправления) |
 | analyze | TBD | TBD | TBD |
 | implement | TBD | TBD | TBD |
 | Ревью | TBD | TBD | TBD |
 | Финальная проверка | TBD | TBD | TBD |
 
 Строки implement — по одной на user story или волну (P-7); добавляются после tasks.
+
+✅ Спека, план и задачи утверждены человеком 2026-12-06 после исправления находок `/speckit-analyze` (MEDIUM: F2…F5, C1, D1, D2, E4; LOW: A1, B1…B4, C3, E1…E3, E5, E6, F1, F6, F7; `specs/003-wishlists/research.md`, «Правки по `/speckit-analyze`»).
