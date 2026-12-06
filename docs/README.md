@@ -11,7 +11,8 @@
 | [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 1.2.0 |
 | [briefs/F1-auth-family.md](briefs/F1-auth-family.md) | Brief F1: auth и семья, R-AUTH-…, AC-1…10 | Утверждён |
 | [briefs/F2-wish-pool.md](briefs/F2-wish-pool.md) | Brief F2: пул желаний, R-WSH-01, AC-1…8 | Утверждён |
+| [briefs/F4-wishlists.md](briefs/F4-wishlists.md) | Brief F4: вишлисты, R-LST-01…02, AC-1…17 | Утверждён |
 | [style-guide.md](style-guide.md) | Правила написания документации | Действует |
-| [process-log.md](process-log.md) | Журнал процесса: запись на фичу, предложения к конституции | F1: запись завершена, ретро проведено 2026-12-04; F2: implement, ревью, `/verify-spec` и финальная проверка завершены 2026-12-05; спека `Implemented`, PR #8; ретро проведено 2026-12-05 |
+| [process-log.md](process-log.md) | Журнал процесса: запись на фичу, предложения к конституции | F1: запись завершена, ретро проведено 2026-12-04; F2: implement, ревью, `/verify-spec` и финальная проверка завершены 2026-12-05; спека `Implemented`, PR #8; ретро проведено 2026-12-05; F4: спека, план и задачи утверждены 2026-12-06; implement, ревью, `/verify-spec` и финальная проверка завершены 2026-12-06; спека `Implemented`, реализована на ветке `003-wishlists`, PR не создан |
 
 Правила: документы пишутся по `style-guide.md`. При расхождении источник истины — `prd.md` (что) и `adr.md` (почему).

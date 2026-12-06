@@ -18,8 +18,8 @@ export interface WishPage {
   nextCursor: string | null;
 }
 
-// Поля ответа: без familyId, ownerProfileId, deletedAt (C13, R-13).
-const wishColumns = {
+// Поля ответа: без familyId, ownerProfileId, deletedAt (C13, R-13). Используются и вишлистами (F4).
+export const wishColumns = {
   id: wish.id,
   title: wish.title,
   description: wish.description,
@@ -29,7 +29,7 @@ const wishColumns = {
   createdAt: wish.createdAt,
 };
 
-type WishRow = {
+export type WishRow = {
   id: string;
   title: string;
   description: string | null;
@@ -41,7 +41,7 @@ type WishRow = {
 
 // numeric(11, 2) приходит строкой с двумя знаками (R-5); createdAt — ISO с миллисекундами (R-4).
 // Валюту в БД ограничивает CHECK, список — wishSchema при сериализации ответа.
-function toWish(row: WishRow): Wish {
+export function toWish(row: WishRow): Wish {
   return {
     id: row.id,
     title: row.title,
@@ -82,7 +82,8 @@ async function createWish(db: Db, scope: WishScope, input: WishInputValues): Pro
 // Строки строго после курсора в порядке пула (R-3, FR-017). Значения курсора — только параметры
 // запроса (S-3). Курсор хранит created_at с точностью до миллисекунды, как timestamptz(3) (R-4):
 // сравнение точное, явное приведение типа исключает разбор параметра как text.
-function after(cursor: WishCursor): SQL {
+// Тот же порядок — L-9 F4 (specs/003-wishlists/research.md, R-15).
+export function after(cursor: WishCursor): SQL {
   return sql`(${wish.createdAt}, ${wish.id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
 }
 

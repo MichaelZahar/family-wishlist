@@ -12,13 +12,13 @@
 | **Profile** | Член семьи, владелец пула | `id`, `family_id`, `user_id?`, `managed_by_profile_id?`, `display_name`, `language?` (ru/en), `avatar_url?` |
 | **FamilyInvitation** | Приглашение взрослого в семью (ADR-007) | `id`, `family_id`, `token_hash`, `created_by_profile_id`, `created_at`, `expires_at`, `used_at?`, `used_by_profile_id?`, `revoked_at?` |
 | **Wish** | Желание | `id`, `family_id`, `owner_profile_id`, `title`, `description?`, `url?`, `price?`, `currency?`, `created_at`, `deleted_at?`; с F3: `image_url?`, `store?`, `parse_status` (Q-25) |
-| **Wishlist** | Подборка | `id`, `family_id`, `owner_profile_id`, `title`, `event_id?`, `status` (active/archived) |
-| **WishlistItem** | Желание в вишлисте | `wishlist_id`, `wish_id`, `position` |
+| **Wishlist** | Подборка | `id`, `family_id`, `owner_profile_id`, `title`, `event_id?`, `created_at`; с F9: `status` (active/archived); описания нет (Q-39) |
+| **WishlistItem** | Желание в вишлисте | `wishlist_id`, `wish_id`, `family_id`, `position` — порядок добавления (Q-37) |
 | **WishlistShare** | Доступ пользователю | `wishlist_id`, `recipient_profile_id`, `created_at` |
 | **ShareLink** | Доступ по ссылке | `id`, `wishlist_id`, `token_hash`, `created_at`, `revoked_at?` |
 | **Reservation** | Бронь | `id`, `family_id`, `wish_id`, `reserver_profile_id?`, `guest_name?`, `guest_token_hash?`, `share_link_id?`, `status` (active/cancelled/gifted), `created_at` |
-| **Event** | Повод профиля | `id`, `family_id`, `profile_id`, `type` (birthday/anniversary/holiday/custom), `holiday_id?`, `title`, `date`, `yearly` |
-| **Holiday** | Системный каталог праздников (без `family_id`, исключение из D-01) | `id`, `title`, `date_rule`, `region?` |
+| **Event** | Повод профиля | `id`, `family_id`, `profile_id`, `type` (birthday/anniversary/custom; holiday — с Holiday, Q-31), `title`, `date`, `yearly`, `created_at`; с F15: `holiday_id?` |
+| **Holiday** | Системный каталог праздников (без `family_id`, исключение из D-01); не в F4 (Q-31) | `id`, `title`, `date_rule`, `region?` |
 | **Reminder** | Напоминание получателю | `id`, `event_id`, `occurrence_date`, `recipient_profile_id`, `offset_days` (14/3), `seen_at?` |
 | **FeedEntry** | Запись ленты | `id`, `family_id`, `wishlist_id`, `wish_id`, `type` (wish_added/wish_updated/wish_removed), `created_at` |
 
@@ -54,6 +54,12 @@
 - **D-10.** FeedEntry не содержит данных о бронях (R-FEED-01).
 - **D-11.** У взрослого профиля задан `language`; у детского — нет (R-AUTH-09).
 - **D-12.** Приглашение действует, пока `used_at` и `revoked_at` пусты и `expires_at` не наступил; принять его можно один раз (R-AUTH-02, R-AUTH-04).
+- **D-13.** Событие вишлиста принадлежит владельцу вишлиста: `event.profile_id = wishlist.owner_profile_id` (Q-07, Q-42).
+- **D-14.** Вишлист удаляется физически вместе с WishlistItem; желания и брони не меняются (Q-35). Удаление события обнуляет `event_id` вишлистов (Q-34).
+- **D-15.** У профиля ≤ 50 вишлистов (Q-38).
+- **D-16.** Разовое событие (`yearly = false`) не получает дату раньше сегодняшней даты в UTC−12; у ежегодного дата любая (Q-33, Q-45).
+- **D-17.** У профиля ≤ 50 событий (Q-43).
+- **D-18.** Новая привязка вишлиста к разовому событию с датой раньше сегодняшней (по D-16) отклоняется; привязка, сделанная раньше, сохраняется (Q-44).
 
 ## 4. Жизненный цикл
 
@@ -89,3 +95,15 @@
 - ✅ Q-25 → А: `image_url`, `store`, `parse_status` вводятся в F3 (`briefs/F2-wish-pool.md`).
 - ✅ Q-26 → А: поля `status` у Wish нет; состояние — раздел 4 (`briefs/F2-wish-pool.md`).
 - ✅ Q-29 → А: пул упорядочен по `Wish.created_at`, новые первыми (`briefs/F2-wish-pool.md`; `specs/002-wish-pool/data-model.md`).
+- ✅ Q-31 → Б: Event без каталога: типы `birthday`, `anniversary`, `custom`; Holiday и тип `holiday` — с F15 или после решения о каталоге (`briefs/F4-wishlists.md`).
+- ✅ Q-33 → А: разовое событие с прошедшей датой отклоняется (D-16).
+- ✅ Q-34 → А: удаление события оставляет вишлисты без события (D-14).
+- ✅ Q-35 → А: удаление вишлиста физическое (D-14).
+- ✅ Q-37 → А: желания в вишлисте — по `position`, порядок добавления; ручной перестановки нет.
+- ✅ Q-38 → Б: список вишлистов — по `Wishlist.created_at`, новые первыми; ≤ 50 на профиль (D-15).
+- ✅ Q-39 → А: у вишлиста только `title` 1…200 символов после обрезки; описания нет.
+- ✅ Q-42 → А: вишлист — только к событию своего владельца (D-13).
+- ✅ Q-43 → А: список событий — по `Event.created_at`, новые первыми; ≤ 50 на профиль (D-17).
+- ✅ Q-44 → новая привязка к прошедшему разовому событию отклоняется, прежняя сохраняется (D-18).
+- ✅ Q-45 → «сегодня» для проверки даты — дата в UTC−12 (D-16).
+- ✅ Q-46 → признак `yearly` задаёт пользователь; форма предлагает его по типу, сервер из типа не выводит.

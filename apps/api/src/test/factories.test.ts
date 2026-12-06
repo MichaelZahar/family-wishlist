@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  event,
   familyInvitation,
   member,
   organization,
@@ -9,14 +10,19 @@ import {
   session,
   user,
   wish,
+  wishlist,
+  wishlistItem,
 } from '../db/schema/index.js';
 import {
   addMember,
+  addToWishlist,
+  createEvent,
   createFamily,
   createInvitation,
   createTestContext,
   createTwoFamilies,
   createWish,
+  createWishlist,
   INVITATION_TTL_MS,
   invitationTokenHash,
   resetDb,
@@ -246,6 +252,158 @@ describe('T013 тестовые фабрики', () => {
 
     expect(first.id).not.toBe(second.id);
     expect(first.title).not.toBe(second.title);
+  });
+
+  it('F4 T016 createEvent: без переопределений — валидное событие профиля своей семьи (D-01, FR-031)', async () => {
+    const { family, admin } = await createFamily(ctx);
+
+    const created = await createEvent(ctx, { family, profileId: admin.profileId });
+    const rows = await ctx.db.select().from(event);
+
+    expect(rows).toEqual([created]);
+    expect(created).toMatchObject({ familyId: family.id, profileId: admin.profileId });
+    expect(['birthday', 'anniversary', 'custom']).toContain(created.type);
+    expect(created.title.length).toBeGreaterThan(0);
+    expect(created.title).toBe(created.title.trim());
+    expect(created.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(typeof created.yearly).toBe('boolean');
+    expect(created.createdAt).toBeInstanceOf(Date);
+  });
+
+  it('F4 T016 createEvent: поля переопределяются', async () => {
+    const { family } = await createFamily(ctx);
+    const owner = await addMember(ctx, family);
+    const createdAt = new Date('2026-01-02T03:04:05.678Z');
+
+    const created = await createEvent(ctx, {
+      family,
+      profileId: owner.profileId,
+      type: 'custom',
+      title: 'Выпускной',
+      date: '2027-06-20',
+      yearly: false,
+      createdAt,
+    });
+    const [row] = await ctx.db.select().from(event).where(eq(event.id, created.id));
+
+    expect(row).toEqual({
+      id: created.id,
+      familyId: family.id,
+      profileId: owner.profileId,
+      type: 'custom',
+      title: 'Выпускной',
+      date: '2027-06-20',
+      yearly: false,
+      createdAt,
+    });
+  });
+
+  it('F4 T016 createWishlist: без переопределений — валидный вишлист без события (D-01, FR-005)', async () => {
+    const { family, admin } = await createFamily(ctx);
+
+    const created = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const rows = await ctx.db.select().from(wishlist);
+
+    expect(rows).toEqual([created]);
+    expect(created).toMatchObject({
+      familyId: family.id,
+      ownerProfileId: admin.profileId,
+      eventId: null,
+    });
+    expect(created.title.length).toBeGreaterThan(0);
+    expect(created.title).toBe(created.title.trim());
+    expect(created.createdAt).toBeInstanceOf(Date);
+  });
+
+  it('F4 T016 createWishlist: eventId, title и createdAt переопределяются', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const linked = await createEvent(ctx, { family, profileId: admin.profileId });
+    const createdAt = new Date('2026-03-04T05:06:07.890Z');
+
+    const created = await createWishlist(ctx, {
+      family,
+      profileId: admin.profileId,
+      eventId: linked.id,
+      title: 'На юбилей',
+      createdAt,
+    });
+    const [row] = await ctx.db.select().from(wishlist).where(eq(wishlist.id, created.id));
+
+    expect(row).toEqual({
+      id: created.id,
+      familyId: family.id,
+      ownerProfileId: admin.profileId,
+      title: 'На юбилей',
+      eventId: linked.id,
+      createdAt,
+    });
+  });
+
+  it('F4 T016 createEvent, createWishlist: два вызова — разные строки с разными названиями', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const opts = { family, profileId: admin.profileId };
+
+    const [firstEvent, secondEvent] = [await createEvent(ctx, opts), await createEvent(ctx, opts)];
+    const [firstList, secondList] = [
+      await createWishlist(ctx, opts),
+      await createWishlist(ctx, opts),
+    ];
+
+    expect(firstEvent.id).not.toBe(secondEvent.id);
+    expect(firstEvent.title).not.toBe(secondEvent.title);
+    expect(firstList.id).not.toBe(secondList.id);
+    expect(firstList.title).not.toBe(secondList.title);
+  });
+
+  it('F4 T016 addToWishlist: без position — следующий номер в вишлисте (R-6, I-6)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const other = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const first = await createWish(ctx, { family, profileId: admin.profileId });
+    const second = await createWish(ctx, { family, profileId: admin.profileId });
+
+    const a = await addToWishlist(ctx, {
+      wishlistId: list.id,
+      wishId: first.id,
+      familyId: family.id,
+    });
+    const b = await addToWishlist(ctx, {
+      wishlistId: list.id,
+      wishId: second.id,
+      familyId: family.id,
+    });
+    const c = await addToWishlist(ctx, {
+      wishlistId: other.id,
+      wishId: first.id,
+      familyId: family.id,
+    });
+
+    expect(a).toEqual({ wishlistId: list.id, wishId: first.id, familyId: family.id, position: 1 });
+    expect(b).toEqual({ wishlistId: list.id, wishId: second.id, familyId: family.id, position: 2 });
+    expect(c).toEqual({ wishlistId: other.id, wishId: first.id, familyId: family.id, position: 1 });
+    expect(await ctx.db.select().from(wishlistItem)).toHaveLength(3);
+  });
+
+  it('F4 T016 addToWishlist: position переопределяется; следующий номер — после максимума', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const first = await createWish(ctx, { family, profileId: admin.profileId });
+    const second = await createWish(ctx, { family, profileId: admin.profileId });
+
+    const a = await addToWishlist(ctx, {
+      wishlistId: list.id,
+      wishId: first.id,
+      familyId: family.id,
+      position: 7,
+    });
+    const b = await addToWishlist(ctx, {
+      wishlistId: list.id,
+      wishId: second.id,
+      familyId: family.id,
+    });
+
+    expect(a.position).toBe(7);
+    expect(b.position).toBe(8);
   });
 
   it('T013 resetDb: очищает таблицы схемы, миграции остаются', async () => {

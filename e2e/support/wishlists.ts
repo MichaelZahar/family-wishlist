@@ -1,0 +1,243 @@
+import { expect, type Page } from '@playwright/test';
+
+import { t } from './app.ts';
+import {
+  createWishViaApi,
+  deleteWishesViaApi,
+  type CreatedWish,
+  type WishRequest,
+} from './wishes.ts';
+
+// Вишлисты и события F4 без UI: L-1, L-2, L-5, L-7, EV-1, EV-2, EV-5 из контекста страницы (specs/003-wishlists/quickstart.md,
+// «Автоматическая проверка»). Запрос `fetch` страницы несёт её cookie сессии и заголовок `Origin`
+// приложения: без `Origin` изменяющие роуты отвечают `403` (FR-045). Лимитов частоты у роутов F4 нет.
+//
+// Сценарий удаляет созданные вишлисты в конце (`deleteWishlistsViaApi`): у профиля ≤ 50 вишлистов
+// (D-15), и созданные события (`deleteEventsViaApi`): у профиля ≤ 50 событий (D-17).
+
+export interface CreatedWishlist {
+  id: string;
+  title: string;
+}
+
+// Страница должна быть открыта на адресе приложения (любой путь): иначе `Origin` чужой.
+// `eventId` — привязка к своему событию (L-2, FR-003).
+export async function createWishlistViaApi(
+  page: Page,
+  title: string,
+  eventId?: string,
+): Promise<CreatedWishlist> {
+  const result = await page.evaluate(
+    async (body) => {
+      const response = await fetch('/api/wishlists', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (response.status !== 201) {
+        // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
+        return { status: response.status, body: await response.text(), created: null };
+      }
+      const wishlist = (await response.json()) as { id: string; title: string };
+      return { status: 201, body: null, created: { id: wishlist.id, title: wishlist.title } };
+    },
+    eventId === undefined ? { title } : { title, eventId },
+  );
+  expect({ status: result.status, body: result.body }, 'ответ L-2 `POST /api/wishlists`').toEqual({
+    status: 201,
+    body: null,
+  });
+  if (!result.created) throw new Error('L-2 не вернул вишлист');
+  return result.created;
+}
+
+// Вишлисты актора из L-1 в порядке списка.
+export async function listWishlistsViaApi(page: Page): Promise<CreatedWishlist[]> {
+  const result = await page.evaluate(async () => {
+    const response = await fetch('/api/wishlists', { credentials: 'include' });
+    const body: unknown = await response.json();
+    return { status: response.status, body };
+  });
+  expect(result.status, 'ответ L-1 `GET /api/wishlists`').toBe(200);
+  return (result.body as { wishlists: CreatedWishlist[] }).wishlists.map(({ id, title }) => ({
+    id,
+    title,
+  }));
+}
+
+// L-7: желания добавляются пакетами ≤ 50 (`AddWishesInput`); новые — в конце, в порядке пула.
+export async function addWishesViaApi(page: Page, wishlistId: string, wishIds: readonly string[]) {
+  const statuses = await page.evaluate(
+    async ({ id, ids }) => {
+      const result: number[] = [];
+      for (let start = 0; start < ids.length; start += 50) {
+        const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}/wishes`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ wishIds: ids.slice(start, start + 50) }),
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    { id: wishlistId, ids: [...wishIds] },
+  );
+  expect(statuses, 'ответы L-7 `POST /api/wishlists/:wishlistId/wishes`').toEqual(
+    statuses.map(() => 204),
+  );
+  return statuses.length;
+}
+
+// L-5: очистка в конце сценария. `404` — вишлист уже удалён сценарием (через UI) или не создан.
+export async function deleteWishlistsViaApi(page: Page, wishlistIds: readonly string[]) {
+  const statuses = await page.evaluate(
+    async (ids) => {
+      const result: number[] = [];
+      for (const id of ids) {
+        const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    [...wishlistIds],
+  );
+  for (const status of statuses) {
+    expect([204, 404], 'ответ L-5 `DELETE /api/wishlists/:wishlistId`').toContain(status);
+  }
+}
+
+export async function openWishlists(page: Page) {
+  await page
+    .getByRole('navigation', { name: t('nav.label') })
+    .getByRole('link', { name: t('nav.wishlists') })
+    .click();
+  await expect(page).toHaveURL('/wishlists');
+  await expect(
+    page.getByRole('heading', { level: 1, name: t('wishlists.list.title') }),
+  ).toBeVisible();
+}
+
+// Элементы списка на странице: вишлисты на `/wishlists`, желания на `/wishlists/:id`,
+// желания пула на `/wishlists/:id/add`.
+export function listItems(page: Page) {
+  return page.getByRole('main').getByRole('listitem');
+}
+
+export interface EventFixture {
+  type: 'birthday' | 'anniversary' | 'custom';
+  title: string;
+  date: string;
+  yearly: boolean;
+}
+
+export interface CreatedEvent extends EventFixture {
+  id: string;
+}
+
+// EV-2: событие актора; страница открыта на адресе приложения.
+export async function createEventViaApi(page: Page, input: EventFixture): Promise<CreatedEvent> {
+  const result = await page.evaluate(async (body) => {
+    const response = await fetch('/api/events', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (response.status !== 201) {
+      return { status: response.status, body: await response.text(), created: null };
+    }
+    return { status: 201, body: null, created: (await response.json()) as CreatedEvent };
+  }, input);
+  expect({ status: result.status, body: result.body }, 'ответ EV-2 `POST /api/events`').toEqual({
+    status: 201,
+    body: null,
+  });
+  if (!result.created) throw new Error('EV-2 не вернул событие');
+  return result.created;
+}
+
+// EV-1: события актора, новые первыми.
+export async function listEventsViaApi(page: Page): Promise<CreatedEvent[]> {
+  const result = await page.evaluate(async () => {
+    const response = await fetch('/api/events', { credentials: 'include' });
+    const body: unknown = await response.json();
+    return { status: response.status, body };
+  });
+  expect(result.status, 'ответ EV-1 `GET /api/events`').toBe(200);
+  return (result.body as { events: CreatedEvent[] }).events;
+}
+
+// EV-5: очистка в конце сценария. `404` — событие уже удалено сценарием или не создано.
+export async function deleteEventsViaApi(page: Page, eventIds: readonly string[]) {
+  const statuses = await page.evaluate(
+    async (ids) => {
+      const result: number[] = [];
+      for (const id of ids) {
+        const response = await fetch(`/api/events/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    [...eventIds],
+  );
+  for (const status of statuses) {
+    expect([204, 404], 'ответ EV-5 `DELETE /api/events/:eventId`').toContain(status);
+  }
+}
+
+// Локальная календарная дата `YYYY-MM-DD` (quickstart.md, «Автоматическая проверка»): будущая —
+// через год от сегодняшней, прошедшая — вчера.
+export function localDate({ years = 0, days = 0 }: { years?: number; days?: number }): string {
+  const date = new Date();
+  date.setFullYear(date.getFullYear() + years);
+  date.setDate(date.getDate() + days);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// Текст `EventDate` (R-18) для языка ru: разовое — полная дата, ежегодное — день и месяц.
+export function eventDateText(date: string, yearly: boolean): string {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  const options: Intl.DateTimeFormatOptions = yearly
+    ? { timeZone: 'UTC', day: 'numeric', month: 'long' }
+    : { timeZone: 'UTC', dateStyle: 'long' };
+  return new Intl.DateTimeFormat('ru', options).format(Date.UTC(year, month - 1, day));
+}
+
+// Набор для страниц F4 (a11y, мобильная ширина): желание, будущее событие и вишлист с этим
+// событием и желанием. Удаляется `deleteWishlistFixture` в `finally`.
+export interface WishlistFixture {
+  wish: CreatedWish;
+  event: CreatedEvent;
+  wishlist: CreatedWishlist;
+}
+
+export async function createWishlistFixture(
+  page: Page,
+  titles: { wish: WishRequest; event: string; wishlist: string },
+): Promise<WishlistFixture> {
+  const wish = await createWishViaApi(page, titles.wish);
+  const event = await createEventViaApi(page, {
+    type: 'birthday',
+    title: titles.event,
+    date: localDate({ years: 1 }),
+    yearly: true,
+  });
+  const wishlist = await createWishlistViaApi(page, titles.wishlist, event.id);
+  await addWishesViaApi(page, wishlist.id, [wish.id]);
+  return { wish, event, wishlist };
+}
+
+export async function deleteWishlistFixture(page: Page, fixture: Partial<WishlistFixture>) {
+  if (fixture.wishlist) await deleteWishlistsViaApi(page, [fixture.wishlist.id]);
+  if (fixture.event) await deleteEventsViaApi(page, [fixture.event.id]);
+  if (fixture.wish) await deleteWishesViaApi(page, [fixture.wish.id]);
+}

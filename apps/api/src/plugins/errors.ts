@@ -28,17 +28,23 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   INVALID_TOKEN: 400,
   RATE_LIMITED: 429,
   INTERNAL_ERROR: 500,
+  // specs/003-wishlists/research.md, R-3: отказы по состоянию — 409.
+  WISHLIST_LIMIT_REACHED: 409,
+  EVENT_LIMIT_REACHED: 409,
 };
 
 export class AppError extends Error {
   readonly code: ErrorCode;
   readonly statusCode: number;
+  // Поля с ошибкой для проверок, которым нужны БД или часы (specs/003-wishlists/research.md, R-3).
+  readonly fields: ErrorField[] | undefined;
 
-  constructor(code: ErrorCode, message: string = code) {
+  constructor(code: ErrorCode, message: string = code, fields?: ErrorField[]) {
     super(message);
     this.name = 'AppError';
     this.code = code;
     this.statusCode = ERROR_STATUS[code];
+    this.fields = fields;
   }
 }
 
@@ -207,7 +213,7 @@ function sendError(
 ): unknown {
   if (error instanceof AppError) {
     if (error.statusCode >= ERROR_STATUS.INTERNAL_ERROR) report(error, log, reportError);
-    return reply.code(error.statusCode).send(envelope(error.code, error.message));
+    return reply.code(error.statusCode).send(envelope(error.code, error.message, error.fields));
   }
 
   const fields = validationFields(error);

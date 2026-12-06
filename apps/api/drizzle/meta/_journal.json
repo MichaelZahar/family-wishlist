@@ -15,6 +15,20 @@
       "when": 1796467710116,
       "tag": "0001_brave_jack_murdock",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796536649715,
+      "tag": "0002_fuzzy_stone_men",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796546344709,
+      "tag": "0003_cynical_mad_thinker",
+      "breakpoints": true
     }
   ]
 }

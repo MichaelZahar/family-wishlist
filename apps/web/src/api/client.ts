@@ -60,3 +60,8 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     throw new ApiError('UNKNOWN', response.status);
   }
 }
+
+// Отказ `404 NOT_FOUND`: ресурс не найден или уже удалён в другой вкладке.
+export function isNotFoundError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'NOT_FOUND';
+}

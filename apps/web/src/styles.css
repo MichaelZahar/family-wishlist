@@ -251,3 +251,39 @@ body {
 .wish-description {
   white-space: pre-wrap;
 }
+
+/* Флажок с подписью в пуле для выбора: длинное название переносится (N-UX-01). */
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Нейтральное сообщение об ограничении выбора. Пустая live-область остаётся в DOM без рамки,
+   чтобы появление текста объявлялось. */
+.selection-note {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #767676;
+  border-radius: 0.25rem;
+}
+
+.selection-note:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* Группа полей «Новое событие» в форме вишлиста. */
+.form-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid #767676;
+  border-radius: 0.25rem;
+}

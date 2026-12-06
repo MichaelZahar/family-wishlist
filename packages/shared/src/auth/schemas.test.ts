@@ -420,7 +420,8 @@ describe('T004 E-9, E-10: приглашения', () => {
 });
 
 describe('T004 коды и конверт ошибки', () => {
-  // Таблица «Коды ошибок» из specs/001-auth-family/contracts/api.md.
+  // Таблица «Коды ошибок» из specs/001-auth-family/contracts/api.md;
+  // F4: specs/003-wishlists/contracts/api.md, «Общие правила» (R-3).
   const contractCodes = [
     'VALIDATION_ERROR',
     'UNAUTHENTICATED',
@@ -435,10 +436,12 @@ describe('T004 коды и конверт ошибки', () => {
     'INVALID_TOKEN',
     'RATE_LIMITED',
     'INTERNAL_ERROR',
+    'WISHLIST_LIMIT_REACHED',
+    'EVENT_LIMIT_REACHED',
   ];
 
-  it('T004: ERROR_CODES содержит ровно 13 кодов контракта, без повторов', () => {
-    expect(ERROR_CODES).toHaveLength(13);
+  it('T004 F4: ERROR_CODES содержит ровно 15 кодов контракта, без повторов (R-3)', () => {
+    expect(ERROR_CODES).toHaveLength(15);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 
