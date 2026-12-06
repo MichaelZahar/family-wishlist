@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { wishesQueryKey, wishQueryKey } from '../api/query-keys';
+import { wishesQueryKey, wishlistsQueryKey, wishQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import {
   fieldErrorText,
@@ -26,7 +26,8 @@ import { WishEditPage } from './WishEditPage';
 
 // T037 · User Story 3, W-3 `GET` и W-4 `PUT /api/wishes/:wishId` (FR-015, FR-020, FR-021,
 // SC-002; contracts/api.md, «Страницы web»; research.md, R-15). После сохранения — переход на
-// `/wishes/:wishId` (решение tasks). Данные вымышленные (C14).
+// `/wishes/:wishId` (решение tasks). F4 T048: после W-4 инвалидируется `['wishlists']` (R-19, FR-010).
+// Данные вымышленные (C14).
 
 const WISH_ID = '00000000-0000-4000-8000-000000000301';
 const FOREIGN_ID = '00000000-0000-4000-8000-000000000302';
@@ -184,6 +185,23 @@ describe('WishEditPage', () => {
     expect(invalidates(invalidate, wishQueryKey(WISH_ID))).toBe(true);
     // Пул не открыт: инвалидированные страницы ждут перезапроса (R-15).
     expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(true);
+  });
+
+  it("F4 T048 R-19, FR-010: успешное сохранение (W-4) инвалидирует ['wishlists'] — вишлисты покажут новое название", async () => {
+    const { queryClient } = renderEdit(WISH_ID, {
+      get: () => jsonResponse(200, WISH),
+      put: () => jsonResponse(200, UPDATED),
+    });
+    const invalidate = spyInvalidate(queryClient);
+    await findFilledForm();
+
+    fireEvent.change(await findField('wishes.form.title'), {
+      target: { value: UPDATED.title },
+    });
+    save();
+
+    expect(await screen.findByText(WISH_PAGE)).toBeDefined();
+    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
   });
 
   it('T037, AC-6, FR-012: 400 VALIDATION_ERROR с fields — ошибка под полем, переход и инвалидация не выполняются', async () => {

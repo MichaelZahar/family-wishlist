@@ -25,12 +25,21 @@ import {
   urlField,
 } from './support/link-pages.ts';
 import { createWishesViaApi, createWishViaApi, poolItems } from './support/wishes.ts';
+import {
+  createWishlistFixture,
+  deleteWishlistFixture,
+  listItems,
+  type WishlistFixture,
+} from './support/wishlists.ts';
 
 // T073 · N-UX-02: страницы гостя — `/register`, `/login`, `/invite` (действующий и
 // недействительный токен), `/reset-password` — и страницы с сессией — `/`, `/invitations`,
 // `/settings` — без нарушений WCAG 2.1 AA уровней serious и critical.
 // T053 · F2, R-16, SC-011: `/wishes` пустой и с желаниями, `/wishes/new` с ошибками полей,
 // `/wishes/:wishId` с диалогом удаления, `/wishes/:wishId/edit`.
+// F4 T078 · R-20, SC-011: `/wishlists` пустой и с вишлистами, `/wishlists/new` с ошибкой поля и
+// раскрытым «Новое событие», `/wishlists/:id`, `/wishlists/:id/add`, `/wishes/:wishId` с блоком
+// «Вишлисты», `/events` пустой и с событиями, `/events/new`, диалоги удаления вишлиста и события.
 // Расход лимитов: 0 × E-1, 0 × E-10 (приглашения создаёт admin общей семьи, их не принимают;
 // участник с пустым пулом создан в `setup`, его E-10 учтён там).
 
@@ -408,6 +417,146 @@ test.describe('F3: admin общей семьи', () => {
     );
     expect(images.count(`/a11y-view-${run}.png`)).toBe(1);
     await expect(page.getByRole('main')).toContainText(t('wishes.view.store'));
+    await expectNoBlockingViolations(page);
+  });
+});
+
+test.describe('F4: участник общей семьи с пустым пулом', () => {
+  // T078. Профиль из `setup`: вишлистов и событий у него нет, сценарии их не создают.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_EMPTY_POOL_STATE });
+
+  test('SC-011, N-UX-02: «/wishlists» и «/events» пустые — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    await page.goto('/wishlists');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishlists.list.title') }),
+    ).toBeVisible();
+    await expect(page.getByText(t('wishlists.list.empty'), { exact: true })).toBeVisible();
+    await expectNoBlockingViolations(page);
+
+    await page.goto('/events');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('events.list.title') }),
+    ).toBeVisible();
+    await expect(page.getByText(t('events.list.empty'), { exact: true })).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+});
+
+test.describe('F4: admin общей семьи', () => {
+  // T078. Желание, событие и вишлист сценария — W-2, EV-2, L-2, L-7; удаляются в конце (R-1
+  // ревью: пул admin делят сценарии). Проверки не опираются на первую страницу пула.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('SC-011, N-UX-02: вишлисты, вишлист, пул для выбора, желание с блоком «Вишлисты», события и диалоги удаления — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    await page.goto('/');
+    let fixture: Partial<WishlistFixture> = {};
+
+    try {
+      fixture = await createWishlistFixture(page, {
+        wish: { title: `a11y в вишлисте ${suffix}`, price: '99.90', currency: 'EUR' },
+        event: `a11y событие ${suffix}`,
+        wishlist: `a11y вишлист ${suffix}`,
+      });
+      const { wish, event, wishlist } = fixture as WishlistFixture;
+
+      await test.step('«/wishlists» с вишлистами', async () => {
+        await page.goto('/wishlists');
+        await expect(
+          listItems(page).getByRole('link', { name: wishlist.title, exact: true }),
+        ).toBeVisible();
+        await expectNoBlockingViolations(page);
+      });
+
+      await test.step('«/wishlists/:id» с событием и желанием; диалог удаления', async () => {
+        await page.goto(`/wishlists/${wishlist.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+        await expect(page.getByRole('main')).toContainText(event.title);
+        await expect(
+          listItems(page).getByRole('link', { name: wish.title, exact: true }),
+        ).toBeVisible();
+        await expectNoBlockingViolations(page);
+
+        await page
+          .getByRole('main')
+          .getByRole('button', { name: t('wishlists.view.delete'), exact: true })
+          .click();
+        const dialog = page.getByRole('alertdialog', { name: t('wishlists.delete.confirmTitle') });
+        await expect(dialog).toBeVisible();
+        await expectNoBlockingViolations(page);
+        await dialog
+          .getByRole('button', { name: t('wishlists.delete.cancel'), exact: true })
+          .click();
+        await expect(dialog).toHaveCount(0);
+      });
+
+      await test.step('«/wishlists/:id/add»', async () => {
+        await page.goto(`/wishlists/${wishlist.id}/add`);
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.add.title') }),
+        ).toBeVisible();
+        await expect(page.getByRole('main').getByRole('checkbox').first()).toBeVisible();
+        await expectNoBlockingViolations(page);
+      });
+
+      await test.step('«/wishes/:wishId» с блоком «Вишлисты»', async () => {
+        await page.goto(`/wishes/${wish.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: wish.title })).toBeVisible();
+        await expect(
+          page.getByRole('main').getByRole('checkbox', { name: wishlist.title, exact: true }),
+        ).toBeChecked();
+        await expectNoBlockingViolations(page);
+      });
+
+      await test.step('«/events» с событиями; диалог удаления', async () => {
+        await page.goto('/events');
+        const item = listItems(page).filter({ hasText: event.title });
+        await expect(item).toHaveCount(1);
+        await expectNoBlockingViolations(page);
+
+        await item.getByRole('button', { name: t('events.list.delete'), exact: true }).click();
+        const dialog = page.getByRole('alertdialog', { name: t('events.delete.confirmTitle') });
+        await expect(dialog).toBeVisible();
+        await expectNoBlockingViolations(page);
+        await dialog.getByRole('button', { name: t('events.delete.cancel'), exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+      });
+    } finally {
+      await deleteWishlistFixture(page, fixture);
+    }
+  });
+
+  test('SC-011, N-UX-02: «/wishlists/new» с ошибкой поля и раскрытым «Новое событие», «/events/new» — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    await page.goto('/wishlists/new');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishlists.new.title') }),
+    ).toBeVisible();
+    await page
+      .getByLabel(t('wishlists.form.event'), { exact: true })
+      .selectOption({ label: t('wishlists.form.newEvent') });
+    await expect(page.getByRole('group', { name: t('wishlists.form.newEvent') })).toBeVisible();
+    // Название из пробелов отклоняется до запроса: вишлист и событие не создаются.
+    await page.getByLabel(t('wishlists.form.title'), { exact: true }).fill('   ');
+    await page.getByRole('button', { name: t('wishlists.form.save') }).click();
+    await expect(page.getByLabel(t('wishlists.form.title'), { exact: true })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(page).toHaveURL('/wishlists/new');
+    await expectNoBlockingViolations(page);
+
+    await page.goto('/events/new');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('events.new.title') }),
+    ).toBeVisible();
     await expectNoBlockingViolations(page);
   });
 });

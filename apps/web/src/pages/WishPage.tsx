@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { isNotFoundError, useDeleteWish, useWish } from '../api/wishes';
+import { isNotFoundError } from '../api/client';
+import { useDeleteWish, useWish } from '../api/wishes';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Price } from '../components/Price';
 import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
+import { WishWishlists } from '../components/WishWishlists';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 
 // User Story 2, W-3 `GET /api/wishes/:wishId` (contracts/api.md, «Страницы web»; FR-015, FR-029,
@@ -101,6 +103,8 @@ export function WishPage() {
           {t(deleteError)}
         </p>
       )}
+      {/* F4: блок «Вишлисты» (specs/003-wishlists/contracts/api.md, «Страницы web»). */}
+      <WishWishlists wishId={wish.id} />
       <p className="form-footer">
         <Link to="/wishes">{t('wishes.view.backToPool')}</Link>
       </p>

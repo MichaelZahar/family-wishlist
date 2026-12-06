@@ -15,6 +15,9 @@ const KEY_BY_CODE = {
   INVALID_TOKEN: 'errors.resetLinkInvalid',
   RATE_LIMITED: 'errors.rateLimited',
   INTERNAL_ERROR: 'errors.generic',
+  // F4: specs/003-wishlists/contracts/api.md, «Коды ошибок конверта».
+  WISHLIST_LIMIT_REACHED: 'errors.wishlistLimitReached',
+  EVENT_LIMIT_REACHED: 'errors.eventLimitReached',
 } as const satisfies Record<ErrorCode, string>;
 
 // contracts/api.md, «Код B-4»: коды Better Auth, которых нет в `ERROR_CODES`.

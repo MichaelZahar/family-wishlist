@@ -5,3 +5,5 @@ export * from './auth.js';
 export * from './family-invitation.js';
 export * from './profile.js';
 export * from './wish.js';
+export * from './event.js';
+export * from './wishlist.js';

@@ -21,6 +21,9 @@ const KEY_BY_CODE: Record<ErrorCode, string> = {
   INVALID_TOKEN: 'errors.resetLinkInvalid',
   RATE_LIMITED: 'errors.rateLimited',
   INTERNAL_ERROR: 'errors.generic',
+  // F4: specs/003-wishlists/contracts/api.md, «Коды ошибок конверта».
+  WISHLIST_LIMIT_REACHED: 'errors.wishlistLimitReached',
+  EVENT_LIMIT_REACHED: 'errors.eventLimitReached',
 };
 
 const FIELD_CODES_WITH_OWN_KEY = ['too_small', 'too_big', 'invalid_format'] as const;
@@ -56,6 +59,16 @@ describe('errorMessageKey', () => {
     expect(errorMessageKey(await apiErrorFor(409, 'EMAIL_TAKEN'))).toBe('errors.emailTaken');
     expect(errorMessageKey(await apiErrorFor(429, 'RATE_LIMITED'))).toBe('errors.rateLimited');
   });
+
+  it.each([
+    [409, 'WISHLIST_LIMIT_REACHED', 'errors.wishlistLimitReached'],
+    [409, 'EVENT_LIMIT_REACHED', 'errors.eventLimitReached'],
+  ] as const)(
+    'F4 T021 «Коды ошибок конверта»: ApiError %i %s → ключ %s',
+    async (status, code, key) => {
+      expect(errorMessageKey(await apiErrorFor(status, code))).toBe(key);
+    },
+  );
 
   it('T024: ApiError с кодом UNKNOWN → errors.generic', async () => {
     vi.stubGlobal(

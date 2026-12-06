@@ -1,11 +1,18 @@
-import { wishSchema, type Wish } from '@family-wishlist/shared';
+import {
+  wishlistsResponseSchema,
+  wishSchema,
+  type Wish,
+  type WishlistsResponse,
+} from '@family-wishlist/shared';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { wishesQueryKey, wishQueryKey } from '../api/query-keys';
+import { wishesQueryKey, wishlistsQueryKey, wishQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import {
+  allRequests,
   expectNoBody,
   findAlert,
   findButton,
@@ -25,6 +32,7 @@ import { WishPage } from './WishPage';
 
 // T032 · User Story 2, W-3 `GET /api/wishes/:wishId` (FR-015, FR-029, FR-030; contracts/api.md,
 // «Страницы web»). Действие «Изменить» — T037 (US3), удаление — T042 (US4, FR-022).
+// F4 T048: блок «Вишлисты» — L-1 и L-10 (R-14); после W-5 инвалидируется `['wishlists']` (R-19).
 // Данные вымышленные (C14).
 
 const POOL_PAGE = 'страница пула';
@@ -62,6 +70,36 @@ const ABSTRACT: Wish = wishSchema.parse({
   createdAt: '2026-12-05T10:00:01.000Z',
 });
 
+// F4 T048: блок «Вишлисты» читает L-1 и L-10 (R-14).
+const WISHLIST_ID = '00000000-0000-4000-8000-000000000211';
+const WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
+  wishlists: [
+    {
+      id: WISHLIST_ID,
+      title: 'На день рождения',
+      event: null,
+      createdAt: '2026-12-05T10:00:00.000Z',
+    },
+  ],
+});
+
+function wishlistHandlers(wishId: string, wishlistIds: string[] = []) {
+  return {
+    'GET /api/wishlists': () => jsonResponse(200, WISHLISTS),
+    [`GET /api/wishes/${wishId}/wishlists`]: () => jsonResponse(200, { wishlistIds }),
+  };
+}
+
+// Ключ запроса покрыт инвалидацией: префикс ключа вызова совпадает, `exact` не задан.
+function invalidates(spy: MockInstance<QueryClient['invalidateQueries']>, key: QueryKey): boolean {
+  return spy.mock.calls.some(([filters]) => {
+    const options: { queryKey?: QueryKey; exact?: boolean } = filters ?? {};
+    const prefix = options.queryKey ?? [];
+    if (options.exact && prefix.length !== key.length) return false;
+    return prefix.every((part, index) => JSON.stringify(part) === JSON.stringify(key[index]));
+  });
+}
+
 function TestRoutes() {
   return (
     <Routes>
@@ -75,7 +113,7 @@ function TestRoutes() {
 function renderWish(wishId: string, respond: () => Response) {
   return renderWithProviders(<TestRoutes />, {
     route: `/wishes/${wishId}`,
-    handlers: { [`GET /api/wishes/${wishId}`]: respond },
+    handlers: { [`GET /api/wishes/${wishId}`]: respond, ...wishlistHandlers(wishId) },
   });
 }
 
@@ -88,6 +126,7 @@ function renderWithDelete(remove: FetchHandler) {
     handlers: {
       [`GET /api/wishes/${CONCRETE_ID}`]: () => jsonResponse(200, CONCRETE),
       [`DELETE /api/wishes/${CONCRETE_ID}`]: remove,
+      ...wishlistHandlers(CONCRETE_ID, [WISHLIST_ID]),
     },
   });
   result.queryClient.setQueryData(wishesQueryKey, CACHED_POOL);
@@ -146,14 +185,24 @@ describe('WishPage', () => {
     await i18n.changeLanguage('ru');
   });
 
-  it('T032, FR-015, W-3: запрос — GET /api/wishes/:wishId с wishId из пути, один', async () => {
+  // F4 T048: кроме W-3 страница запрашивает L-1 и L-10 блока «Вишлисты» (R-14), по одному разу.
+  it('T032, FR-015, W-3, F4 T048 R-14: запрос — GET /api/wishes/:wishId с wishId из пути, один; кроме него — только L-1 и L-10', async () => {
     const { fetchMock } = renderWish(CONCRETE_ID, () => jsonResponse(200, CONCRETE));
 
     await findWishTitle(CONCRETE.title);
     await waitFor(() => {
-      expect(requestsTo(fetchMock, 'GET', `/api/wishes/${CONCRETE_ID}`)).toHaveLength(1);
+      expect(
+        allRequests(fetchMock)
+          .map((request) => `${request.method} ${request.url.pathname}`)
+          .sort(),
+      ).toEqual(
+        [
+          `GET /api/wishes/${CONCRETE_ID}`,
+          'GET /api/wishlists',
+          `GET /api/wishes/${CONCRETE_ID}/wishlists`,
+        ].sort(),
+      );
     });
-    expect(fetchMock.mock.calls).toHaveLength(1);
   });
 
   it('T032, FR-015, R-15: ответ W-3 лежит в кэше под ключом wishQueryKey(wishId)', async () => {
@@ -300,6 +349,37 @@ describe('WishPage', () => {
     expect(screen.queryByText(POOL_PAGE)).toBeNull();
   });
 
+  it.each(['ru', 'en'] as const)(
+    'F4 T048 R-14, SC-002: на странице желания — блок wishlists.wishBlock.title с флажком на каждый вишлист L-1, отмечены вишлисты из L-10 (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderWithDelete(noContent);
+      await findWishTitle(CONCRETE.title);
+
+      expect(
+        await screen.findByRole('heading', { name: text(language, 'wishlists.wishBlock.title') }),
+      ).toBeDefined();
+      await waitFor(() => {
+        const box = screen.getByRole('checkbox', { name: 'На день рождения' });
+        expect((box as HTMLInputElement).checked).toBe(true);
+      });
+    },
+  );
+
+  it("F4 T048 R-19, FR-018: подтверждённое удаление (W-5) инвалидирует ['wishlists']", async () => {
+    const { queryClient } = renderWithDelete(noContent);
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const { dialog } = await openDeleteDialog();
+    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(false);
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
+    );
+
+    expect(await screen.findByText(POOL_PAGE)).toBeDefined();
+    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+  });
+
   // R-5 (ревью T058). Источник: spec.md Edge Cases («удаляет желание в одной вкладке …»),
   // US4 сценарий 3, FR-024, FR-029; contracts/api.md «Страницы web» («Желание `404` на
   // `/wishes/:wishId` — текст `errors.notFound` и ссылка на пул»), R-15. Желание удалено в другой
@@ -313,6 +393,7 @@ describe('WishPage', () => {
         [`GET /api/wishes/${CONCRETE_ID}`]: () =>
           deleted ? errorResponse(404, 'NOT_FOUND') : jsonResponse(200, CONCRETE),
         [`DELETE /api/wishes/${CONCRETE_ID}`]: () => errorResponse(404, 'NOT_FOUND'),
+        ...wishlistHandlers(CONCRETE_ID),
       },
     });
     queryClient.setQueryData(wishesQueryKey, CACHED_POOL);

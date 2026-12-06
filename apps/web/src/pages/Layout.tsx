@@ -62,6 +62,9 @@ export function Layout() {
           </Link>
           {/* Пул желаний — первым после бренда (contracts/api.md F2, «Страницы web»). */}
           <Link to="/wishes">{t('nav.wishes')}</Link>
+          {/* Вишлисты — сразу после пула (specs/003-wishlists/contracts/api.md, «Страницы web»). */}
+          <Link to="/wishlists">{t('nav.wishlists')}</Link>
+          <Link to="/events">{t('nav.events')}</Link>
           {/* Приглашениями управляет только admin (`docs/permissions.md`, «Семья»). */}
           {me?.role === 'admin' && <Link to="/invitations">{t('nav.invitations')}</Link>}
           <Link to="/settings">{t('nav.settings')}</Link>

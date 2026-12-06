@@ -22,9 +22,9 @@ const wishParamsSchema = z.object({ wishId: z.string() });
 
 // W-1. Курсор проверяет схема query до обработчика: невалидный — 400 и без сессии (R-2, R-3).
 // Ошибка длины (too_big) — единственная: invalid_format к ней не добавляется. Значение курсора
-// в issue не попадает.
+// в issue не попадает. Та же схема — query L-9 F4 (specs/003-wishlists/research.md, R-15).
 const POOL_CURSOR_MAX = 128;
-const poolQuerySchema = wishPoolQuerySchema.superRefine(({ cursor }, ctx) => {
+export const poolQuerySchema = wishPoolQuerySchema.superRefine(({ cursor }, ctx) => {
   if (cursor === undefined || cursor.length === 0 || cursor.length > POOL_CURSOR_MAX) return;
   if (decodeCursor(cursor) === null) {
     ctx.addIssue({

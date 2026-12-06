@@ -11,6 +11,7 @@ import { registerSession } from './auth/session.js';
 import type { Config } from './config.js';
 import type { Db } from './db/client.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
+import { eventRoutes } from './modules/events/routes.js';
 import { familyRoutes } from './modules/family/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { invitationAdminRoutes } from './modules/invitations/admin-routes.js';
@@ -20,6 +21,7 @@ import { meRoutes } from './modules/me/routes.js';
 import { registrationRoutes } from './modules/registration/routes.js';
 import { wishRoutes } from './modules/wishes/routes.js';
 import { createResolveHost, type ResolveHost } from './outbound/safe-fetch.js';
+import { wishlistRoutes } from './modules/wishlists/routes.js';
 import {
   buildLoggerOptions,
   createFrameworkErrors,
@@ -110,6 +112,8 @@ export async function buildApp(
     allowLoopback: config.linkParseAllowLoopback,
     resolveHost: resolveHost ?? createResolveHost(),
   });
+  app.register(wishlistRoutes, { db });
+  app.register(eventRoutes, { db });
 
   // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.
   if (webDistDir !== undefined) await registerStatic(base, webDistDir);

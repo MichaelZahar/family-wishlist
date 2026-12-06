@@ -1,7 +1,12 @@
 import { inspect } from 'node:util';
 
 import {
+  EVENT_LIMIT,
   WISH_POOL_PAGE_SIZE,
+  WISHLIST_WISHES_PAGE_SIZE,
+  type Event,
+  type Wishlist,
+  type WishlistWishesResponse,
   type InvitationCreated,
   type Me,
   type PasswordResetLink,
@@ -24,7 +29,15 @@ import { familyInvitation, session, verification } from './db/schema/index.js';
 import type { ResolveHost } from './outbound/safe-fetch.js';
 import { buildLoggerOptions } from './plugins/errors.js';
 import { createTestApp, type TestApp } from './test/app.js';
-import { addMember, createFamily, createWish, resetDb, sessionCookie } from './test/factories.js';
+import {
+  addMember,
+  createEvent,
+  createFamily,
+  createWish,
+  createWishlist,
+  resetDb,
+  sessionCookie,
+} from './test/factories.js';
 import { cookieOf, expectEnvelope, type TestResponse } from './test/http.js';
 import { LINK_PAGE_IMAGE_ORIGIN, type LinkPages, startLinkPages } from './test/link-pages.js';
 
@@ -1071,6 +1084,333 @@ describe('F3 T072 W-6, W-2, W-4 с imageUrl и store: в логах нет email
       ],
       'адрес ссылки желания': [wishLink, WISH_LINK_PATH, WISH_LINK_QUERY, WISH_LINK_PATH_2],
       'адрес картинки': [imageUrl, IMAGE_PATH, IMAGE_PATH_2, IMAGE_INVALID_PATH],
+    });
+  });
+});
+
+// F4 T076. Источник: specs/003-wishlists/tasks.md T076; docs/nfr.md N-PRV-03; конституция V, C14.
+// Вишлисты L-1…L-10 и события EV-1…EV-5, включая отказы: в выводе логгера и `console` нет email,
+// значений cookie и токенов сессии. Пользователи — фабриками с уникальными фиктивными email.
+const LIST_ADMIN_EMAIL = 'leak-t076-admin@example.test';
+const LIST_MEMBER_EMAIL = 'leak-t076-member@example.test';
+const LIST_STRANGER_EMAIL = 'leak-t076-stranger@example.test';
+const LIST_BOGUS_SESSION_TOKEN = 'leak-t076-bogus-session-token-000000';
+const LIST_UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+const LIST_BOGUS_CURSOR = 'leak-t076-bogus-cursor';
+
+describe('F4 T076 вишлисты L-1…L-10 и события EV-1…EV-5: в логах нет email, cookie и токенов сессии (N-PRV-03, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    options: { cookie?: string; payload?: object } = {},
+  ) {
+    const headers: Record<string, string> = {};
+
+    if (method !== 'GET') headers.origin = ctx.config.appUrl;
+    if (options.cookie) headers.cookie = options.cookie;
+
+    return ctx.app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it('T076 N-PRV-03, C14: L-1…L-10, EV-1…EV-5 и отказы 400, 401, 404, 409 — в логах нет email, значений cookie и токенов сессии', async () => {
+    const { family, admin } = await createFamily(ctx, { admin: { email: LIST_ADMIN_EMAIL } });
+    const member = await addMember(ctx, family, { email: LIST_MEMBER_EMAIL });
+    const stranger = await createFamily(ctx, { admin: { email: LIST_STRANGER_EMAIL } });
+    const owner = { family, profileId: admin.profileId };
+    const memberWishlist = await createWishlist(ctx, { family, profileId: member.profileId });
+    const memberEvent = await createEvent(ctx, { family, profileId: member.profileId });
+    const wishIds: string[] = [];
+
+    // Желаний больше страницы L-6: вишлист отдаёт курсор следующей страницы.
+    for (let index = 0; index < WISHLIST_WISHES_PAGE_SIZE + 1; index += 1) {
+      wishIds.push((await createWish(ctx, owner)).id);
+    }
+    for (let index = 0; index < EVENT_LIMIT; index += 1) {
+      await createEvent(ctx, { family, profileId: member.profileId });
+    }
+
+    const adminCookie = await sessionCookie(ctx, admin);
+    const memberCookie = await sessionCookie(ctx, member);
+    const strangerCookie = await sessionCookie(ctx, stranger.admin);
+    const cookieName = adminCookie.slice(0, adminCookie.indexOf('='));
+    const bogusCookie = `${cookieName}=${LIST_BOGUS_SESSION_TOKEN}.leak-t076-bogus-signature`;
+
+    let requests = 0;
+    const step = async (response: Promise<TestResponse>, status: number) => {
+      requests += 1;
+      const result = await response;
+
+      expect(result.statusCode, `${result.statusCode} вместо ${status}`).toBe(status);
+
+      return result;
+    };
+    const eventInput = {
+      type: 'birthday',
+      title: 'Leak check event',
+      date: '2099-06-15',
+      yearly: true,
+    };
+
+    // EV-2: создание; невалидное тело; без сессии; поддельная cookie; лимит 50 у member.
+    const event = (
+      await step(send('POST', '/api/events', { cookie: adminCookie, payload: eventInput }), 201)
+    ).json<Event>();
+    await step(
+      send('POST', '/api/events', { cookie: adminCookie, payload: { ...eventInput, type: 'x' } }),
+      400,
+    );
+    await step(send('POST', '/api/events', { payload: eventInput }), 401);
+    await step(send('POST', '/api/events', { cookie: bogusCookie, payload: eventInput }), 401);
+    await step(send('POST', '/api/events', { cookie: memberCookie, payload: eventInput }), 409);
+
+    // EV-1, EV-3: список; своё; чужое; не-UUID; без сессии.
+    await step(send('GET', '/api/events', { cookie: adminCookie }), 200);
+    await step(send('GET', '/api/events', { cookie: bogusCookie }), 401);
+    await step(send('GET', `/api/events/${event.id}`, { cookie: adminCookie }), 200);
+    await step(send('GET', `/api/events/${memberEvent.id}`, { cookie: adminCookie }), 404);
+    await step(send('GET', '/api/events/not-a-uuid', { cookie: strangerCookie }), 404);
+    await step(send('GET', `/api/events/${event.id}`), 401);
+
+    // EV-4: замена; невалидное тело; чужое.
+    await step(
+      send('PUT', `/api/events/${event.id}`, {
+        cookie: adminCookie,
+        payload: { ...eventInput, title: 'Leak check event 2' },
+      }),
+      200,
+    );
+    await step(
+      send('PUT', `/api/events/${event.id}`, { cookie: adminCookie, payload: { title: '' } }),
+      400,
+    );
+    await step(
+      send('PUT', `/api/events/${event.id}`, { cookie: strangerCookie, payload: eventInput }),
+      404,
+    );
+
+    // L-2: с событием; с newEvent; невалидное тело; чужое событие; без сессии.
+    const wishlistRow = (
+      await step(
+        send('POST', '/api/wishlists', {
+          cookie: adminCookie,
+          payload: { title: 'Leak check wishlist', eventId: event.id },
+        }),
+        201,
+      )
+    ).json<Wishlist>();
+    const second = (
+      await step(
+        send('POST', '/api/wishlists', {
+          cookie: adminCookie,
+          payload: { title: 'Leak check second', newEvent: eventInput },
+        }),
+        201,
+      )
+    ).json<Wishlist>();
+    await step(
+      send('POST', '/api/wishlists', { cookie: adminCookie, payload: { title: ' ' } }),
+      400,
+    );
+    await step(
+      send('POST', '/api/wishlists', {
+        cookie: adminCookie,
+        payload: { title: 'Чужое событие', eventId: memberEvent.id },
+      }),
+      404,
+    );
+    await step(send('POST', '/api/wishlists', { payload: { title: 'Без сессии' } }), 401);
+
+    // L-7, L-9: добавление; пул для выбора; невалидный курсор; чужой вишлист.
+    const base = `/api/wishlists/${wishlistRow.id}`;
+    await step(
+      send('POST', `${base}/wishes`, {
+        cookie: adminCookie,
+        payload: { wishIds: wishIds.slice(0, 50) },
+      }),
+      204,
+    );
+    await step(
+      send('POST', `${base}/wishes`, {
+        cookie: adminCookie,
+        payload: { wishIds: wishIds.slice(50) },
+      }),
+      204,
+    );
+    await step(
+      send('POST', `${base}/wishes`, { cookie: adminCookie, payload: { wishIds: [] } }),
+      400,
+    );
+    await step(
+      send('POST', `/api/wishlists/${memberWishlist.id}/wishes`, {
+        cookie: adminCookie,
+        payload: { wishIds: [wishIds[0]] },
+      }),
+      404,
+    );
+    await step(send('GET', `${base}/pool`, { cookie: adminCookie }), 200);
+    await step(
+      send('GET', `${base}/pool?cursor=${LIST_BOGUS_CURSOR}`, { cookie: adminCookie }),
+      400,
+    );
+    await step(send('GET', `${base}/pool`, { cookie: strangerCookie }), 404);
+
+    // L-1, L-3, L-6: список; вишлист; две страницы желаний; невалидный курсор; чужой; без сессии.
+    await step(send('GET', '/api/wishlists', { cookie: adminCookie }), 200);
+    await step(send('GET', '/api/wishlists', { cookie: bogusCookie }), 401);
+    await step(send('GET', base, { cookie: adminCookie }), 200);
+    await step(send('GET', base, { cookie: memberCookie }), 404);
+    await step(send('GET', '/api/wishlists/not-a-uuid', { cookie: memberCookie }), 404);
+    const page = (
+      await step(send('GET', `${base}/wishes`, { cookie: adminCookie }), 200)
+    ).json<WishlistWishesResponse>();
+    expect(page.nextCursor).not.toBeNull();
+    await step(
+      send('GET', `${base}/wishes?cursor=${encodeURIComponent(page.nextCursor ?? '')}`, {
+        cookie: adminCookie,
+      }),
+      200,
+    );
+    await step(
+      send('GET', `${base}/wishes?cursor=${LIST_BOGUS_CURSOR}`, { cookie: adminCookie }),
+      400,
+    );
+    await step(send('GET', `${base}/wishes`), 401);
+
+    // L-10: вишлисты желания; чужое желание; не-UUID.
+    await step(send('GET', `/api/wishes/${wishIds[0]}/wishlists`, { cookie: adminCookie }), 200);
+    await step(send('GET', `/api/wishes/${wishIds[0]}/wishlists`, { cookie: memberCookie }), 404);
+    await step(
+      send('GET', `/api/wishes/${LIST_UNKNOWN_ID}/wishlists`, { cookie: adminCookie }),
+      404,
+    );
+
+    // L-8: исключение; повторное; чужой вишлист.
+    await step(send('DELETE', `${base}/wishes/${wishIds[0]}`, { cookie: adminCookie }), 204);
+    await step(send('DELETE', `${base}/wishes/${wishIds[0]}`, { cookie: adminCookie }), 404);
+    await step(send('DELETE', `${base}/wishes/${wishIds[1]}`, { cookie: strangerCookie }), 404);
+
+    // L-4: замена с отвязкой; невалидное тело; чужой.
+    await step(
+      send('PUT', base, { cookie: adminCookie, payload: { title: 'Leak check renamed' } }),
+      200,
+    );
+    await step(send('PUT', base, { cookie: adminCookie, payload: { title: '' } }), 400);
+    await step(send('PUT', base, { cookie: memberCookie, payload: { title: 'Чужой' } }), 404);
+
+    // EV-5, L-5: удаление; повторное; поддельная cookie.
+    await step(send('DELETE', `/api/events/${event.id}`, { cookie: adminCookie }), 204);
+    await step(send('DELETE', `/api/events/${event.id}`, { cookie: adminCookie }), 404);
+    await step(send('DELETE', `/api/events/${event.id}`, { cookie: bogusCookie }), 401);
+    await step(send('DELETE', `/api/wishlists/${second.id}`, { cookie: adminCookie }), 204);
+    await step(send('DELETE', `/api/wishlists/${second.id}`, { cookie: adminCookie }), 404);
+    await step(send('DELETE', base, { cookie: strangerCookie }), 404);
+
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+
+    expect(sessionRows.length).toBeGreaterThanOrEqual(3);
+
+    // Каждый запрос дошёл до логгера: без этого отсутствие секретов ничего не доказывает.
+    const lines = loggedLines();
+    const incoming = lines.filter((line) => line.req !== undefined);
+    const routes = new Set(incoming.map((line) => `${line.req?.method} ${line.req?.url}`));
+
+    expect(incoming.length).toBe(requests);
+    expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+    for (const route of [
+      'GET /api/wishlists',
+      'POST /api/wishlists',
+      `GET ${base}`,
+      `PUT ${base}`,
+      `DELETE /api/wishlists/${second.id}`,
+      `GET ${base}/wishes`,
+      `POST ${base}/wishes`,
+      `DELETE ${base}/wishes/${wishIds[0]}`,
+      `GET ${base}/pool`,
+      `GET /api/wishes/${wishIds[0]}/wishlists`,
+      'GET /api/events',
+      'POST /api/events',
+      `GET /api/events/${event.id}`,
+      `PUT /api/events/${event.id}`,
+      `DELETE /api/events/${event.id}`,
+    ]) {
+      expect(routes.has(route), `запрос ${route} в логе`).toBe(true);
+    }
+
+    expectNoSecrets({
+      email: [LIST_ADMIN_EMAIL, LIST_MEMBER_EMAIL, LIST_STRANGER_EMAIL],
+      'cookie сессии': [adminCookie, memberCookie, strangerCookie].flatMap(cookieForms),
+      'поддельная cookie': [LIST_BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
     });
   });
 });

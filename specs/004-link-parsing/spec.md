@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-05
 
-**Status**: Approved
+**Status**: Implemented
 
 **Input**: User description: "docs/briefs/F3-link-parsing.md"
 

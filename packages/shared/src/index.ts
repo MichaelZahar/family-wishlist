@@ -10,6 +10,9 @@ export * from './wishes/schemas.js';
 
 // Контракт F3 «Разбор ссылок» — specs/004-link-parsing/contracts/api.md.
 export * from './wishes/link-parse.js';
+// Контракт F4 «Вишлисты» — specs/003-wishlists/contracts/api.md.
+export * from './events/schemas.js';
+export * from './wishlists/schemas.js';
 
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.

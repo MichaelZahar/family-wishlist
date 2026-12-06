@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { AppError } from '../plugins/errors.js';
-import { assertCan, can, ownPool, type Action, type Actor, type WishScope } from './policy.js';
+import {
+  assertCan,
+  can,
+  ownPool,
+  ownProfile,
+  type Action,
+  type Actor,
+  type ProfileScope,
+  type WishScope,
+} from './policy.js';
 
 // Источник: docs/permissions.md, блок «Семья». Каждая ячейка — отдельный случай (N-SEC-01).
 
@@ -175,6 +184,83 @@ describe('F2 T009 R-1 область ownPool', () => {
   it('F2 T009 R-1: объектный литерал не присваивается брендированному WishScope', () => {
     // @ts-expect-error WishScope создаёт только authz через ownPool (R-1).
     const forged: WishScope = { familyId: 'f', ownerProfileId: 'p' };
+
+    expect(forged).toBeDefined();
+  });
+});
+
+// F4 T012: docs/permissions.md, блоки «Вишлисты» и «События и напоминания», столбец «Владелец»
+// (specs/003-wishlists/research.md, R-1, R-22). Ячейки «Член семьи» ❌ и «admin» ❌ проверяются
+// в тестах API через expectIsolated: роль действие разрешает, чужой профиль вне области ownProfile.
+
+const WISHLIST_EVENT_OWNER_CELLS: OwnerCell[] = [
+  { row: 'Вишлисты: Видеть вишлист', action: 'wishlist.view', role: 'member' },
+  { row: 'Вишлисты: Видеть вишлист', action: 'wishlist.view', role: 'admin' },
+  { row: 'Вишлисты: Создать / изменить / удалить', action: 'wishlist.edit', role: 'member' },
+  { row: 'Вишлисты: Создать / изменить / удалить', action: 'wishlist.edit', role: 'admin' },
+  { row: 'События и напоминания: Видеть события', action: 'event.view', role: 'member' },
+  { row: 'События и напоминания: Видеть события', action: 'event.view', role: 'admin' },
+  {
+    row: 'События и напоминания: Создать / изменить / удалить событие',
+    action: 'event.edit',
+    role: 'member',
+  },
+  {
+    row: 'События и напоминания: Создать / изменить / удалить событие',
+    action: 'event.edit',
+    role: 'admin',
+  },
+];
+
+describe('F4 T012 N-SEC-01 матрица прав «Вишлисты», «События и напоминания», столбец «Владелец»', () => {
+  it.each(WISHLIST_EVENT_OWNER_CELLS)(
+    'F4 T012 R-1 «Владелец» ✅ «$row» ($action), $role → can = true',
+    ({ action, role }) => {
+      expect(can(actorWith(role), action)).toBe(true);
+    },
+  );
+
+  it.each(WISHLIST_EVENT_OWNER_CELLS)(
+    'F4 T012 R-1 «Владелец» ✅ «$row» ($action), $role → assertCan не бросает',
+    ({ action, role }) => {
+      expect(() => assertCan(actorWith(role), action)).not.toThrow();
+    },
+  );
+
+  it('F4 T012 N-SEC-01 покрыты 8 ячеек: 4 действия × 2 роли', () => {
+    const keys = new Set(WISHLIST_EVENT_OWNER_CELLS.map((cell) => `${cell.action}:${cell.role}`));
+
+    expect(keys.size).toBe(8);
+  });
+});
+
+describe('F4 T012 R-1 область ownProfile', () => {
+  it.each(['member', 'admin'] as const)(
+    'F4 T012 R-1 «Владелец»: ownProfile(%s) — familyId и profileId актора',
+    (role) => {
+      const actor = actorWith(role);
+
+      expect(ownProfile(actor)).toEqual({
+        familyId: actor.familyId,
+        profileId: actor.profileId,
+      });
+    },
+  );
+
+  it('F4 T012 R-1: область зависит только от актора — другой профиль, другая область', () => {
+    const owner = actorWith('member');
+    const other: Actor = { ...owner, profileId: '00000000-0000-4000-8000-000000000004' };
+
+    expect(ownProfile(other)).toEqual({
+      familyId: owner.familyId,
+      profileId: '00000000-0000-4000-8000-000000000004',
+    });
+    expect(ownProfile(other)).not.toEqual(ownProfile(owner));
+  });
+
+  it('F4 T012 R-1: объектный литерал не присваивается брендированному ProfileScope', () => {
+    // @ts-expect-error ProfileScope создаёт только authz через ownProfile (R-1).
+    const forged: ProfileScope = { familyId: 'f', profileId: 'p' };
 
     expect(forged).toBeDefined();
   });

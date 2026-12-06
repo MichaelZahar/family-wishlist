@@ -33,6 +33,9 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   ['INVALID_TOKEN', 400],
   ['RATE_LIMITED', 429],
   ['INTERNAL_ERROR', 500],
+  // F4: specs/003-wishlists/contracts/api.md, «Общие правила»; research.md, R-3.
+  ['WISHLIST_LIMIT_REACHED', 409],
+  ['EVENT_LIMIT_REACHED', 409],
 ];
 
 // Значения только для тестов (C14).
@@ -166,6 +169,84 @@ describe('T016 обработчик ошибок: AppError → конверт к
     expect(fromHook.json<ErrorEnvelope>().error.code).toBe('FORBIDDEN');
     expect(fromRoute.statusCode).toBe(409);
     expect(fromRoute.json<ErrorEnvelope>().error.code).toBe('EMAIL_TAKEN');
+  });
+});
+
+// F4 T014: specs/003-wishlists/research.md, R-3. Проверке даты события и привязки нужны часы и БД,
+// поэтому обработчик бросает 400 VALIDATION_ERROR с fields, как ошибка схемы.
+const LIMIT_CODES = ['WISHLIST_LIMIT_REACHED', 'EVENT_LIMIT_REACHED'] as const;
+
+describe('F4 T014 R-3 AppError с fields и коды лимитов', () => {
+  it.each(LIMIT_CODES)('F4 T014 R-3 FR-004 FR-029 %s → ERROR_STATUS 409', (code) => {
+    expect(ERROR_STATUS[code]).toBe(409);
+    expect(new AppError(code).statusCode).toBe(409);
+  });
+
+  it.each(LIMIT_CODES)(
+    'F4 T014 R-3 FR-004 FR-029 AppError(%s) из обработчика → 409 и конверт без fields',
+    async (code) => {
+      const app = buildTestApp();
+      app.post('/api/boom', () => {
+        throw new AppError(code);
+      });
+
+      const response = await app.inject({ method: 'POST', url: '/api/boom' });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json<ErrorEnvelope>()).toEqual({ error: { code, message: code } });
+    },
+  );
+
+  it('F4 T014 R-3 FR-033: AppError VALIDATION_ERROR с fields из обработчика → 400, конверт с fields', async () => {
+    const app = buildTestApp();
+    app.post('/api/boom', () => {
+      throw new AppError('VALIDATION_ERROR', 'VALIDATION_ERROR', [
+        { path: 'date', code: 'custom' },
+      ]);
+    });
+
+    const response = await app.inject({ method: 'POST', url: '/api/boom' });
+    const body = response.json<ErrorEnvelope>();
+
+    expect(response.statusCode).toBe(400);
+    expect(errorEnvelopeSchema.safeParse(body).success).toBe(true);
+    expect(body).toEqual({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'VALIDATION_ERROR',
+        fields: [{ path: 'date', code: 'custom' }],
+      },
+    });
+  });
+
+  it('F4 T014 R-3 FR-047: fields из нескольких элементов передаются в конверт в том же порядке', async () => {
+    const fields = [
+      { path: 'newEvent.date', code: 'custom' },
+      { path: 'eventId', code: 'custom' },
+    ];
+    const app = buildTestApp();
+    app.post('/api/boom', () => {
+      throw new AppError('VALIDATION_ERROR', 'VALIDATION_ERROR', fields);
+    });
+
+    const response = await app.inject({ method: 'POST', url: '/api/boom' });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json<ErrorEnvelope>().error.fields).toEqual(fields);
+  });
+
+  it('F4 T014 R-3: AppError VALIDATION_ERROR без fields → конверт без ключа fields, как раньше', async () => {
+    const app = buildTestApp();
+    app.post('/api/boom', () => {
+      throw new AppError('VALIDATION_ERROR');
+    });
+
+    const response = await app.inject({ method: 'POST', url: '/api/boom' });
+    const body = response.json<ErrorEnvelope>();
+
+    expect(response.statusCode).toBe(400);
+    expect(body).toEqual({ error: { code: 'VALIDATION_ERROR', message: 'VALIDATION_ERROR' } });
+    expect(Object.keys(body.error)).not.toContain('fields');
   });
 });
 

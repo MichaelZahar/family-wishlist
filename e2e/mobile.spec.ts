@@ -25,11 +25,20 @@ import {
   urlField,
 } from './support/link-pages.ts';
 import { createWishViaApi, poolItems, type WishRequest } from './support/wishes.ts';
+import {
+  createWishlistFixture,
+  deleteWishlistFixture,
+  listItems,
+  type WishlistFixture,
+} from './support/wishlists.ts';
 
 // T072 · N-UX-01, SC-009: все экраны F1 — `/register`, `/login`, `/invite`, `/reset-password`,
 // `/`, `/invitations`, `/settings` — при ширине 360 px без горизонтальной прокрутки.
 // T054 · F2, SC-010: `/wishes` пустой и с желаниями, `/wishes/new` с ошибками полей,
 // `/wishes/:wishId` с диалогом удаления, `/wishes/:wishId/edit`.
+// F4 T079 · SC-010: страницы T078 — `/wishlists` пустой и с вишлистами, `/wishlists/new` с ошибкой
+// поля и раскрытым «Новое событие», `/wishlists/:id`, `/wishlists/:id/add`, `/wishes/:wishId`
+// с блоком «Вишлисты», `/events` пустой и с событиями, `/events/new`, диалоги удаления.
 // Расход лимитов: 0 × E-1, 0 × E-10 (admin — общая семья прогона; приглашение не принимают;
 // участник с пустым пулом создан в `setup`, его E-10 учтён там).
 
@@ -366,6 +375,139 @@ test.describe('F3: admin общей семьи', () => {
       'naturalWidth',
       1,
     );
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+// Длинное название без пробелов в конце: проверка переноса в узкой колонке.
+function longTitle(prefix: string, suffix: string): string {
+  return `${prefix} ${suffix} ${'длинноеназваниебезпробелов'.repeat(4)} ${'слово '.repeat(20)}`
+    .slice(0, 200)
+    .trim();
+}
+
+test.describe('F4: участник общей семьи с пустым пулом', () => {
+  // T079. Профиль из `setup`: вишлистов и событий у него нет, сценарии их не создают.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_EMPTY_POOL_STATE });
+
+  test('SC-010, N-UX-01: «/wishlists» и «/events» пустые при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    await page.goto('/wishlists');
+    await expect(page.getByText(t('wishlists.list.empty'), { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    await page.goto('/events');
+    await expect(page.getByText(t('events.list.empty'), { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+test.describe('F4: admin общей семьи', () => {
+  // T079. Желание, событие и вишлист сценария — W-2, EV-2, L-2, L-7, с длинными названиями;
+  // удаляются в конце (R-1 ревью). Проверки не опираются на первую страницу пула.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('SC-010, N-UX-01: вишлисты, вишлист, пул для выбора, желание с блоком «Вишлисты», события и диалоги удаления при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    await page.goto('/');
+    let fixture: Partial<WishlistFixture> = {};
+
+    try {
+      fixture = await createWishlistFixture(page, {
+        wish: longWish(suffix),
+        event: longTitle('360 px событие', suffix),
+        wishlist: longTitle('360 px вишлист', suffix),
+      });
+      const { wish, event, wishlist } = fixture as WishlistFixture;
+
+      await test.step('«/wishlists» с вишлистами', async () => {
+        await page.goto('/wishlists');
+        await expect(
+          listItems(page).getByRole('link', { name: wishlist.title, exact: true }),
+        ).toBeVisible();
+        await expectNoHorizontalScroll(page);
+      });
+
+      await test.step('«/wishlists/:id» с событием и желанием; диалог удаления', async () => {
+        await page.goto(`/wishlists/${wishlist.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+        await expect(
+          listItems(page).getByRole('link', { name: wish.title, exact: true }),
+        ).toBeVisible();
+        await expectNoHorizontalScroll(page);
+
+        await page
+          .getByRole('main')
+          .getByRole('button', { name: t('wishlists.view.delete'), exact: true })
+          .click();
+        const dialog = page.getByRole('alertdialog', { name: t('wishlists.delete.confirmTitle') });
+        await expect(dialog).toBeVisible();
+        await expectNoHorizontalScroll(page);
+        await dialog
+          .getByRole('button', { name: t('wishlists.delete.cancel'), exact: true })
+          .click();
+        await expect(dialog).toHaveCount(0);
+      });
+
+      await test.step('«/wishlists/:id/add»', async () => {
+        await page.goto(`/wishlists/${wishlist.id}/add`);
+        await expect(page.getByRole('main').getByRole('checkbox').first()).toBeVisible();
+        await expectNoHorizontalScroll(page);
+      });
+
+      await test.step('«/wishes/:wishId» с блоком «Вишлисты»', async () => {
+        await page.goto(`/wishes/${wish.id}`);
+        await expect(
+          page.getByRole('main').getByRole('checkbox', { name: wishlist.title, exact: true }),
+        ).toBeChecked();
+        await expectNoHorizontalScroll(page);
+      });
+
+      await test.step('«/events» с событиями; диалог удаления', async () => {
+        await page.goto('/events');
+        const item = listItems(page).filter({ hasText: event.title });
+        await expect(item).toHaveCount(1);
+        await expectNoHorizontalScroll(page);
+
+        await item.getByRole('button', { name: t('events.list.delete'), exact: true }).click();
+        const dialog = page.getByRole('alertdialog', { name: t('events.delete.confirmTitle') });
+        await expect(dialog).toBeVisible();
+        await expectNoHorizontalScroll(page);
+        await dialog.getByRole('button', { name: t('events.delete.cancel'), exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+      });
+    } finally {
+      await deleteWishlistFixture(page, fixture);
+    }
+  });
+
+  test('SC-010, N-UX-01: «/wishlists/new» с ошибкой поля и раскрытым «Новое событие», «/events/new» при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    await page.goto('/wishlists/new');
+    await page
+      .getByLabel(t('wishlists.form.event'), { exact: true })
+      .selectOption({ label: t('wishlists.form.newEvent') });
+    await expect(page.getByRole('group', { name: t('wishlists.form.newEvent') })).toBeVisible();
+    // Название из пробелов отклоняется до запроса: вишлист и событие не создаются.
+    await page.getByLabel(t('wishlists.form.title'), { exact: true }).fill('   ');
+    await page.getByRole('button', { name: t('wishlists.form.save') }).click();
+    await expect(page.getByLabel(t('wishlists.form.title'), { exact: true })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(page).toHaveURL('/wishlists/new');
+    await expectNoHorizontalScroll(page);
+
+    await page.goto('/events/new');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('events.new.title') }),
+    ).toBeVisible();
     await expectNoHorizontalScroll(page);
   });
 });

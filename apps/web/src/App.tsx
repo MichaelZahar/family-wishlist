@@ -6,6 +6,9 @@ import { createQueryClient } from './api/query-client';
 import { RequireAuth } from './auth/RequireAuth';
 import { useLanguageSync } from './auth/language-sync';
 import { RequireGuest } from './auth/RequireGuest';
+import { EventCreatePage } from './pages/EventCreatePage';
+import { EventEditPage } from './pages/EventEditPage';
+import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
 import { InvitationsPage } from './pages/InvitationsPage';
 import { InvitePage } from './pages/InvitePage';
@@ -17,6 +20,11 @@ import { PoolPage } from './pages/PoolPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WishCreatePage } from './pages/WishCreatePage';
 import { WishEditPage } from './pages/WishEditPage';
+import { WishlistAddPage } from './pages/WishlistAddPage';
+import { WishlistCreatePage } from './pages/WishlistCreatePage';
+import { WishlistEditPage } from './pages/WishlistEditPage';
+import { WishlistPage } from './pages/WishlistPage';
+import { WishlistsPage } from './pages/WishlistsPage';
 import { WishPage } from './pages/WishPage';
 
 // Страницы с сессией: язык интерфейса следует за профилем (FR-028). Гостю язык браузера
@@ -43,6 +51,14 @@ export function AppRoutes() {
           <Route path="/wishes/new" element={<WishCreatePage />} />
           <Route path="/wishes/:wishId" element={<WishPage />} />
           <Route path="/wishes/:wishId/edit" element={<WishEditPage />} />
+          <Route path="/wishlists" element={<WishlistsPage />} />
+          <Route path="/wishlists/new" element={<WishlistCreatePage />} />
+          <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
+          <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
+          <Route path="/wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/events/new" element={<EventCreatePage />} />
+          <Route path="/events/:eventId/edit" element={<EventEditPage />} />
         </Route>
       </Route>
       <Route path="/invite" element={<InvitePage />} />
