@@ -1,11 +1,19 @@
-import { CURRENCY_CODES, type WishInput } from '@family-wishlist/shared';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { CURRENCY_CODES, type LinkParseResult, type WishInput } from '@family-wishlist/shared';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { ApiError } from '../api/client';
 import i18n from '../i18n';
-import { fieldErrorText, text, type Language } from '../test/page';
-import { renderWithProviders } from '../test/render';
+import {
+  fieldErrorText,
+  findAlert,
+  findButton,
+  findInput,
+  findStatus,
+  text,
+  type Language,
+} from '../test/page';
+import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
 import { WishForm } from './WishForm';
 
 // T019 · FR-006…FR-012; contracts/api.md, «Страницы web», «Ошибки полей формы».
@@ -298,4 +306,663 @@ describe('WishForm', () => {
       }
     },
   );
+});
+
+// F3 T038 · R-21, R-22; FR-001…FR-007, FR-012…FR-014; AC-1…AC-4, AC-12, AC-16; SC-007, SC-012;
+// contracts/api.md, «Страницы web», «Ошибки полей формы».
+//
+// Контракт компонента после F3 (реализует T049): пропсы прежние — `initial?`, `onSubmit(input)`;
+// `onSubmit` получает `imageUrl`, `store`, `parseStatus` состояния формы. Разбор — запрос W-6
+// `POST /api/wishes/parse` (`apps/web/src/api/link-parse.ts`) с `signal`.
+//   - Фиксация ссылки `commitUrl(<значение поля после обрезки>)` — при вставке (после применения
+//     текста), потере фокуса полем ссылки и отправке формы; значение ≠ `sourceUrl` — картинка и
+//     магазин очищаются, `parseStatus` → `not_parsed`, прежний разбор отменяется; W-6 — если
+//     значение проходит `wishUrlSchema` и это не отправка.
+//   - Ответ применяется, только если он от последнего запуска, желание не сохранено успешно и
+//     форма смонтирована: название — если поле пусто; цена и валюта — если пусты обе; картинка
+//     и магазин — заменяются; `parseStatus` — исход ответа.
+//   - Отмена разбора — только после успешного `onSubmit` и при размонтировании (решение M1
+//     2026-12-06). Ошибка проверки формы, отказ `onSubmit` разбор не отменяют.
+//   - Одна область `role="status"`: `wishes.form.parsing` во время разбора,
+//     `wishes.form.parseFailed` после `failed`, `429`, `401`, сетевого сбоя.
+//   - Миниатюра — `WishImage`; поле «Магазин» — `wishes.form.store`, `maxLength` 100,
+//     недоступно при пустой ссылке.
+
+const PARSE_ROUTE = 'POST /api/wishes/parse';
+const LINK_A = 'https://www.shop.test/item/a';
+const LINK_B = 'https://www.shop.test/item/b';
+
+type Found = Extract<LinkParseResult, { status: 'success' | 'partial' }>;
+
+const FOUND_A: Found = {
+  status: 'success',
+  title: 'Наушники A',
+  price: '34990',
+  currency: 'RUB',
+  imageUrl: 'https://img.shop.test/a.jpg',
+  store: 'Магазин A',
+};
+
+const FOUND_B: Found = {
+  status: 'success',
+  title: 'Кофемолка B',
+  price: '12990.50',
+  currency: 'EUR',
+  imageUrl: 'https://img.shop.test/b.jpg',
+  store: 'Магазин B',
+};
+
+const PARTIAL: Found = {
+  status: 'partial',
+  title: 'Только название',
+  price: null,
+  currency: null,
+  imageUrl: null,
+  store: 'shop.test',
+};
+
+type ParseCall = {
+  url: string;
+  signal: AbortSignal | null | undefined;
+  respond: (response: Response) => void;
+  fail: (error: Error) => void;
+};
+
+function renderParseForm(onSubmit: SubmitMock = vi.fn(() => Promise.resolve())) {
+  const calls: ParseCall[] = [];
+  const result = renderWithProviders(<WishForm onSubmit={onSubmit} />, {
+    handlers: {
+      [PARSE_ROUTE]: (init) =>
+        new Promise<Response>((resolve, reject) => {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            url: string;
+          };
+          calls.push({ url: body.url, signal: init?.signal, respond: resolve, fail: reject });
+        }),
+    },
+  });
+  return { ...result, onSubmit, calls };
+}
+
+function found(result: LinkParseResult): Response {
+  return jsonResponse(200, result);
+}
+
+// Вставка: событие `paste`, затем браузер применяет текст — событие ввода с новым значением.
+async function pasteUrl(value: string, pasted: string = value) {
+  const input = await findField('ru', 'url');
+  fireEvent.paste(input, { clipboardData: { getData: () => pasted, types: ['text/plain'] } });
+  fireEvent.change(input, { target: { value } });
+}
+
+async function blurUrl() {
+  fireEvent.blur(await findField('ru', 'url'));
+}
+
+async function waitForCalls(calls: ParseCall[], count: number) {
+  await waitFor(() => {
+    expect(calls).toHaveLength(count);
+  });
+}
+
+// Даёт выполниться ответам и обработчикам: проверка «поздний ответ ничего не изменил».
+async function flush() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+}
+
+async function findStore(): Promise<HTMLInputElement> {
+  return findInput(text('ru', 'wishes.form.store'));
+}
+
+function thumbnail(container: HTMLElement): HTMLImageElement | null {
+  return container.querySelector('img');
+}
+
+async function valueOf(field: FieldName): Promise<string> {
+  return (await findField('ru', field)).value;
+}
+
+async function expectFilledWith(result: Found) {
+  await waitFor(async () => {
+    expect(await valueOf('title')).toBe(result.title ?? '');
+  });
+  expect(await valueOf('price')).toBe(result.price ?? '');
+  expect(await valueOf('currency')).toBe(result.currency ?? '');
+  expect((await findStore()).value).toBe(result.store);
+}
+
+async function expectFieldsEnabled() {
+  for (const field of FIELD_NAMES) {
+    expect((await findField('ru', field)).disabled, field).toBe(false);
+  }
+  expect((await findButton(text('ru', 'wishes.form.save'))).disabled).toBe(false);
+}
+
+describe('WishForm F3 T038: разбор ссылки', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  describe('R-21: фиксация ссылки', () => {
+    it('FR-001, R-21: вставка запускает W-6 после применения текста — ссылка из поля после вставки', async () => {
+      const { calls } = renderParseForm();
+      fireEvent.change(await findField('ru', 'url'), {
+        target: { value: 'https://www.shop.test/' },
+      });
+      expect(calls).toHaveLength(0);
+
+      await pasteUrl(`https://www.shop.test/item/a`, 'item/a');
+
+      await waitForCalls(calls, 1);
+      expect(calls[0]?.url).toBe(LINK_A);
+    });
+
+    it('R-21: вставленная ссылка с пробелами по краям уходит в W-6 обрезанной', async () => {
+      const { calls } = renderParseForm();
+
+      await pasteUrl(`  ${LINK_A}  `);
+
+      await waitForCalls(calls, 1);
+      expect(calls[0]?.url).toBe(LINK_A);
+    });
+
+    it('R-21: потеря фокуса полем ссылки запускает W-6 для набранной ссылки', async () => {
+      const { calls } = renderParseForm();
+      fireEvent.change(await findField('ru', 'url'), { target: { value: LINK_A } });
+      await flush();
+      expect(calls).toHaveLength(0);
+
+      await blurUrl();
+
+      await waitForCalls(calls, 1);
+      expect(calls[0]?.url).toBe(LINK_A);
+    });
+
+    it('FR-002, R-21: повторная вставка той же ссылки и потеря фокуса без изменений запроса не делают', async () => {
+      const { calls } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+      calls[0]?.respond(found(FOUND_A));
+      await expectFilledWith(FOUND_A);
+
+      await pasteUrl(LINK_A);
+      await blurUrl();
+      await pasteUrl(` ${LINK_A} `);
+      await blurUrl();
+      await flush();
+
+      expect(calls).toHaveLength(1);
+    });
+
+    it.each([
+      ['ftp://', 'ftp://example.test/item'],
+      ['без схемы', 'shop.test/item'],
+      ['длиннее 2048', `https://shop.test/${'a'.repeat(2048)}`],
+    ])('R-21: невалидная по wishUrlSchema ссылка (%s) — W-6 не вызывается', async (_title, url) => {
+      const { calls } = renderParseForm();
+
+      await pasteUrl(url);
+      await blurUrl();
+      await flush();
+
+      expect(calls).toHaveLength(0);
+    });
+
+    it('R-21: отправка с набранной, но не зафиксированной ссылкой — W-6 не вызывается, parseStatus not_parsed', async () => {
+      const { calls, onSubmit } = renderParseForm();
+      await fill({ title: 'Кружка', url: LINK_A });
+
+      await submit();
+
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+      await flush();
+      expect(calls).toHaveLength(0);
+      const input = onSubmit.mock.calls[0]?.[0];
+      expect(input?.url).toBe(LINK_A);
+      expect(input?.parseStatus).toBe('not_parsed');
+      expectEmpty(input?.imageUrl);
+      expectEmpty(input?.store);
+    });
+  });
+
+  describe('FR-005, SC-012: индикатор и доступность формы', () => {
+    it('AC-4, FR-005: во время разбора — role="status" с wishes.form.parsing; поля и кнопка доступны, ввод работает', async () => {
+      const { calls } = renderParseForm();
+
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      await findStatus(text('ru', 'wishes.form.parsing'));
+      await expectFieldsEnabled();
+      expect((await findStore()).disabled).toBe(false);
+      fireEvent.change(await findField('ru', 'title'), { target: { value: 'Моё' } });
+      expect(await valueOf('title')).toBe('Моё');
+    });
+
+    it.each(['ru', 'en'] as const)(
+      'FR-042: индикатор и сообщение о сбое — ключи локали %s',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const { calls } = renderParseForm();
+        const input = await screen.findByLabelText(text(language, 'wishes.form.url'));
+        fireEvent.paste(input, { clipboardData: { getData: () => LINK_A } });
+        fireEvent.change(input, { target: { value: LINK_A } });
+        await waitForCalls(calls, 1);
+
+        await findStatus(text(language, 'wishes.form.parsing'));
+        calls[0]?.respond(found({ status: 'failed' }));
+        await findStatus(text(language, 'wishes.form.parseFailed'));
+        expect(screen.queryByText(text(language, 'wishes.form.parsing'))).toBeNull();
+      },
+    );
+  });
+
+  describe('FR-001, FR-003, FR-004, FR-013, FR-014: применение ответа', () => {
+    it('AC-1, FR-001, FR-013: success заполняет пустые поля, миниатюру и магазин; индикатор скрыт', async () => {
+      const { calls, container } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      calls[0]?.respond(found(FOUND_A));
+
+      await expectFilledWith(FOUND_A);
+      const img = thumbnail(container);
+      expect(img?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+      expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(img?.getAttribute('alt')).toBe('');
+      expect(screen.queryByText(text('ru', 'wishes.form.parsing'))).toBeNull();
+      expect(screen.queryByText(text('ru', 'wishes.form.parseFailed'))).toBeNull();
+      expect(await valueOf('url')).toBe(LINK_A);
+    });
+
+    it('AC-2, FR-004: partial — найденное заполнено, прочее пусто и доступно, картинки нет', async () => {
+      const { calls, container } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      calls[0]?.respond(found(PARTIAL));
+
+      await expectFilledWith(PARTIAL);
+      expect(thumbnail(container)).toBeNull();
+      await expectFieldsEnabled();
+    });
+
+    it('AC-12, FR-003: название, цена и валюта, введённые пользователем, не меняются; картинка и магазин заполнены', async () => {
+      const { calls, container } = renderParseForm();
+      await fill({ title: 'Моё', price: '100', currency: 'USD' });
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      calls[0]?.respond(found(FOUND_A));
+
+      await waitFor(async () => {
+        expect((await findStore()).value).toBe(FOUND_A.store);
+      });
+      expect(await valueOf('title')).toBe('Моё');
+      expect(await valueOf('price')).toBe('100');
+      expect(await valueOf('currency')).toBe('USD');
+      expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+    });
+
+    it.each<[string, Partial<Record<FieldName, string>>]>([
+      ['цена без валюты', { price: '100' }],
+      ['валюта без цены', { currency: 'USD' }],
+    ])(
+      'Edge Cases, FR-003: введена %s — цена и валюта ответа не заполняются, название заполняется',
+      async (_title, values) => {
+        const { calls } = renderParseForm();
+        await fill(values);
+        await pasteUrl(LINK_A);
+        await waitForCalls(calls, 1);
+
+        calls[0]?.respond(found(FOUND_A));
+
+        await waitFor(async () => {
+          expect(await valueOf('title')).toBe(FOUND_A.title);
+        });
+        expect(await valueOf('price')).toBe(values.price ?? '');
+        expect(await valueOf('currency')).toBe(values.currency ?? '');
+      },
+    );
+
+    it.each<[string, (call: ParseCall) => void]>([
+      ['failed', (call) => call.respond(found({ status: 'failed' }))],
+      ['429 RATE_LIMITED', (call) => call.respond(errorResponse(429, 'RATE_LIMITED'))],
+      ['401 UNAUTHENTICATED', (call) => call.respond(errorResponse(401, 'UNAUTHENTICATED'))],
+      ['сетевой сбой', (call) => call.fail(new TypeError('Failed to fetch'))],
+      [
+        'ответ вне контракта',
+        (call) => call.respond(jsonResponse(200, { ...FOUND_A, imageUrl: null })),
+      ],
+    ])(
+      'FR-007, FR-040, US2 сценарий 4: %s → wishes.form.parseFailed в role="status"; ссылка и введённые значения сохранены',
+      async (_title, answer) => {
+        const { calls, container } = renderParseForm();
+        await fill({ title: 'Моё', description: 'Чёрные' });
+        await pasteUrl(LINK_A);
+        await waitForCalls(calls, 1);
+
+        answer(calls[0] as ParseCall);
+
+        await findStatus(text('ru', 'wishes.form.parseFailed'));
+        expect(screen.queryByText(text('ru', 'wishes.form.parsing'))).toBeNull();
+        expect(await valueOf('url')).toBe(LINK_A);
+        expect(await valueOf('title')).toBe('Моё');
+        expect(await valueOf('description')).toBe('Чёрные');
+        expect(await valueOf('price')).toBe('');
+        expect((await findStore()).value).toBe('');
+        expect(thumbnail(container)).toBeNull();
+        await expectFieldsEnabled();
+      },
+    );
+
+    it('R-15, C24: значения ответа — текстом React, разметка из ответа не создаётся', async () => {
+      const { calls, container } = renderParseForm();
+      const title = '<img src=x onerror=alert(1)><b>Наушники</b>';
+      const store = '<i>Shop</i>';
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      calls[0]?.respond(found({ ...FOUND_A, title, store }));
+
+      await waitFor(async () => {
+        expect(await valueOf('title')).toBe(title);
+      });
+      expect((await findStore()).value).toBe(store);
+      expect(container.querySelectorAll('b, i')).toHaveLength(0);
+      const images = container.querySelectorAll('img');
+      expect(images).toHaveLength(1);
+      expect(images[0]?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+      // Уточнение, не ослабление (C11): React 19 отражает значение управляемого <input> в атрибут
+      // `value`, и текст ответа законно попадает в innerHTML как данные атрибута. Проверяется
+      // намерение: из ответа не создано ни одного обработчика событий.
+      expect(container.querySelector('[onerror]')).toBeNull();
+      for (const element of container.querySelectorAll('*')) {
+        const handlers = element.getAttributeNames().filter((name) => name.startsWith('on'));
+        expect(handlers, element.tagName).toEqual([]);
+      }
+    });
+  });
+
+  describe('FR-006, FR-014: смена ссылки во время разбора', () => {
+    it('FR-006: смена ссылки до ответа — первый запрос отменён, применяется только ответ последней ссылки', async () => {
+      const { calls, container } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      await pasteUrl(LINK_B);
+      await waitForCalls(calls, 2);
+
+      expect(calls[0]?.signal?.aborted).toBe(true);
+      expect(calls[1]?.signal?.aborted).toBe(false);
+      expect(calls[1]?.url).toBe(LINK_B);
+      // Поздний ответ прежней ссылки приходит первым — он отбрасывается.
+      calls[0]?.respond(found(FOUND_A));
+      await flush();
+      expect(await valueOf('title')).toBe('');
+      calls[1]?.respond(found(FOUND_B));
+
+      await expectFilledWith(FOUND_B);
+      expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_B.imageUrl);
+    });
+
+    it('FR-014, ✅ Q-38: смена ссылки сразу очищает картинку и магазин прежней ссылки; название остаётся', async () => {
+      const { calls, container } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+      calls[0]?.respond(found(FOUND_A));
+      await expectFilledWith(FOUND_A);
+      expect(thumbnail(container)).not.toBeNull();
+
+      await pasteUrl(LINK_B);
+      await waitForCalls(calls, 2);
+
+      await waitFor(() => {
+        expect(thumbnail(container)).toBeNull();
+      });
+      expect((await findStore()).value).toBe('');
+      expect(await valueOf('title')).toBe(FOUND_A.title);
+      await findStatus(text('ru', 'wishes.form.parsing'));
+    });
+
+    it('FR-014, ✅ Q-31: ответ новой ссылки заменяет картинку и магазин, но не заполненное название', async () => {
+      const { calls, container } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+      calls[0]?.respond(found(FOUND_A));
+      await expectFilledWith(FOUND_A);
+
+      await pasteUrl(LINK_B);
+      await waitForCalls(calls, 2);
+      calls[1]?.respond(found(FOUND_B));
+
+      await waitFor(async () => {
+        expect((await findStore()).value).toBe(FOUND_B.store);
+      });
+      expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_B.imageUrl);
+      expect(await valueOf('title')).toBe(FOUND_A.title);
+      expect(await valueOf('price')).toBe(FOUND_A.price);
+      expect(await valueOf('currency')).toBe(FOUND_A.currency);
+    });
+  });
+
+  describe('FR-006, AC-16, решение M1: отправка во время разбора', () => {
+    it('AC-16: успешная отправка во время разбора отменяет запрос; поздний ответ форму не меняет', async () => {
+      const { calls, container, onSubmit } = renderParseForm();
+      await fill({ title: 'Моё' });
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      await submit();
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(calls[0]?.signal?.aborted).toBe(true);
+      });
+      const input = onSubmit.mock.calls[0]?.[0];
+      expect(input?.title).toBe('Моё');
+      expect(input?.url).toBe(LINK_A);
+      expect(input?.parseStatus).toBe('not_parsed');
+      expectEmpty(input?.imageUrl);
+      expectEmpty(input?.store);
+
+      calls[0]?.respond(found(FOUND_A));
+      await flush();
+
+      expect(await valueOf('title')).toBe('Моё');
+      expect(await valueOf('price')).toBe('');
+      expect(await valueOf('currency')).toBe('');
+      expect((await findStore()).value).toBe('');
+      expect(thumbnail(container)).toBeNull();
+      expect(calls).toHaveLength(1);
+    });
+
+    it('M1: отправка с ошибкой проверки формы разбор не отменяет — ответ заполняет пустые поля', async () => {
+      const { calls, container, onSubmit } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      await submit();
+      await expectFieldError('title', 'wishes.form.errors.titleRequired');
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(calls[0]?.signal?.aborted).toBe(false);
+
+      calls[0]?.respond(found(FOUND_A));
+
+      await expectFilledWith(FOUND_A);
+      expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+      expect(calls).toHaveLength(1);
+    });
+
+    it.each<[string, Error]>([
+      ['ответом 400', new ApiError('VALIDATION_ERROR', 400, [{ path: 'title', code: 'too_big' }])],
+      ['сетевым сбоем', new ApiError('UNKNOWN', 0)],
+      ['ответом 500', new ApiError('INTERNAL_ERROR', 500)],
+    ])(
+      'M1, FR-006: отправка с %s разбор не отменяет — ответ заполняет пустые поля по FR-003',
+      async (_title, error) => {
+        const onSubmit: SubmitMock = vi.fn(() => Promise.reject(error));
+        const { calls, container } = renderParseForm(onSubmit);
+        await fill({ title: 'Моё' });
+        await pasteUrl(LINK_A);
+        await waitForCalls(calls, 1);
+
+        await submit();
+        await waitFor(() => {
+          expect(onSubmit).toHaveBeenCalledTimes(1);
+        });
+        await flush();
+        expect(calls[0]?.signal?.aborted).toBe(false);
+
+        calls[0]?.respond(found(FOUND_A));
+
+        await waitFor(async () => {
+          expect(await valueOf('price')).toBe(FOUND_A.price);
+        });
+        expect(await valueOf('currency')).toBe(FOUND_A.currency);
+        expect(await valueOf('title')).toBe('Моё');
+        expect((await findStore()).value).toBe(FOUND_A.store);
+        expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+      },
+    );
+
+    it('R-21: размонтирование формы отменяет запрос', async () => {
+      const { calls, unmount } = renderParseForm();
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+
+      unmount();
+
+      expect(calls[0]?.signal?.aborted).toBe(true);
+    });
+
+    it.each<[string, string, (call: ParseCall) => void]>([
+      ['success', 'success', (call) => call.respond(found(FOUND_A))],
+      ['partial', 'partial', (call) => call.respond(found(PARTIAL))],
+      ['failed', 'failed', (call) => call.respond(found({ status: 'failed' }))],
+      ['429', 'not_parsed', (call) => call.respond(errorResponse(429, 'RATE_LIMITED'))],
+      ['сетевой сбой', 'not_parsed', (call) => call.fail(new TypeError('Failed to fetch'))],
+    ])(
+      'R-5, R-21: после ответа %s onSubmit получает parseStatus %s, картинку и магазин ответа',
+      async (_title, parseStatus, answer) => {
+        const { calls, onSubmit } = renderParseForm();
+        await fill({ title: 'Моё' });
+        await pasteUrl(LINK_A);
+        await waitForCalls(calls, 1);
+        answer(calls[0] as ParseCall);
+        await waitFor(() => {
+          expect(screen.queryByText(text('ru', 'wishes.form.parsing'))).toBeNull();
+        });
+
+        await submit();
+
+        await waitFor(() => {
+          expect(onSubmit).toHaveBeenCalledTimes(1);
+        });
+        const input = onSubmit.mock.calls[0]?.[0];
+        expect(input?.url).toBe(LINK_A);
+        expect(input?.parseStatus).toBe(parseStatus);
+        if (parseStatus === 'success') {
+          expect(input?.imageUrl).toBe(FOUND_A.imageUrl);
+          expect(input?.store).toBe(FOUND_A.store);
+        } else if (parseStatus === 'partial') {
+          expectEmpty(input?.imageUrl);
+          expect(input?.store).toBe(PARTIAL.store);
+        } else {
+          expectEmpty(input?.imageUrl);
+          expectEmpty(input?.store);
+        }
+      },
+    );
+  });
+
+  describe('FR-012, FR-015, R-22: поле «Магазин»', () => {
+    it.each(['ru', 'en'] as const)(
+      'FR-012: поле «Магазин» — подпись wishes.form.store (%s), maxLength 100',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        renderParseForm();
+
+        const store = await findInput(text(language, 'wishes.form.store'));
+
+        expect(store.maxLength).toBe(100);
+      },
+    );
+
+    it('FR-015: поле «Магазин» недоступно при пустой ссылке и доступно со ссылкой', async () => {
+      renderParseForm();
+
+      expect((await findStore()).disabled).toBe(true);
+      fireEvent.change(await findField('ru', 'url'), { target: { value: LINK_A } });
+      await waitFor(async () => {
+        expect((await findStore()).disabled).toBe(false);
+      });
+      fireEvent.change(await findField('ru', 'url'), { target: { value: '' } });
+      await waitFor(async () => {
+        expect((await findStore()).disabled).toBe(true);
+      });
+    });
+
+    it.each<[string, string]>([
+      ['too_big', 'errors.validation.too_big'],
+      ['invalid_format', 'errors.validation.invalid_format'],
+      ['custom', 'errors.generic'],
+    ])(
+      '«Ошибки полей формы»: ошибка сервера { path: store, code: %s } — под полем «Магазин» текстом %s',
+      async (code, key) => {
+        const onSubmit: SubmitMock = vi.fn(() =>
+          Promise.reject(new ApiError('VALIDATION_ERROR', 400, [{ path: 'store', code }])),
+        );
+        const { calls } = renderParseForm(onSubmit);
+        await fill({ title: 'Моё' });
+        await pasteUrl(LINK_A);
+        await waitForCalls(calls, 1);
+        calls[0]?.respond(found(FOUND_A));
+        await expectFilledWith({ ...FOUND_A, title: 'Моё' });
+
+        await submit();
+
+        const store = await findStore();
+        await waitFor(() => {
+          expect(fieldErrorText(store)).toBe(text('ru', key));
+        });
+        for (const field of FIELD_NAMES) {
+          expect(fieldErrorText(await findField('ru', field)), field).toBeUndefined();
+        }
+      },
+    );
+
+    it.each<[string, string]>([
+      ['imageUrl', 'invalid_format'],
+      ['imageUrl', 'custom'],
+      ['parseStatus', 'custom'],
+      ['parseStatus', 'invalid_value'],
+    ])(
+      '«Ошибки полей формы»: ошибка сервера { path: %s, code: %s } — ошибка формы errors.generic',
+      async (path, code) => {
+        const onSubmit: SubmitMock = vi.fn(() =>
+          Promise.reject(new ApiError('VALIDATION_ERROR', 400, [{ path, code }])),
+        );
+        const { calls } = renderParseForm(onSubmit);
+        await fill({ title: 'Моё' });
+        await pasteUrl(LINK_A);
+        await waitForCalls(calls, 1);
+        calls[0]?.respond(found(FOUND_A));
+        await expectFilledWith({ ...FOUND_A, title: 'Моё' });
+
+        await submit();
+
+        await findAlert(text('ru', 'errors.generic'));
+        for (const field of FIELD_NAMES) {
+          expect(fieldErrorText(await findField('ru', field)), field).toBeUndefined();
+        }
+        expect(fieldErrorText(await findStore())).toBeUndefined();
+      },
+    );
+  });
 });
