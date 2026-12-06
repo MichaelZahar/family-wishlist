@@ -487,7 +487,7 @@ T060. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | implement: Polish (T076–T081) | 2026-12-06 | Коммиты `6b652cf`, `90288e4`, `cddd745` | `test-engineer`, `architect` |
 | Ревью (T083) и исправления | 2026-12-06 | Коммиты `77af80d`, `ebbbae1`, `4d17824` | `security-reviewer` — 2, `reviewer` — 2, `architect`, `test-engineer`, `backend-dev`, `frontend-dev` |
 | `/verify-spec` (T084) | 2026-12-06 | Коммиты `788e5e5`, `7523fce` | `reviewer` — 2, `test-engineer` |
-| Финальная проверка (T085) | — | После T085 | — |
+| Финальная проверка (T085) | 2026-12-06 | Коммит `docs(wishlists): F4 final check, spec Implemented`; см. «Финальная проверка» | `architect` — 1 (статус спеки, журнал) |
 
 - Порядок волн implement (P-7): US1 → US2 → US3, US4, US6 → US5 → Polish.
 - `architect`, `test-engineer`, `backend-dev`, `frontend-dev` работали как долгоживущие экземпляры: по одному на тип, задания передавались сообщениями по волнам — US1, US2, US3/US4/US6, US5, Polish, исправления ревью, пробелы T084. Число отдельных запусков не считалось; в таблице указаны типы.
@@ -584,6 +584,22 @@ T077. Масштаб утверждён человеком 2026-12-06: 300 пр�
 
 - T080: JS первой загрузки — 189 КиБ gzip, лимит 250 КиБ.
 - Команда: `RUN_PERF=1 pnpm vitest run --project api performance`.
+
+### Финальная проверка
+
+T085. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:check && pnpm build && pnpm e2e` — код 0, HEAD `e34df88`.
+
+| Показатель | Значение | Лимит |
+| --- | --- | --- |
+| Тесты, всего | 2950 в 121 файле, все прошли | — |
+| Сценарии e2e | 57 из 57 | — |
+| Бандл web, gzip | 189 КиБ | 250 КиБ |
+
+Ручной проход `specs/003-wishlists/quickstart.md`: 2026-12-06, выполнил человек. `pnpm dev` на localhost: web — порт 5183, API — 3010. БД worktree после `pnpm db:seed`: А — admin, Б — участник.
+
+- Шаги: 20 из 20 совпали с ожиданием, со слов человека. Значения по шагам не записывались.
+- В проход вошли шаг 3 — шаги 2–3 не дольше 2 минут (SC-001), точное время не сообщено; шаг 18 — 360 px (SC-010); шаг 19 — только клавиатура (SC-011); шаги 15–16 — изоляция.
+- Лог `pnpm dev` (N-PRV-03): вручную не подтверждено на момент записи; автоматически — `apps/api/src/logging.test.ts` (T076).
 
 ### Итерации и сбои
 
