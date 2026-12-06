@@ -44,6 +44,8 @@ export const linkParseRoutes: FastifyPluginCallbackZod<LinkParseRoutesOptions> =
         allowLoopback,
         resolveHost,
         acceptLanguage: request.headers['accept-language'],
+        // R-20: запись `link_parse` с `reqId` запроса.
+        log: request.log,
       });
 
       return result;

@@ -413,6 +413,11 @@ TBD спеки: проверка адреса картинки в W-2 и W-4; о
 - Сопоставление с брифом, AC-11: `parse_status` брифа — поле `outcome` записи (исход W-6, три значения `ParseOutcome`; сохраняемый `ParseStatus` желания с `not_parsed` — другое поле, R-5); `request_id` брифа — `reqId` логгера Fastify.
 - Причины: `invalid_url`, `blocked_scheme_port`, `credentials`, `blocked_host`, `blocked_address`, `dns_error`, `connect_error`, `tls_error`, `timeout`, `too_many_redirects`, `bad_redirect`, `http_status`, `not_html`, `bad_encoding`, `too_large`, `no_metadata`, `busy` (R-3), `internal`.
 - **Источник причин** (изменение в implement, 2026-12-06, T020/T025): `safeFetch` возвращает `invalid_url`, `blocked_scheme_port`, `credentials`, `blocked_host`, `blocked_address`, `dns_error`, `connect_error`, `tls_error`, `timeout`, `too_many_redirects`, `bad_redirect`, `http_status`, `not_html`, `bad_encoding`, `too_large`, `internal`. Модуль `link-parse` добавляет `no_metadata` (не найдено ни одно из трёх полей, R-4), `busy` (R-3) и `internal` (исключение в разборе). Список причин выше не меняется.
+- **Запись `link_parse`** (изменение в implement, 2026-12-06, T069/T070):
+  - `host` пишется и при сбоях проверки адреса (`credentials`, `blocked_scheme_port`, `blocked_host`, `dns_error`, `timeout`, редирект на запрещённый адрес) — хост последнего перехода. Нет `host` только при `invalid_url`. Для адреса IPv6 (с двоеточиями) `host` не пишется.
+  - `safeFetch` сообщает адрес каждого перехода через необязательный колбэк `onTarget(url)` в опциях; результат `safeFetch` не меняется.
+  - `parseLink` получает `log` (`request.log`). Причина `internal` — уровень `error`, иначе `info`. Поле `error` — только `{ type, code }` по шаблонам `errorName` и `errorCode` из `apps/api/src/auth/logger.ts` (C20). Ошибка проверки схемой (R-4) не пишется.
+  - `found.siteName` — найден `og:site_name`, а не запасной домен (R-16). При `failed` все поля `found` — `false`.
 - Полного адреса, пути, query, фрагмента, текста ошибок Node (`ENOTFOUND <имя>`), cookie, токенов, email в записи нет (FR-044, N-PRV-03). Ошибка Node сводится к коду причины.
 - Попытка — запрос W-6, прошедший `401`, `403` и `429`. Отказы — в журнале запросов Fastify со статусом ответа; записи `link_parse` у них нет.
 - **Сопоставление причин `safeFetch`** (изменение в implement, 2026-12-06, T028); решение 1, принято ревью:
@@ -431,6 +436,7 @@ TBD спеки: проверка адреса картинки в W-2 и W-4; о
   - `tracePropagationTargets: []`;
   - `httpIntegration({ breadcrumbs: false, ignoreOutgoingRequests: () => true })` — для исходящих запросов нет ни span, ни breadcrumb, ни заголовков трассировки (подтверждено по документации Sentry через Context7);
   - `scrubEvent` удаляет `url` из `data` breadcrumbs — второй рубеж.
+  - (изменение в implement, 2026-12-06, T070) `scrubEvent` по-прежнему удаляет `breadcrumb.data` целиком. Это строже, чем «удалить `url`»: иначе в Sentry ушли бы `http.query` и `http.fragment`.
 - **Rationale**: FR-043, FR-044, SC-003, SC-008. Имя хоста — без пути и query: доля успеха по магазинам видна, содержание ссылки — нет.
 - **Alternatives considered**: таблица попыток в БД — метрика из журнала (N-OBS-03, Assumptions спеки); новая таблица без требования (конституция VI).
 

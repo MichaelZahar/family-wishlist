@@ -5,12 +5,15 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { isNotFoundError, useDeleteWish, useWish } from '../api/wishes';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Price } from '../components/Price';
+import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 
 // User Story 2, W-3 `GET /api/wishes/:wishId` (contracts/api.md, «Страницы web»; FR-015, FR-029,
 // FR-030). Чужое, удалённое и несуществующее желание — один отказ без данных желания.
 // «Изменить» — User Story 3; «Удалить» с подтверждением — User Story 4, W-5 (FR-022…FR-024).
+// F3, User Story 3: картинка до 240 px и магазин с подписью; без картинки заглушки нет
+// (specs/004-link-parsing/research.md, R-22).
 export function WishPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -54,6 +57,21 @@ export function WishPage() {
   return (
     <main className="page">
       <h1>{wish.title}</h1>
+      {wish.imageUrl !== null && (
+        <WishImage
+          src={wish.imageUrl}
+          width={240}
+          height={180}
+          loading="eager"
+          className="wish-image-page"
+        />
+      )}
+      {wish.store !== null && (
+        <dl className="wish-meta">
+          <dt>{t('wishes.view.store')}</dt>
+          <dd>{wish.store}</dd>
+        </dl>
+      )}
       {wish.description !== null && <p className="wish-description">{wish.description}</p>}
       {wish.price !== null && (
         <p className="item-line">

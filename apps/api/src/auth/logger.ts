@@ -37,14 +37,14 @@ export function sanitizeLogText(value: unknown): string {
     .trim();
 }
 
-function errorName(error: Error): string | undefined {
+export function errorName(error: Error): string | undefined {
   const name = error.name === 'Error' ? error.constructor.name : error.name;
 
   return ERROR_NAME_PATTERN.test(name) ? name : undefined;
 }
 
 // Первый код в цепочке `cause`. Текст, `detail`, `query` и `params` ошибки не читаются.
-function errorCode(error: Error): string | undefined {
+export function errorCode(error: Error): string | undefined {
   let current: unknown = error;
 
   for (let depth = 0; depth < CAUSE_DEPTH_MAX; depth += 1) {

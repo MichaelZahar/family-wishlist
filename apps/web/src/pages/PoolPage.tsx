@@ -3,11 +3,14 @@ import { Link } from 'react-router';
 
 import { useWishPool } from '../api/wishes';
 import { Price } from '../components/Price';
+import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey } from '../i18n/error-message';
 
 // User Story 1, 5, W-1 `GET /api/wishes` (contracts/api.md, «Страницы web»; FR-013, FR-014,
 // FR-016, FR-019). «Показать ещё» — пока у последней страницы есть `nextCursor` (R-15).
+// F3, User Story 3: миниатюра 64 × 64 или заглушка у каждого желания, магазин под названием
+// (specs/004-link-parsing/research.md, R-22; решение M3).
 export function PoolPage() {
   const { t } = useTranslation();
   const pool = useWishPool();
@@ -29,11 +32,19 @@ export function PoolPage() {
       {wishes.length > 0 && (
         <ul className="item-list">
           {wishes.map((wish) => (
-            <li key={wish.id} className="item-row">
+            <li key={wish.id} className="item-row wish-row">
+              <WishImage
+                src={wish.imageUrl}
+                width={64}
+                height={64}
+                loading="lazy"
+                className="wish-image-thumbnail"
+              />
               <div className="wish-info">
                 <Link to={`/wishes/${wish.id}`} className="wish-title">
                   {wish.title}
                 </Link>
+                {wish.store !== null && <p className="item-line wish-store">{wish.store}</p>}
                 {wish.price !== null && (
                   <p className="item-line">
                     <Price price={wish.price} currency={wish.currency} />

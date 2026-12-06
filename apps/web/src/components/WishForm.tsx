@@ -385,6 +385,16 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
             loading="eager"
             className="wish-image-thumbnail"
           />
+          {/* FR-011: очищает только картинку; `parseStatus`, магазин и ссылка не меняются. */}
+          <button
+            type="button"
+            className="wish-form-image-remove"
+            onClick={() => {
+              setImageUrl(null);
+            }}
+          >
+            {t('wishes.form.removeImage')}
+          </button>
         </figure>
       )}
       <FormField

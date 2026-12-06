@@ -107,7 +107,8 @@
     "view": {
       "edit": "Edit",
       "delete": "Delete",
-      "backToPool": "Back to wishes"
+      "backToPool": "Back to wishes",
+      "store": "Store"
     },
     "delete": {
       "confirmTitle": "Delete this wish?",
@@ -124,6 +125,7 @@
       "currencyNone": "No currency",
       "store": "Store",
       "image": "Picture",
+      "removeImage": "Remove picture",
       "parsing": "Filling in from the link…",
       "parseFailed": "Couldn't fill in from the link. Fill in the fields manually.",
       "save": "Save",

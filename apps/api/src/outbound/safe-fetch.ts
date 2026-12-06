@@ -37,6 +37,11 @@ export interface SafeFetchOptions {
   allowLoopback: boolean;
   resolveHost?: ResolveHost;
   acceptLanguage?: string | undefined;
+  /**
+   * Адрес каждого перехода до его проверки (R-20: `host` записи `link_parse`, в т. ч. при сбое).
+   * Вызывается только для разобранного адреса; результат `safeFetch` не меняет.
+   */
+  onTarget?: (url: URL) => void;
 }
 
 export type SafeFetchResult =
@@ -446,6 +451,8 @@ async function run(
 
   let target: string | URL = url;
   for (;;) {
+    const parsed = typeof target === 'string' ? URL.parse(target) : target;
+    if (parsed !== null) options.onTarget?.(parsed);
     const checked = checkUrl(target, policy);
     if (!checked.ok) {
       const redirected = progress.redirects > 0;
