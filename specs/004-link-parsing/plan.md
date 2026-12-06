@@ -102,6 +102,7 @@ packages/shared/src/wishes/
 ├── schemas.ts                   # + wishImageUrlSchema, wishStoreSchema, parseStatusSchema, isAllowedHostName,
 │                                #   isAllowedImageUrl (без модулей Node); wishInputSchema, wishSchema с полями F3 (R-17, R-18)
 ├── link-parse.ts                # linkParseRequestSchema, linkParseResultSchema с правилом исхода (R-1, R-4)
+├── rules.ts                     # внутренние правила полей для schemas.ts и link-parse.ts: цена, управляющие символы, URL; не реэкспортируется
 └── *.test.ts                    # границы WishImageUrl, WishStore, ParseStatus; согласованность; ответ W-6
 
 apps/api/
@@ -114,8 +115,9 @@ apps/api/
     ├── observability/
     │   ├── sentry-options.ts    # tracePropagationTargets: [], httpIntegration без исходящих (R-20, M-1)
     │   ├── sentry-outbound.contract.test.ts  # P-1: Sentry не шлёт заголовки трассировки (R-23)
-    │   └── scrub.ts             # url из data breadcrumbs удаляется
+    │   └── scrub.test.ts        # data breadcrumbs удаляется; scrub.ts без изменений (R-20)
     ├── plugins/security-headers.ts  # img-src https: (ADR-008, R-19)
+    ├── types/html-encoding-sniffer.d.ts  # объявление типов библиотеки
     ├── db/schema/wish.ts        # + imageUrl, store, parseStatus, ограничения (data-model.md)
     ├── outbound/                # единственный исходящий HTTP-клиент (конституция V)
     │   ├── address-policy.ts    # R-6, R-7: проверка адреса ссылки, BlockList
@@ -150,8 +152,8 @@ apps/web/src/
 ├── pages/
 │   ├── PoolPage.tsx             # миниатюра или заглушка, магазин
 │   ├── WishPage.tsx             # картинка, магазин
-│   ├── WishCreatePage.tsx       # imageUrl, store, parseStatus в W-2
-│   └── WishEditPage.tsx         # начальные значения F3 и sourceUrl в форме, W-4
+│   ├── WishCreatePage.test.tsx  # imageUrl, store, parseStatus в W-2; WishCreatePage.tsx без изменений
+│   └── WishEditPage.test.tsx    # начальные значения F3 и sourceUrl в форме, W-4; WishEditPage.tsx без изменений
 ├── styles.css                   # заглушка картинки, миниатюра 64 px
 └── i18n/locales/                # ru.json, en.json: wishes.form.*, wishes.view.store
 
