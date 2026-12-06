@@ -1,6 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import * as Sentry from '@sentry/node';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildSentryOptions } from './sentry-options.js';
+
+// F3 T023: `httpIntegration` подменяется, чтобы прочитать её опции; остальное `@sentry/node` —
+// настоящее. Поведение `@sentry/node` с этими опциями — контрактный тест T002
+// (`sentry-outbound.contract.test.ts`).
+vi.mock('@sentry/node', async (importOriginal) => ({
+  ...(await importOriginal<typeof Sentry>()),
+  httpIntegration: vi.fn((options: unknown) => ({
+    name: 'Http',
+    setupOnce: () => undefined,
+    options,
+  })),
+}));
 
 // D5 (фаза 3, деплой; N-OBS-02): опции `Sentry.init` API (`apps/api/src/instrument.ts`).
 // Без `SENTRY_DSN` Sentry выключен. Значения фиктивные (C14).
@@ -26,7 +39,12 @@ type Options = {
   tracesSampleRate?: unknown;
   profilesSampleRate?: unknown;
   beforeSend?: unknown;
+  tracePropagationTargets?: unknown;
+  integrations?: unknown;
 };
+
+type Integration = { name: string; options?: unknown };
+type HttpOptions = { breadcrumbs?: unknown; ignoreOutgoingRequests?: unknown };
 
 function options(env: Record<string, string | undefined>): Options {
   const result = buildSentryOptions(env) as Options | undefined;
@@ -85,5 +103,44 @@ describe('D5 API buildSentryOptions', () => {
     expect(result).toEqual(expect.any(Object));
     expect((result as { request?: { cookies?: unknown } }).request?.cookies).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain(COOKIE_SECRET);
+  });
+
+  it('F3 T023 M-1, R-20: tracePropagationTargets: [] — заголовки трассировки не уходят исходящим запросам', () => {
+    expect(options({ SENTRY_DSN: DSN }).tracePropagationTargets).toStrictEqual([]);
+  });
+
+  it('F3 T023 M-1, R-20: httpIntegration({ breadcrumbs: false, ignoreOutgoingRequests: () => true }) — единственная интеграция Http', () => {
+    const httpIntegration = vi.mocked(Sentry.httpIntegration);
+    httpIntegration.mockClear();
+
+    const { integrations } = options({ SENTRY_DSN: DSN });
+
+    // `integrations` — массив или функция от интеграций по умолчанию.
+    const defaults: Integration[] = [{ name: 'Http' }, { name: 'Console' }];
+    const list = (
+      typeof integrations === 'function'
+        ? (integrations as (defaults: Integration[]) => Integration[])(defaults)
+        : integrations
+    ) as Integration[] | undefined;
+
+    expect(httpIntegration).toHaveBeenCalledTimes(1);
+    expect(list?.filter((integration) => integration.name === 'Http')).toHaveLength(1);
+    const http = list?.find((integration) => integration.name === 'Http');
+    const httpOptions = http?.options as HttpOptions | undefined;
+    expect(httpOptions?.breadcrumbs).toBe(false);
+    expect(httpOptions?.ignoreOutgoingRequests).toEqual(expect.any(Function));
+
+    // Любой исходящий запрос игнорируется: ни span, ни breadcrumb, ни заголовков трассировки.
+    const ignore = httpOptions?.ignoreOutgoingRequests as (
+      url: string,
+      request: unknown,
+    ) => boolean;
+    for (const url of [
+      'https://www.shop.test/item/1?ref=fake',
+      'http://127.0.0.1:43123/full',
+      'https://o0.ingest.example.test/api/1/envelope/',
+    ]) {
+      expect(ignore(url, { method: 'GET', hostname: new URL(url).hostname }), url).toBe(true);
+    }
   });
 });
