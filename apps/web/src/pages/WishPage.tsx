@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { isNotFoundError, useDeleteWish, useWish } from '../api/wishes';
+import { isNotFoundError } from '../api/client';
+import { useDeleteWish, useWish } from '../api/wishes';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Price } from '../components/Price';
 import { WishUrl } from '../components/WishUrl';

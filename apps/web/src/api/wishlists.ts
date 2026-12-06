@@ -13,7 +13,7 @@ import {
 } from '@family-wishlist/shared';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError, apiFetch } from './client';
+import { apiFetch, isNotFoundError } from './client';
 import {
   eventsQueryKey,
   wishlistPoolQueryKey,
@@ -93,10 +93,6 @@ async function removeWish(wishlistId: string, wishId: string): Promise<void> {
   await apiFetch<undefined>(`${wishlistPath(wishlistId)}/wishes/${encodeURIComponent(wishId)}`, {
     method: 'DELETE',
   });
-}
-
-function isNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'NOT_FOUND';
 }
 
 // L-7: без тела ответа, `204`.
@@ -227,7 +223,7 @@ export function useRemoveWish(wishlistId: string) {
     mutationFn: (wishId: string) => removeWish(wishlistId, wishId),
     onSuccess: (_data, wishId) => refresh(wishId),
     onError: async (error, wishId) => {
-      if (isNotFound(error)) await refresh(wishId);
+      if (isNotFoundError(error)) await refresh(wishId);
     },
   });
 }
@@ -269,11 +265,7 @@ export function useDeleteWishlist() {
     mutationFn: deleteWishlist,
     onSuccess: (_data, wishlistId) => forget(wishlistId),
     onError: async (error, wishlistId) => {
-      if (isNotFound(error)) await forget(wishlistId);
+      if (isNotFoundError(error)) await forget(wishlistId);
     },
   });
-}
-
-export function isWishlistNotFound(error: unknown): boolean {
-  return isNotFound(error);
 }

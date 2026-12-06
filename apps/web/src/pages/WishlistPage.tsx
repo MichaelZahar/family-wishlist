@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
+import { isNotFoundError } from '../api/client';
 import {
-  isWishlistNotFound,
   mergePages,
   useDeleteWishlist,
   useRemoveWish,
@@ -43,7 +43,7 @@ export function WishlistPage() {
     try {
       await removeWish.mutateAsync(wishId);
     } catch (error) {
-      if (!isWishlistNotFound(error)) setActionError(errorMessageKey(error));
+      if (!isNotFoundError(error)) setActionError(errorMessageKey(error));
     } finally {
       setRemovingId(null);
     }
@@ -56,7 +56,7 @@ export function WishlistPage() {
     try {
       await deleteWishlist.mutateAsync(wishlistId);
     } catch (error) {
-      if (!isWishlistNotFound(error)) {
+      if (!isNotFoundError(error)) {
         setConfirming(false);
         setActionError(errorMessageKey(error));
         return;

@@ -7,7 +7,7 @@ import {
 } from '@family-wishlist/shared';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError, apiFetch } from './client';
+import { apiFetch, isNotFoundError } from './client';
 import { wishesQueryKey, wishlistsQueryKey, wishQueryKey } from './query-keys';
 
 // Пул желаний, создание, просмотр, изменение и удаление (contracts/api.md, W-1…W-5; research.md, R-15).
@@ -81,10 +81,6 @@ export function useUpdateWish() {
       void queryClient.invalidateQueries({ queryKey: wishlistsQueryKey });
     },
   });
-}
-
-export function isNotFoundError(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'NOT_FOUND';
 }
 
 // W-5: удалённое желание убирается из кэша, пул перезапрашивается (FR-020). `404` — желание уже

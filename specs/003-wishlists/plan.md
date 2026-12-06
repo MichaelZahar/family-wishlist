@@ -22,7 +22,7 @@
 | «Сегодня» — дата в UTC−12; правила D-16, D-18 в обработчике                    | R-8                |
 | Событие из формы вишлиста — `newEvent` в одной транзакции                      | R-10               |
 | `ON DELETE CASCADE` для состава, `ON DELETE SET NULL` для события              | R-11               |
-| D-02, D-13 держит путь записи, без составных ключей                            | R-13               |
+| D-02, D-13 держит путь записи; `family_id` состава = вишлиста — составной FK   | R-13               |
 
 ## Technical Context
 
@@ -30,7 +30,7 @@
 
 **Primary Dependencies**: без новых. Fastify 5 + `fastify-type-provider-zod` 7.0.0, zod 4.6.7, `drizzle-orm` 0.45.4 + drizzle-kit; React 19, React Router, TanStack Query 5, i18next; e2e — Playwright + `@axe-core/playwright`
 
-**Storage**: PostgreSQL 17; новые таблицы `event`, `wishlist`, `wishlist_item`, миграция `apps/api/drizzle/0002_*.sql` (`data-model.md`)
+**Storage**: PostgreSQL 17; новые таблицы `event`, `wishlist`, `wishlist_item`, миграции `apps/api/drizzle/0002_*.sql` — таблицы, `0003_cynical_mad_thinker.sql` — `UNIQUE (id, family_id)` на `wishlist` и составной FK `wishlist_item (wishlist_id, family_id)` → `wishlist (id, family_id)` `ON DELETE CASCADE` (`data-model.md`, R-13)
 
 **Testing**: Vitest — `shared` (схемы), `api` (`app.inject()` против `DATABASE_URL_TEST`, `expectIsolated`, подмена `Date` для R-8), `web` (Testing Library + jsdom); e2e — Playwright, сценарии AC-1…AC-11, AC-15, AC-17; AC-12…AC-14, AC-16 — тестами API; производительность — `RUN_PERF=1`
 
@@ -70,27 +70,27 @@ _GATE: Must pass before Phase 0 research. Re-check after Phase 1 design._
 
 **После Phase 1**:
 
-| Принцип или правило                         | Статус            | Как выполняется                                                                                                                                                  |
-| ------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| I. Спека раньше кода                        | ✅                | Спека не меняется: решения plan укладываются в FR, Clarifications и Assumptions                                                                                  |
-| II. Трассируемость                          | ✅                | L-1…L-10, EV-1…EV-5 ссылаются на FR; R-1…R-23 — на FR, D-, N-, ✅ Q-                                                                                             |
-| III. Тесты раньше реализации                | ✅                | Ячейки матрицы, D-02, D-13…D-18 — тесты по `research.md`, R-22                                                                                                   |
-| III, P-1. Контрактный тест новой библиотеки | ✅ Не применяется | Новых библиотек нет (`research.md`, «Новые зависимости»). API Drizzle (`for('no key update')`, `transaction`, `onDelete`) и `z.iso.date()` сверены по исходникам |
-| IV. Контракт первым                         | ✅                | `contracts/api.md` фиксируется здесь; `packages/shared/src/events/`, `src/wishlists/`, коды ошибок вносит `architect` первой задачей implement                   |
-| V. Права только в `authz`                   | ✅                | `assertCan` + область `ownProfile` из `authz`; обработчик фильтр доступа не собирает (R-1)                                                                       |
-| V. Фильтр по `family_id`                    | ✅                | Репозитории принимают `ProfileScope` с `familyId`; `wishlist_item.family_id` (I-2)                                                                               |
-| V. Брони — на уровне сериализации           | ✅                | `wishSchema` F2 в L-6, L-9; полей брони в схемах F4 нет (R-17). Тест N-PRV-01 — F6                                                                               |
-| V. Внешние URL                              | ✅ Не применяется | F4 не загружает URL                                                                                                                                              |
-| V, P-2. Логгер сторонней библиотеки         | ✅ Не применяется | Новых библиотек нет                                                                                                                                              |
-| VI. Простота                                | ✅                | 3 таблицы, 0 зависимостей, без `status` и `holiday_id` до F9 и F15, без составных ключей. Блокировки строк — минимальный механизм для D-15, D-17, R-6 (R-6, R-7) |
-| VI. Модель данных без ADR                   | ✅                | Таблицы повторяют `docs/domain-model.md`; добавлен `wishlist_item.family_id` по D-01 — без нового ADR                                                            |
-| VII. Границы модулей                        | ✅                | Контракт — `architect`; API, миграция, `AppError` — `backend-dev`; web, блок на странице желания F2 — `frontend-dev`; тесты — `test-engineer`                    |
-| VIII. Интерфейс                             | ✅                | Ключи `wishlists.*`, `events.*`, `nav.*` в `ru` и `en`; даты — `Intl` (R-18); 360 px                                                                             |
-| IX. Документация                            | ✅                | Артефакты по `docs/style-guide.md`                                                                                                                               |
-| Гейт 3, P-3. `security-reviewer`            | ✅ Запланирован   | `authz` меняется в User Story 1: ревью после US1 и перед PR                                                                                                      |
-| DoD, P-4. Переменные окружения              | ✅ Не применяется | Новых переменных нет                                                                                                                                             |
-| DoD, P-5. Принятый риск                     | ✅                | Лимитов частоты и предела размера вишлиста нет — принятый риск, `research.md`, R-23; называется в описании PR                                                    |
-| DoD. Миграции обратно совместимы            | ✅                | `0002` только создаёт таблицы (N-BAK-03)                                                                                                                         |
+| Принцип или правило                         | Статус            | Как выполняется                                                                                                                                                                                 |
+| ------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I. Спека раньше кода                        | ✅                | Спека не меняется: решения plan укладываются в FR, Clarifications и Assumptions                                                                                                                 |
+| II. Трассируемость                          | ✅                | L-1…L-10, EV-1…EV-5 ссылаются на FR; R-1…R-23 — на FR, D-, N-, ✅ Q-                                                                                                                            |
+| III. Тесты раньше реализации                | ✅                | Ячейки матрицы, D-02, D-13…D-18 — тесты по `research.md`, R-22                                                                                                                                  |
+| III, P-1. Контрактный тест новой библиотеки | ✅ Не применяется | Новых библиотек нет (`research.md`, «Новые зависимости»). API Drizzle (`for('no key update')`, `transaction`, `onDelete`) и `z.iso.date()` сверены по исходникам                                |
+| IV. Контракт первым                         | ✅                | `contracts/api.md` фиксируется здесь; `packages/shared/src/events/`, `src/wishlists/`, коды ошибок вносит `architect` первой задачей implement                                                  |
+| V. Права только в `authz`                   | ✅                | `assertCan` + область `ownProfile` из `authz`; обработчик фильтр доступа не собирает (R-1)                                                                                                      |
+| V. Фильтр по `family_id`                    | ✅                | Репозитории принимают `ProfileScope` с `familyId`; `wishlist_item.family_id` (I-2)                                                                                                              |
+| V. Брони — на уровне сериализации           | ✅                | `wishSchema` F2 в L-6, L-9; полей брони в схемах F4 нет (R-17). Тест N-PRV-01 — F6                                                                                                              |
+| V. Внешние URL                              | ✅ Не применяется | F4 не загружает URL                                                                                                                                                                             |
+| V, P-2. Логгер сторонней библиотеки         | ✅ Не применяется | Новых библиотек нет                                                                                                                                                                             |
+| VI. Простота                                | ✅                | 3 таблицы, 0 зависимостей, без `status` и `holiday_id` до F9 и F15; один составной FK — `family_id` состава (S-1, R-13). Блокировки строк — минимальный механизм для D-15, D-17, R-6 (R-6, R-7) |
+| VI. Модель данных без ADR                   | ✅                | Таблицы повторяют `docs/domain-model.md`; добавлен `wishlist_item.family_id` по D-01 — без нового ADR                                                                                           |
+| VII. Границы модулей                        | ✅                | Контракт — `architect`; API, миграция, `AppError` — `backend-dev`; web, блок на странице желания F2 — `frontend-dev`; тесты — `test-engineer`                                                   |
+| VIII. Интерфейс                             | ✅                | Ключи `wishlists.*`, `events.*`, `nav.*` в `ru` и `en`; даты — `Intl` (R-18); 360 px                                                                                                            |
+| IX. Документация                            | ✅                | Артефакты по `docs/style-guide.md`                                                                                                                                                              |
+| Гейт 3, P-3. `security-reviewer`            | ✅ Запланирован   | `authz` меняется в User Story 1: ревью после US1 и перед PR                                                                                                                                     |
+| DoD, P-4. Переменные окружения              | ✅ Не применяется | Новых переменных нет                                                                                                                                                                            |
+| DoD, P-5. Принятый риск                     | ✅                | Лимитов частоты и предела размера вишлиста нет — принятый риск, `research.md`, R-23; называется в описании PR                                                                                   |
+| DoD. Миграции обратно совместимы            | ✅                | `0002` только создаёт таблицы; `0003` добавляет ограничения к таблицам F4 (R-13, N-BAK-03)                                                                                                      |
 
 **Повторная проверка после Phase 1**: нарушений нет. Риск R-23 принят человеком 2026-12-06. Гейт пройден.
 
@@ -126,6 +126,7 @@ packages/shared/src/
 
 apps/api/
 ├── drizzle/0002_*.sql           # CREATE TABLE event, wishlist, wishlist_item (pnpm db:generate)
+├── drizzle/0003_cynical_mad_thinker.sql # UNIQUE (id, family_id) на wishlist, составной FK wishlist_item → wishlist (S-1, R-13)
 └── src/
     ├── app.ts                   # + app.register(wishlistRoutes), app.register(eventRoutes)
     ├── authz/policy.ts          # + wishlist.view/edit, event.view/edit, ownProfile(), ProfileScope (R-1)
@@ -136,11 +137,11 @@ apps/api/
     │   └── index.ts             # + export
     ├── modules/events/
     │   ├── routes.ts            # EV-1…EV-5
-    │   ├── repository.ts        # запросы в области ProfileScope; лимит под блокировкой профиля (R-7)
+    │   ├── repository.ts        # запросы в области ProfileScope; лимит под блокировкой профиля (R-7); экспорт Tx, lockProfile, insertEventWithinLimit, findEventForBinding, customFieldError (R-24)
     │   └── dates.ts             # todayUtcMinus12, правила D-16, D-18 (R-8)
     ├── modules/wishlists/
     │   ├── routes.ts            # L-1…L-10
-    │   ├── repository.ts        # вишлисты, состав, position (R-6), newEvent (R-10)
+    │   ├── repository.ts        # вишлисты, состав, position (R-6), newEvent (R-10); помощники — из events/repository.ts (R-24)
     │   └── cursor.ts            # курсор position (R-5)
     ├── test/
     │   ├── factories.ts         # + createEvent, createWishlist, addToWishlist
@@ -151,6 +152,7 @@ apps/web/src/
 ├── App.tsx                      # + /wishlists…, /events…
 ├── api/
 │   ├── query-keys.ts            # + ключи R-19
+│   ├── wishes.ts                # + инвалидация ['wishlists'] в useUpdateWish (W-4), useDeleteWish (W-5)
 │   ├── wishlists.ts             # L-1…L-10
 │   └── events.ts                # EV-1…EV-5
 ├── components/
@@ -169,8 +171,7 @@ apps/web/src/
 │   ├── EventsPage.tsx           # /events
 │   ├── EventCreatePage.tsx      # /events/new
 │   ├── EventEditPage.tsx        # /events/:eventId/edit
-│   ├── WishPage.tsx             # + WishWishlists; инвалидация ['wishlists'] после W-5
-│   └── WishEditPage.tsx         # + инвалидация ['wishlists'] после W-4
+│   └── WishPage.tsx             # + WishWishlists
 ├── i18n/error-message.ts        # + коды лимитов
 └── i18n/locales/                # ru.json, en.json: nav.*, wishlists.*, events.*, errors.*
 
@@ -183,7 +184,7 @@ e2e/
 
 Тесты лежат рядом с кодом: `*.test.ts`, `*.test.tsx`.
 
-**Structure Decision**: существующее монорепо из ADR-001. Новые каталоги — `packages/shared/src/events`, `packages/shared/src/wishlists`, `apps/api/src/modules/events`, `apps/api/src/modules/wishlists`. Переиспользуются без изменений: `registerOriginCheck`, `requireActor`, `isUuid`, курсор пула F2 (`modules/wishes/cursor.ts`), `wishSchema`, `expectIsolated`, `ConfirmDialog`, `FormField`, `Price`, `WishUrl`. Меняются: `AppError` (поле `fields`), `ERROR_CODES`, страницы желания F2 (блок и инвалидация).
+**Structure Decision**: существующее монорепо из ADR-001. Новые каталоги — `packages/shared/src/events`, `packages/shared/src/wishlists`, `apps/api/src/modules/events`, `apps/api/src/modules/wishlists`. Переиспользуются без изменений: `registerOriginCheck`, `requireActor`, `isUuid`, курсор пула F2 (`modules/wishes/cursor.ts`), `wishSchema`, `expectIsolated`, `ConfirmDialog`, `FormField`, `Price`, `WishUrl`. Меняются: `AppError` (поле `fields`), `ERROR_CODES`, страница желания F2 (блок), хуки W-4 и W-5 F2 (инвалидация). Модуль `wishlists` импортирует общие помощники из `modules/events/repository.ts` (R-24).
 
 ## Порядок реализации
 
@@ -192,7 +193,7 @@ e2e/
 | 1   | Контракт в `packages/shared`: схемы событий и вишлистов, коды ошибок, с тестами                                                                                                            | —          |
 | 2   | Таблицы, миграция `0002`; `authz` — действия и `ownProfile` с тестами матрицы; `AppError` с `fields`                                                                                       | 1          |
 | 3   | User Story 1: L-1, L-2 (без события), L-3, L-6 первая страница, L-7, L-9 с `expectIsolated` и записями `ISOLATION_COVERED_ROUTES`; список, форма, вишлист, пул для выбора; лимит вишлистов | 2          |
-| 4   | `security-reviewer` по US1 (P-3, гейт 3)                                                                                                                                                   | 3          |
+| 4   | `security-reviewer` по US1 (P-3, гейт 3); находка S-1 — миграция `0003` (R-13)                                                                                                             | 3          |
 | 5   | User Story 2: C19 (`forbidden.test.ts`), видимость списков, D-02 в L-7, `404` и вход в web. `expectIsolated` и записи `ISOLATION_COVERED_ROUTES` роутов US1 — в шаге 3, в задаче роута     | 3          |
 | 6   | User Story 3: L-8, L-10; блок «Вишлисты» на странице желания; инвалидация после W-4, W-5                                                                                                   | 5          |
 | 7   | User Story 4: L-4 (название), L-5; удаление с подтверждением                                                                                                                               | 5          |

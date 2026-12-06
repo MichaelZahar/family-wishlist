@@ -228,7 +228,7 @@
   - Ключи кэша: `['wishlists']`, `['wishlists', id]`, `['wishlists', id, 'wishes']`, `['wishlists', id, 'pool']`, `['wishes', wishId, 'wishlists']`, `['events']`, `['events', id]`.
   - Желания вишлиста и пул для выбора — `useInfiniteQuery`, «Показать ещё» (F2, R-15).
   - После L-2, L-4, L-5, L-7, L-8 — инвалидация `['wishlists']` и `['wishes', wishId, 'wishlists']`. После EV-2, EV-4, EV-5 — `['events']` и `['wishlists']`: вишлисты показывают событие.
-  - После W-4 и W-5 F2 — дополнительно инвалидация `['wishlists']`: вишлист показывает изменённое и скрывает удалённое желание (FR-010, FR-018).
+  - После W-4 и W-5 F2 — дополнительно инвалидация `['wishlists']`: вишлист показывает изменённое и скрывает удалённое желание (FR-010, FR-018). Инвалидация — в хуках `useUpdateWish`, `useDeleteWish` (`apps/web/src/api/wishes.ts`): страницы F2 не меняются.
   - Выход очищает кэш (F1).
 - **Rationale**: FR-010, FR-019, FR-022. Механизмы F1 и F2: `apiFetch`, `FormField`, `ConfirmDialog`, `Price`, `WishUrl`, `errorMessageKey`.
 
@@ -276,3 +276,19 @@
 
 - **Rationale**: доступ — только у вошедшего члена семьи; число вишлистов и событий ограничено D-15, D-17; масштаб — ≤ 10 семей.
 - **Alternatives considered**: лимит по пользователю, например 60 / мин, — изменение `docs/nfr.md`, раздел 2.
+
+## R-24. Общие помощники событий и вишлистов
+
+- **Decision**: помощники L-2, L-4 и EV-2 экспортируются из `apps/api/src/modules/events/repository.ts`; `apps/api/src/modules/wishlists/repository.ts` их импортирует:
+
+| Помощник                 | Назначение                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `Tx`                     | Тип транзакции Drizzle                                                                                                             |
+| `lockProfile`            | Блокировка строки профиля области `FOR NO KEY UPDATE`; профиль вне области — `404` (R-7)                                           |
+| `insertEventWithinLimit` | Вставка события под блокировкой профиля; при 50 событиях — `409 EVENT_LIMIT_REACHED` (D-17)                                        |
+| `findEventForBinding`    | Событие области для привязки, чтение `FOR KEY SHARE`: EV-5 не удалит строку до конца транзакции; вне области — `null` (D-13, R-13) |
+| `customFieldError`       | `400 VALIDATION_ERROR` с `fields: [{ path, code: "custom" }]` для `date`, `newEvent.date`, `eventId` (R-3)                         |
+
+- Создание вишлиста с `newEvent` (R-10) берёт одну блокировку профиля на оба лимита: вишлистов (D-15) и событий (D-17).
+- **Rationale**: конституция VI — одна реализация блокировки и лимита событий для EV-2 и `newEvent` в L-2, L-4. Модуль `events` не зависит от `wishlists`: импорт в одну сторону.
+- **Alternatives considered**: общий модуль `apps/api/src/modules/shared` — лишний каталог ради пяти функций одного владельца данных; копия в `wishlists` — две реализации лимита D-17.

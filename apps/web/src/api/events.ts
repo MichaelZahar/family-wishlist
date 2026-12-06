@@ -7,7 +7,7 @@ import {
 } from '@family-wishlist/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import { ApiError, apiFetch } from './client';
+import { apiFetch, isNotFoundError } from './client';
 import { eventQueryKey, eventsQueryKey, wishlistsQueryKey } from './query-keys';
 
 // События профиля (specs/003-wishlists/contracts/api.md, EV-1…EV-5; research.md, R-19).
@@ -81,10 +81,6 @@ export function useUpdateEvent() {
   });
 }
 
-export function isEventNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'NOT_FOUND';
-}
-
 // EV-5: у вишлистов события `event` становится `null` (✅ Q-34). `404` — событие уже удалено
 // в другой вкладке: кэш так же устарел.
 export function useDeleteEvent() {
@@ -99,7 +95,7 @@ export function useDeleteEvent() {
       forget(eventId);
     },
     onError: (error, eventId) => {
-      if (isEventNotFound(error)) forget(eventId);
+      if (isNotFoundError(error)) forget(eventId);
     },
   });
 }

@@ -3,7 +3,8 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
-import { isEventNotFound, useDeleteEvent, useEvents } from '../api/events';
+import { isNotFoundError } from '../api/client';
+import { useDeleteEvent, useEvents } from '../api/events';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EventDate } from '../components/EventDate';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
@@ -30,7 +31,7 @@ export function EventsPage() {
     try {
       await deleteEvent.mutateAsync(eventId);
     } catch (error) {
-      if (!isEventNotFound(error)) {
+      if (!isNotFoundError(error)) {
         setDeleting(null);
         setDeleteError(errorMessageKey(error));
         return;
