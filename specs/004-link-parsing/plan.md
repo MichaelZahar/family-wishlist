@@ -33,7 +33,7 @@
 
 **Primary Dependencies**: Fastify 5 + `fastify-type-provider-zod` 7, zod 4.6, `@fastify/rate-limit` 11, Drizzle ORM; React 19, TanStack Query 5, i18next. Новые: `htmlparser2` 12 (API подтверждено через Context7), `html-encoding-sniffer` 7 (сверен по npm и README) — `apps/api` (`research.md`, «Новые зависимости»). HTTP-клиент, DNS, диапазоны адресов, распаковка, кодировки — встроенные модули Node
 
-**Storage**: PostgreSQL 17; таблица `wish` — три новых столбца, миграция `apps/api/drizzle/0002_*.sql` (`data-model.md`)
+**Storage**: PostgreSQL 17; таблица `wish` — три новых столбца, миграция `apps/api/drizzle/0004_mushy_havok.sql` (`data-model.md`)
 
 **Testing**: Vitest — `shared` (схемы F3, правила согласованности), `api` (`app.inject()`, локальный сервер страниц на `127.0.0.1`, подменённый DNS, контрактный тест библиотек и платформы), `web` (Testing Library + jsdom); e2e — Playwright с фикстурой сервера страниц и `page.route` для картинок; производительность — `RUN_PERF=1`
 
@@ -72,7 +72,7 @@ _GATE: Must pass before Phase 0 research. Re-check after Phase 1 design._
 | Гейт 3, P-3. `security-reviewer`            | ✅ Запланирован   | Разбор ссылок — в списке гейта 3: ревью плана до tasks, после User Story 1 + User Story 2 (SSRF-клиент и W-6) и перед PR                                                                                                                                                                                                                                    |
 | DoD, P-4. Переменные окружения              | ✅                | `LINK_PARSE_ALLOW_LOOPBACK=true` при `NODE_ENV=production`, `RAILWAY_ENVIRONMENT_ID` или `WEB_DIST_DIR` — ошибка при старте; тест на каждое правило (R-12)                                                                                                                                                                                                  |
 | DoD, P-5. Принятый риск                     | ✅                | 6 рисков `research.md`, R-25, приняты 2026-12-06 (✅ Q-F3-3); называются в описании PR                                                                                                                                                                                                                                                                      |
-| DoD. Миграции обратно совместимы            | ✅                | `0002` только добавляет столбцы; правил между столбцами в БД нет (`data-model.md`, «Миграция»)                                                                                                                                                                                                                                                              |
+| DoD. Миграции обратно совместимы            | ✅                | `0004_mushy_havok` только добавляет столбцы; правил между столбцами в БД нет (`data-model.md`, «Миграция»)                                                                                                                                                                                                                                                  |
 
 **Повторная проверка после Phase 1** (2026-12-06, после ревью безопасности плана и решений человека): нарушений конституции нет. Находки H-1, M-1…M-6, L-1…L-6 внесены в `research.md` и `contracts/api.md`; сводка — раздел «Правки по ревью безопасности плана» этого документа. Гейт пройден.
 
@@ -107,7 +107,7 @@ packages/shared/src/wishes/
 
 apps/api/
 ├── package.json                 # + htmlparser2, html-encoding-sniffer (C10: после падающего контрактного теста)
-├── drizzle/0002_*.sql           # ALTER TABLE wish ADD COLUMN image_url, store, parse_status (pnpm db:generate)
+├── drizzle/0004_mushy_havok.sql # ALTER TABLE wish ADD COLUMN image_url, store, parse_status (pnpm db:generate)
 └── src/
     ├── app.ts                   # + linkParseRoutes; AppDeps.resolveHost (тесты передают через createTestApp); warn обхода
     ├── config.ts                # + LINK_PARSE_ALLOW_LOOPBACK, запрет при NODE_ENV=production, RAILWAY_ENVIRONMENT_ID, WEB_DIST_DIR (R-12)

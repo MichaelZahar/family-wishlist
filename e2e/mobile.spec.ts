@@ -24,10 +24,18 @@ import {
   routeLinkImages,
   urlField,
 } from './support/link-pages.ts';
-import { createWishViaApi, poolItems, type WishRequest } from './support/wishes.ts';
 import {
+  createWishViaApi,
+  deleteWishesViaApi,
+  poolItems,
+  type WishRequest,
+} from './support/wishes.ts';
+import {
+  addWishesViaApi,
   createWishlistFixture,
+  createWishlistViaApi,
   deleteWishlistFixture,
+  deleteWishlistsViaApi,
   listItems,
   type WishlistFixture,
 } from './support/wishlists.ts';
@@ -296,6 +304,7 @@ test.describe('F3: admin общей семьи', () => {
   // T075 · SC-011, N-UX-01: пул с миниатюрами и длинным магазином, `/wishes/new` с миниатюрой
   // и сообщением о сбое, `/wishes/:wishId` с картинкой. Ответы W-6 — `page.route`
   // (`mockParse`) по контракту `LinkParseResult`; картинки — из файла (`routeLinkImages`).
+  // T095 · FR-049: `/wishlists/:wishlistId` с миниатюрой и длинным магазином.
   // Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6.
   test.use({ storageState: SHARED_ADMIN_STATE });
 
@@ -376,6 +385,46 @@ test.describe('F3: admin общей семьи', () => {
       1,
     );
     await expectNoHorizontalScroll(page);
+  });
+
+  test('F3 T095 FR-049, N-UX-01: «/wishlists/:wishlistId» с миниатюрой и длинным магазином при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    // Вишлист и желания сценария — L-2, L-7, W-2; удаляются в конце (пул admin делят сценарии).
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    await page.goto('/');
+    // Данные создаются внутри `try`: уборка — при сбое на любом шаге, в том числе на L-2.
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    try {
+      const withImage = await createWishViaApi(
+        page,
+        longWishWithImage(run, `mobile-wishlist-${run}`),
+      );
+      wishIds.push(withImage.id);
+      const withoutImage = await createWishViaApi(page, longWish(`${run}-f2`));
+      wishIds.push(withoutImage.id);
+      const wishlist = await createWishlistViaApi(page, longTitle('360 px вишлист F3', run));
+      wishlistIds.push(wishlist.id);
+
+      await addWishesViaApi(page, wishlist.id, [withImage.id, withoutImage.id]);
+      await page.goto(`/wishlists/${wishlist.id}`);
+      await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+      const row = listItems(page).filter({
+        has: page.getByRole('link', { name: withImage.title, exact: true }),
+      });
+      // Картинки `routeLinkImages` — PNG 1 × 1: `naturalWidth` 1 — картинка загружена.
+      await expect(row.locator('img')).toHaveJSProperty('naturalWidth', 1);
+      await expect(row).toContainText(`Магазин-${'м'.repeat(91)}`);
+      await expect(
+        row.getByRole('button', { name: t('wishlists.view.removeWish'), exact: true }),
+      ).toBeVisible();
+      await expectNoHorizontalScroll(page);
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
   });
 });
 

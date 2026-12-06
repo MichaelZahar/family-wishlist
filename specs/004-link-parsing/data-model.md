@@ -70,7 +70,7 @@
 
 ## Миграция
 
-- `0002_*.sql` генерирует `pnpm db:generate` из `wish.ts`: три `ALTER TABLE wish ADD COLUMN` и три `ADD CONSTRAINT`.
+- `0004_mushy_havok.sql` (до merge с F4 — `0002`) генерирует `pnpm db:generate` из `wish.ts`: три `ALTER TABLE wish ADD COLUMN` и три `ADD CONSTRAINT`.
 - Expand: только добавление (N-BAK-03).
   - `image_url`, `store` — `NULL` без значения по умолчанию.
   - `parse_status` — `NOT NULL DEFAULT 'not_parsed'`: PostgreSQL 17 добавляет столбец с постоянным значением по умолчанию без перезаписи таблицы. Строки F2 получают `not_parsed` (TBD брифа: значение для желаний F2).

@@ -12,6 +12,7 @@ import {
   uniqueFamilyName,
   uniqueSuffix,
 } from './support/app.ts';
+import { LINK_PAGE_IMAGE_ORIGIN, routeLinkImages } from './support/link-pages.ts';
 import {
   readSharedFamily,
   SHARED_ADMIN_STATE,
@@ -722,5 +723,154 @@ test.describe('US6: большой вишлист', () => {
     const shown = (await items.getByRole('link').allTextContents()).map((title) => title.trim());
     expect(new Set(shown).size).toBe(TOTAL);
     expect(shown).toEqual(expected);
+  });
+});
+
+test.describe('F3 US3: картинка и магазин в вишлисте', () => {
+  // F3 T095 · specs/004-link-parsing, User Story 3, сценарий 6 (FR-049; research.md, R-29;
+  // quickstart.md, шаг 27). Admin общей семьи; желания — W-2 с `imageUrl`, `store`, `parseStatus`
+  // (`e2e/support/wishes.ts`), без разбора; вишлист — L-2, L-7. Картинки
+  // `https://images.example.test/…` — `routeLinkImages` (как T061): ответ из файла или
+  // `route.abort()`, каждый запрос записан с заголовком `Referer`. Вишлисты и желания сценария
+  // удаляются в конце. Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  function imageUrlOf(name: string): string {
+    return `${LINK_PAGE_IMAGE_ORIGIN}/${name}.png`;
+  }
+
+  async function openWishlist(page: Page, id: string, title: string) {
+    await page.goto(`/wishlists/${id}`);
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    // Состав загружен: проверки строк — после ответа L-6.
+    await expect(page.getByRole('main').getByRole('status')).toHaveCount(0);
+  }
+
+  test('FR-049, US3-6: миниатюра 64 × 64 и магазин под названием; желание без картинки — заглушка; запрос картинки без Referer; страница выбора — без картинки и магазина', async ({
+    page,
+  }) => {
+    const images = await routeLinkImages(page.context());
+    const suffix = uniqueSuffix();
+    const store = `Магазин ${suffix}`;
+    const imageUrl = imageUrlOf(`wishlist-${suffix}`);
+    await page.goto('/');
+    // Данные создаются внутри `try`: уборка — при сбое на любом шаге, в том числе на L-2.
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    try {
+      const withImage = await createWishViaApi(page, {
+        title: `С картинкой ${suffix}`,
+        url: `https://shop.example.test/item/wishlist-${suffix}`,
+        imageUrl,
+        store,
+        parseStatus: 'success',
+      });
+      wishIds.push(withImage.id);
+      const withoutImage = await createWishViaApi(page, { title: `Без картинки ${suffix}` });
+      wishIds.push(withoutImage.id);
+      const wishlist = await createWishlistViaApi(page, `Вишлист с картинками ${suffix}`);
+      wishlistIds.push(wishlist.id);
+
+      await addWishesViaApi(page, wishlist.id, [withImage.id, withoutImage.id]);
+
+      await test.step('страница выбора желаний: без картинки и магазина, запросов картинки нет (R-29)', async () => {
+        await page.goto(`/wishlists/${wishlist.id}/add`);
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.add.title') }),
+        ).toBeVisible();
+        const main = page.getByRole('main');
+        await expect(
+          main.getByRole('checkbox', { name: withImage.title, exact: true }),
+        ).toBeVisible();
+        await expect(main.locator('img')).toHaveCount(0);
+        await expect(main.locator('.wish-image-placeholder')).toHaveCount(0);
+        await expect(main).not.toContainText(store);
+        expect(images.count(new URL(imageUrl).pathname)).toBe(0);
+      });
+
+      await test.step('вишлист: миниатюра и магазин у желания с картинкой', async () => {
+        await openWishlist(page, wishlist.id, wishlist.title);
+        const item = wishItem(page, withImage.title);
+        await expect(item).toHaveCount(1);
+        const image = item.locator('img');
+        await expect(image).toHaveAttribute('src', imageUrl);
+        await expect(image).toHaveAttribute('loading', 'lazy');
+        await expect(image).toHaveAttribute('referrerpolicy', 'no-referrer');
+        await expect(image).toHaveAttribute('alt', '');
+        await expect(image).toHaveAttribute('width', '64');
+        await expect(image).toHaveAttribute('height', '64');
+        // Картинки `routeLinkImages` — PNG 1 × 1: `naturalWidth` 1 — картинка загружена.
+        await expect(image).toHaveJSProperty('naturalWidth', 1);
+        await expect(item.locator('.wish-image-placeholder')).toHaveCount(0);
+        await expect(item.locator('.wish-store')).toHaveText(store);
+        await expect(
+          item.getByRole('button', { name: t('wishlists.view.removeWish'), exact: true }),
+        ).toBeVisible();
+      });
+
+      await test.step('вишлист: желание без картинки и магазина — заглушка 64 × 64, магазина нет', async () => {
+        const item = wishItem(page, withoutImage.title);
+        await expect(item).toHaveCount(1);
+        await expect(item.locator('img')).toHaveCount(0);
+        const placeholder = item.locator('.wish-image-placeholder');
+        await expect(placeholder).toHaveCount(1);
+        await expect(placeholder).toHaveCSS('width', '64px');
+        await expect(placeholder).toHaveCSS('height', '64px');
+        await expect(item.locator('.wish-store')).toHaveCount(0);
+        await expect(
+          item.getByRole('button', { name: t('wishlists.view.removeWish'), exact: true }),
+        ).toBeVisible();
+      });
+
+      // FR-018, C24: вишлист запросил картинку, ни один запрос — без `Referer`.
+      expect(images.count(new URL(imageUrl).pathname)).toBeGreaterThanOrEqual(1);
+      images.expectNoReferer();
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
+  });
+
+  test('FR-049, FR-019: картинка не загружается — заглушка 64 × 64 в вишлисте, магазин виден', async ({
+    page,
+  }) => {
+    // Домен картинок «заблокирован»: `route.abort()` (quickstart.md, шаг 19).
+    const images = await routeLinkImages(page.context(), { abort: true });
+    const suffix = uniqueSuffix();
+    const store = `Магазин ${suffix}`;
+    const imageUrl = imageUrlOf(`wishlist-blocked-${suffix}`);
+    await page.goto('/');
+    // Данные создаются внутри `try`: уборка — при сбое на любом шаге, в том числе на L-2.
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    try {
+      const wish = await createWishViaApi(page, {
+        title: `Картинка недоступна ${suffix}`,
+        url: `https://shop.example.test/item/wishlist-blocked-${suffix}`,
+        imageUrl,
+        store,
+        parseStatus: 'success',
+      });
+      wishIds.push(wish.id);
+      const wishlist = await createWishlistViaApi(page, `Вишлист без картинок ${suffix}`);
+      wishlistIds.push(wishlist.id);
+
+      await addWishesViaApi(page, wishlist.id, [wish.id]);
+
+      await openWishlist(page, wishlist.id, wishlist.title);
+      const item = wishItem(page, wish.title);
+      await expect(item).toHaveCount(1);
+      await expect.poll(() => images.count(new URL(imageUrl).pathname)).toBeGreaterThan(0);
+      await expect(item.locator('img')).toHaveCount(0);
+      const placeholder = item.locator('.wish-image-placeholder');
+      await expect(placeholder).toHaveCount(1);
+      await expect(placeholder).toHaveCSS('width', '64px');
+      await expect(placeholder).toHaveCSS('height', '64px');
+      await expect(item.locator('.wish-store')).toHaveText(store);
+      images.expectNoReferer();
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
   });
 });

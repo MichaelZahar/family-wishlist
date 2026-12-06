@@ -13,6 +13,7 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EventDate } from '../components/EventDate';
 import { Price } from '../components/Price';
+import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 
@@ -21,6 +22,8 @@ import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 // «Показать ещё» — пока у последней страницы есть `nextCursor` (R-5). «Исключить» — User Story 3,
 // L-8 без подтверждения (FR-016); «Изменить» и «Удалить» с подтверждением — User Story 4, L-5
 // (FR-022, FR-024).
+// F3, User Story 3: миниатюра 64 × 64 или заглушка и магазин — как в строке пула
+// (specs/004-link-parsing/spec.md FR-049; research.md R-29, R-22).
 export function WishlistPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -118,11 +121,19 @@ export function WishlistPage() {
       {wishes.length > 0 && (
         <ul className="item-list">
           {wishes.map((wish) => (
-            <li key={wish.id} className="item-row">
+            <li key={wish.id} className="item-row wish-row">
+              <WishImage
+                src={wish.imageUrl}
+                width={64}
+                height={64}
+                loading="lazy"
+                className="wish-image-thumbnail"
+              />
               <div className="wish-info">
                 <Link to={`/wishes/${encodeURIComponent(wish.id)}`} className="wish-title">
                   {wish.title}
                 </Link>
+                {wish.store !== null && <p className="item-line wish-store">{wish.store}</p>}
                 {wish.price !== null && (
                   <p className="item-line">
                     <Price price={wish.price} currency={wish.currency} />

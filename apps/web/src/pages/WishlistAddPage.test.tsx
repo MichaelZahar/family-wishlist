@@ -431,3 +431,55 @@ describe('WishlistAddPage', () => {
     });
   });
 });
+
+// F3 T095 · User Story 3, сценарий 6: страница выбора желаний для вишлиста — без картинки и
+// магазина (specs/004-link-parsing/spec.md FR-049; research.md R-29; contracts/api.md,
+// «Страницы web»: `WishlistAddPage` без изменений — флажок и название). L-9 отдаёт поля F3, страница
+// их не показывает.
+describe('WishlistAddPage F3 T095: без картинки и магазина (FR-049)', () => {
+  const F3_IMAGE_SRC = 'https://img.shop.test/wishlist-add-a.jpg';
+  const F3_STORE = 'Магазин выбора';
+  const F3_POOL: WishlistPoolResponse = wishlistPoolResponseSchema.parse({
+    wishes: [
+      {
+        ...poolWish(91, 'Кофемолка', false),
+        url: 'https://www.shop.test/item/a',
+        imageUrl: F3_IMAGE_SRC,
+        store: F3_STORE,
+        parseStatus: 'success',
+      },
+      {
+        ...poolWish(92, 'Плед', true),
+        url: 'https://shop.test/item/b',
+        imageUrl: F3_IMAGE_SRC,
+        store: F3_STORE,
+        parseStatus: 'success',
+      },
+      poolWish(93, 'Желание до F3', false),
+    ],
+    nextCursor: null,
+  });
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F3 T095 FR-049, R-29: ответ L-9 с imageUrl и store — на странице нет <img>, заглушки и текста магазина; флажки на месте', async () => {
+    renderAdd({ '': F3_POOL });
+    await screen.findByText('Кофемолка');
+
+    for (const wish of F3_POOL.wishes) {
+      expect(checkboxOf(wish.title).type).toBe('checkbox');
+    }
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+    expect(document.querySelectorAll('.wish-image-placeholder')).toHaveLength(0);
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('[aria-hidden="true"]')).filter(
+        (element) => element.style.width !== '' && element.style.height !== '',
+      ),
+    ).toHaveLength(0);
+    expect(screen.queryByText(F3_STORE)).toBeNull();
+    expect(document.body.textContent).not.toContain(F3_STORE);
+    expect(document.body.innerHTML).not.toContain(F3_IMAGE_SRC);
+  });
+});

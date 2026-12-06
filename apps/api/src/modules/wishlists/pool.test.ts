@@ -137,6 +137,57 @@ describe('F4 T027 L-9 GET /api/wishlists/:wishlistId/pool, первая стра
     expect(body.nextCursor).toEqual(expect.any(String));
   });
 
+  // F3 T097 · specs/004-link-parsing FR-049; research.md R-29, находка M-4: L-9 отдаёт поля F3
+  // желания как есть (страница выбора их не показывает, но контракт — `wishSchema`); желание F2 —
+  // значения по умолчанию.
+  it('F3 T097 FR-049, R-29: imageUrl, store, parseStatus: "success" — ровно значения из БД; желание F2 — null, null, "not_parsed"; ответ проходит wishlistPoolResponseSchema', async () => {
+    const { owner, cookie } = await actor();
+    const list = await createWishlist(ctx, owner);
+    const parsed = await createWish(ctx, {
+      ...owner,
+      title: 'Кофемолка',
+      url: 'https://www.shop.test/item/a',
+      imageUrl: 'https://img.shop.test/A%20b/item.jpg?size=640#x',
+      store: 'Магазин A',
+      parseStatus: 'success',
+      createdAt: new Date('2026-12-06T10:00:01.000Z'),
+    });
+    const legacy = await createWish(ctx, {
+      ...owner,
+      title: 'Желание до F3',
+      createdAt: new Date('2026-12-06T10:00:00.000Z'),
+    });
+    await addToWishlist(ctx, { wishlistId: list.id, wishId: parsed.id, familyId: owner.family.id });
+
+    const body = expectPool(await getPool(list.id, cookie));
+
+    expect(wishlistPoolResponseSchema.parse(body)).toEqual(body);
+    expect(
+      body.wishes.map(({ id, imageUrl, store, parseStatus, inWishlist }) => ({
+        id,
+        imageUrl,
+        store,
+        parseStatus,
+        inWishlist,
+      })),
+    ).toEqual([
+      {
+        id: parsed.id,
+        imageUrl: 'https://img.shop.test/A%20b/item.jpg?size=640#x',
+        store: 'Магазин A',
+        parseStatus: 'success',
+        inWishlist: true,
+      },
+      {
+        id: legacy.id,
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
+        inWishlist: false,
+      },
+    ]);
+  });
+
   it('F4 T027 FR-020: inWishlist: true у желаний вишлиста, false у остальных', async () => {
     const { owner, cookie } = await actor();
     const list = await createWishlist(ctx, owner);
