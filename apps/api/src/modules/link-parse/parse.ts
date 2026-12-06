@@ -71,10 +71,16 @@ const failed = (reason: ParseFailureReason): ParseLinkOutcome => ({
 
 let active = 0;
 
-// Имя хоста без порта; IPv6-адрес не пишется: двоеточия неотличимы от порта в записи.
+const MAX_HOST_LENGTH = 253;
+
+// Имя хоста без порта (R-20). Только `http:`/`https:`: непрозрачный хост иной схемы хранит
+// percent-кодирование и может нести email (N1, R3). Длиннее 253 — не имя DNS, не пишется.
+// IPv6-адрес не пишется: двоеточия неотличимы от порта в записи.
 function hostOf(url: URL): string | undefined {
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
   const host = stripBrackets(url.hostname);
-  return host === '' || isIP(host) === 6 ? undefined : host;
+  if (host === '' || host.length > MAX_HOST_LENGTH) return undefined;
+  return isIP(host) === 6 ? undefined : host;
 }
 
 // C20, M-4: из ошибки — только тип и код; текст и перечислимые свойства не читаются.
@@ -183,7 +189,8 @@ async function attempt(
 
 /**
  * Разбор ссылки для W-6 и одна запись `link_parse` в `options.log` (R-20). Не отклоняется:
- * исключение → `failed`, причина `internal`. Сверх `LINK_PARSE_MAX_CONCURRENT` — сразу `failed`, причина `busy`, без DNS и соединения.
+ * исключение → `failed`, причина `internal`. Сверх `LINK_PARSE_MAX_CONCURRENT` — сразу `failed`,
+ * причина `busy`, без DNS и соединения.
  */
 export async function parseLink(url: string, options: ParseLinkOptions): Promise<ParseLinkOutcome> {
   const startedAt = performance.now();

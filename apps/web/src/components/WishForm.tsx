@@ -156,6 +156,8 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
   // Защита от повторной отправки до перерисовки.
   const inFlight = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
+  // R-22 (ревью R4): после «Убрать картинку» фокус — на поле «Магазин» (WCAG 2.4.3).
+  const storeRef = useRef<HTMLInputElement>(null);
 
   // F3, R-21: картинка, магазин (`values.store`) и `parseStatus` относятся к ссылке `sourceUrl`.
   const [imageUrl, setImageUrl] = useState<string | null>(initial?.imageUrl ?? null);
@@ -390,6 +392,8 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
             type="button"
             className="wish-form-image-remove"
             onClick={() => {
+              // Кнопка исчезает вместе с картинкой: фокус переходит на следующее поле, а не на body.
+              storeRef.current?.focus();
               setImageUrl(null);
             }}
           >
@@ -438,6 +442,7 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
         id="wish-store"
         label={t('wishes.form.store')}
         name="store"
+        ref={storeRef}
         type="text"
         maxLength={WISH_STORE_MAX_LENGTH}
         disabled={values.url.trim() === ''}

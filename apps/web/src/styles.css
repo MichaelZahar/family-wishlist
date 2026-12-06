@@ -268,14 +268,20 @@ body {
   object-fit: cover;
 }
 
-/* Картинка на странице желания: до 240 px по ширине, не шире экрана (R-22). */
+/* Картинка на странице желания (R-22, ревью R5): область 240 × 180 при любых пропорциях,
+   картинка вписана в область; на узком экране область не шире экрана. */
 .wish-image-page {
   width: 240px;
+  max-width: 100%;
+  height: 180px;
   margin-bottom: 0.75rem;
+  object-fit: contain;
 }
 
-/* Строка пула (R-22): миниатюра 64 × 64 и сведения в одну строку каждое, обрезка
-   многоточием. Высота сведений постоянна: строки пула одной высоты на 360 px. */
+/* Строка пула (R-22, ревью R1, R2): миниатюра 64 × 64 и сведения, каждое в одну строку
+   с многоточием. Минимальная высота сведений — высота полной строки: без переопределения
+   интервалов строки пула одной высоты на 360 px. Высота не фиксирована и у контейнера нет
+   `overflow: hidden`: при интервалах WCAG 1.4.12 строки растут, рамка фокуса не срезается. */
 .wish-row {
   flex-wrap: nowrap;
   justify-content: flex-start;
@@ -285,13 +291,14 @@ body {
 .wish-row .wish-info {
   flex: 1 1 auto;
   justify-content: center;
-  height: 5.25rem;
-  overflow: hidden;
+  min-height: 5.25rem;
 }
 
+/* `flex: none`: строка с `overflow: hidden` во flex-колонке не сжимается ниже содержимого. */
 .wish-row .wish-title,
 .wish-row .item-line {
   display: block;
+  flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
