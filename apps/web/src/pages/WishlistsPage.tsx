@@ -1,0 +1,42 @@
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+
+import { useWishlists } from '../api/wishlists';
+import { errorMessageKey } from '../i18n/error-message';
+
+// User Story 1, L-1 `GET /api/wishlists` (specs/003-wishlists/contracts/api.md, «Страницы web»;
+// FR-002, FR-003, FR-007). Порядок — порядок ответа: новые первыми. Событие вишлиста — User Story 5.
+export function WishlistsPage() {
+  const { t } = useTranslation();
+  const query = useWishlists();
+  const wishlists = query.data?.wishlists ?? [];
+
+  return (
+    <main className="page">
+      <h1>{t('wishlists.list.title')}</h1>
+      <p className="form-footer">
+        <Link to="/wishlists/new">{t('wishlists.list.create')}</Link>
+      </p>
+      {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
+      {query.status === 'error' && (
+        <p role="alert" className="form-error">
+          {t(errorMessageKey(query.error))}
+        </p>
+      )}
+      {query.status === 'success' && wishlists.length === 0 && <p>{t('wishlists.list.empty')}</p>}
+      {wishlists.length > 0 && (
+        <ul className="item-list">
+          {wishlists.map((wishlist) => (
+            <li key={wishlist.id} className="item-row">
+              <div className="wish-info">
+                <Link to={`/wishlists/${encodeURIComponent(wishlist.id)}`} className="wish-title">
+                  {wishlist.title}
+                </Link>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </main>
+  );
+}

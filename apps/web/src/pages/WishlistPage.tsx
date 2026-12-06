@@ -1,0 +1,104 @@
+import { useTranslation } from 'react-i18next';
+import { Link, useParams } from 'react-router';
+
+import { mergePages, useWishlist, useWishlistWishes } from '../api/wishlists';
+import { Price } from '../components/Price';
+import { WishUrl } from '../components/WishUrl';
+import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+
+// User Story 1, L-3 `GET /api/wishlists/:wishlistId`, L-6 `GET /api/wishlists/:wishlistId/wishes`
+// (specs/003-wishlists/contracts/api.md, «Страницы web»; FR-013, FR-017…FR-019, FR-021).
+// «Показать ещё» — пока у последней страницы есть `nextCursor` (R-5).
+export function WishlistPage() {
+  const { t } = useTranslation();
+  const { wishlistId = '' } = useParams();
+  const wishlist = useWishlist(wishlistId);
+  const wishesQuery = useWishlistWishes(wishlistId);
+  const wishes = mergePages(wishesQuery.data?.pages);
+  const addPath = `/wishlists/${encodeURIComponent(wishlistId)}/add`;
+
+  if (wishlist.status === 'pending') {
+    return (
+      <main className="page">
+        <p role="status">{t('app.loading')}</p>
+      </main>
+    );
+  }
+
+  if (wishlist.status === 'error') {
+    return <WishlistNotAvailable messageKey={errorMessageKey(wishlist.error)} />;
+  }
+
+  return (
+    <main className="page">
+      <h1>{wishlist.data.title}</h1>
+      <p className="form-footer">
+        <Link to={addPath}>{t('wishlists.view.addWishes')}</Link>
+      </p>
+      {wishesQuery.status === 'pending' && <p role="status">{t('app.loading')}</p>}
+      {wishesQuery.status === 'error' && (
+        <p role="alert" className="form-error">
+          {t(errorMessageKey(wishesQuery.error))}
+        </p>
+      )}
+      {wishesQuery.status === 'success' && wishes.length === 0 && (
+        <p>{t('wishlists.view.empty')}</p>
+      )}
+      {wishes.length > 0 && (
+        <ul className="item-list">
+          {wishes.map((wish) => (
+            <li key={wish.id} className="item-row">
+              <div className="wish-info">
+                <Link to={`/wishes/${encodeURIComponent(wish.id)}`} className="wish-title">
+                  {wish.title}
+                </Link>
+                {wish.price !== null && (
+                  <p className="item-line">
+                    <Price price={wish.price} currency={wish.currency} />
+                  </p>
+                )}
+                {wish.url !== null && (
+                  <p className="item-line">
+                    <WishUrl url={wish.url} />
+                  </p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {wishesQuery.hasNextPage && (
+        <p className="form-footer">
+          <button
+            type="button"
+            disabled={wishesQuery.isFetchingNextPage}
+            onClick={() => {
+              if (wishesQuery.isFetchingNextPage) return;
+              void wishesQuery.fetchNextPage();
+            }}
+          >
+            {t('wishlists.view.loadMore')}
+          </button>
+        </p>
+      )}
+      <p className="form-footer">
+        <Link to="/wishlists">{t('wishlists.view.backToList')}</Link>
+      </p>
+    </main>
+  );
+}
+
+// Отказ L-3 без данных вишлиста и действий над ним (FR-040…FR-042).
+export function WishlistNotAvailable({ messageKey }: { messageKey: ErrorMessageKey }) {
+  const { t } = useTranslation();
+  return (
+    <main className="page">
+      <p role="alert" className="form-error">
+        {t(messageKey)}
+      </p>
+      <p className="form-footer">
+        <Link to="/wishlists">{t('wishlists.view.backToList')}</Link>
+      </p>
+    </main>
+  );
+}

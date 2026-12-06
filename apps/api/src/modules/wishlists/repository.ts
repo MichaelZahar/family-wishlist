@@ -1,0 +1,300 @@
+import {
+  WISH_POOL_PAGE_SIZE,
+  WISHLIST_LIMIT,
+  WISHLIST_WISHES_PAGE_SIZE,
+  type Event,
+  type Wishlist,
+  type WishlistPoolResponse,
+  type WishlistWishesResponse,
+} from '@family-wishlist/shared';
+import { and, asc, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+
+import type { ProfileScope } from '../../authz/policy.js';
+import type { Db } from '../../db/client.js';
+import { event, profile, wish, wishlist, wishlistItem } from '../../db/schema/index.js';
+import { AppError } from '../../plugins/errors.js';
+import { encodeCursor } from '../wishes/cursor.js';
+import { toWish, wishColumns } from '../wishes/repository.js';
+import { encodePositionCursor } from './cursor.js';
+
+// Вишлисты (specs/003-wishlists/data-model.md; research.md, R-1, R-4, R-6, R-7, R-12, R-15).
+// Каждый метод принимает ProfileScope первым аргументом и фильтрует по family_id и владельцу
+// (C5, I-2). family_id и владелец новых строк — только из scope (I-1). Каждый подзапрос
+// к wishlist_item фильтрует wishlist_item.family_id = scope.familyId (C5, R-6, R-15).
+
+export type WishlistInputValues = { title: string };
+
+function wishlistInScope(scope: ProfileScope) {
+  return and(eq(wishlist.familyId, scope.familyId), eq(wishlist.ownerProfileId, scope.profileId));
+}
+
+function wishInScope(scope: ProfileScope) {
+  return and(
+    eq(wish.familyId, scope.familyId),
+    eq(wish.ownerProfileId, scope.profileId),
+    isNull(wish.deletedAt),
+  );
+}
+
+// Событие вишлиста — только событие той же области (D-13, I-4): привязка к чужому не показывается.
+function eventOfWishlist(scope: ProfileScope) {
+  return and(
+    eq(event.id, wishlist.eventId),
+    eq(event.familyId, scope.familyId),
+    eq(event.profileId, scope.profileId),
+  );
+}
+
+// Поля ответа: без familyId, ownerProfileId (C13, R-17).
+const wishlistColumns = {
+  id: wishlist.id,
+  title: wishlist.title,
+  createdAt: wishlist.createdAt,
+  eventId: event.id,
+  eventType: event.type,
+  eventTitle: event.title,
+  eventDate: event.date,
+  eventYearly: event.yearly,
+  eventCreatedAt: event.createdAt,
+};
+
+type WishlistRow = {
+  id: string;
+  title: string;
+  createdAt: Date;
+  eventId: string | null;
+  eventType: string | null;
+  eventTitle: string | null;
+  eventDate: string | null;
+  eventYearly: boolean | null;
+  eventCreatedAt: Date | null;
+};
+
+// Тип события в БД ограничивает CHECK, список — eventSchema при сериализации ответа.
+function toWishlist(row: WishlistRow): Wishlist {
+  const linked =
+    row.eventId !== null &&
+    row.eventType !== null &&
+    row.eventTitle !== null &&
+    row.eventDate !== null &&
+    row.eventYearly !== null &&
+    row.eventCreatedAt !== null;
+
+  return {
+    id: row.id,
+    title: row.title,
+    event: linked
+      ? {
+          id: row.eventId as string,
+          type: row.eventType as Event['type'],
+          title: row.eventTitle as string,
+          date: row.eventDate as string,
+          yearly: row.eventYearly as boolean,
+          createdAt: (row.eventCreatedAt as Date).toISOString(),
+        }
+      : null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+// L-1 (R-4): все вишлисты области, ≤ 50 по D-15; createdAt по убыванию, при равенстве — id.
+async function listWishlists(db: Db, scope: ProfileScope): Promise<Wishlist[]> {
+  const rows = await db
+    .select(wishlistColumns)
+    .from(wishlist)
+    .leftJoin(event, eventOfWishlist(scope))
+    .where(wishlistInScope(scope))
+    .orderBy(desc(wishlist.createdAt), desc(wishlist.id))
+    .limit(WISHLIST_LIMIT);
+
+  return rows.map(toWishlist);
+}
+
+// L-3. Вне области или несуществующий — null; обработчик отвечает 404 (R-2).
+async function findWishlist(
+  db: Db,
+  scope: ProfileScope,
+  wishlistId: string,
+): Promise<Wishlist | null> {
+  const [row] = await db
+    .select(wishlistColumns)
+    .from(wishlist)
+    .leftJoin(event, eventOfWishlist(scope))
+    .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+    .limit(1);
+
+  return row ? toWishlist(row) : null;
+}
+
+// L-2 (R-7): блокировка строки профиля упорядочивает одновременные создания одного профиля;
+// при 50 вишлистах — 409, ничего не создано. Привязка к событию — T067.
+async function createWishlist(
+  db: Db,
+  scope: ProfileScope,
+  input: WishlistInputValues,
+): Promise<Wishlist> {
+  return db.transaction(async (tx) => {
+    const [owner] = await tx
+      .select({ id: profile.id })
+      .from(profile)
+      .where(and(eq(profile.id, scope.profileId), eq(profile.familyId, scope.familyId)))
+      .for('no key update');
+    if (!owner) throw new AppError('NOT_FOUND');
+
+    const [counted] = await tx
+      .select({ total: count() })
+      .from(wishlist)
+      .where(wishlistInScope(scope));
+    if ((counted?.total ?? 0) >= WISHLIST_LIMIT) throw new AppError('WISHLIST_LIMIT_REACHED');
+
+    const [row] = await tx
+      .insert(wishlist)
+      .values({ familyId: scope.familyId, ownerProfileId: scope.profileId, title: input.title })
+      .returning({ id: wishlist.id, title: wishlist.title, createdAt: wishlist.createdAt });
+    if (!row) throw new Error('wishlist: строка не создана');
+
+    return { id: row.id, title: row.title, event: null, createdAt: row.createdAt.toISOString() };
+  });
+}
+
+async function wishlistExists(db: Db, scope: ProfileScope, wishlistId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: wishlist.id })
+    .from(wishlist)
+    .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+    .limit(1);
+
+  return row !== undefined;
+}
+
+// L-6 (R-5, R-12): первая страница желаний вишлиста по position; удалённые из пула не показываются.
+// На одну строку больше страницы — признак следующей. Вишлист вне области — null.
+async function listWishes(
+  db: Db,
+  scope: ProfileScope,
+  wishlistId: string,
+): Promise<WishlistWishesResponse | null> {
+  if (!(await wishlistExists(db, scope, wishlistId))) return null;
+
+  const rows = await db
+    .select({ ...wishColumns, position: wishlistItem.position })
+    .from(wishlistItem)
+    .innerJoin(wish, and(eq(wish.id, wishlistItem.wishId), wishInScope(scope)))
+    .where(and(eq(wishlistItem.wishlistId, wishlistId), eq(wishlistItem.familyId, scope.familyId)))
+    .orderBy(asc(wishlistItem.position))
+    .limit(WISHLIST_WISHES_PAGE_SIZE + 1);
+
+  const page = rows.slice(0, WISHLIST_WISHES_PAGE_SIZE);
+  const last = page.at(-1);
+  const nextCursor =
+    rows.length > WISHLIST_WISHES_PAGE_SIZE && last ? encodePositionCursor(last.position) : null;
+
+  return { wishes: page.map(toWish), nextCursor };
+}
+
+// L-7 (R-6), одна транзакция:
+// 1. блокировка строки вишлиста — одновременные L-7 одного вишлиста не получат один max(position);
+// 2. все wishIds — неудалённые желания области, иначе 404 и вишлист не меняется (D-02, AC-12);
+// 3. уже входящие пропускаются (FR-012);
+// 4. новые — после max(position) в порядке пула (FR-014). max(position) — по всем строкам
+//    вишлиста области, включая строки удалённых желаний (R-12).
+// Возвращает false, если вишлиста нет в области.
+async function addWishes(
+  db: Db,
+  scope: ProfileScope,
+  wishlistId: string,
+  wishIds: readonly string[],
+): Promise<boolean> {
+  const ids = [...new Set(wishIds)];
+
+  return db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ id: wishlist.id })
+      .from(wishlist)
+      .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+      .for('no key update');
+    if (!locked) return false;
+
+    const found = await tx
+      .select({ id: wish.id })
+      .from(wish)
+      .where(and(wishInScope(scope), inArray(wish.id, ids)));
+    if (found.length < ids.length) throw new AppError('NOT_FOUND');
+
+    // Значения — только параметры запроса; family_id и владелец — из scope (I-1).
+    await tx.execute(sql`
+      INSERT INTO ${wishlistItem} (wishlist_id, wish_id, family_id, position)
+      SELECT ${wishlistId}::uuid, ${wish.id}, ${scope.familyId}::uuid,
+        (SELECT COALESCE(MAX(wi.position), 0) FROM ${wishlistItem} AS wi
+          WHERE wi.wishlist_id = ${wishlistId}::uuid AND wi.family_id = ${scope.familyId}::uuid)
+        + row_number() OVER (ORDER BY ${wish.createdAt} DESC, ${wish.id} DESC)
+      FROM ${wish}
+      WHERE ${and(wishInScope(scope), inArray(wish.id, ids))}
+        AND NOT EXISTS (
+          SELECT 1 FROM ${wishlistItem} AS wi
+          WHERE wi.wishlist_id = ${wishlistId}::uuid
+            AND wi.wish_id = ${wish.id}
+            AND wi.family_id = ${scope.familyId}::uuid
+        )
+    `);
+
+    return true;
+  });
+}
+
+// L-9 (R-15): первая страница пула W-1 F2 с отметкой «уже в вишлисте». Вишлист вне области — null.
+async function poolPage(
+  db: Db,
+  scope: ProfileScope,
+  wishlistId: string,
+): Promise<WishlistPoolResponse | null> {
+  if (!(await wishlistExists(db, scope, wishlistId))) return null;
+
+  const rows = await db
+    .select({
+      ...wishColumns,
+      inWishlist: sql<boolean>`EXISTS (
+        SELECT 1 FROM ${wishlistItem} AS wi
+        WHERE wi.wishlist_id = ${wishlistId}::uuid
+          AND wi.wish_id = ${wish.id}
+          AND wi.family_id = ${scope.familyId}::uuid
+      )`,
+    })
+    .from(wish)
+    .where(wishInScope(scope))
+    .orderBy(desc(wish.createdAt), desc(wish.id))
+    .limit(WISH_POOL_PAGE_SIZE + 1);
+
+  const page = rows.slice(0, WISH_POOL_PAGE_SIZE);
+  const last = page.at(-1);
+  const nextCursor =
+    rows.length > WISH_POOL_PAGE_SIZE && last
+      ? encodeCursor({ createdAt: last.createdAt, id: last.id })
+      : null;
+
+  return {
+    wishes: page.map((row) => ({ ...toWish(row), inWishlist: row.inWishlist })),
+    nextCursor,
+  };
+}
+
+export interface WishlistRepository {
+  listWishlists(scope: ProfileScope): Promise<Wishlist[]>;
+  createWishlist(scope: ProfileScope, input: WishlistInputValues): Promise<Wishlist>;
+  findWishlist(scope: ProfileScope, wishlistId: string): Promise<Wishlist | null>;
+  listWishes(scope: ProfileScope, wishlistId: string): Promise<WishlistWishesResponse | null>;
+  addWishes(scope: ProfileScope, wishlistId: string, wishIds: readonly string[]): Promise<boolean>;
+  poolPage(scope: ProfileScope, wishlistId: string): Promise<WishlistPoolResponse | null>;
+}
+
+// Методы принимают ProfileScope первым аргументом; соединение с БД связано заранее.
+export function createWishlistRepository(db: Db): WishlistRepository {
+  return {
+    listWishlists: (scope) => listWishlists(db, scope),
+    createWishlist: (scope, input) => createWishlist(db, scope, input),
+    findWishlist: (scope, wishlistId) => findWishlist(db, scope, wishlistId),
+    listWishes: (scope, wishlistId) => listWishes(db, scope, wishlistId),
+    addWishes: (scope, wishlistId, wishIds) => addWishes(db, scope, wishlistId, wishIds),
+    poolPage: (scope, wishlistId) => poolPage(db, scope, wishlistId),
+  };
+}

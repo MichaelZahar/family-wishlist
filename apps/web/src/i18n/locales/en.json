@@ -6,6 +6,7 @@
   "nav": {
     "label": "Main navigation",
     "wishes": "My wishes",
+    "wishlists": "My wishlists",
     "invitations": "Invitations",
     "settings": "Settings",
     "signOut": "Sign out"
@@ -131,6 +132,36 @@
         "priceRequired": "Enter a price for the selected currency.",
         "currencyRequired": "Select a currency for the price.",
         "currencyInvalid": "Select a currency from the list."
+      }
+    }
+  },
+  "wishlists": {
+    "list": {
+      "title": "My wishlists",
+      "create": "Create wishlist",
+      "empty": "No wishlists yet. Create your first one."
+    },
+    "new": {
+      "title": "New wishlist"
+    },
+    "view": {
+      "empty": "This wishlist has no wishes yet.",
+      "addWishes": "Add wishes from the pool",
+      "loadMore": "Show more",
+      "backToList": "Back to wishlists"
+    },
+    "add": {
+      "title": "Add wishes from the pool",
+      "inWishlist": "Already in this wishlist",
+      "submit": "Add",
+      "selectionLimit": "50 wishes selected — you can't add more at once.",
+      "backToWishlist": "Back to wishlist"
+    },
+    "form": {
+      "title": "Title",
+      "save": "Save",
+      "errors": {
+        "titleRequired": "Enter a title."
       }
     }
   },

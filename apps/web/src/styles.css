@@ -251,3 +251,12 @@ body {
 .wish-description {
   white-space: pre-wrap;
 }
+
+/* Флажок с подписью в пуле для выбора: длинное название переносится (N-UX-01). */
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
