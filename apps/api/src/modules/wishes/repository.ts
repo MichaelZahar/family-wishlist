@@ -82,7 +82,8 @@ async function createWish(db: Db, scope: WishScope, input: WishInputValues): Pro
 // Строки строго после курсора в порядке пула (R-3, FR-017). Значения курсора — только параметры
 // запроса (S-3). Курсор хранит created_at с точностью до миллисекунды, как timestamptz(3) (R-4):
 // сравнение точное, явное приведение типа исключает разбор параметра как text.
-function after(cursor: WishCursor): SQL {
+// Тот же порядок — L-9 F4 (specs/003-wishlists/research.md, R-15).
+export function after(cursor: WishCursor): SQL {
   return sql`(${wish.createdAt}, ${wish.id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
 }
 

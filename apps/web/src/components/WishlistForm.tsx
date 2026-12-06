@@ -1,4 +1,4 @@
-import { wishlistInputSchema, type WishlistInput } from '@family-wishlist/shared';
+import { wishlistInputSchema, type Wishlist, type WishlistInput } from '@family-wishlist/shared';
 import { useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -27,13 +27,20 @@ function titleError(issues: readonly { path: unknown; code: string }[]): TitleEr
   return issue ? titleErrorKey(issue.code) : null;
 }
 
+export type WishlistFormInitial = Pick<Wishlist, 'title' | 'event'>;
+
 interface WishlistFormProps {
+  // Вишлист для изменения (L-4); без него форма пуста (L-2).
+  initial?: WishlistFormInitial;
   onSubmit: (input: WishlistInput) => Promise<unknown>;
 }
 
-export function WishlistForm({ onSubmit }: WishlistFormProps) {
+export function WishlistForm({ initial, onSubmit }: WishlistFormProps) {
   const { t } = useTranslation();
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(initial?.title ?? '');
+  // L-4 — полная замена: без `eventId` вишлист отвязался бы от события. До выбора события в
+  // форме (User Story 5) изменение сохраняет текущую привязку.
+  const eventId = initial ? (initial.event?.id ?? null) : undefined;
   const [error, setError] = useState<TitleErrorKey | null>(null);
   const [formError, setFormError] = useState<ErrorMessageKey | null>(null);
   const [busy, setBusy] = useState(false);
@@ -54,7 +61,9 @@ export function WishlistForm({ onSubmit }: WishlistFormProps) {
 
     const trimmed = title.trim();
     setTitle(trimmed);
-    const parsed = wishlistInputSchema.safeParse({ title: trimmed });
+    const parsed = wishlistInputSchema.safeParse(
+      eventId === undefined ? { title: trimmed } : { title: trimmed, eventId },
+    );
     if (!parsed.success) {
       const key = titleError(
         parsed.error.issues.map((issue) => ({ path: issue.path[0], code: issue.code })),

@@ -7,14 +7,14 @@ import {
   type WishlistPoolResponse,
   type WishlistWishesResponse,
 } from '@family-wishlist/shared';
-import { and, asc, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, gt, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { ProfileScope } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { event, profile, wish, wishlist, wishlistItem } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
-import { encodeCursor } from '../wishes/cursor.js';
-import { toWish, wishColumns } from '../wishes/repository.js';
+import { encodeCursor, type WishCursor } from '../wishes/cursor.js';
+import { after as afterPoolCursor, toWish, wishColumns } from '../wishes/repository.js';
 import { encodePositionCursor } from './cursor.js';
 
 // Вишлисты (specs/003-wishlists/data-model.md; research.md, R-1, R-4, R-6, R-7, R-12, R-15).
@@ -167,12 +167,14 @@ async function wishlistExists(db: Db, scope: ProfileScope, wishlistId: string): 
   return row !== undefined;
 }
 
-// L-6 (R-5, R-12): первая страница желаний вишлиста по position; удалённые из пула не показываются.
-// На одну строку больше страницы — признак следующей. Вишлист вне области — null.
+// L-6 (R-5, R-12): страница желаний вишлиста по position; удалённые из пула не показываются.
+// С курсором — строки с position больше курсора; значение — параметр запроса. На одну строку
+// больше страницы — признак следующей. Вишлист вне области — null.
 async function listWishes(
   db: Db,
   scope: ProfileScope,
   wishlistId: string,
+  afterPosition?: number,
 ): Promise<WishlistWishesResponse | null> {
   if (!(await wishlistExists(db, scope, wishlistId))) return null;
 
@@ -180,7 +182,13 @@ async function listWishes(
     .select({ ...wishColumns, position: wishlistItem.position })
     .from(wishlistItem)
     .innerJoin(wish, and(eq(wish.id, wishlistItem.wishId), wishInScope(scope)))
-    .where(and(eq(wishlistItem.wishlistId, wishlistId), eq(wishlistItem.familyId, scope.familyId)))
+    .where(
+      and(
+        eq(wishlistItem.wishlistId, wishlistId),
+        eq(wishlistItem.familyId, scope.familyId),
+        afterPosition === undefined ? undefined : gt(wishlistItem.position, afterPosition),
+      ),
+    )
     .orderBy(asc(wishlistItem.position))
     .limit(WISHLIST_WISHES_PAGE_SIZE + 1);
 
@@ -242,11 +250,13 @@ async function addWishes(
   });
 }
 
-// L-9 (R-15): первая страница пула W-1 F2 с отметкой «уже в вишлисте». Вишлист вне области — null.
+// L-9 (R-15): страница пула W-1 F2 с отметкой «уже в вишлисте»; курсор и порядок — F2.
+// Курсор только сужает выборку, область остаётся в WHERE. Вишлист вне области — null.
 async function poolPage(
   db: Db,
   scope: ProfileScope,
   wishlistId: string,
+  cursor?: WishCursor,
 ): Promise<WishlistPoolResponse | null> {
   if (!(await wishlistExists(db, scope, wishlistId))) return null;
 
@@ -261,7 +271,7 @@ async function poolPage(
       )`,
     })
     .from(wish)
-    .where(wishInScope(scope))
+    .where(and(wishInScope(scope), cursor ? afterPoolCursor(cursor) : undefined))
     .orderBy(desc(wish.createdAt), desc(wish.id))
     .limit(WISH_POOL_PAGE_SIZE + 1);
 
@@ -278,13 +288,126 @@ async function poolPage(
   };
 }
 
+// L-4 (FR-022, FR-023): условный UPDATE в области; created_at не меняется. Привязка к событию —
+// T067. Вишлист вне области — null.
+async function updateWishlist(
+  db: Db,
+  scope: ProfileScope,
+  wishlistId: string,
+  input: WishlistInputValues,
+): Promise<Wishlist | null> {
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(wishlist)
+      .set({ title: input.title })
+      .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+      .returning({ id: wishlist.id });
+    if (!updated) return null;
+
+    const [row] = await tx
+      .select(wishlistColumns)
+      .from(wishlist)
+      .leftJoin(event, eventOfWishlist(scope))
+      .where(and(wishlistInScope(scope), eq(wishlist.id, updated.id)))
+      .limit(1);
+
+    return row ? toWishlist(row) : null;
+  });
+}
+
+// L-5 (R-11): условный DELETE в области; состав удаляет ON DELETE CASCADE, желания не меняются.
+// Вишлист вне области — false.
+async function deleteWishlist(db: Db, scope: ProfileScope, wishlistId: string): Promise<boolean> {
+  const deleted = await db
+    .delete(wishlist)
+    .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+    .returning({ id: wishlist.id });
+
+  return deleted.length > 0;
+}
+
+// L-8 (FR-016, R-12): условный DELETE строки состава. Удаляется, только если вишлист в области,
+// желание — неудалённое желание области и строка — той же семьи (C5). Иначе — false.
+// Строка wish не меняется.
+async function removeWish(
+  db: Db,
+  scope: ProfileScope,
+  wishlistId: string,
+  wishId: string,
+): Promise<boolean> {
+  const deleted = await db
+    .delete(wishlistItem)
+    .where(
+      and(
+        eq(wishlistItem.wishlistId, wishlistId),
+        eq(wishlistItem.wishId, wishId),
+        eq(wishlistItem.familyId, scope.familyId),
+        exists(
+          db
+            .select({ id: wishlist.id })
+            .from(wishlist)
+            .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId))),
+        ),
+        exists(
+          db
+            .select({ id: wish.id })
+            .from(wish)
+            .where(and(wishInScope(scope), eq(wish.id, wishId))),
+        ),
+      ),
+    )
+    .returning({ wishId: wishlistItem.wishId });
+
+  return deleted.length > 0;
+}
+
+// L-10 (R-12, R-14): вишлисты области, в которые входит желание. Желание вне области или
+// удалённое — null; обработчик отвечает 404. Порядок не задан.
+async function wishlistIdsOfWish(
+  db: Db,
+  scope: ProfileScope,
+  wishId: string,
+): Promise<string[] | null> {
+  const [found] = await db
+    .select({ id: wish.id })
+    .from(wish)
+    .where(and(wishInScope(scope), eq(wish.id, wishId)))
+    .limit(1);
+  if (!found) return null;
+
+  const rows = await db
+    .select({ id: wishlist.id })
+    .from(wishlistItem)
+    .innerJoin(wishlist, and(eq(wishlist.id, wishlistItem.wishlistId), wishlistInScope(scope)))
+    .where(and(eq(wishlistItem.wishId, found.id), eq(wishlistItem.familyId, scope.familyId)))
+    .limit(WISHLIST_LIMIT);
+
+  return rows.map((row) => row.id);
+}
+
 export interface WishlistRepository {
   listWishlists(scope: ProfileScope): Promise<Wishlist[]>;
   createWishlist(scope: ProfileScope, input: WishlistInputValues): Promise<Wishlist>;
   findWishlist(scope: ProfileScope, wishlistId: string): Promise<Wishlist | null>;
-  listWishes(scope: ProfileScope, wishlistId: string): Promise<WishlistWishesResponse | null>;
+  updateWishlist(
+    scope: ProfileScope,
+    wishlistId: string,
+    input: WishlistInputValues,
+  ): Promise<Wishlist | null>;
+  deleteWishlist(scope: ProfileScope, wishlistId: string): Promise<boolean>;
+  listWishes(
+    scope: ProfileScope,
+    wishlistId: string,
+    afterPosition?: number,
+  ): Promise<WishlistWishesResponse | null>;
   addWishes(scope: ProfileScope, wishlistId: string, wishIds: readonly string[]): Promise<boolean>;
-  poolPage(scope: ProfileScope, wishlistId: string): Promise<WishlistPoolResponse | null>;
+  removeWish(scope: ProfileScope, wishlistId: string, wishId: string): Promise<boolean>;
+  wishlistIdsOfWish(scope: ProfileScope, wishId: string): Promise<string[] | null>;
+  poolPage(
+    scope: ProfileScope,
+    wishlistId: string,
+    cursor?: WishCursor,
+  ): Promise<WishlistPoolResponse | null>;
 }
 
 // Методы принимают ProfileScope первым аргументом; соединение с БД связано заранее.
@@ -293,8 +416,13 @@ export function createWishlistRepository(db: Db): WishlistRepository {
     listWishlists: (scope) => listWishlists(db, scope),
     createWishlist: (scope, input) => createWishlist(db, scope, input),
     findWishlist: (scope, wishlistId) => findWishlist(db, scope, wishlistId),
-    listWishes: (scope, wishlistId) => listWishes(db, scope, wishlistId),
+    updateWishlist: (scope, wishlistId, input) => updateWishlist(db, scope, wishlistId, input),
+    deleteWishlist: (scope, wishlistId) => deleteWishlist(db, scope, wishlistId),
+    listWishes: (scope, wishlistId, afterPosition) =>
+      listWishes(db, scope, wishlistId, afterPosition),
     addWishes: (scope, wishlistId, wishIds) => addWishes(db, scope, wishlistId, wishIds),
-    poolPage: (scope, wishlistId) => poolPage(db, scope, wishlistId),
+    removeWish: (scope, wishlistId, wishId) => removeWish(db, scope, wishlistId, wishId),
+    wishlistIdsOfWish: (scope, wishId) => wishlistIdsOfWish(db, scope, wishId),
+    poolPage: (scope, wishlistId, cursor) => poolPage(db, scope, wishlistId, cursor),
   };
 }

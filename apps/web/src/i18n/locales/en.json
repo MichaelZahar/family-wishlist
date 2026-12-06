@@ -144,11 +144,17 @@
     "new": {
       "title": "New wishlist"
     },
+    "edit": {
+      "title": "Edit wishlist"
+    },
     "view": {
       "empty": "This wishlist has no wishes yet.",
       "addWishes": "Add wishes from the pool",
       "loadMore": "Show more",
-      "backToList": "Back to wishlists"
+      "backToList": "Back to wishlists",
+      "removeWish": "Remove",
+      "edit": "Edit",
+      "delete": "Delete"
     },
     "add": {
       "title": "Add wishes from the pool",
@@ -163,6 +169,16 @@
       "errors": {
         "titleRequired": "Enter a title."
       }
+    },
+    "delete": {
+      "confirmTitle": "Delete this wishlist?",
+      "confirmText": "The wishlist will be permanently deleted. Its wishes stay in your pool.",
+      "confirm": "Delete",
+      "cancel": "Cancel"
+    },
+    "wishBlock": {
+      "title": "Wishlists",
+      "empty": "No wishlists yet."
     }
   },
   "errors": {

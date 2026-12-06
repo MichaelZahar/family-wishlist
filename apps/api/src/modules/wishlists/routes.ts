@@ -4,7 +4,9 @@ import {
   wishlistPoolResponseSchema,
   wishlistSchema,
   wishlistsResponseSchema,
+  wishlistWishesQuerySchema,
   wishlistWishesResponseSchema,
+  wishWishlistsResponseSchema,
 } from '@family-wishlist/shared';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -14,12 +16,33 @@ import { assertCan, ownProfile } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import { decodeCursor } from '../wishes/cursor.js';
+import { poolQuerySchema } from '../wishes/routes.js';
+import { decodePositionCursor } from './cursor.js';
 import { createWishlistRepository } from './repository.js';
 
 // Вишлисты: specs/003-wishlists/contracts/api.md, L-1…L-10. Порядок в обработчике:
 // requireActor → assertCan → ownProfile → формат параметра пути (isUuid, иначе 404) → репозиторий
 // (C12, C19, R-2). Область — только ownProfile; фильтров доступа в обработчике нет.
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
+const wishlistWishParamsSchema = z.object({ wishlistId: z.string(), wishId: z.string() });
+const wishParamsSchema = z.object({ wishId: z.string() });
+
+// L-6. Курсор проверяет схема query до обработчика: невалидный — 400 и без сессии (R-2, R-5).
+// Ошибка длины (too_big) — единственная: invalid_format к ней не добавляется. Значение курсора
+// в issue не попадает.
+const WISHES_CURSOR_MAX = 32;
+const wishesQuerySchema = wishlistWishesQuerySchema.superRefine(({ cursor }, ctx) => {
+  if (cursor === undefined || cursor.length === 0 || cursor.length > WISHES_CURSOR_MAX) return;
+  if (decodePositionCursor(cursor) === null) {
+    ctx.addIssue({
+      code: 'invalid_format',
+      format: 'cursor',
+      path: ['cursor'],
+      message: 'Invalid cursor',
+    });
+  }
+});
 
 export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
   const wishlists = createWishlistRepository(db);
@@ -73,10 +96,62 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }
     },
   );
 
-  // L-6. Первая страница желаний вишлиста по position (R-5); курсор — T073.
+  // L-4. Тело проверяет схема роута до обработчика: невалидное — 400 и без сессии (R-2).
+  // createdAt и место в списке не меняются (FR-023). eventId и newEvent — T067.
+  app.put(
+    '/api/wishlists/:wishlistId',
+    {
+      schema: {
+        params: wishlistParamsSchema,
+        body: wishlistInputSchema,
+        response: { 200: wishlistSchema },
+      },
+    },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'wishlist.edit');
+
+      const scope = ownProfile(actor);
+      const { wishlistId } = request.params;
+      if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
+
+      const updated = await wishlists.updateWishlist(scope, wishlistId, {
+        title: request.body.title,
+      });
+      if (!updated) throw new AppError('NOT_FOUND');
+
+      return updated;
+    },
+  );
+
+  // L-5. Вишлист и состав удаляются, желания остаются (R-11). Ответ 204 без тела.
+  app.delete(
+    '/api/wishlists/:wishlistId',
+    { schema: { params: wishlistParamsSchema } },
+    async (request, reply) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'wishlist.edit');
+
+      const scope = ownProfile(actor);
+      const { wishlistId } = request.params;
+      if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
+
+      if (!(await wishlists.deleteWishlist(scope, wishlistId))) throw new AppError('NOT_FOUND');
+
+      return reply.code(204).send();
+    },
+  );
+
+  // L-6. Страница желаний вишлиста по position (R-5): без cursor — первая, с cursor — после него.
   app.get(
     '/api/wishlists/:wishlistId/wishes',
-    { schema: { params: wishlistParamsSchema, response: { 200: wishlistWishesResponseSchema } } },
+    {
+      schema: {
+        params: wishlistParamsSchema,
+        querystring: wishesQuerySchema,
+        response: { 200: wishlistWishesResponseSchema },
+      },
+    },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.view');
@@ -85,7 +160,11 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      const page = await wishlists.listWishes(scope, wishlistId);
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const { cursor } = request.query;
+      const after = cursor === undefined ? undefined : (decodePositionCursor(cursor) ?? undefined);
+
+      const page = await wishlists.listWishes(scope, wishlistId, after);
       if (!page) throw new AppError('NOT_FOUND');
 
       return page;
@@ -112,11 +191,38 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }
     },
   );
 
+  // L-8. Строка состава удаляется, желание остаётся в пуле и других вишлистах (FR-016).
+  // Желание не в вишлисте, удалённое или чужое — 404 (R-12). Ответ 204 без тела.
+  app.delete(
+    '/api/wishlists/:wishlistId/wishes/:wishId',
+    { schema: { params: wishlistWishParamsSchema } },
+    async (request, reply) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'wishlist.edit');
+
+      const scope = ownProfile(actor);
+      const { wishlistId, wishId } = request.params;
+      if (!isUuid(wishlistId) || !isUuid(wishId)) throw new AppError('NOT_FOUND');
+
+      if (!(await wishlists.removeWish(scope, wishlistId, wishId))) {
+        throw new AppError('NOT_FOUND');
+      }
+
+      return reply.code(204).send();
+    },
+  );
+
   // L-9. Пул для выбора с отметкой «уже в вишлисте»: читает пул — нужен и wishPool.view (R-1).
-  // Первая страница W-1 F2; курсор — T073.
+  // Курсор, порядок и ошибки курсора — W-1 F2 (R-15).
   app.get(
     '/api/wishlists/:wishlistId/pool',
-    { schema: { params: wishlistParamsSchema, response: { 200: wishlistPoolResponseSchema } } },
+    {
+      schema: {
+        params: wishlistParamsSchema,
+        querystring: poolQuerySchema,
+        response: { 200: wishlistPoolResponseSchema },
+      },
+    },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.view');
@@ -126,10 +232,35 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      const page = await wishlists.poolPage(scope, wishlistId);
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const { cursor } = request.query;
+      const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
+
+      const page = await wishlists.poolPage(scope, wishlistId, after);
       if (!page) throw new AppError('NOT_FOUND');
 
       return page;
+    },
+  );
+
+  // L-10. Вишлисты актора, в которые входит желание (R-14): читает пул — нужен и wishPool.view.
+  // Удалённое, чужое желание и не-UUID — 404.
+  app.get(
+    '/api/wishes/:wishId/wishlists',
+    { schema: { params: wishParamsSchema, response: { 200: wishWishlistsResponseSchema } } },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'wishlist.view');
+      assertCan(actor, 'wishPool.view');
+
+      const scope = ownProfile(actor);
+      const { wishId } = request.params;
+      if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
+
+      const wishlistIds = await wishlists.wishlistIdsOfWish(scope, wishId);
+      if (!wishlistIds) throw new AppError('NOT_FOUND');
+
+      return { wishlistIds };
     },
   );
 

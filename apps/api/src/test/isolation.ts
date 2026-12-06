@@ -32,6 +32,10 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
   { route: 'DELETE /api/wishes/:wishId', test: 'modules/wishes/delete.test.ts' },
   // F4 L-3 · specs/003-wishlists/tasks.md T024, T034.
   { route: 'GET /api/wishlists/:wishlistId', test: 'modules/wishlists/get.test.ts' },
+  // F4 L-4 · specs/003-wishlists/tasks.md T053, T056.
+  { route: 'PUT /api/wishlists/:wishlistId', test: 'modules/wishlists/update.test.ts' },
+  // F4 L-5 · specs/003-wishlists/tasks.md T054, T056.
+  { route: 'DELETE /api/wishlists/:wishlistId', test: 'modules/wishlists/delete.test.ts' },
   // F4 L-6 · specs/003-wishlists/tasks.md T025, T034.
   { route: 'GET /api/wishlists/:wishlistId/wishes', test: 'modules/wishlists/wishes.test.ts' },
   // F4 L-7 · specs/003-wishlists/tasks.md T026, T034.
@@ -39,8 +43,15 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
     route: 'POST /api/wishlists/:wishlistId/wishes',
     test: 'modules/wishlists/add-wishes.test.ts',
   },
+  // F4 L-8 · specs/003-wishlists/tasks.md T045, T050.
+  {
+    route: 'DELETE /api/wishlists/:wishlistId/wishes/:wishId',
+    test: 'modules/wishlists/remove-wish.test.ts',
+  },
   // F4 L-9 · specs/003-wishlists/tasks.md T027, T034.
   { route: 'GET /api/wishlists/:wishlistId/pool', test: 'modules/wishlists/pool.test.ts' },
+  // F4 L-10 · specs/003-wishlists/tasks.md T046, T050.
+  { route: 'GET /api/wishes/:wishId/wishlists', test: 'modules/wishlists/wish-wishlists.test.ts' },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

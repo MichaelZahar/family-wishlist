@@ -3,15 +3,17 @@ import {
   wishlistSchema,
   wishlistsResponseSchema,
   wishlistWishesResponseSchema,
+  wishWishlistsResponseSchema,
   type Wishlist,
   type WishlistInput,
   type WishlistPoolResponse,
   type WishlistsResponse,
   type WishlistWishesResponse,
+  type WishWishlistsResponse,
 } from '@family-wishlist/shared';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import {
   wishlistPoolQueryKey,
   wishlistQueryKey,
@@ -60,6 +62,40 @@ async function fetchWishlistPool(
 
 async function createWishlist(body: WishlistInput): Promise<Wishlist> {
   return wishlistSchema.parse(await apiFetch<unknown>('/api/wishlists', { method: 'POST', body }));
+}
+
+async function fetchWishWishlists(wishId: string): Promise<WishWishlistsResponse> {
+  return wishWishlistsResponseSchema.parse(
+    await apiFetch<unknown>(`/api/wishes/${encodeURIComponent(wishId)}/wishlists`),
+  );
+}
+
+async function updateWishlist({
+  wishlistId,
+  input,
+}: {
+  wishlistId: string;
+  input: WishlistInput;
+}): Promise<Wishlist> {
+  return wishlistSchema.parse(
+    await apiFetch<unknown>(wishlistPath(wishlistId), { method: 'PUT', body: input }),
+  );
+}
+
+// L-5: без тела; ответ `204`.
+async function deleteWishlist(wishlistId: string): Promise<void> {
+  await apiFetch<undefined>(wishlistPath(wishlistId), { method: 'DELETE' });
+}
+
+// L-8: без тела; ответ `204`.
+async function removeWish(wishlistId: string, wishId: string): Promise<void> {
+  await apiFetch<undefined>(`${wishlistPath(wishlistId)}/wishes/${encodeURIComponent(wishId)}`, {
+    method: 'DELETE',
+  });
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'NOT_FOUND';
 }
 
 // L-7: без тела ответа, `204`.
@@ -138,4 +174,101 @@ export function useAddWishes(wishlistId: string) {
       }
     },
   });
+}
+
+// L-10: вишлисты актора, в которые входит желание (блок «Вишлисты», R-14).
+export function useWishWishlists(wishId: string) {
+  return useQuery({
+    queryKey: wishWishlistsQueryKey(wishId),
+    queryFn: () => fetchWishWishlists(wishId),
+  });
+}
+
+// Флажок блока «Вишлисты»: отметка — L-7 с одним желанием, снятие — L-8 (R-14). После обоих
+// устарели вишлисты и состав желания (R-19). `404` — вишлист или желание уже удалены в другой
+// вкладке: кэш так же устарел.
+export function useToggleWishInWishlist(wishId: string) {
+  const queryClient = useQueryClient();
+  async function refresh() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: wishlistsQueryKey }),
+      queryClient.invalidateQueries({ queryKey: wishWishlistsQueryKey(wishId) }),
+    ]);
+  }
+  return useMutation({
+    mutationFn: ({ wishlistId, include }: { wishlistId: string; include: boolean }) =>
+      include ? addWishes(wishlistId, [wishId]) : removeWish(wishlistId, wishId),
+    onSuccess: (_data, { wishlistId, include }) => {
+      queryClient.setQueryData<WishWishlistsResponse>(wishWishlistsQueryKey(wishId), (current) => {
+        if (!current) return current;
+        const others = current.wishlistIds.filter((id) => id !== wishlistId);
+        return { wishlistIds: include ? [...others, wishlistId] : others };
+      });
+      return refresh();
+    },
+    onError: refresh,
+  });
+}
+
+// L-8 «Исключить» на странице вишлиста: без подтверждения, действие обратимо (FR-016). После него
+// устарели вишлисты (состав) и блок «Вишлисты» желания (R-19); `404` — желание уже исключено.
+export function useRemoveWish(wishlistId: string) {
+  const queryClient = useQueryClient();
+  async function refresh(wishId: string) {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: wishlistsQueryKey }),
+      queryClient.invalidateQueries({ queryKey: wishWishlistsQueryKey(wishId) }),
+    ]);
+  }
+  return useMutation({
+    mutationFn: (wishId: string) => removeWish(wishlistId, wishId),
+    onSuccess: (_data, wishId) => refresh(wishId),
+    onError: async (error, wishId) => {
+      if (isNotFound(error)) await refresh(wishId);
+    },
+  });
+}
+
+// L-4: после сохранения устарел список вишлистов и блоки «Вишлисты» (R-19).
+export function useUpdateWishlist() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: updateWishlist,
+    // Без ожидания перезапроса: открытая форма не держит переход на страницу вишлиста.
+    onSuccess: (wishlist, { wishlistId }) => {
+      queryClient.setQueryData(wishlistQueryKey(wishlistId), wishlist);
+      void queryClient.invalidateQueries({ queryKey: wishlistsQueryKey, exact: true });
+    },
+  });
+}
+
+// L-5: список и блоки «Вишлисты» желаний устарели (R-19). `404` — вишлист уже удалён в другой
+// вкладке: кэш так же устарел.
+export function useDeleteWishlist() {
+  const queryClient = useQueryClient();
+  async function forget(wishlistId: string) {
+    await Promise.all([
+      // Данные удалённого вишлиста помечаются устаревшими без перезапроса: открытая страница
+      // после L-5 уходит на список; возврат к ней перезапросит L-3 и покажет `404`.
+      queryClient.invalidateQueries({
+        queryKey: wishlistQueryKey(wishlistId),
+        refetchType: 'none',
+      }),
+      queryClient.invalidateQueries({ queryKey: wishlistsQueryKey, exact: true }),
+      queryClient.invalidateQueries({
+        predicate: ({ queryKey }) => queryKey[0] === 'wishes' && queryKey[2] === 'wishlists',
+      }),
+    ]);
+  }
+  return useMutation({
+    mutationFn: deleteWishlist,
+    onSuccess: (_data, wishlistId) => forget(wishlistId),
+    onError: async (error, wishlistId) => {
+      if (isNotFound(error)) await forget(wishlistId);
+    },
+  });
+}
+
+export function isWishlistNotFound(error: unknown): boolean {
+  return isNotFound(error);
 }

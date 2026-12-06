@@ -19,6 +19,7 @@ import { WishCreatePage } from './pages/WishCreatePage';
 import { WishEditPage } from './pages/WishEditPage';
 import { WishlistAddPage } from './pages/WishlistAddPage';
 import { WishlistCreatePage } from './pages/WishlistCreatePage';
+import { WishlistEditPage } from './pages/WishlistEditPage';
 import { WishlistPage } from './pages/WishlistPage';
 import { WishlistsPage } from './pages/WishlistsPage';
 import { WishPage } from './pages/WishPage';
@@ -51,6 +52,7 @@ export function AppRoutes() {
           <Route path="/wishlists/new" element={<WishlistCreatePage />} />
           <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
           <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
+          <Route path="/wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
         </Route>
       </Route>
       <Route path="/invite" element={<InvitePage />} />
