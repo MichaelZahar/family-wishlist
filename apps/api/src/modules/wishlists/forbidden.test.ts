@@ -16,7 +16,8 @@ import {
 import { expectEnvelope } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 
-// F4 T040, C19, R-22; дополнен T045 (L-8), T046 (L-10), T053 (L-4), T054 (L-5). Источник:
+// F4 T040, C19, R-22; дополнен T045 (L-8), T046 (L-10), T053 (L-4), T054 (L-5), T061 (newEvent).
+// Источник:
 // specs/003-wishlists/tasks.md T040, T045, T046, T053, T054; contracts/api.md «Общие
 // правила» («Порядок отказов», «403 FORBIDDEN — отказ assertCan … проверяется тестом с подменой
 // assertCan»); research.md R-1, R-2. В F4 обе роли имеют все действия: отказ `assertCan` получить
@@ -390,6 +391,36 @@ describe('F4 T040 C19, R-22: отказ assertCan → 403 FORBIDDEN до фор�
 
       expectEnvelope(response, 403, 'FORBIDDEN');
       expect(response.body).not.toContain(fixture.own.id);
+    },
+  );
+
+  // T061: newEvent создаёт событие — L-2 и L-4 проверяют и event.edit (contracts/api.md, «Роуты»).
+  it.each([
+    ['L-2 POST /api/wishlists', 'POST', 201],
+    ['L-4 PUT /api/wishlists/:wishlistId', 'PUT', 200],
+  ] as const)(
+    'F4 T061 R-1: %s при отказе только в event.edit — без newEvent проходит, с newEvent → 403 FORBIDDEN, БД без изменений',
+    async (_route, method, successStatus) => {
+      const fixture = await setupFixture(ctx);
+      assertCan.mockImplementation((actor, action) => {
+        if (action === 'event.edit') throw new AppError('FORBIDDEN');
+        actual.assertCan(actor, action);
+      });
+      const url = method === 'POST' ? '/api/wishlists' : `/api/wishlists/${fixture.own.id}`;
+      const newEvent = { type: 'custom', title: 'Новый год', date: '2099-12-31', yearly: false };
+
+      const plain = await send({ method, url, payload: { title: 'Без события' } }, fixture.cookie);
+      expect(plain.statusCode).toBe(successStatus);
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await send(
+        { method, url, payload: { title: 'С событием', newEvent } },
+        fixture.cookie,
+      );
+
+      expectEnvelope(response, 403, 'FORBIDDEN');
+      expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'event.edit');
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
     },
   );
 });

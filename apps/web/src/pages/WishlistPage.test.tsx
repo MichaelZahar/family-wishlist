@@ -25,7 +25,9 @@ import {
   requestsTo,
   text,
   urlOf,
+  visibleText,
   writeRequests,
+  eventDateText,
 } from '../test/page';
 import {
   errorResponse,
@@ -563,6 +565,73 @@ describe('WishlistPage', () => {
       await screen.findByRole('link', { name: 'Третье' });
       expect(titlesInOrder()).toEqual(['Второе', 'Третье', 'Первое']);
       expect(screen.getAllByRole('link', { name: 'Первое' })).toHaveLength(1);
+    });
+  });
+
+  // --- F4 T065 · User Story 5, событие вишлиста (FR-003, FR-038; R-18; contracts/api.md,
+  // «Страницы web»: «Вишлист: событие …») ---
+
+  describe('F4 T065 событие', () => {
+    function renderBound(event: Wishlist['event']) {
+      return renderWithProviders(<TestRoutes />, {
+        route: `/wishlists/${WISHLIST_ID}`,
+        handlers: {
+          [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, { ...WISHLIST, event }),
+          [`GET ${WISHES_PATH}`]: () => jsonResponse(200, EMPTY),
+        },
+      });
+    }
+
+    function mainText(): string {
+      return visibleText(screen.getByRole('main').textContent);
+    }
+
+    it.each(['ru', 'en'] as const)(
+      'F4 T065 AC-8, FR-003, FR-038: разовое событие — название и полная дата EventDate (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        renderBound({
+          id: '00000000-0000-4000-8000-000000000521',
+          type: 'custom',
+          title: 'Выпускной',
+          date: '2027-03-01',
+          yearly: false,
+          createdAt: '2026-12-05T09:00:00.000Z',
+        });
+        await screen.findByRole('heading', { level: 1, name: WISHLIST.title });
+
+        await waitFor(() => {
+          expect(mainText()).toContain('Выпускной');
+        });
+        expect(mainText()).toContain(eventDateText(language, '2027-03-01', false));
+        expect(mainText()).not.toContain(text(language, 'events.yearly'));
+      },
+    );
+
+    it('F4 T065 FR-038: ежегодное событие — название, день и месяц, events.yearly', async () => {
+      renderBound({
+        id: '00000000-0000-4000-8000-000000000522',
+        type: 'birthday',
+        title: 'День рождения мамы',
+        date: '1990-06-15',
+        yearly: true,
+        createdAt: '2026-12-05T09:00:00.000Z',
+      });
+      await screen.findByRole('heading', { level: 1, name: WISHLIST.title });
+
+      await waitFor(() => {
+        expect(mainText()).toContain('День рождения мамы');
+      });
+      expect(mainText()).toContain(eventDateText('ru', '1990-06-15', true));
+      expect(mainText()).toContain(text('ru', 'events.yearly'));
+    });
+
+    it('F4 T065 FR-003: вишлист без события — пометки события нет', async () => {
+      renderBound(null);
+      await screen.findByRole('heading', { level: 1, name: WISHLIST.title });
+      await screen.findByText(text('ru', 'wishlists.view.empty'));
+
+      expect(mainText()).not.toContain(text('ru', 'events.yearly'));
     });
   });
 });

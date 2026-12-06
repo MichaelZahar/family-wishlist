@@ -1,0 +1,565 @@
+import {
+  EVENT_LIMIT,
+  WISHLIST_LIMIT,
+  eventSchema,
+  wishlistSchema,
+  type ErrorEnvelope,
+  type Wishlist,
+  type WishlistsResponse,
+} from '@family-wishlist/shared';
+import { count, eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { event, wishlist } from '../../db/schema/index.js';
+import { createTestApp, type TestApp } from '../../test/app.js';
+import {
+  addMember,
+  createEvent,
+  createFamily,
+  createTwoFamilies,
+  createWishlist,
+  resetDb,
+  sessionCookie,
+  type TestEvent,
+  type TestFamily,
+} from '../../test/factories.js';
+import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import { dbSnapshot } from '../../test/isolation.js';
+
+// F4 T061, L-2 и L-4 с событием. Источник: specs/003-wishlists/tasks.md T061; spec.md US5, Edge
+// Cases, FR-003, FR-022, FR-030, FR-034…FR-036, FR-047; contracts/api.md L-2, L-4, `WishlistInput`,
+// «Уточнения», «Примеры ошибок валидации»; research.md R-7, R-8, R-10, R-13; AC-8, AC-13; D-13,
+// D-15, D-17, D-18; ✅ Q-32, ✅ Q-42, ✅ Q-44. Даты — подмена только `Date` (R-8).
+
+const WISHLIST_KEYS = Object.keys(wishlistSchema.shape).sort();
+const EVENT_KEYS = Object.keys(eventSchema.shape).sort();
+const NOT_FOUND_BODY = { error: { code: 'NOT_FOUND', message: 'NOT_FOUND' } };
+const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+const DAY_MS = 86_400_000;
+
+const NEW_EVENT = { type: 'custom', title: 'Новый год', date: '2099-12-31', yearly: false };
+
+type Owner = { family: TestFamily; profileId: string };
+
+function isoDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+// «Сейчас» — 05:00 UTC текущих суток: «сегодня» в UTC−12 — предыдущие сутки (R-8).
+function freezeClock() {
+  const real = new Date();
+  const now = Date.UTC(real.getUTCFullYear(), real.getUTCMonth(), real.getUTCDate(), 5);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(now);
+
+  return { today: isoDay(now - DAY_MS), yesterday: isoDay(now - 2 * DAY_MS) };
+}
+
+// Событие в ответе — объект `Event` со значениями строки БД.
+function asEvent(row: TestEvent) {
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    date: row.date,
+    yearly: row.yearly,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+describe('F4 T061 L-2 и L-4 с событием', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(method: 'POST' | 'PUT', url: string, payload: unknown, cookie: string) {
+    return ctx.app.inject({
+      method,
+      url,
+      headers: { cookie, origin: ctx.config.appUrl },
+      payload: payload as object,
+    });
+  }
+
+  function postWishlist(payload: unknown, cookie: string) {
+    return send('POST', '/api/wishlists', payload, cookie);
+  }
+
+  function putWishlist(wishlistId: string, payload: unknown, cookie: string) {
+    return send('PUT', `/api/wishlists/${wishlistId}`, payload, cookie);
+  }
+
+  async function getWishlist(wishlistId: string, cookie: string): Promise<Wishlist> {
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/wishlists/${wishlistId}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<Wishlist>();
+  }
+
+  async function listWishlists(cookie: string): Promise<Wishlist[]> {
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/wishlists',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<WishlistsResponse>().wishlists;
+  }
+
+  async function actor(): Promise<{ owner: Owner; cookie: string }> {
+    const { family, admin } = await createFamily(ctx);
+
+    return {
+      owner: { family, profileId: admin.profileId },
+      cookie: await sessionCookie(ctx, admin),
+    };
+  }
+
+  async function eventCount(): Promise<number> {
+    const [row] = await ctx.db.select({ value: count() }).from(event);
+    return row?.value ?? -1;
+  }
+
+  async function wishlistCount(): Promise<number> {
+    const [row] = await ctx.db.select({ value: count() }).from(wishlist);
+    return row?.value ?? -1;
+  }
+
+  async function boundEventId(wishlistId: string): Promise<string | null | undefined> {
+    const [row] = await ctx.db
+      .select({ eventId: wishlist.eventId })
+      .from(wishlist)
+      .where(eq(wishlist.id, wishlistId));
+    return row?.eventId;
+  }
+
+  function expectWishlist(response: TestResponse, status: 200 | 201): Wishlist {
+    expect(response.statusCode).toBe(status);
+    const body = response.json<Wishlist>();
+
+    expect(Object.keys(body).sort()).toEqual(WISHLIST_KEYS);
+    expect(wishlistSchema.safeParse(body).success).toBe(true);
+    if (body.event) expect(Object.keys(body.event).sort()).toEqual(EVENT_KEYS);
+
+    return body;
+  }
+
+  function expectNotFound(response: TestResponse): void {
+    expectEnvelope(response, 404, 'NOT_FOUND');
+    expect(response.json<unknown>()).toEqual(NOT_FOUND_BODY);
+  }
+
+  function expectFields(response: TestResponse, fields: { path: string; code: string }[]) {
+    expectEnvelope(response, 400, 'VALIDATION_ERROR');
+    expect(response.json<ErrorEnvelope>().error.fields).toEqual(fields);
+  }
+
+  async function fillEvents(owner: Owner, total: number) {
+    for (let index = 0; index < total; index += 1) await createEvent(ctx, owner);
+  }
+
+  describe('привязка своего события (FR-003, FR-034, FR-036, AC-8)', () => {
+    it('F4 T061 AC-8, FR-003: L-2 с eventId своего события → 201, event — объект Event; L-1 и L-3 его показывают', async () => {
+      const { owner, cookie } = await actor();
+      const own = await createEvent(ctx, { ...owner, title: 'День рождения', date: '1990-06-15' });
+
+      const body = expectWishlist(
+        await postWishlist({ title: 'На день рождения', eventId: own.id }, cookie),
+        201,
+      );
+
+      expect(body.event).toEqual(asEvent(own));
+      expect(await boundEventId(body.id)).toBe(own.id);
+      expect((await getWishlist(body.id, cookie)).event).toEqual(asEvent(own));
+      expect((await listWishlists(cookie)).find((item) => item.id === body.id)?.event).toEqual(
+        asEvent(own),
+      );
+    });
+
+    it('F4 T061 FR-034: к одному событию привязаны два вишлиста', async () => {
+      const { owner, cookie } = await actor();
+      const own = await createEvent(ctx, owner);
+
+      const first = expectWishlist(
+        await postWishlist({ title: 'Первый', eventId: own.id }, cookie),
+        201,
+      );
+      const second = expectWishlist(
+        await postWishlist({ title: 'Второй', eventId: own.id }, cookie),
+        201,
+      );
+
+      expect(first.event?.id).toBe(own.id);
+      expect(second.event?.id).toBe(own.id);
+      const listed = await listWishlists(cookie);
+      expect(listed.filter((item) => item.event?.id === own.id)).toHaveLength(2);
+    });
+
+    it('F4 T061 FR-036, R-10: L-4 без eventId отвязывает событие (полная замена)', async () => {
+      const { owner, cookie } = await actor();
+      const own = await createEvent(ctx, owner);
+      const list = await createWishlist(ctx, { ...owner, eventId: own.id });
+
+      const body = expectWishlist(
+        await putWishlist(list.id, { title: 'Без события' }, cookie),
+        200,
+      );
+
+      expect(body.event).toBeNull();
+      expect(await boundEventId(list.id)).toBeNull();
+      expect(await eventCount()).toBe(1);
+    });
+
+    it('F4 T061 FR-036: L-4 с eventId: null отвязывает событие', async () => {
+      const { owner, cookie } = await actor();
+      const own = await createEvent(ctx, owner);
+      const list = await createWishlist(ctx, { ...owner, eventId: own.id });
+
+      const body = expectWishlist(
+        await putWishlist(list.id, { title: 'Без события', eventId: null }, cookie),
+        200,
+      );
+
+      expect(body.event).toBeNull();
+      expect(await boundEventId(list.id)).toBeNull();
+    });
+
+    it('F4 T061 FR-036, FR-022: L-4 меняет название и событие на другое своё — ответ и L-3 показывают новые значения', async () => {
+      const { owner, cookie } = await actor();
+      const first = await createEvent(ctx, { ...owner, title: 'Первое' });
+      const second = await createEvent(ctx, { ...owner, title: 'Второе', type: 'anniversary' });
+      const list = await createWishlist(ctx, { ...owner, eventId: first.id, title: 'Старое' });
+
+      const body = expectWishlist(
+        await putWishlist(list.id, { title: 'Новое', eventId: second.id }, cookie),
+        200,
+      );
+
+      expect(body).toMatchObject({ id: list.id, title: 'Новое', event: asEvent(second) });
+      expect(await getWishlist(list.id, cookie)).toMatchObject({
+        title: 'Новое',
+        event: asEvent(second),
+      });
+    });
+  });
+
+  describe('чужое, несуществующее и удалённое событие → 404 (AC-13, D-13, ✅ Q-42)', () => {
+    async function foreignEvent(kind: 'sameFamily' | 'otherFamily') {
+      const { a, b } = await createTwoFamilies(ctx);
+      const owner = { family: a.family, profileId: a.admin.profileId };
+      const foreign =
+        kind === 'sameFamily'
+          ? await createEvent(ctx, { family: a.family, profileId: a.member.profileId })
+          : await createEvent(ctx, { family: b.family, profileId: b.admin.profileId });
+      const own = await createEvent(ctx, owner);
+
+      return { owner, own, foreign, cookie: await sessionCookie(ctx, a.admin) };
+    }
+
+    it.each([
+      ['другого профиля семьи', 'sameFamily'],
+      ['другой семьи', 'otherFamily'],
+    ] as const)(
+      'F4 T061 AC-13, D-13: L-2 с eventId события %s → 404, снимок БД без изменений; своё → 201',
+      async (_title, kind) => {
+        const { own, foreign, cookie } = await foreignEvent(kind);
+        const before = await dbSnapshot(ctx.db);
+
+        expectNotFound(await postWishlist({ title: 'Чужое событие', eventId: foreign.id }, cookie));
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
+
+        expect(
+          expectWishlist(await postWishlist({ title: 'Своё', eventId: own.id }, cookie), 201).event
+            ?.id,
+        ).toBe(own.id);
+      },
+    );
+
+    it.each([
+      ['другого профиля семьи', 'sameFamily'],
+      ['другой семьи', 'otherFamily'],
+    ] as const)(
+      'F4 T061 AC-13, D-13: L-4 с eventId события %s → 404, снимок БД без изменений; своё → 200',
+      async (_title, kind) => {
+        const { owner, own, foreign, cookie } = await foreignEvent(kind);
+        const list = await createWishlist(ctx, { ...owner, title: 'Прежнее' });
+        const before = await dbSnapshot(ctx.db);
+
+        expectNotFound(await putWishlist(list.id, { title: 'Новое', eventId: foreign.id }, cookie));
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
+
+        expect(
+          expectWishlist(
+            await putWishlist(list.id, { title: 'Новое', eventId: own.id }, cookie),
+            200,
+          ).event?.id,
+        ).toBe(own.id);
+      },
+    );
+
+    it('F4 T061 R-13: eventId несуществующего события → 404 в L-2 и L-4; вишлист не создан и не изменён', async () => {
+      const { owner, cookie } = await actor();
+      const list = await createWishlist(ctx, { ...owner, title: 'Прежнее' });
+      const before = await dbSnapshot(ctx.db);
+
+      expectNotFound(await postWishlist({ title: 'Новый', eventId: UNKNOWN_ID }, cookie));
+      expectNotFound(await putWishlist(list.id, { title: 'Новое', eventId: UNKNOWN_ID }, cookie));
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it('F4 T061 R-13: eventId события, удалённого через EV-5 → 404 в L-2 и L-4; вишлист не создан и не изменён', async () => {
+      const { owner, cookie } = await actor();
+      const removedEvent = await createEvent(ctx, owner);
+      const list = await createWishlist(ctx, { ...owner, title: 'Прежнее' });
+      const removed = await ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/events/${removedEvent.id}`,
+        headers: { cookie, origin: ctx.config.appUrl },
+      });
+      expect(removed.statusCode).toBe(204);
+      const before = await dbSnapshot(ctx.db);
+
+      expectNotFound(await postWishlist({ title: 'Новый', eventId: removedEvent.id }, cookie));
+      expectNotFound(
+        await putWishlist(list.id, { title: 'Новое', eventId: removedEvent.id }, cookie),
+      );
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+  });
+
+  describe('прошедшее разовое событие (FR-047, D-18, ✅ Q-44)', () => {
+    it('F4 T061 FR-047, D-18: L-2 с eventId разового события накануне «сегодня» в UTC−12 → 400 { eventId, custom }; вишлист не создан', async () => {
+      const { yesterday } = freezeClock();
+      const { owner, cookie } = await actor();
+      const past = await createEvent(ctx, {
+        ...owner,
+        type: 'custom',
+        date: yesterday,
+        yearly: false,
+      });
+      const before = await dbSnapshot(ctx.db);
+
+      expectFields(await postWishlist({ title: 'Поздно', eventId: past.id }, cookie), [
+        { path: 'eventId', code: 'custom' },
+      ]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it('F4 T061 ✅ Q-45: L-2 с eventId разового события «сегодня» в UTC−12 → 201; ежегодного с прошедшей датой → 201', async () => {
+      const { today, yesterday } = freezeClock();
+      const { owner, cookie } = await actor();
+      const todayEvent = await createEvent(ctx, {
+        ...owner,
+        type: 'custom',
+        date: today,
+        yearly: false,
+      });
+      const yearlyPast = await createEvent(ctx, { ...owner, date: yesterday, yearly: true });
+
+      expect(
+        expectWishlist(
+          await postWishlist({ title: 'Сегодня', eventId: todayEvent.id }, cookie),
+          201,
+        ).event?.id,
+      ).toBe(todayEvent.id);
+      expect(
+        expectWishlist(
+          await postWishlist({ title: 'Ежегодно', eventId: yearlyPast.id }, cookie),
+          201,
+        ).event?.id,
+      ).toBe(yearlyPast.id);
+    });
+
+    it('F4 T061 FR-047, D-18: L-4 с новой привязкой к прошедшему разовому событию → 400 { eventId, custom }; вишлист не изменён', async () => {
+      const { yesterday } = freezeClock();
+      const { owner, cookie } = await actor();
+      const past = await createEvent(ctx, {
+        ...owner,
+        type: 'custom',
+        date: yesterday,
+        yearly: false,
+      });
+      const current = await createEvent(ctx, owner);
+      const list = await createWishlist(ctx, { ...owner, eventId: current.id, title: 'Прежнее' });
+      const before = await dbSnapshot(ctx.db);
+
+      expectFields(await putWishlist(list.id, { title: 'Новое', eventId: past.id }, cookie), [
+        { path: 'eventId', code: 'custom' },
+      ]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it('F4 T061 ✅ Q-44, FR-047: L-4 с текущей привязкой к прошедшему разовому событию и новым названием → 200, привязка сохранена', async () => {
+      const { yesterday } = freezeClock();
+      const { owner, cookie } = await actor();
+      const past = await createEvent(ctx, {
+        ...owner,
+        type: 'custom',
+        date: yesterday,
+        yearly: false,
+      });
+      const list = await createWishlist(ctx, { ...owner, eventId: past.id, title: 'Прежнее' });
+
+      const body = expectWishlist(
+        await putWishlist(list.id, { title: 'Новое', eventId: past.id }, cookie),
+        200,
+      );
+
+      expect(body).toMatchObject({ title: 'Новое', event: asEvent(past) });
+      expect(await boundEventId(list.id)).toBe(past.id);
+    });
+  });
+
+  describe('newEvent — событие из формы вишлиста (FR-030, R-10, ✅ Q-32)', () => {
+    it('F4 T061 FR-030: L-2 с newEvent → событие создано в профиле актора и привязано одним запросом', async () => {
+      const { owner, cookie } = await actor();
+
+      const body = expectWishlist(
+        await postWishlist(
+          { title: 'На праздник', newEvent: { ...NEW_EVENT, title: ' Новый год ' } },
+          cookie,
+        ),
+        201,
+      );
+
+      expect(body.event).toMatchObject(NEW_EVENT);
+      const rows = await ctx.db.select().from(event);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        ...NEW_EVENT,
+        id: body.event?.id,
+        familyId: owner.family.id,
+        profileId: owner.profileId,
+      });
+      expect(await boundEventId(body.id)).toBe(rows[0]?.id);
+    });
+
+    it('F4 T061 FR-030: L-4 с newEvent → событие создано и привязано вместо прежнего', async () => {
+      const { owner, cookie } = await actor();
+      const current = await createEvent(ctx, owner);
+      const list = await createWishlist(ctx, { ...owner, eventId: current.id });
+
+      const body = expectWishlist(
+        await putWishlist(list.id, { title: 'На праздник', newEvent: NEW_EVENT }, cookie),
+        200,
+      );
+
+      expect(body.event).toMatchObject(NEW_EVENT);
+      expect(body.event?.id).not.toBe(current.id);
+      expect(await eventCount()).toBe(2);
+      expect(await boundEventId(list.id)).toBe(body.event?.id);
+    });
+
+    it('F4 T061 FR-032: newEvent разовое с прошедшей датой → 400 { newEvent.date, custom }; событий и вишлистов не добавлено', async () => {
+      const { yesterday } = freezeClock();
+      const { owner, cookie } = await actor();
+      const list = await createWishlist(ctx, { ...owner, title: 'Прежнее' });
+      const before = await dbSnapshot(ctx.db);
+      const newEvent = { ...NEW_EVENT, date: yesterday, yearly: false };
+
+      expectFields(await postWishlist({ title: 'Поздно', newEvent }, cookie), [
+        { path: 'newEvent.date', code: 'custom' },
+      ]);
+      expectFields(await putWishlist(list.id, { title: 'Поздно', newEvent }, cookie), [
+        { path: 'newEvent.date', code: 'custom' },
+      ]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it('F4 T061 R-10: eventId и newEvent вместе → 400 { newEvent, custom }; только newEvent → 201 с событием', async () => {
+      const { owner, cookie } = await actor();
+      const own = await createEvent(ctx, owner);
+
+      expectFields(
+        await postWishlist({ title: 'Оба', eventId: own.id, newEvent: NEW_EVENT }, cookie),
+        [{ path: 'newEvent', code: 'custom' }],
+      );
+      expect(await wishlistCount()).toBe(0);
+
+      // Контроль: без eventId тот же newEvent создаётся и привязывается.
+      expect(
+        expectWishlist(await postWishlist({ title: 'Оба', newEvent: NEW_EVENT }, cookie), 201)
+          .event,
+      ).toMatchObject(NEW_EVENT);
+    });
+
+    it('F4 T061 R-7, D-17: newEvent при 50 событиях → 409 EVENT_LIMIT_REACHED; вишлист не создан и не изменён', async () => {
+      const { owner, cookie } = await actor();
+      await fillEvents(owner, EVENT_LIMIT);
+      const list = await createWishlist(ctx, { ...owner, title: 'Прежнее' });
+      const before = await dbSnapshot(ctx.db);
+
+      expectEnvelope(
+        await postWishlist({ title: 'Новый', newEvent: NEW_EVENT }, cookie),
+        409,
+        'EVENT_LIMIT_REACHED',
+      );
+      expectEnvelope(
+        await putWishlist(list.id, { title: 'Новое', newEvent: NEW_EVENT }, cookie),
+        409,
+        'EVENT_LIMIT_REACHED',
+      );
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it('F4 T061 R-7, R-10, D-15: L-2 с newEvent при 50 вишлистах → 409 WISHLIST_LIMIT_REACHED, событие не создано; после освобождения места — 201 с событием', async () => {
+      const { owner, cookie } = await actor();
+      const lists = [];
+      for (let index = 0; index < WISHLIST_LIMIT; index += 1) {
+        lists.push(await createWishlist(ctx, owner));
+      }
+      const before = await dbSnapshot(ctx.db);
+
+      expectEnvelope(
+        await postWishlist({ title: 'Пятьдесят первый', newEvent: NEW_EVENT }, cookie),
+        409,
+        'WISHLIST_LIMIT_REACHED',
+      );
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+      expect(await eventCount()).toBe(0);
+
+      // Контроль: место освободилось — тот же запрос создаёт вишлист и событие.
+      await ctx.db.delete(wishlist).where(eq(wishlist.id, lists[0]!.id));
+      const body = expectWishlist(
+        await postWishlist({ title: 'Пятьдесят первый', newEvent: NEW_EVENT }, cookie),
+        201,
+      );
+      expect(body.event).toMatchObject(NEW_EVENT);
+      expect(await eventCount()).toBe(1);
+    });
+
+    it('F4 T061 D-17: newEvent — лимит событий по профилю: 50 событий другого участника семьи не мешают', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const member = await addMember(ctx, family);
+      await fillEvents({ family, profileId: admin.profileId }, EVENT_LIMIT);
+
+      const body = expectWishlist(
+        await postWishlist(
+          { title: 'Свой', newEvent: NEW_EVENT },
+          await sessionCookie(ctx, member),
+        ),
+        201,
+      );
+
+      expect(body.event).toMatchObject(NEW_EVENT);
+    });
+  });
+});

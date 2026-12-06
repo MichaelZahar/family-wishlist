@@ -322,3 +322,39 @@ describe('Layout: навигация F4', () => {
     expect(link.getAttribute('href')).toBe('/wishlists');
   });
 });
+
+// F4 T064, T065 · contracts/api.md, «Страницы web»: навигация по порядку — «Мои желания»,
+// «Мои вишлисты», «События», затем пункты F1.
+describe('Layout: навигация F4, события', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F4 T064, T065, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.events на /events (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderLayout(signOutSuccess, { ...ME, profile: { ...ME.profile, language } });
+
+      const nav = await screen.findByRole('navigation', { name: text(language, 'nav.label') });
+      const links = within(nav).getAllByRole('link');
+      expect(links.slice(1, 4).map((link) => link.getAttribute('href'))).toEqual([
+        '/wishes',
+        '/wishlists',
+        '/events',
+      ]);
+      expect(links[3]?.textContent.trim()).toBe(text(language, 'nav.events'));
+    },
+  );
+
+  it('F4 T064: ссылка nav.events есть и у member', async () => {
+    renderLayout(signOutSuccess, { ...ME, role: 'member' });
+
+    const link = await screen.findByRole('link', { name: text('ru', 'nav.events') });
+    expect(link.getAttribute('href')).toBe('/events');
+  });
+
+  it('F4 T064 N-UX-04: подпись nav.events различается между ru и en', () => {
+    expect(text('ru', 'nav.events')).not.toBe(text('en', 'nav.events'));
+  });
+});

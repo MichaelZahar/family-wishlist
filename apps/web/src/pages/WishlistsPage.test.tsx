@@ -4,7 +4,7 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '../i18n';
-import { requestsTo, text } from '../test/page';
+import { eventDateText, requestsTo, text, visibleText } from '../test/page';
 import { jsonResponse, renderWithProviders } from '../test/render';
 import { WishlistsPage } from './WishlistsPage';
 
@@ -111,4 +111,58 @@ describe('WishlistsPage', () => {
 
     expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
   });
+
+  // F4 T065 · User Story 5: элемент списка — событие, название и дата (`EventDate`; FR-003,
+  // FR-038; contracts/api.md, «Страницы web»).
+  it.each(['ru', 'en'] as const)(
+    'F4 T065 AC-8, FR-003, FR-038: у вишлиста с событием — название события и EventDate; без события — нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const [first, second] = LIST.wishlists;
+      renderList({
+        wishlists: [
+          {
+            ...first!,
+            event: {
+              id: '00000000-0000-4000-8000-000000000311',
+              type: 'custom',
+              title: 'Праздник',
+              date: '2027-03-01',
+              yearly: false,
+              createdAt: '2026-12-05T09:00:00.000Z',
+            },
+          },
+          {
+            ...second!,
+            event: {
+              id: '00000000-0000-4000-8000-000000000312',
+              type: 'birthday',
+              title: 'День рождения мамы',
+              date: '1990-06-15',
+              yearly: true,
+              createdAt: '2026-12-05T09:00:00.000Z',
+            },
+          },
+          {
+            id: '00000000-0000-4000-8000-000000000303',
+            title: 'Просто так',
+            event: null,
+            createdAt: '2026-12-05T09:00:00.000Z',
+          },
+        ],
+      });
+      await screen.findByRole('link', { name: 'На Новый год' });
+
+      const item = (title: string) =>
+        visibleText(screen.getByRole('link', { name: title }).closest('li')?.textContent);
+
+      expect(item('На Новый год')).toContain('Праздник');
+      expect(item('На Новый год')).toContain(eventDateText(language, '2027-03-01', false));
+      expect(item('На Новый год')).not.toContain(text(language, 'events.yearly'));
+      expect(item('На день рождения')).toContain('День рождения мамы');
+      expect(item('На день рождения')).toContain(eventDateText(language, '1990-06-15', true));
+      expect(item('На день рождения')).toContain(text(language, 'events.yearly'));
+      expect(item('Просто так')).not.toContain(text(language, 'events.yearly'));
+    },
+  );
 });

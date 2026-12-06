@@ -42,6 +42,17 @@ const WISH = {
 // Вишлист для маршрутов `/wishlists/:wishlistId` (F4 T042). Данные вымышленные (C14).
 const WISHLIST_ID = '00000000-0000-4000-8000-000000000501';
 
+// Событие для маршрута `/events/:eventId/edit` (F4 T064). Данные вымышленные (C14).
+const EVENT_ID = '00000000-0000-4000-8000-000000000831';
+const EVENT = {
+  id: EVENT_ID,
+  type: 'custom',
+  title: 'Выпускной',
+  date: '2099-06-25',
+  yearly: false,
+  createdAt: '2026-12-05T10:00:00.000Z',
+};
+
 describe('AppRoutes', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('ru');
@@ -131,6 +142,38 @@ describe('AppRoutes', () => {
       expect(wishlistRequests).toEqual([]);
     },
   );
+
+  // F4 T064 · User Story 5 (FR-043): маршруты событий под `RequireAuth`; без сессии запросов
+  // EV-1…EV-5 нет. Контроль — с сессией те же пути открывают свои страницы, а не `/`.
+  it.each(['/events', '/events/new', `/events/${EVENT_ID}/edit`])(
+    'F4 T064, FR-043: без сессии %s ведёт на /login, запросов к /api/events нет',
+    async (route) => {
+      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+
+      await expectPage('login.title');
+      const eventRequests = allRequests(fetchMock).filter((request) =>
+        request.url.pathname.startsWith('/api/events'),
+      );
+      expect(eventRequests).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['/events', 'events.list.title'],
+    ['/events/new', 'events.new.title'],
+    [`/events/${EVENT_ID}/edit`, 'events.edit.title'],
+  ])('F4 T064: с сессией %s открывает свою страницу', async (route, titleKey) => {
+    renderWithProviders(<AppRoutes />, {
+      route,
+      me: makeMe(),
+      handlers: {
+        'GET /api/events': () => jsonResponse(200, { events: [] }),
+        [`GET /api/events/${EVENT_ID}`]: () => jsonResponse(200, EVENT),
+      },
+    });
+
+    await expectPage(titleKey);
+  });
 
   it('T032, FR-015: с сессией /wishes/:wishId открывает страницу желания, не ведёт на /', async () => {
     const { fetchMock } = renderWithProviders(<AppRoutes />, {

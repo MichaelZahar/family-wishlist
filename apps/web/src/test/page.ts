@@ -221,3 +221,28 @@ export function expectPreviousSessionCacheRemoved(queryClient: QueryClient): voi
   expect(cached.join('\n')).not.toContain(STALE_FAMILY_MEMBER);
   expect(cached.join('\n')).not.toContain(STALE_INVITATION);
 }
+
+// Пробелы Intl (U+00A0, U+202F) → обычный пробел: сравнение видимого текста.
+export function visibleText(value: string | null | undefined): string {
+  return (value ?? '').replace(/[\u00A0\u202F]/g, ' ').trim();
+}
+
+// Ожидаемый текст даты события (F4, R-18, FR-038): по `Date.UTC` в часовом поясе UTC; разовое —
+// `dateStyle: 'long'`, ежегодное — день и месяц. Пометку `events.yearly` тест проверяет отдельно.
+export function eventDateText(language: Language, date: string, yearly: boolean): string {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  const options: Intl.DateTimeFormatOptions = yearly
+    ? { timeZone: 'UTC', day: 'numeric', month: 'long' }
+    : { timeZone: 'UTC', dateStyle: 'long' };
+  return visibleText(
+    new Intl.DateTimeFormat(language, options).format(Date.UTC(year, month - 1, day)),
+  );
+}
+
+// Локальная календарная дата `YYYY-MM-DD` со сдвигом в днях от текущей (FR-032, FR-048).
+export function localDay(offsetDays = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
