@@ -275,7 +275,7 @@ description: 'Task list for F4 · Вишлисты'
 
 - [x] T073 [US6] Дополнить `listWishes` (`position > <курсор>`) и `poolPage` (курсор W-1 F2, `modules/wishes/cursor.ts`) в `apps/api/src/modules/wishlists/repository.ts`; схемы query L-6 (`wishlistWishesQuerySchema` с `superRefine` через `decodePositionCursor`) и L-9 (`wishPoolQuerySchema` с проверкой F2) в `routes.ts`: невалидный курсор отклоняет схема до обработчика и без сессии. Значения курсора — только параметры Drizzle, без `sql.raw`. Тест T071 зелёный
 - [x] T074 [US6] Добавить «Показать ещё» (`fetchNextPage`) в `apps/web/src/pages/WishlistPage.tsx` и `WishlistAddPage.tsx`; ключ `wishlists.view.loadMore` в `ru.json` и `en.json`. Тест T072 зелёный; при склейке страниц — удаление повторов по `id` с сохранением последнего вхождения в `WishlistPage.tsx` и `WishlistAddPage.tsx`; лимит 50 отметок — по всем загруженным страницам
-- [x] T075 [US6] Дополнить e2e `e2e/wishlists.spec.ts`, блок US6, admin общей семьи: 120 желаний через W-2 и новый вишлист; добавление тремя L-7 по ≤ 50; вишлист показывает 50, «Показать ещё» — 100, ещё раз — 120, кнопки больше нет, повторов нет (AC-9); вишлист удаляется в конце. Расход лимитов: 0 × E-1, 0 × E-10
+- [x] T075 [US6] Дополнить e2e `e2e/wishlists.spec.ts`, блок US6, новая семья (`registerFamily`: пул admin общей семьи делят параллельные файлы, R-1 ревью): 120 желаний через W-2 и новый вишлист; добавление тремя L-7 по ≤ 50; вишлист показывает 50, «Показать ещё» — 100, ещё раз — 120, кнопки больше нет, повторов нет, порядок — порядок добавления по контракту L-7 (AC-9). Расход лимитов: 1 × E-1, 0 × E-10
 
 **Checkpoint**: AC-9, SC-006 проходят; все user stories работают
 

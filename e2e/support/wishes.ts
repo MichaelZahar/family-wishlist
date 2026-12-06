@@ -86,3 +86,26 @@ export async function deleteWishesViaApi(page: Page, wishIds: readonly string[])
 export function poolItems(page: Page) {
   return page.getByRole('main').getByRole('listitem');
 }
+
+// Желания пула в порядке W-1 (F2: `created_at` и `id` по убыванию) — обходом всех страниц.
+export async function listPoolIdsViaApi(page: Page): Promise<string[]> {
+  const result = await page.evaluate(async () => {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const url: string =
+        cursor === null ? '/api/wishes' : `/api/wishes?cursor=${encodeURIComponent(cursor)}`;
+      const response = await fetch(url, { credentials: 'include' });
+      if (response.status !== 200) return { status: response.status, ids };
+      const page = (await response.json()) as {
+        wishes: { id: string }[];
+        nextCursor: string | null;
+      };
+      ids.push(...page.wishes.map((wish) => wish.id));
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+    return { status: 200, ids };
+  });
+  expect(result.status, 'ответ W-1 `GET /api/wishes`').toBe(200);
+  return result.ids;
+}

@@ -151,7 +151,8 @@ export function WishlistForm({ initial, onSubmit }: WishlistFormProps) {
       );
       const found = parsed.success ? NO_ERRORS : collectErrors(issuePaths(parsed.error.issues));
       const errors: FormErrors = { ...found, newEvent: { ...found.newEvent, ...checked.errors } };
-      if (!parsed.success || hasErrors(errors)) return { ok: false, errors };
+      // Отказ схемы события без ошибки на его полях — тоже отказ: `newEvent` не теряется молча.
+      if (!parsed.success || checked.errors || hasErrors(errors)) return { ok: false, errors };
       return { ok: true, input: parsed.data };
     }
     const eventId = choice === NO_EVENT ? null : choice;

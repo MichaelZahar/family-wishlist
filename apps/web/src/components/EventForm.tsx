@@ -53,6 +53,8 @@ export function EventForm({ initial, onSubmit }: EventFormProps) {
     const keepDate = initial && !initial.yearly ? initial.date : undefined;
     const checked = checkEvent(trimmed, keepDate);
     if (checked.errors) {
+      // Отказ схемы без ошибки на полях формы — общий текст над формой, запроса нет.
+      if (Object.keys(checked.errors).length === 0) setFormError('errors.validation.generic');
       showErrors(checked.errors);
       return;
     }

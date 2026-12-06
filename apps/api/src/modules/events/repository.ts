@@ -21,7 +21,7 @@ export function eventInScope(scope: ProfileScope) {
 }
 
 // Поля ответа: без familyId, profileId (R-17).
-const eventColumns = {
+export const eventColumns = {
   id: event.id,
   type: event.type,
   title: event.title,
@@ -30,7 +30,7 @@ const eventColumns = {
   createdAt: event.createdAt,
 };
 
-type EventRow = {
+export type EventRow = {
   id: string;
   type: string;
   title: string;
@@ -40,7 +40,7 @@ type EventRow = {
 };
 
 // Тип в БД ограничивает CHECK, список — eventSchema при сериализации ответа.
-function toEvent(row: EventRow): Event {
+export function toEvent(row: EventRow): Event {
   return {
     id: row.id,
     type: row.type as EventType,

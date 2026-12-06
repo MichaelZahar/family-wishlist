@@ -3,10 +3,13 @@ import type { Page } from '@playwright/test';
 import {
   expect,
   expectLoginPage,
+  registerFamily,
   signOut,
   submitLogin,
   t,
   test,
+  uniqueAccount,
+  uniqueFamilyName,
   uniqueSuffix,
 } from './support/app.ts';
 import {
@@ -18,6 +21,7 @@ import {
   createWishesViaApi,
   createWishViaApi,
   deleteWishesViaApi,
+  listPoolIdsViaApi,
   poolItems,
 } from './support/wishes.ts';
 import {
@@ -39,7 +43,7 @@ import {
 // контекста страницы: лимитов частоты у этих роутов нет (quickstart.md, «Автоматическая проверка»).
 // Сценарий удаляет созданные вишлисты в конце (L-5, T058): у профиля ≤ 50 вишлистов (D-15).
 // Сценарии проверяют только свои вишлисты и желания: профили общей семьи делят сценарии.
-// Расход лимитов (файл): 0 × E-1, 0 × E-10.
+// Расход лимитов (файл): 1 × E-1 (US6), 0 × E-10.
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const WISHLIST_URL = new RegExp(`/wishlists/(${UUID})$`);
@@ -86,7 +90,8 @@ test.describe('US1: пустой список вишлистов', () => {
 test.describe('US1: вишлист из желаний пула', () => {
   // T038 · User Story 1 · quickstart.md, шаги 2–4 (AC-1, AC-2, AC-15; FR-001, FR-008, FR-014,
   // FR-016, FR-020, FR-021). Admin общей семьи; желания — через W-2.
-  // Вишлист сценария удаляется в конце (L-5, T058). Расход лимитов: 0 × E-1, 0 × E-10.
+  // Вишлист и желания сценария удаляются в конце (L-5, W-5; T058, R-1 ревью).
+  // Расход лимитов: 0 × E-1, 0 × E-10.
   test.use({ storageState: SHARED_ADMIN_STATE });
 
   test('AC-1, AC-2: создать вишлист, добавить 5 желаний из пула; повторный выбор — «уже в вишлисте»', async ({
@@ -184,8 +189,13 @@ test.describe('US1: вишлист из желаний пула', () => {
         ).toHaveCount(0);
       });
     } finally {
-      // T058: очистка — вишлист сценария (D-15).
+      // T058: очистка — вишлист сценария (D-15); R-1 ревью: и шесть желаний — пул admin делят
+      // сценарии других файлов.
       if (wishlistId) await deleteWishlistsViaApi(page, [wishlistId]);
+      await deleteWishesViaApi(
+        page,
+        wishes.map((wish) => wish.id),
+      );
     }
   });
 
@@ -400,6 +410,8 @@ test.describe('US3: желание в нескольких вишлистах', 
       });
     } finally {
       await deleteWishlistsViaApi(page, [husband.id, friends.id]);
+      // Желание удаляет сам сценарий; при раннем провале — очистка (R-1 ревью), 404 допустим.
+      await deleteWishesViaApi(page, [wish.id]);
     }
   });
 });
@@ -502,6 +514,7 @@ test.describe('US4: изменение и удаление вишлиста', ()
       });
     } finally {
       await deleteWishlistsViaApi(page, [wishlist.id]);
+      await deleteWishesViaApi(page, [wish.id]);
     }
   });
 });
@@ -653,63 +666,61 @@ test.describe('US5: повод и дата', () => {
 });
 
 test.describe('US6: большой вишлист', () => {
-  // T075 · User Story 6 (AC-9; FR-013, FR-019). Admin общей семьи: 120 желаний — W-2, вишлист —
-  // L-2, добавление — три L-7 по ≤ 50. В конце вишлист (L-5) и желания сценария (W-5) удаляются:
-  // пул admin делят сценарии. Расход лимитов: 0 × E-1, 0 × E-10.
-  test.use({ storageState: SHARED_ADMIN_STATE });
+  // T075 · User Story 6 (AC-9; FR-013, FR-014, FR-019). Новая семья — регистрация: 120 желаний в
+  // пуле admin общей семьи сдвинули бы первую страницу пула для сценариев других файлов, которые
+  // идут параллельно (R-1 ревью). 120 желаний — W-2, вишлист — L-2, добавление — три L-7 по ≤ 50.
+  // Ожидаемый порядок — по контракту L-7 (R-6): каждый пакет — в конец, внутри пакета — в порядке
+  // пула (W-1). Расход лимитов: 1 × E-1, 0 × E-10.
 
   const TOTAL = 120;
+  const BATCH = 50;
 
-  test('AC-9: вишлист показывает 50, «Показать ещё» — 100, ещё раз — 120; кнопки больше нет, повторов нет', async ({
+  test('AC-9: вишлист показывает 50, «Показать ещё» — 100, ещё раз — 120; кнопки больше нет, повторов нет, порядок добавления', async ({
     page,
   }) => {
     test.setTimeout(120_000);
     const suffix = uniqueSuffix();
+    await registerFamily(page, uniqueAccount('wishlists-many'), uniqueFamilyName());
     const titles = Array.from(
       { length: TOTAL },
       (_, index) => `Подарок ${String(index + 1).padStart(3, '0')} ${suffix}`,
     );
-    await page.goto('/');
     const wishes = await createWishesViaApi(
       page,
       titles.map((title) => ({ title })),
     );
     expect(wishes).toHaveLength(TOTAL);
     const wishlist = await createWishlistViaApi(page, `Большой вишлист ${suffix}`);
+    const ids = wishes.map((wish) => wish.id);
+    expect(await addWishesViaApi(page, wishlist.id, ids)).toBe(3);
 
-    try {
-      expect(
-        await addWishesViaApi(
-          page,
-          wishlist.id,
-          wishes.map((wish) => wish.id),
-        ),
-      ).toBe(3);
-
-      await page.goto(`/wishlists/${wishlist.id}`);
-      const items = listItems(page);
-      const loadMore = page
-        .getByRole('main')
-        .getByRole('button', { name: t('wishlists.view.loadMore'), exact: true });
-
-      await expect(items).toHaveCount(50);
-      await loadMore.click();
-      await expect(items).toHaveCount(100);
-      await expect(loadMore).toBeEnabled();
-      await loadMore.click();
-      await expect(items).toHaveCount(TOTAL);
-      await expect(loadMore).toHaveCount(0);
-
-      const shown = await items.getByRole('link').allTextContents();
-      expect(shown).toHaveLength(TOTAL);
-      expect(new Set(shown).size).toBe(TOTAL);
-      expect([...shown].sort()).toEqual([...titles].sort());
-    } finally {
-      await deleteWishlistsViaApi(page, [wishlist.id]);
-      await deleteWishesViaApi(
-        page,
-        wishes.map((wish) => wish.id),
-      );
+    // Порядок по контракту: пакеты L-7 по порядку отправки, внутри — порядок пула.
+    const poolRank = new Map((await listPoolIdsViaApi(page)).map((id, rank) => [id, rank]));
+    const titleOf = new Map(wishes.map((wish) => [wish.id, wish.title]));
+    const expected: string[] = [];
+    for (let start = 0; start < TOTAL; start += BATCH) {
+      const batch = ids
+        .slice(start, start + BATCH)
+        .sort((left, right) => (poolRank.get(left) ?? 0) - (poolRank.get(right) ?? 0));
+      expected.push(...batch.map((id) => titleOf.get(id) ?? ''));
     }
+
+    await page.goto(`/wishlists/${wishlist.id}`);
+    const items = listItems(page);
+    const loadMore = page
+      .getByRole('main')
+      .getByRole('button', { name: t('wishlists.view.loadMore'), exact: true });
+
+    await expect(items).toHaveCount(50);
+    await loadMore.click();
+    await expect(items).toHaveCount(100);
+    await expect(loadMore).toBeEnabled();
+    await loadMore.click();
+    await expect(items).toHaveCount(TOTAL);
+    await expect(loadMore).toHaveCount(0);
+
+    const shown = (await items.getByRole('link').allTextContents()).map((title) => title.trim());
+    expect(new Set(shown).size).toBe(TOTAL);
+    expect(shown).toEqual(expected);
   });
 });

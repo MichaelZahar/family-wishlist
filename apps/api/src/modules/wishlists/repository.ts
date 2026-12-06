@@ -16,9 +16,12 @@ import { AppError } from '../../plugins/errors.js';
 import { isPastOneTime } from '../events/dates.js';
 import {
   customFieldError,
+  eventColumns,
   findEventForBinding,
   insertEventWithinLimit,
   lockProfile,
+  toEvent,
+  type EventRow,
   type EventValues,
   type Tx,
 } from '../events/repository.js';
@@ -58,54 +61,25 @@ function eventOfWishlist(scope: ProfileScope) {
   );
 }
 
-// Поля ответа: без familyId, ownerProfileId (C13, R-17).
+// Поля ответа: без familyId, ownerProfileId (C13, R-17). Вложенный объект LEFT JOIN Drizzle
+// возвращает null, если у вишлиста нет события области.
 const wishlistColumns = {
   id: wishlist.id,
   title: wishlist.title,
   createdAt: wishlist.createdAt,
-  eventId: event.id,
-  eventType: event.type,
-  eventTitle: event.title,
-  eventDate: event.date,
-  eventYearly: event.yearly,
-  eventCreatedAt: event.createdAt,
+  event: eventColumns,
 };
 
-type WishlistRow = {
+function toWishlist(row: {
   id: string;
   title: string;
   createdAt: Date;
-  eventId: string | null;
-  eventType: string | null;
-  eventTitle: string | null;
-  eventDate: string | null;
-  eventYearly: boolean | null;
-  eventCreatedAt: Date | null;
-};
-
-// Тип события в БД ограничивает CHECK, список — eventSchema при сериализации ответа.
-function toWishlist(row: WishlistRow): Wishlist {
-  const linked =
-    row.eventId !== null &&
-    row.eventType !== null &&
-    row.eventTitle !== null &&
-    row.eventDate !== null &&
-    row.eventYearly !== null &&
-    row.eventCreatedAt !== null;
-
+  event: EventRow | null;
+}): Wishlist {
   return {
     id: row.id,
     title: row.title,
-    event: linked
-      ? {
-          id: row.eventId as string,
-          type: row.eventType as Event['type'],
-          title: row.eventTitle as string,
-          date: row.eventDate as string,
-          yearly: row.eventYearly as boolean,
-          createdAt: (row.eventCreatedAt as Date).toISOString(),
-        }
-      : null,
+    event: row.event ? toEvent(row.event) : null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -157,15 +131,18 @@ function eventBinding(input: WishlistInputValues): EventBinding {
   return { kind: 'none' };
 }
 
-async function checkExistingEvent(
-  tx: Tx,
-  scope: ProfileScope,
-  eventId: string,
-  currentEventId: string | null,
-  now: Date,
-): Promise<void> {
+// Событие из тела блокируется FOR KEY SHARE до строки вишлиста: порядок блокировок
+// профиль → событие → вишлист един с EV-5 (DELETE события, затем SET NULL у вишлистов) — без цикла
+// ожидания (S-5). Вне области — 404.
+async function lockBoundEvent(tx: Tx, scope: ProfileScope, eventId: string): Promise<Event> {
   const found = await findEventForBinding(tx, scope, eventId);
   if (!found) throw new AppError('NOT_FOUND');
+
+  return found;
+}
+
+// D-18, FR-047: прошедшее разовое событие — 400 { eventId }, кроме текущей привязки вишлиста.
+function checkEventDate(found: Event, currentEventId: string | null, now: Date): void {
   if (found.id !== currentEventId && isPastOneTime(found, now)) {
     throw customFieldError('eventId');
   }
@@ -202,7 +179,7 @@ async function createWishlist(
     await lockProfile(tx, scope);
 
     if (binding.kind === 'existing') {
-      await checkExistingEvent(tx, scope, binding.eventId, null, now);
+      checkEventDate(await lockBoundEvent(tx, scope, binding.eventId), null, now);
     }
 
     const [counted] = await tx
@@ -365,8 +342,10 @@ async function poolPage(
 }
 
 // L-4 (FR-022, FR-023, FR-036, R-10): полная замена названия и события; created_at не меняется.
-// Блокировки — в порядке L-2: профиль (только при newEvent), затем строка вишлиста.
-// Порядок отказов: вишлист или событие вне области — 404, прошедшая дата — 400, 50 событий — 409.
+// Блокировки — профиль (только при newEvent) → событие из eventId (KEY SHARE) → строка вишлиста,
+// как в L-2 и EV-5 (S-5). Новое событие вставляется после блокировки вишлиста: строки ещё нет,
+// ждать её никто не может. Порядок отказов: событие или вишлист вне области — 404 (один ответ),
+// прошедшая дата — 400, 50 событий — 409.
 // Вишлист вне области — null.
 async function updateWishlist(
   db: Db,
@@ -379,6 +358,8 @@ async function updateWishlist(
 
   return db.transaction(async (tx) => {
     if (binding.kind === 'new') await lockProfile(tx, scope);
+    const bound =
+      binding.kind === 'existing' ? await lockBoundEvent(tx, scope, binding.eventId) : null;
 
     const [current] = await tx
       .select({ id: wishlist.id, eventId: wishlist.eventId })
@@ -388,9 +369,9 @@ async function updateWishlist(
     if (!current) return null;
 
     let eventId: string | null = null;
-    if (binding.kind === 'existing') {
-      await checkExistingEvent(tx, scope, binding.eventId, current.eventId, now);
-      eventId = binding.eventId;
+    if (bound) {
+      checkEventDate(bound, current.eventId, now);
+      eventId = bound.id;
     } else if (binding.kind === 'new') {
       if (isPastOneTime(binding.input, now)) throw customFieldError('newEvent.date');
       eventId = (await insertEventWithinLimit(tx, scope, binding.input)).id;

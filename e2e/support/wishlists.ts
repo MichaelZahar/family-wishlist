@@ -1,6 +1,12 @@
 import { expect, type Page } from '@playwright/test';
 
 import { t } from './app.ts';
+import {
+  createWishViaApi,
+  deleteWishesViaApi,
+  type CreatedWish,
+  type WishRequest,
+} from './wishes.ts';
 
 // Вишлисты и события F4 без UI: L-1, L-2, L-5, L-7, EV-1, EV-2, EV-5 из контекста страницы (specs/003-wishlists/quickstart.md,
 // «Автоматическая проверка»). Запрос `fetch` страницы несёт её cookie сессии и заголовок `Origin`
@@ -15,21 +21,29 @@ export interface CreatedWishlist {
 }
 
 // Страница должна быть открыта на адресе приложения (любой путь): иначе `Origin` чужой.
-export async function createWishlistViaApi(page: Page, title: string): Promise<CreatedWishlist> {
-  const result = await page.evaluate(async (wishlistTitle) => {
-    const response = await fetch('/api/wishlists', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: wishlistTitle }),
-    });
-    if (response.status !== 201) {
-      // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
-      return { status: response.status, body: await response.text(), created: null };
-    }
-    const wishlist = (await response.json()) as { id: string; title: string };
-    return { status: 201, body: null, created: { id: wishlist.id, title: wishlist.title } };
-  }, title);
+// `eventId` — привязка к своему событию (L-2, FR-003).
+export async function createWishlistViaApi(
+  page: Page,
+  title: string,
+  eventId?: string,
+): Promise<CreatedWishlist> {
+  const result = await page.evaluate(
+    async (body) => {
+      const response = await fetch('/api/wishlists', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (response.status !== 201) {
+        // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
+        return { status: response.status, body: await response.text(), created: null };
+      }
+      const wishlist = (await response.json()) as { id: string; title: string };
+      return { status: 201, body: null, created: { id: wishlist.id, title: wishlist.title } };
+    },
+    eventId === undefined ? { title } : { title, eventId },
+  );
   expect({ status: result.status, body: result.body }, 'ответ L-2 `POST /api/wishlists`').toEqual({
     status: 201,
     body: null,
@@ -196,4 +210,34 @@ export function eventDateText(date: string, yearly: boolean): string {
     ? { timeZone: 'UTC', day: 'numeric', month: 'long' }
     : { timeZone: 'UTC', dateStyle: 'long' };
   return new Intl.DateTimeFormat('ru', options).format(Date.UTC(year, month - 1, day));
+}
+
+// Набор для страниц F4 (a11y, мобильная ширина): желание, будущее событие и вишлист с этим
+// событием и желанием. Удаляется `deleteWishlistFixture` в `finally`.
+export interface WishlistFixture {
+  wish: CreatedWish;
+  event: CreatedEvent;
+  wishlist: CreatedWishlist;
+}
+
+export async function createWishlistFixture(
+  page: Page,
+  titles: { wish: WishRequest; event: string; wishlist: string },
+): Promise<WishlistFixture> {
+  const wish = await createWishViaApi(page, titles.wish);
+  const event = await createEventViaApi(page, {
+    type: 'birthday',
+    title: titles.event,
+    date: localDate({ years: 1 }),
+    yearly: true,
+  });
+  const wishlist = await createWishlistViaApi(page, titles.wishlist, event.id);
+  await addWishesViaApi(page, wishlist.id, [wish.id]);
+  return { wish, event, wishlist };
+}
+
+export async function deleteWishlistFixture(page: Page, fixture: Partial<WishlistFixture>) {
+  if (fixture.wishlist) await deleteWishlistsViaApi(page, [fixture.wishlist.id]);
+  if (fixture.event) await deleteEventsViaApi(page, [fixture.event.id]);
+  if (fixture.wish) await deleteWishesViaApi(page, [fixture.wish.id]);
 }
