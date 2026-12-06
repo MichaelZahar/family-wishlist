@@ -77,7 +77,7 @@ export function WishlistAddPage() {
         </p>
       )}
       {pool.status === 'success' && wishes.length === 0 && <p>{t('wishes.pool.empty')}</p>}
-      <p role="status" className="form-status">
+      <p role="status" className="selection-note">
         {limitReached ? t('wishlists.add.selectionLimit') : ''}
       </p>
       {wishes.length > 0 && (
