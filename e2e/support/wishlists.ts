@@ -1,6 +1,7 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
-import { t } from './app.ts';
+import { expectNoHorizontalScroll, routeProfileLanguage, t, uniqueSuffix } from './app.ts';
+import { translate, type Language } from './i18n.ts';
 import {
   createWishViaApi,
   deleteWishesViaApi,
@@ -240,4 +241,130 @@ export async function deleteWishlistFixture(page: Page, fixture: Partial<Wishlis
   if (fixture.wishlist) await deleteWishlistsViaApi(page, [fixture.wishlist.id]);
   if (fixture.event) await deleteEventsViaApi(page, [fixture.event.id]);
   if (fixture.wish) await deleteWishesViaApi(page, [fixture.wish.id]);
+}
+
+// Ручной проход F3, шаг 27 (2026-12-06): длинное название (200) и ссылка (2000 символов, без мест
+// переноса) — кнопка «Исключить» в строке желания сжималась, подпись переносилась по слогам.
+export const LONG_LINK_URL_LENGTH = 2000;
+
+export function longLinkWish(suffix: string): WishRequest {
+  const title = `Длинное название ${suffix} ${'оченьдлинноеназваниежелания'.repeat(10)}`
+    .slice(0, 200)
+    .trim();
+  const head = `https://shop.example.test/item/${suffix}/`;
+  const tail = `?run=${suffix}`;
+  const url = `${head}${'a'.repeat(LONG_LINK_URL_LENGTH - head.length - tail.length)}${tail}`;
+  return { title, url, store: `Магазин-${'м'.repeat(100)}`.slice(0, 100), parseStatus: 'success' };
+}
+
+interface ButtonMeasure {
+  // Число строк подписи: строки текста — разные `top` прямоугольников Range.
+  lines: number;
+  scrollWidth: number;
+  clientWidth: number;
+  left: number;
+  right: number;
+  height: number;
+}
+
+async function measureButton(button: Locator): Promise<ButtonMeasure> {
+  return button.evaluate((element) => {
+    type Rect = { top: number; left: number; right: number; width: number; height: number };
+    type Range = { selectNodeContents(node: unknown): void; getClientRects(): ArrayLike<Rect> };
+    const { document } = globalThis as unknown as { document: { createRange(): Range } };
+    const box = element as unknown as {
+      scrollWidth: number;
+      clientWidth: number;
+      getBoundingClientRect(): Rect;
+    };
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const tops = new Set(
+      Array.from(range.getClientRects())
+        .filter((rect) => rect.width > 0 && rect.height > 0)
+        .map((rect) => Math.round(rect.top)),
+    );
+    const rect = box.getBoundingClientRect();
+    return {
+      lines: tops.size,
+      scrollWidth: box.scrollWidth,
+      clientWidth: box.clientWidth,
+      left: rect.left,
+      right: rect.right,
+      height: rect.height,
+    };
+  });
+}
+
+// Кнопка «Исключить» строки желания на `/wishlists/:wishlistId` видна целиком: подпись в одну
+// строку и не обрезана, кнопка внутри строки, высота — как у кнопки строки-образца с коротким
+// названием. `label` — подпись в языке страницы.
+export async function expectRemoveButtonFits(row: Locator, reference: Locator, label: string) {
+  const button = row.getByRole('button', { name: label, exact: true });
+  const referenceButton = reference.getByRole('button', { name: label, exact: true });
+  await expect(button).toBeVisible();
+  await expect(button).toHaveText(label);
+  await expect(referenceButton).toBeVisible();
+
+  const measure = await measureButton(button);
+  const sample = await measureButton(referenceButton);
+  const rowBox = await row.boundingBox();
+  expect(rowBox, 'строка желания на странице').not.toBeNull();
+  const { x, width } = rowBox ?? { x: 0, width: 0 };
+
+  expect(sample.lines, `подпись «${label}» строки-образца — одна строка`).toBe(1);
+  expect(measure.lines, `подпись «${label}» — одна строка`).toBe(1);
+  expect(
+    measure.scrollWidth,
+    `подпись «${label}» не обрезана: scrollWidth ≤ clientWidth`,
+  ).toBeLessThanOrEqual(measure.clientWidth);
+  expect(
+    Math.abs(measure.height - sample.height),
+    `высота кнопки «${label}» (${String(measure.height)}) — как у строки-образца (${String(sample.height)})`,
+  ).toBeLessThanOrEqual(1);
+  expect(measure.left, 'кнопка не выходит за левый край строки').toBeGreaterThanOrEqual(x - 0.5);
+  expect(measure.right, 'кнопка не выходит за правый край строки').toBeLessThanOrEqual(
+    x + width + 0.5,
+  );
+}
+
+// Сценарий шага 27 на текущей ширине окна: вишлист из желания `longLinkWish` и желания-образца
+// с коротким названием (L-2, L-7, W-2), страница — на языке `language` (`routeProfileLanguage`).
+// Данные создаются внутри `try` и удаляются в `finally` (пул admin делят сценарии).
+// Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6.
+export async function expectLongLinkRemoveButtonFits(page: Page, language: Language) {
+  const label = translate(language, 'wishlists.view.removeWish');
+  await routeProfileLanguage(page, language);
+  const run = uniqueSuffix();
+  await page.goto('/');
+  const wishIds: string[] = [];
+  const wishlistIds: string[] = [];
+  try {
+    const long = await createWishViaApi(page, longLinkWish(run));
+    wishIds.push(long.id);
+    const short = await createWishViaApi(page, { title: `Коротко ${run}` });
+    wishIds.push(short.id);
+    const wishlist = await createWishlistViaApi(page, `Длинная ссылка ${run}`);
+    wishlistIds.push(wishlist.id);
+    await addWishesViaApi(page, wishlist.id, [long.id, short.id]);
+
+    await page.goto(`/wishlists/${wishlist.id}`);
+    await expect(page.locator('html')).toHaveAttribute('lang', language);
+    await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+    // Состав загружен: проверки строк — после ответа L-6.
+    await expect(page.getByRole('main').getByRole('status')).toHaveCount(0);
+    const rowOf = (title: string) =>
+      listItems(page).filter({ has: page.getByRole('link', { name: title, exact: true }) });
+    const row = rowOf(long.title);
+    const reference = rowOf(short.title);
+    await expect(row).toHaveCount(1);
+    await expect(reference).toHaveCount(1);
+    await expect(row.getByRole('link', { name: long.title, exact: true })).toBeVisible();
+
+    await expectRemoveButtonFits(row, reference, label);
+    await expectNoHorizontalScroll(page);
+  } finally {
+    await deleteWishlistsViaApi(page, wishlistIds);
+    await deleteWishesViaApi(page, wishIds);
+  }
 }

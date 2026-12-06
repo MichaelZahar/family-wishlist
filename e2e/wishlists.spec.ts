@@ -32,6 +32,7 @@ import {
   deleteEventsViaApi,
   deleteWishlistsViaApi,
   eventDateText,
+  expectLongLinkRemoveButtonFits,
   listEventsViaApi,
   listItems,
   listWishlistsViaApi,
@@ -873,4 +874,15 @@ test.describe('F3 US3: картинка и магазин в вишлисте', 
       await deleteWishesViaApi(page, wishIds);
     }
   });
+
+  // Ручной проход F3, шаг 27: при длинном названии и ссылке кнопка «Исключить» сжималась,
+  // подпись переносилась по слогам. Окно — Desktop Chrome; язык страницы — подмена E-2
+  // (`routeProfileLanguage`), профиль admin не меняется.
+  for (const language of ['ru', 'en'] as const) {
+    test(`FR-049, шаг 27 (${language}): название 200 и ссылка 2000 символов — кнопка «Исключить» целиком в строке, подпись в одну строку, без горизонтальной прокрутки`, async ({
+      page,
+    }) => {
+      await expectLongLinkRemoveButtonFits(page, language);
+    });
+  }
 });

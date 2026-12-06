@@ -36,6 +36,7 @@ import {
   createWishlistViaApi,
   deleteWishlistFixture,
   deleteWishlistsViaApi,
+  expectLongLinkRemoveButtonFits,
   listItems,
   type WishlistFixture,
 } from './support/wishlists.ts';
@@ -426,6 +427,16 @@ test.describe('F3: admin общей семьи', () => {
       await deleteWishesViaApi(page, wishIds);
     }
   });
+
+  // Ручной проход F3, шаг 27: при длинном названии и ссылке кнопка «Исключить» сжималась,
+  // подпись переносилась по слогам. Язык страницы — подмена E-2 (`routeProfileLanguage`).
+  for (const language of ['ru', 'en'] as const) {
+    test(`F3 T095 FR-049, N-UX-01, шаг 27 (${language}): «/wishlists/:wishlistId» при 360 px — название 200 и ссылка 2000 символов, кнопка «Исключить» целиком в строке, подпись в одну строку`, async ({
+      page,
+    }) => {
+      await expectLongLinkRemoveButtonFits(page, language);
+    });
+  }
 });
 
 // Длинное название без пробелов в конце: проверка переноса в узкой колонке.

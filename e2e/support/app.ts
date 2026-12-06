@@ -222,3 +222,23 @@ export async function expectNoHorizontalScroll(page: Page) {
   );
   expect(fits, `горизонтальная прокрутка на ${new URL(page.url()).pathname}`).toBe(true);
 }
+
+// Язык интерфейса страницы без изменения профиля: ответ E-2 `GET /api/me` подменяется
+// (`profile.language`), язык следует за профилем (FR-028). Профили общей семьи делят сценарии:
+// PATCH `/api/me` поменял бы язык параллельным сценариям.
+export async function routeProfileLanguage(page: Page, language: Language) {
+  await page.route('**/api/me', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    if (response.status() !== 200) {
+      await route.fulfill({ response });
+      return;
+    }
+    const me = (await response.json()) as { profile: { language: Language } };
+    me.profile.language = language;
+    await route.fulfill({ response, json: me });
+  });
+}
