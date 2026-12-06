@@ -4,13 +4,36 @@ import {
   type Wishlist,
   type WishlistWishesResponse,
 } from '@family-wishlist/shared';
-import { fireEvent, screen, within } from '@testing-library/react';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
+import {
+  wishlistsQueryKey,
+  wishlistWishesQueryKey,
+  wishWishlistsQueryKey,
+} from '../api/query-keys';
 import i18n from '../i18n';
-import { findAlert, requestsTo, text } from '../test/page';
-import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
+import {
+  deferredResponse,
+  expectNoBody,
+  findAlert,
+  findButton,
+  findDialog,
+  queryDialog,
+  requestsTo,
+  text,
+  urlOf,
+  writeRequests,
+} from '../test/page';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandlers,
+  type FetchMock,
+} from '../test/render';
 import { WishlistPage } from './WishlistPage';
 
 // F4 T031 · User Story 1, L-3 `GET /api/wishlists/:wishlistId`, L-6 `GET /api/wishlists/:wishlistId/wishes`
@@ -23,6 +46,8 @@ const CONCRETE_URL = 'https://Example.test/A%20b/?q=1#x';
 const ADD_PAGE = 'страница добавления из пула';
 const WISH_PAGE = 'страница желания';
 const LIST_PAGE = 'список вишлистов';
+const EDIT_PAGE = 'страница изменения вишлиста';
+const WISHES_PATH = `/api/wishlists/${WISHLIST_ID}/wishes`;
 
 const WISHLIST: Wishlist = wishlistSchema.parse({
   id: WISHLIST_ID,
@@ -65,6 +90,7 @@ function TestRoutes() {
       <Route path="/wishlists/:wishlistId/add" element={<p>{ADD_PAGE}</p>} />
       <Route path="/wishes/:wishId" element={<p>{WISH_PAGE}</p>} />
       <Route path="/wishlists" element={<p>{LIST_PAGE}</p>} />
+      <Route path="/wishlists/:wishlistId/edit" element={<p>{EDIT_PAGE}</p>} />
     </Routes>
   );
 }
@@ -240,5 +266,303 @@ describe('WishlistPage', () => {
       screen.getByRole('link', { name: text('ru', 'wishlists.view.backToList') }),
     ).toBeDefined();
     expectNoWishlistData();
+  });
+
+  // --- Общие помощники T049, T055, T072 ---
+
+  function wishItem(index: number, title: string) {
+    return {
+      id: `00000000-0000-4000-8000-${String(900 + index).padStart(12, '0')}`,
+      title,
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      createdAt: '2026-12-05T10:00:00.000Z',
+    };
+  }
+
+  // Ключ запроса покрыт инвалидацией: префикс ключа вызова совпадает, `exact` не задан.
+  function invalidates(
+    spy: MockInstance<QueryClient['invalidateQueries']>,
+    key: QueryKey,
+  ): boolean {
+    return spy.mock.calls.some(([filters]) => {
+      const options: { queryKey?: QueryKey; exact?: boolean } = filters ?? {};
+      const prefix = options.queryKey ?? [];
+      if (options.exact && prefix.length !== key.length) return false;
+      return prefix.every((part, index) => JSON.stringify(part) === JSON.stringify(key[index]));
+    });
+  }
+
+  function renderWith(handlers: FetchHandlers) {
+    return renderWithProviders(<TestRoutes />, {
+      route: `/wishlists/${WISHLIST_ID}`,
+      handlers: {
+        [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, WISHLIST),
+        ...handlers,
+      },
+    });
+  }
+
+  function titlesInOrder(): (string | undefined)[] {
+    return screen
+      .getAllByRole('listitem')
+      .map((item) => within(item).queryAllByRole('link')[0]?.textContent.trim());
+  }
+
+  // --- F4 T049 · User Story 3, «Исключить» (L-8; FR-016; R-19; contracts/api.md, «Страницы web»:
+  // «Исключить» без подтверждения: действие обратимо добавлением) ---
+
+  describe('F4 T049 «Исключить»', () => {
+    // Состав меняется L-8: перезапрос L-6 видит новое состояние.
+    function renderRemovable() {
+      const present = new Set(WISHES.wishes.map((wish) => wish.id));
+      const result = renderWith({
+        [`GET ${WISHES_PATH}`]: () =>
+          jsonResponse(200, {
+            wishes: WISHES.wishes.filter((wish) => present.has(wish.id)),
+            nextCursor: null,
+          }),
+        [`DELETE ${WISHES_PATH}/${CONCRETE_ID}`]: () => {
+          present.delete(CONCRETE_ID);
+          return new Response(null, { status: 204 });
+        },
+      });
+      return result;
+    }
+
+    it.each(['ru', 'en'] as const)(
+      'F4 T049 FR-016: у каждого желания кнопка wishlists.view.removeWish (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        renderRemovable();
+        await screen.findByRole('link', { name: 'Наушники' });
+
+        for (const title of ['Наушники', 'Что-нибудь к чаю']) {
+          expect(
+            within(itemOf(title)).getByRole('button', {
+              name: text(language, 'wishlists.view.removeWish'),
+            }),
+          ).toBeDefined();
+        }
+      },
+    );
+
+    it("F4 T049 FR-016, R-19: «Исключить» без диалога отправляет DELETE /api/wishlists/:id/wishes/:wishId без тела; инвалидация ['wishlists', id, 'wishes'] и ['wishes', wishId, 'wishlists']; желание исчезает", async () => {
+      const { fetchMock, queryClient } = renderRemovable();
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+      await screen.findByRole('link', { name: 'Наушники' });
+
+      fireEvent.click(
+        within(itemOf('Наушники')).getByRole('button', {
+          name: text('ru', 'wishlists.view.removeWish'),
+        }),
+      );
+
+      const path = `${WISHES_PATH}/${CONCRETE_ID}`;
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'DELETE', path)).toHaveLength(1);
+      });
+      expect(queryDialog()).toBeNull();
+      expectNoBody(requestsTo(fetchMock, 'DELETE', path)[0]);
+      expect(writeRequests(fetchMock)).toEqual([`DELETE ${path}`]);
+      await waitFor(() => {
+        expect(invalidates(invalidate, wishlistWishesQueryKey(WISHLIST_ID))).toBe(true);
+        expect(invalidates(invalidate, wishWishlistsQueryKey(CONCRETE_ID))).toBe(true);
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('link', { name: 'Наушники' })).toBeNull();
+      });
+      expect(screen.getByRole('link', { name: 'Что-нибудь к чаю' })).toBeDefined();
+    });
+  });
+
+  // --- F4 T055 · User Story 4, «Изменить» и «Удалить» (L-5; FR-022, FR-024, FR-026; SC-011;
+  // contracts/api.md, «Страницы web»: «Удаление вишлиста … — ConfirmDialog; отмена не отправляет
+  // запрос. После удаления вишлиста — переход на /wishlists») ---
+
+  describe('F4 T055 «Изменить» и «Удалить»', () => {
+    const DELETE_PATH = `/api/wishlists/${WISHLIST_ID}`;
+
+    function renderDeletable() {
+      const result = renderWith({
+        [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
+        [`DELETE ${DELETE_PATH}`]: () => new Response(null, { status: 204 }),
+      });
+      result.queryClient.setQueryData(wishlistsQueryKey, { wishlists: [WISHLIST] });
+      return result;
+    }
+
+    async function openDeleteDialog() {
+      await screen.findByRole('heading', { level: 1, name: WISHLIST.title });
+      const trigger = await findButton(text('ru', 'wishlists.view.delete'));
+      trigger.focus();
+      fireEvent.click(trigger);
+      const dialog = await findDialog(text('ru', 'wishlists.delete.confirmTitle'));
+      return { trigger, dialog };
+    }
+
+    it.each(['ru', 'en'] as const)(
+      'F4 T055 FR-022: «Изменить» — ссылка wishlists.view.edit на /wishlists/:id/edit (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        renderDeletable();
+
+        const edit = await screen.findByRole('link', {
+          name: text(language, 'wishlists.view.edit'),
+        });
+        expect(edit.getAttribute('href')).toBe(`/wishlists/${WISHLIST_ID}/edit`);
+        fireEvent.click(edit);
+        expect(await screen.findByText(EDIT_PAGE)).toBeDefined();
+      },
+    );
+
+    it('F4 T055 FR-024: «Удалить» открывает ConfirmDialog с wishlists.delete.confirmText; запроса DELETE нет', async () => {
+      const { fetchMock } = renderDeletable();
+      const { dialog } = await openDeleteDialog();
+
+      expect(within(dialog).getByText(text('ru', 'wishlists.delete.confirmText'))).toBeDefined();
+      expect(
+        within(dialog).getByRole('button', { name: text('ru', 'wishlists.delete.confirm') }),
+      ).toBeDefined();
+      expect(
+        within(dialog).getByRole('button', { name: text('ru', 'wishlists.delete.cancel') }),
+      ).toBeDefined();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    });
+
+    it('F4 T055 SC-011: «Отмена» закрывает диалог без запроса, фокус возвращается на «Удалить»', async () => {
+      const { fetchMock, queryClient } = renderDeletable();
+      const { trigger, dialog } = await openDeleteDialog();
+
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: text('ru', 'wishlists.delete.cancel') }),
+      );
+
+      await waitFor(() => {
+        expect(queryDialog()).toBeNull();
+      });
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(document.activeElement).toBe(trigger);
+      expect(screen.getByRole('heading', { level: 1, name: WISHLIST.title })).toBeDefined();
+      expect(queryClient.getQueryState(wishlistsQueryKey)?.isInvalidated).toBe(false);
+    });
+
+    it("F4 T055 AC-6, FR-024, R-19: подтверждение отправляет DELETE /api/wishlists/:id без тела, инвалидирует ['wishlists'] и ведёт на /wishlists", async () => {
+      const { fetchMock, queryClient } = renderDeletable();
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+      const { dialog } = await openDeleteDialog();
+
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: text('ru', 'wishlists.delete.confirm') }),
+      );
+
+      expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+      const deletes = requestsTo(fetchMock, 'DELETE', DELETE_PATH);
+      expect(deletes).toHaveLength(1);
+      expectNoBody(deletes[0]);
+      expect(writeRequests(fetchMock)).toEqual([`DELETE ${DELETE_PATH}`]);
+      expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+    });
+  });
+
+  // --- F4 T072 · User Story 6, «Показать ещё» (L-6 с `cursor`; FR-019; R-5; contracts/api.md,
+  // «Страницы web»: «при склейке страниц интерфейс убирает повтор по id и оставляет последнее
+  // вхождение») ---
+
+  describe('F4 T072 «Показать ещё»', () => {
+    const CURSOR = 'NTA';
+    const FIRST = wishlistWishesResponseSchema.parse({
+      wishes: [wishItem(1, 'Первое'), wishItem(2, 'Второе')],
+      nextCursor: CURSOR,
+    });
+    const SECOND = wishlistWishesResponseSchema.parse({
+      wishes: [wishItem(3, 'Третье'), wishItem(4, 'Четвёртое')],
+      nextCursor: null,
+    });
+
+    // Страницы L-6 по `cursor` запроса: `''` — первая страница.
+    function renderPaged(pages: Record<string, () => Response | Promise<Response>>) {
+      return renderWith({
+        [`GET ${WISHES_PATH}`]: () => {
+          const input = (globalThis.fetch as FetchMock).mock.calls.at(-1)?.[0];
+          const cursor = input === undefined ? null : urlOf(input).searchParams.get('cursor');
+          const page = pages[cursor ?? ''];
+          return page ? page() : errorResponse(404, 'NOT_FOUND');
+        },
+      });
+    }
+
+    function loadMore(language: 'ru' | 'en' = 'ru') {
+      return screen.findByRole<HTMLButtonElement>('button', {
+        name: text(language, 'wishlists.view.loadMore'),
+      });
+    }
+
+    it.each(['ru', 'en'] as const)(
+      'F4 T072 R-5: при nextCursor есть кнопка wishlists.view.loadMore; нажатие запрашивает следующую страницу с cursor и добавляет желания под загруженными (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const { fetchMock } = renderPaged({
+          '': () => jsonResponse(200, FIRST),
+          [CURSOR]: () => jsonResponse(200, SECOND),
+        });
+        await screen.findByRole('link', { name: 'Второе' });
+
+        fireEvent.click(await loadMore(language));
+
+        await screen.findByRole('link', { name: 'Четвёртое' });
+        expect(titlesInOrder()).toEqual(['Первое', 'Второе', 'Третье', 'Четвёртое']);
+        const requests = requestsTo(fetchMock, 'GET', WISHES_PATH);
+        expect(requests).toHaveLength(2);
+        expect(requests[0]?.url.searchParams.has('cursor')).toBe(false);
+        expect(requests[1]?.url.searchParams.get('cursor')).toBe(CURSOR);
+        // Последняя страница — nextCursor: null: кнопки больше нет.
+        expect(
+          screen.queryByRole('button', { name: text(language, 'wishlists.view.loadMore') }),
+        ).toBeNull();
+      },
+    );
+
+    it('F4 T072 R-5: во время загрузки следующей страницы кнопка недоступна; повторное нажатие запроса не шлёт', async () => {
+      const next = deferredResponse();
+      const { fetchMock } = renderPaged({
+        '': () => jsonResponse(200, FIRST),
+        [CURSOR]: () => next.promise,
+      });
+      await screen.findByRole('link', { name: 'Второе' });
+      const button = await loadMore();
+
+      fireEvent.click(button);
+
+      await waitFor(() => {
+        expect(button.disabled || button.getAttribute('aria-disabled') === 'true').toBe(true);
+      });
+      fireEvent.click(button);
+      expect(requestsTo(fetchMock, 'GET', WISHES_PATH)).toHaveLength(2);
+
+      next.resolve(jsonResponse(200, SECOND));
+      await screen.findByRole('link', { name: 'Четвёртое' });
+      expect(requestsTo(fetchMock, 'GET', WISHES_PATH)).toHaveLength(2);
+    });
+
+    it('F4 T072 FR-019, R-5: желание, пришедшее повторно со следующей страницей, показано один раз — на последнем месте', async () => {
+      const repeated = wishlistWishesResponseSchema.parse({
+        wishes: [wishItem(3, 'Третье'), wishItem(1, 'Первое')],
+        nextCursor: null,
+      });
+      renderPaged({
+        '': () => jsonResponse(200, FIRST),
+        [CURSOR]: () => jsonResponse(200, repeated),
+      });
+      await screen.findByRole('link', { name: 'Второе' });
+
+      fireEvent.click(await loadMore());
+
+      await screen.findByRole('link', { name: 'Третье' });
+      expect(titlesInOrder()).toEqual(['Второе', 'Третье', 'Первое']);
+      expect(screen.getAllByRole('link', { name: 'Первое' })).toHaveLength(1);
+    });
   });
 });

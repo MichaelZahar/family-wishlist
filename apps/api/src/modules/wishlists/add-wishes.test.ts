@@ -1,4 +1,4 @@
-import { type ErrorEnvelope } from '@family-wishlist/shared';
+import { type ErrorEnvelope, type WishlistWishesResponse } from '@family-wishlist/shared';
 import { asc, count, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -21,7 +21,8 @@ import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 // F4 T026, L-7. Источник: specs/003-wishlists/tasks.md T026; spec.md US1, Edge Cases, FR-008,
 // FR-011, FR-012, FR-014, FR-016, FR-040…FR-042, FR-045; contracts/api.md L-7, «Примеры ошибок
 // валидации», «Изоляция»; research.md R-1, R-2, R-6, R-12, R-16; data-model.md I-3, I-6; D-02;
-// R-LST-02; AC-2; N-SEC-02.
+// R-LST-02; AC-2; N-SEC-02. Дополнен T047: spec.md US3 (сценарии 2, 4, 6), FR-015, FR-018,
+// ✅ Q-37; research.md R-6, R-12.
 
 const FOREIGN_ORIGIN = 'https://evil.example.com';
 const NOT_FOUND_BODY = { error: { code: 'NOT_FOUND', message: 'NOT_FOUND' } };
@@ -463,5 +464,103 @@ describe('F4 T026 L-7 POST /api/wishlists/:wishlistId/wishes', () => {
         expectNoContent(await postWishes(list.id, { wishIds: [item.id] }, { cookie }));
       },
     );
+  });
+
+  describe('T047: исключение, изменение и удаление желания (US3, ✅ Q-37, FR-015, FR-018)', () => {
+    function removeWish(wishlistId: string, wishId: string, cookie: string) {
+      return ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/wishlists/${wishlistId}/wishes/${wishId}`,
+        headers: { cookie, origin: ctx.config.appUrl },
+      });
+    }
+
+    async function listedWishes(wishlistId: string, cookie: string) {
+      const response = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/wishlists/${wishlistId}/wishes`,
+        headers: { cookie },
+      });
+      expect(response.statusCode).toBe(200);
+
+      return response.json<WishlistWishesResponse>().wishes;
+    }
+
+    it('F4 T047 US3-6, ✅ Q-37, R-6: исключённое и снова добавленное желание — последнее, position больше прежних', async () => {
+      const { owner, cookie } = await actor();
+      const list = await createWishlist(ctx, owner);
+      const [first, second, third] = await Promise.all([1, 2, 3].map(() => createWish(ctx, owner)));
+      for (const item of [first!, second!, third!]) {
+        expectNoContent(await postWishes(list.id, { wishIds: [item.id] }, { cookie }));
+      }
+      const before = await items(list.id);
+      expect(before.map((row) => row.wishId)).toEqual([first!.id, second!.id, third!.id]);
+
+      expectNoContent(await removeWish(list.id, first!.id, cookie));
+      expectNoContent(await postWishes(list.id, { wishIds: [first!.id] }, { cookie }));
+
+      const after = await items(list.id);
+      expect(after.map((row) => row.wishId)).toEqual([second!.id, third!.id, first!.id]);
+      expect(after.at(-1)!.position).toBeGreaterThan(before.at(-1)!.position);
+      expect((await listedWishes(list.id, cookie)).map((item) => item.id)).toEqual([
+        second!.id,
+        third!.id,
+        first!.id,
+      ]);
+    });
+
+    it('F4 T047 US3-2, FR-015: W-4 меняет желание — position и место в L-6 прежние, новое название видно в двух вишлистах', async () => {
+      const { owner, cookie } = await actor();
+      const firstList = await createWishlist(ctx, owner);
+      const secondList = await createWishlist(ctx, owner);
+      const changed = await createWish(ctx, { ...owner, title: 'Старое название' });
+      const other = await createWish(ctx, { ...owner, title: 'Другое желание' });
+      for (const list of [firstList, secondList]) {
+        expectNoContent(await postWishes(list.id, { wishIds: [changed.id] }, { cookie }));
+        expectNoContent(await postWishes(list.id, { wishIds: [other.id] }, { cookie }));
+      }
+      const before = [await items(firstList.id), await items(secondList.id)];
+
+      const updated = await ctx.app.inject({
+        method: 'PUT',
+        url: `/api/wishes/${changed.id}`,
+        headers: { cookie, origin: ctx.config.appUrl },
+        payload: { title: 'Новое название' },
+      });
+      expect(updated.statusCode).toBe(200);
+
+      expect([await items(firstList.id), await items(secondList.id)]).toEqual(before);
+      for (const list of [firstList, secondList]) {
+        expect((await listedWishes(list.id, cookie)).map((item) => [item.id, item.title])).toEqual([
+          [changed.id, 'Новое название'],
+          [other.id, 'Другое желание'],
+        ]);
+      }
+    });
+
+    it('F4 T047 US3-4, FR-018, R-12: W-5 удаляет желание — L-6 его не показывает, L-7 с ним → 404, L-8 → 404; живое исключается (204)', async () => {
+      const { owner, cookie } = await actor();
+      const list = await createWishlist(ctx, owner);
+      const deleted = await createWish(ctx, owner);
+      const alive = await createWish(ctx, owner);
+      expectNoContent(await postWishes(list.id, { wishIds: [deleted.id, alive.id] }, { cookie }));
+
+      const removed = await ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/wishes/${deleted.id}`,
+        headers: { cookie, origin: ctx.config.appUrl },
+      });
+      expect(removed.statusCode).toBe(204);
+
+      expect((await listedWishes(list.id, cookie)).map((item) => item.id)).toEqual([alive.id]);
+      const before = await dbSnapshot(ctx.db);
+      expectNotFound(await postWishes(list.id, { wishIds: [deleted.id] }, { cookie }));
+      expectNotFound(await removeWish(list.id, deleted.id, cookie));
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+
+      // Контроль: L-8 есть — живое желание того же вишлиста исключается.
+      expectNoContent(await removeWish(list.id, alive.id, cookie));
+      expect(await listedWishes(list.id, cookie)).toEqual([]);
+    });
   });
 });

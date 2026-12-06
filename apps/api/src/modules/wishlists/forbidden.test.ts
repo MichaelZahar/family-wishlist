@@ -6,6 +6,7 @@ import * as policy from '../../authz/policy.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
+  addToWishlist,
   createTwoFamilies,
   createWish,
   createWishlist,
@@ -15,7 +16,8 @@ import {
 import { expectEnvelope } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 
-// F4 T040, C19, R-22. Источник: specs/003-wishlists/tasks.md T040; contracts/api.md «Общие
+// F4 T040, C19, R-22; дополнен T045 (L-8), T046 (L-10), T053 (L-4), T054 (L-5). Источник:
+// specs/003-wishlists/tasks.md T040, T045, T046, T053, T054; contracts/api.md «Общие
 // правила» («Порядок отказов», «403 FORBIDDEN — отказ assertCan … проверяется тестом с подменой
 // assertCan»); research.md R-1, R-2. В F4 обе роли имеют все действия: отказ `assertCan` получить
 // можно только подменой. Мок действует на файл целиком, поэтому тесты изоляции из
@@ -57,8 +59,29 @@ async function setupFixture(ctx: TestApp) {
     title: 'Вишлист другой семьи',
   });
   const ownWish = await createWish(ctx, { ...actor, title: 'Своё желание' });
+  // T045: контроль L-8 исключает своё желание из своего вишлиста — оно в составе.
+  await addToWishlist(ctx, { wishlistId: own.id, wishId: ownWish.id, familyId: a.family.id });
+  // T045, T046: желания для параметра wishId в L-8 и L-10.
+  const sameFamilyWish = await createWish(ctx, {
+    family: a.family,
+    profileId: a.admin.profileId,
+    title: 'Желание другого профиля семьи',
+  });
+  const otherFamilyWish = await createWish(ctx, {
+    family: b.family,
+    profileId: b.admin.profileId,
+    title: 'Желание другой семьи',
+  });
 
-  return { own, sameFamily, otherFamily, ownWish, cookie: await sessionCookie(ctx, a.member) };
+  return {
+    own,
+    sameFamily,
+    otherFamily,
+    ownWish,
+    sameFamilyWish,
+    otherFamilyWish,
+    cookie: await sessionCookie(ctx, a.member),
+  };
 }
 
 const TARGETS = [
@@ -71,6 +94,21 @@ const TARGETS = [
 
 function targetId(fixture: Fixture, key: string): string {
   return key === 'own' || key === 'sameFamily' || key === 'otherFamily' ? fixture[key].id : key;
+}
+
+// T045, T046: параметр wishId — своё, чужое в семье, другой семьи, несуществующее, не-UUID.
+const WISH_TARGETS = [
+  ['своё желание', 'ownWish'],
+  ['желание другого профиля семьи', 'sameFamilyWish'],
+  ['желание другой семьи', 'otherFamilyWish'],
+  ['несуществующий UUID', UNKNOWN_ID],
+  ['wishId не в формате UUID', 'not-a-uuid'],
+] as const;
+
+function wishTargetId(fixture: Fixture, key: string): string {
+  return key === 'ownWish' || key === 'sameFamilyWish' || key === 'otherFamilyWish'
+    ? fixture[key].id
+    : key;
 }
 
 type RouteCase = {
@@ -135,6 +173,55 @@ const PATH_ROUTES: RouteCase[] = [
       url: `/api/wishlists/${wishlistId}/pool`,
     }),
   },
+  // T053.
+  {
+    route: 'T053 L-4 PUT /api/wishlists/:wishlistId',
+    action: 'wishlist.edit',
+    successStatus: 200,
+    request: (_fixture, wishlistId) => ({
+      method: 'PUT',
+      url: `/api/wishlists/${wishlistId}`,
+      payload: { title: 'Изменён при отказе' },
+    }),
+  },
+  // T054.
+  {
+    route: 'T054 L-5 DELETE /api/wishlists/:wishlistId',
+    action: 'wishlist.edit',
+    successStatus: 204,
+    request: (_fixture, wishlistId) => ({ method: 'DELETE', url: `/api/wishlists/${wishlistId}` }),
+  },
+  // T045: параметр wishlistId; wishId — своё желание из состава своего вишлиста.
+  {
+    route: 'T045 L-8 DELETE /api/wishlists/:wishlistId/wishes/:wishId (wishlistId)',
+    action: 'wishlist.edit',
+    successStatus: 204,
+    request: (fixture, wishlistId) => ({
+      method: 'DELETE',
+      url: `/api/wishlists/${wishlistId}/wishes/${fixture.ownWish.id}`,
+    }),
+  },
+];
+
+// Роуты, где перебирается параметр wishId; контроль — своё желание (`ownWish`).
+const WISH_PATH_ROUTES: RouteCase[] = [
+  // T045: wishlistId — свой вишлист.
+  {
+    route: 'T045 L-8 DELETE /api/wishlists/:wishlistId/wishes/:wishId (wishId)',
+    action: 'wishlist.edit',
+    successStatus: 204,
+    request: (fixture, wishId) => ({
+      method: 'DELETE',
+      url: `/api/wishlists/${fixture.own.id}/wishes/${wishId}`,
+    }),
+  },
+  // T046.
+  {
+    route: 'T046 L-10 GET /api/wishes/:wishId/wishlists',
+    action: 'wishlist.view',
+    successStatus: 200,
+    request: (_fixture, wishId) => ({ method: 'GET', url: `/api/wishes/${wishId}/wishlists` }),
+  },
 ];
 
 describe('F4 T040 C19, R-22: отказ assertCan → 403 FORBIDDEN до формата и поиска', () => {
@@ -174,8 +261,16 @@ describe('F4 T040 C19, R-22: отказ assertCan → 403 FORBIDDEN до фор�
 
     expectEnvelope(response, 403, 'FORBIDDEN');
     expect(response.json<unknown>()).toEqual(FORBIDDEN_BODY);
-    for (const item of [fixture.own, fixture.sameFamily, fixture.otherFamily, fixture.ownWish]) {
+    for (const item of [
+      fixture.own,
+      fixture.sameFamily,
+      fixture.otherFamily,
+      fixture.ownWish,
+      fixture.sameFamilyWish,
+      fixture.otherFamilyWish,
+    ]) {
       expect(response.body).not.toContain(item.title);
+      expect(response.body).not.toContain(item.id);
     }
     expect(assertCan).toHaveBeenCalledWith(expect.anything(), action);
     expect(await dbSnapshot(ctx.db)).toEqual(before);
@@ -194,6 +289,26 @@ describe('F4 T040 C19, R-22: отказ assertCan → 403 FORBIDDEN до фор�
       });
     },
   );
+
+  describe.each(WISH_PATH_ROUTES)('$route', ({ action, successStatus, request }) => {
+    it(`F4 T045, T046 контроль: с настоящим assertCan своё желание → ${successStatus}; проверено действие ${action}`, async () => {
+      const fixture = await setupFixture(ctx);
+
+      const response = await send(request(fixture, fixture.ownWish.id), fixture.cookie);
+
+      expect(response.statusCode).toBe(successStatus);
+      expect(assertCan).toHaveBeenCalledWith(expect.objectContaining({ role: 'member' }), action);
+    });
+
+    it.each(WISH_TARGETS)(
+      'F4 T045, T046 C19, R-2: assertCan отказывает, %s → 403 FORBIDDEN, данных нет, БД без изменений',
+      async (_title, key) => {
+        const fixture = await setupFixture(ctx);
+
+        await expectForbidden(fixture, request(fixture, wishTargetId(fixture, key)), action);
+      },
+    );
+  });
 
   describe.each(LIST_ROUTES)('$route', ({ action, request }) => {
     it('F4 T040 C19: assertCan отказывает → 403 FORBIDDEN, данных нет, БД без изменений', async () => {
@@ -243,6 +358,38 @@ describe('F4 T040 C19, R-22: отказ assertCan → 403 FORBIDDEN до фор�
 
       expectEnvelope(response, 403, 'FORBIDDEN');
       expect(response.body).not.toContain(fixture.ownWish.title);
+    },
+  );
+
+  it('F4 T046 R-1, R-14: L-10 проверяет и wishlist.view, и wishPool.view', async () => {
+    const fixture = await setupFixture(ctx);
+
+    const response = await send(
+      { method: 'GET', url: `/api/wishes/${fixture.ownWish.id}/wishlists` },
+      fixture.cookie,
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'wishlist.view');
+    expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'wishPool.view');
+  });
+
+  it.each(['wishlist.view', 'wishPool.view'] as const)(
+    'F4 T046 R-1: L-10 при отказе только в %s → 403 FORBIDDEN, данных нет',
+    async (denied) => {
+      const fixture = await setupFixture(ctx);
+      assertCan.mockImplementation((actor, action) => {
+        if (action === denied) throw new AppError('FORBIDDEN');
+        actual.assertCan(actor, action);
+      });
+
+      const response = await send(
+        { method: 'GET', url: `/api/wishes/${fixture.ownWish.id}/wishlists` },
+        fixture.cookie,
+      );
+
+      expectEnvelope(response, 403, 'FORBIDDEN');
+      expect(response.body).not.toContain(fixture.own.id);
     },
   );
 });
