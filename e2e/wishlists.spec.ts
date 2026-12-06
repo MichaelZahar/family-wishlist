@@ -14,9 +14,16 @@ import {
   SHARED_ADMIN_STATE,
   SHARED_EMPTY_POOL_STATE,
 } from './support/shared-family.ts';
-import { createWishesViaApi, poolItems } from './support/wishes.ts';
 import {
+  createWishesViaApi,
+  createWishViaApi,
+  deleteWishesViaApi,
+  poolItems,
+} from './support/wishes.ts';
+import {
+  addWishesViaApi,
   createWishlistViaApi,
+  deleteWishlistsViaApi,
   listItems,
   listWishlistsViaApi,
   openWishlists,
@@ -24,7 +31,8 @@ import {
 
 // F4 · Вишлисты (specs/003-wishlists). Вишлисты и желания создаются через UI или L-2, W-2 из
 // контекста страницы: лимитов частоты у этих роутов нет (quickstart.md, «Автоматическая проверка»).
-// Вишлисты admin общей семьи накапливаются между прогонами: сценарии проверяют только свои.
+// Сценарий удаляет созданные вишлисты в конце (L-5, T058): у профиля ≤ 50 вишлистов (D-15).
+// Сценарии проверяют только свои вишлисты и желания: профили общей семьи делят сценарии.
 // Расход лимитов (файл): 0 × E-1, 0 × E-10.
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -72,7 +80,7 @@ test.describe('US1: пустой список вишлистов', () => {
 test.describe('US1: вишлист из желаний пула', () => {
   // T038 · User Story 1 · quickstart.md, шаги 2–4 (AC-1, AC-2, AC-15; FR-001, FR-008, FR-014,
   // FR-016, FR-020, FR-021). Admin общей семьи; желания — через W-2.
-  // Вишлисты сценария не удаляются: L-5 появится в US4 (T058). Расход лимитов: 0 × E-1, 0 × E-10.
+  // Вишлист сценария удаляется в конце (L-5, T058). Расход лимитов: 0 × E-1, 0 × E-10.
   test.use({ storageState: SHARED_ADMIN_STATE });
 
   test('AC-1, AC-2: создать вишлист, добавить 5 желаний из пула; повторный выбор — «уже в вишлисте»', async ({
@@ -91,83 +99,88 @@ test.describe('US1: вишлист из желаний пула', () => {
     const leftOut = poolOrder[5]!;
     let wishlistId = '';
 
-    await test.step('quickstart, шаг 2 (AC-1, FR-001, FR-021): вишлист создан, открыт пустым, первый в списке', async () => {
-      await openWishlists(page);
-      await openCreateForm(page);
-      await submitWishlistForm(page, `  ${wishlistTitle} `);
+    try {
+      await test.step('quickstart, шаг 2 (AC-1, FR-001, FR-021): вишлист создан, открыт пустым, первый в списке', async () => {
+        await openWishlists(page);
+        await openCreateForm(page);
+        await submitWishlistForm(page, `  ${wishlistTitle} `);
 
-      await expect(page).toHaveURL(WISHLIST_URL);
-      wishlistId = WISHLIST_URL.exec(new URL(page.url()).pathname)?.[1] ?? '';
-      await expect(page.getByRole('heading', { level: 1, name: wishlistTitle })).toBeVisible();
-      await expect(page.getByText(t('wishlists.view.empty'), { exact: true })).toBeVisible();
-      await expect(
-        page.getByRole('main').getByRole('link', { name: t('wishlists.view.addWishes') }),
-      ).toHaveAttribute('href', `/wishlists/${wishlistId}/add`);
-
-      await openWishlists(page);
-      await expect(
-        listItems(page).first().getByRole('link', { name: wishlistTitle, exact: true }),
-      ).toBeVisible();
-    });
-
-    await test.step('quickstart, шаг 3 (AC-2, FR-008, FR-014, FR-016): 5 желаний в вишлисте в порядке пула; в пуле все 6', async () => {
-      await listItems(page).getByRole('link', { name: wishlistTitle, exact: true }).click();
-      await expect(page).toHaveURL(`/wishlists/${wishlistId}`);
-      await page
-        .getByRole('main')
-        .getByRole('link', { name: t('wishlists.view.addWishes') })
-        .click();
-      await expect(page).toHaveURL(`/wishlists/${wishlistId}/add`);
-      await expect(
-        page.getByRole('heading', { level: 1, name: t('wishlists.add.title') }),
-      ).toBeVisible();
-
-      const submit = page.getByRole('button', { name: t('wishlists.add.submit') });
-      await expect(submit).toBeDisabled();
-      for (const wish of added) {
-        await checkboxOf(page, wish.title).check();
-      }
-      await submit.click();
-
-      await expect(page).toHaveURL(`/wishlists/${wishlistId}`);
-      const items = listItems(page);
-      await expect(items).toHaveCount(5);
-      for (const [index, wish] of added.entries()) {
+        await expect(page).toHaveURL(WISHLIST_URL);
+        wishlistId = WISHLIST_URL.exec(new URL(page.url()).pathname)?.[1] ?? '';
+        await expect(page.getByRole('heading', { level: 1, name: wishlistTitle })).toBeVisible();
+        await expect(page.getByText(t('wishlists.view.empty'), { exact: true })).toBeVisible();
         await expect(
-          items.nth(index).getByRole('link', { name: wish.title, exact: true }),
-        ).toBeVisible();
-      }
-      await expect(
-        page.getByRole('main').getByRole('link', { name: leftOut.title, exact: true }),
-      ).toHaveCount(0);
+          page.getByRole('main').getByRole('link', { name: t('wishlists.view.addWishes') }),
+        ).toHaveAttribute('href', `/wishlists/${wishlistId}/add`);
 
-      await page.goto('/wishes');
-      for (const wish of wishes) {
+        await openWishlists(page);
         await expect(
-          poolItems(page).getByRole('link', { name: wish.title, exact: true }),
+          listItems(page).first().getByRole('link', { name: wishlistTitle, exact: true }),
         ).toBeVisible();
-      }
-    });
+      });
 
-    await test.step('quickstart, шаг 4 (FR-020): повторный выбор — 5 желаний «уже в вишлисте» и неактивны', async () => {
-      await page.goto(`/wishlists/${wishlistId}/add`);
-      await expect(checkboxOf(page, leftOut.title)).toBeEnabled();
+      await test.step('quickstart, шаг 3 (AC-2, FR-008, FR-014, FR-016): 5 желаний в вишлисте в порядке пула; в пуле все 6', async () => {
+        await listItems(page).getByRole('link', { name: wishlistTitle, exact: true }).click();
+        await expect(page).toHaveURL(`/wishlists/${wishlistId}`);
+        await page
+          .getByRole('main')
+          .getByRole('link', { name: t('wishlists.view.addWishes') })
+          .click();
+        await expect(page).toHaveURL(`/wishlists/${wishlistId}/add`);
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.add.title') }),
+        ).toBeVisible();
 
-      for (const wish of added) {
-        const box = checkboxOf(page, wish.title);
-        await expect(box).toBeDisabled();
+        const submit = page.getByRole('button', { name: t('wishlists.add.submit') });
+        await expect(submit).toBeDisabled();
+        for (const wish of added) {
+          await checkboxOf(page, wish.title).check();
+        }
+        await submit.click();
+
+        await expect(page).toHaveURL(`/wishlists/${wishlistId}`);
+        const items = listItems(page);
+        await expect(items).toHaveCount(5);
+        for (const [index, wish] of added.entries()) {
+          await expect(
+            items.nth(index).getByRole('link', { name: wish.title, exact: true }),
+          ).toBeVisible();
+        }
+        await expect(
+          page.getByRole('main').getByRole('link', { name: leftOut.title, exact: true }),
+        ).toHaveCount(0);
+
+        await page.goto('/wishes');
+        for (const wish of wishes) {
+          await expect(
+            poolItems(page).getByRole('link', { name: wish.title, exact: true }),
+          ).toBeVisible();
+        }
+      });
+
+      await test.step('quickstart, шаг 4 (FR-020): повторный выбор — 5 желаний «уже в вишлисте» и неактивны', async () => {
+        await page.goto(`/wishlists/${wishlistId}/add`);
+        await expect(checkboxOf(page, leftOut.title)).toBeEnabled();
+
+        for (const wish of added) {
+          const box = checkboxOf(page, wish.title);
+          await expect(box).toBeDisabled();
+          await expect(
+            listItems(page)
+              .filter({ has: page.getByText(wish.title, { exact: true }) })
+              .getByText(t('wishlists.add.inWishlist'), { exact: true }),
+          ).toBeVisible();
+        }
         await expect(
           listItems(page)
-            .filter({ has: page.getByText(wish.title, { exact: true }) })
+            .filter({ has: page.getByText(leftOut.title, { exact: true }) })
             .getByText(t('wishlists.add.inWishlist'), { exact: true }),
-        ).toBeVisible();
-      }
-      await expect(
-        listItems(page)
-          .filter({ has: page.getByText(leftOut.title, { exact: true }) })
-          .getByText(t('wishlists.add.inWishlist'), { exact: true }),
-      ).toHaveCount(0);
-    });
+        ).toHaveCount(0);
+      });
+    } finally {
+      // T058: очистка — вишлист сценария (D-15).
+      if (wishlistId) await deleteWishlistsViaApi(page, [wishlistId]);
+    }
   });
 
   test('AC-15: вишлист с названием из пробелов — ошибка под полем, вишлист не создан', async ({
@@ -192,7 +205,7 @@ test.describe('US2: приватность вишлистов', () => {
   // T044 · User Story 2 · quickstart.md, шаги 15–16 (вишлист), 20 (AC-13, FR-040, FR-043,
   // ✅ Q-40). Два контекста: admin общей семьи (`SHARED_ADMIN_STATE`, из сессии не выходит)
   // и участник общей семьи, вошедший по email. Выход — только в контексте участника.
-  // Вишлисты сценария не удаляются: L-5 появится в US4 (T058).
+  // Вишлисты сценария удаляются в конце (L-5, T058): участника — до выхода, admin — после.
   // Расход лимитов: 0 × E-1, 0 × E-10; входов участника — 1 (лимит B-1 — 5 в минуту).
 
   test('AC-13, FR-040, FR-043: участник не видит вишлист admin по адресу; каждый видит только свои; после выхода /wishlists ведёт на /login', async ({
@@ -207,55 +220,344 @@ test.describe('US2: приватность вишлистов', () => {
     await adminPage.goto('/');
     const adminWishlist = await createWishlistViaApi(adminPage, adminTitle);
 
-    const memberPage = await (await openContext()).newPage();
-    await memberPage.goto('/login');
-    expect(await submitLogin(memberPage, member.email, member.password)).toBe(200);
-    await expect(memberPage).toHaveURL('/');
-    const memberWishlist = await createWishlistViaApi(memberPage, memberTitle);
+    try {
+      const memberPage = await (await openContext()).newPage();
+      await memberPage.goto('/login');
+      expect(await submitLogin(memberPage, member.email, member.password)).toBe(200);
+      await expect(memberPage).toHaveURL('/');
+      const memberWishlist = await createWishlistViaApi(memberPage, memberTitle);
 
-    await test.step('quickstart, шаг 15 (AC-13, FR-040): участник открывает адрес вишлиста admin — «не найдено», данных нет', async () => {
-      await memberPage.goto(`/wishlists/${adminWishlist.id}`);
+      await test.step('quickstart, шаг 15 (AC-13, FR-040): участник открывает адрес вишлиста admin — «не найдено», данных нет', async () => {
+        await memberPage.goto(`/wishlists/${adminWishlist.id}`);
 
-      await expect(memberPage.getByRole('alert')).toHaveText(t('errors.notFound'));
+        await expect(memberPage.getByRole('alert')).toHaveText(t('errors.notFound'));
+        await expect(
+          memberPage.getByRole('main').getByRole('link', { name: t('wishlists.view.backToList') }),
+        ).toHaveAttribute('href', '/wishlists');
+        await expect(memberPage.getByText(adminTitle)).toHaveCount(0);
+        await expect(
+          memberPage.getByRole('link', { name: t('wishlists.view.addWishes') }),
+        ).toHaveCount(0);
+      });
+
+      await test.step('quickstart, шаг 16 (✅ Q-40): каждый видит в списке только свои вишлисты', async () => {
+        await openWishlists(memberPage);
+        await expect(
+          listItems(memberPage).getByRole('link', { name: memberTitle, exact: true }),
+        ).toBeVisible();
+        await expect(memberPage.getByText(adminTitle)).toHaveCount(0);
+
+        await adminPage.goto('/');
+        await openWishlists(adminPage);
+        await expect(
+          listItems(adminPage).getByRole('link', { name: adminTitle, exact: true }),
+        ).toBeVisible();
+        await expect(adminPage.getByText(memberTitle)).toHaveCount(0);
+
+        // Адрес своего вишлиста участник открывает: «не найдено» выше — из-за чужого владельца.
+        await memberPage.goto(`/wishlists/${memberWishlist.id}`);
+        await expect(
+          memberPage.getByRole('heading', { level: 1, name: memberTitle }),
+        ).toBeVisible();
+      });
+
+      await test.step('quickstart, шаг 20 (FR-043): после выхода участника /wishlists ведёт на /login; сессия admin не затронута', async () => {
+        // T058: очистка вишлиста участника — пока его сессия жива.
+        await deleteWishlistsViaApi(memberPage, [memberWishlist.id]);
+        await signOut(memberPage);
+
+        await memberPage.goto('/wishlists');
+        await expectLoginPage(memberPage);
+
+        await adminPage.reload();
+        await expect(adminPage).toHaveURL('/wishlists');
+        await expect(
+          listItems(adminPage).getByRole('link', { name: adminTitle, exact: true }),
+        ).toBeVisible();
+      });
+    } finally {
+      // T058: очистка вишлиста admin (D-15).
+      await deleteWishlistsViaApi(adminPage, [adminWishlist.id]);
+    }
+  });
+});
+
+// Вишлист сценария на `/wishlists/:id`: элемент списка желания по названию.
+function wishItem(page: Page, title: string) {
+  return listItems(page).filter({
+    has: page.getByRole('link', { name: title, exact: true }),
+  });
+}
+
+test.describe('US3: желание в нескольких вишлистах', () => {
+  // T052 · User Story 3 · quickstart.md, шаги 5–7 и 13 (AC-3, AC-4, AC-7; FR-009, FR-010, FR-016,
+  // FR-018; SC-002). Admin общей семьи; желание — W-2, вишлисты — L-2. Вишлисты сценария
+  // удаляются в конце (L-5). Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('AC-3, AC-4, AC-7: отметка двух вишлистов на странице желания; новое название в обоих; исключение из одного; удалённое желание пропадает', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    const husbandTitle = `Для мужа ${suffix}`;
+    const friendsTitle = `Для друзей ${suffix}`;
+    const renamed = `Плед в клетку ${suffix}`;
+    await page.goto('/');
+    const wish = await createWishViaApi(page, { title: `Плед ${suffix}` });
+    const husband = await createWishlistViaApi(page, husbandTitle);
+    const friends = await createWishlistViaApi(page, friendsTitle);
+
+    async function expectInWishlist(id: string, title: string, present: boolean) {
+      await page.goto(`/wishlists/${id}`);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      // Состав загружен: «нет желания» не проверяется до ответа L-6.
+      await expect(page.getByRole('main').getByRole('status')).toHaveCount(0);
       await expect(
-        memberPage.getByRole('main').getByRole('link', { name: t('wishlists.view.backToList') }),
-      ).toHaveAttribute('href', '/wishlists');
-      await expect(memberPage.getByText(adminTitle)).toHaveCount(0);
-      await expect(
-        memberPage.getByRole('link', { name: t('wishlists.view.addWishes') }),
-      ).toHaveCount(0);
-    });
+        page.getByRole('main').getByRole('link', { name: title, exact: true }),
+      ).toHaveCount(present ? 1 : 0);
+    }
 
-    await test.step('quickstart, шаг 16 (✅ Q-40): каждый видит в списке только свои вишлисты', async () => {
-      await openWishlists(memberPage);
-      await expect(
-        listItems(memberPage).getByRole('link', { name: memberTitle, exact: true }),
-      ).toBeVisible();
-      await expect(memberPage.getByText(adminTitle)).toHaveCount(0);
+    try {
+      await test.step('quickstart, шаг 5 (AC-3, FR-009, SC-002): на странице желания отмечены оба вишлиста — 2 действия', async () => {
+        await page.goto(`/wishes/${wish.id}`);
+        await expect(
+          page.getByRole('heading', { name: t('wishlists.wishBlock.title'), exact: true }),
+        ).toBeVisible();
+        const husbandBox = checkboxOf(page, husbandTitle);
+        const friendsBox = checkboxOf(page, friendsTitle);
+        await expect(husbandBox).not.toBeChecked();
+        await expect(friendsBox).not.toBeChecked();
 
-      await adminPage.goto('/');
-      await openWishlists(adminPage);
-      await expect(
-        listItems(adminPage).getByRole('link', { name: adminTitle, exact: true }),
-      ).toBeVisible();
-      await expect(adminPage.getByText(memberTitle)).toHaveCount(0);
+        // Действия 1 и 2 из ≤ 3 (SC-002). Флажок отражает состав из L-10: отметка появляется после
+        // ответа L-7, поэтому `click`, а не `check` (тот требует смены состояния сразу после клика).
+        await husbandBox.click();
+        await expect(husbandBox).toBeChecked();
+        await friendsBox.click();
+        await expect(friendsBox).toBeChecked();
 
-      // Адрес своего вишлиста участник открывает: «не найдено» выше — из-за чужого владельца.
-      await memberPage.goto(`/wishlists/${memberWishlist.id}`);
-      await expect(memberPage.getByRole('heading', { level: 1, name: memberTitle })).toBeVisible();
-    });
+        await page.reload();
+        await expect(checkboxOf(page, husbandTitle)).toBeChecked();
+        await expect(checkboxOf(page, friendsTitle)).toBeChecked();
+        await expectInWishlist(husband.id, wish.title, true);
+        await expectInWishlist(friends.id, wish.title, true);
+      });
 
-    await test.step('quickstart, шаг 20 (FR-043): после выхода участника /wishlists ведёт на /login; сессия admin не затронута', async () => {
-      await signOut(memberPage);
+      await test.step('quickstart, шаг 6 (FR-010): новое название желания видно в обоих вишлистах', async () => {
+        await page.goto(`/wishes/${wish.id}`);
+        await page
+          .getByRole('main')
+          .getByRole('link', { name: t('wishes.view.edit'), exact: true })
+          .click();
+        await expect(page).toHaveURL(`/wishes/${wish.id}/edit`);
+        const title = page.getByLabel(t('wishes.form.title'), { exact: true });
+        await expect(title).toHaveValue(wish.title);
+        await title.fill(renamed);
+        await page.getByRole('button', { name: t('wishes.form.save') }).click();
+        await expect(page).toHaveURL(`/wishes/${wish.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
 
-      await memberPage.goto('/wishlists');
-      await expectLoginPage(memberPage);
+        await expectInWishlist(husband.id, renamed, true);
+        await expectInWishlist(husband.id, wish.title, false);
+        await expectInWishlist(friends.id, renamed, true);
+      });
 
-      await adminPage.reload();
-      await expect(adminPage).toHaveURL('/wishlists');
-      await expect(
-        listItems(adminPage).getByRole('link', { name: adminTitle, exact: true }),
-      ).toBeVisible();
-    });
+      await test.step('quickstart, шаг 7 (AC-4, FR-016): «Исключить» в «Для друзей» — желание в «Для мужа» и в пуле', async () => {
+        await page.goto(`/wishlists/${friends.id}`);
+        await wishItem(page, renamed)
+          .getByRole('button', { name: t('wishlists.view.removeWish'), exact: true })
+          .click();
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        await expect(
+          page.getByRole('main').getByRole('link', { name: renamed, exact: true }),
+        ).toHaveCount(0);
+        await expect(page.getByText(t('wishlists.view.empty'), { exact: true })).toBeVisible();
+
+        await expectInWishlist(husband.id, renamed, true);
+        await page.goto(`/wishes/${wish.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+        await expect(checkboxOf(page, husbandTitle)).toBeChecked();
+        await expect(checkboxOf(page, friendsTitle)).not.toBeChecked();
+      });
+
+      await test.step('quickstart, шаг 13 (AC-7, FR-018): желание удалено из пула — его нет в «Для мужа»', async () => {
+        await page.goto(`/wishes/${wish.id}`);
+        await page
+          .getByRole('main')
+          .getByRole('button', { name: t('wishes.view.delete'), exact: true })
+          .click();
+        const dialog = page.getByRole('alertdialog', { name: t('wishes.delete.confirmTitle') });
+        await dialog.getByRole('button', { name: t('wishes.delete.confirm'), exact: true }).click();
+        await expect(page).toHaveURL('/wishes');
+
+        await expectInWishlist(husband.id, renamed, false);
+        await expect(page.getByText(t('wishlists.view.empty'), { exact: true })).toBeVisible();
+      });
+    } finally {
+      await deleteWishlistsViaApi(page, [husband.id, friends.id]);
+    }
+  });
+});
+
+test.describe('US4: изменение и удаление вишлиста', () => {
+  // T058 · User Story 4 · quickstart.md, шаг 14 и изменение названия (AC-5, AC-6; FR-022, FR-024…
+  // FR-026; SC-011). Admin общей семьи; вишлист — L-2, желание — W-2 и L-7. Очистка в конце —
+  // L-5: вишлист уже удалён сценарием, `404` допустим. Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('AC-5, AC-6: изменение названия; «Удалить» → «Отмена» — вишлист на месте; подтверждение — вишлиста нет, адрес «не найдено», желание в пуле', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    const title = `Для друзей ${suffix}`;
+    const renamed = `Для коллег ${suffix}`;
+    await page.goto('/');
+    const wish = await createWishViaApi(page, { title: `Книга ${suffix}` });
+    const wishlist = await createWishlistViaApi(page, title);
+    await addWishesViaApi(page, wishlist.id, [wish.id]);
+
+    try {
+      await test.step('AC-5, FR-022, FR-023: «Изменить» — форма с названием; сохранение — новое название в вишлисте и списке', async () => {
+        await page.goto(`/wishlists/${wishlist.id}`);
+        await page
+          .getByRole('main')
+          .getByRole('link', { name: t('wishlists.view.edit'), exact: true })
+          .click();
+        await expect(page).toHaveURL(`/wishlists/${wishlist.id}/edit`);
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.edit.title') }),
+        ).toBeVisible();
+        const field = page.getByLabel(t('wishlists.form.title'), { exact: true });
+        await expect(field).toHaveValue(title);
+        await field.fill(` ${renamed}  `);
+        await page.getByRole('button', { name: t('wishlists.form.save') }).click();
+
+        await expect(page).toHaveURL(`/wishlists/${wishlist.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+        await expect(
+          page.getByRole('main').getByRole('link', { name: wish.title, exact: true }),
+        ).toBeVisible();
+        await openWishlists(page);
+        await expect(
+          listItems(page).getByRole('link', { name: renamed, exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+      });
+
+      await test.step('quickstart, шаг 14 (FR-024, SC-011): «Удалить» → «Отмена» — диалог закрыт, вишлист на месте, фокус на «Удалить»', async () => {
+        await listItems(page).getByRole('link', { name: renamed, exact: true }).click();
+        await expect(page).toHaveURL(`/wishlists/${wishlist.id}`);
+        const remove = page
+          .getByRole('main')
+          .getByRole('button', { name: t('wishlists.view.delete'), exact: true });
+        await remove.click();
+        const dialog = page.getByRole('alertdialog', {
+          name: t('wishlists.delete.confirmTitle'),
+        });
+        await expect(dialog).toBeVisible();
+        await expect(dialog).toContainText(t('wishlists.delete.confirmText'));
+
+        await dialog
+          .getByRole('button', { name: t('wishlists.delete.cancel'), exact: true })
+          .click();
+
+        await expect(dialog).toHaveCount(0);
+        await expect(remove).toBeFocused();
+        await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+        expect((await listWishlistsViaApi(page)).map((item) => item.id)).toContain(wishlist.id);
+      });
+
+      await test.step('quickstart, шаг 14 (AC-6, FR-025, FR-026): подтверждение — переход на список, вишлиста нет; адрес — «не найдено»; желание в пуле', async () => {
+        await page
+          .getByRole('main')
+          .getByRole('button', { name: t('wishlists.view.delete'), exact: true })
+          .click();
+        const dialog = page.getByRole('alertdialog', {
+          name: t('wishlists.delete.confirmTitle'),
+        });
+        await dialog
+          .getByRole('button', { name: t('wishlists.delete.confirm'), exact: true })
+          .click();
+
+        await expect(page).toHaveURL('/wishlists');
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.list.title') }),
+        ).toBeVisible();
+        await expect(page.getByText(renamed, { exact: true })).toHaveCount(0);
+        expect((await listWishlistsViaApi(page)).map((item) => item.id)).not.toContain(wishlist.id);
+
+        await page.goto(`/wishlists/${wishlist.id}`);
+        await expect(page.getByRole('alert')).toHaveText(t('errors.notFound'));
+        await expect(page.getByText(renamed)).toHaveCount(0);
+
+        await page.goto('/wishes');
+        await expect(
+          poolItems(page).getByRole('link', { name: wish.title, exact: true }),
+        ).toBeVisible();
+      });
+    } finally {
+      await deleteWishlistsViaApi(page, [wishlist.id]);
+    }
+  });
+});
+
+test.describe('US6: большой вишлист', () => {
+  // T075 · User Story 6 (AC-9; FR-013, FR-019). Admin общей семьи: 120 желаний — W-2, вишлист —
+  // L-2, добавление — три L-7 по ≤ 50. В конце вишлист (L-5) и желания сценария (W-5) удаляются:
+  // пул admin делят сценарии. Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  const TOTAL = 120;
+
+  test('AC-9: вишлист показывает 50, «Показать ещё» — 100, ещё раз — 120; кнопки больше нет, повторов нет', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const suffix = uniqueSuffix();
+    const titles = Array.from(
+      { length: TOTAL },
+      (_, index) => `Подарок ${String(index + 1).padStart(3, '0')} ${suffix}`,
+    );
+    await page.goto('/');
+    const wishes = await createWishesViaApi(
+      page,
+      titles.map((title) => ({ title })),
+    );
+    expect(wishes).toHaveLength(TOTAL);
+    const wishlist = await createWishlistViaApi(page, `Большой вишлист ${suffix}`);
+
+    try {
+      expect(
+        await addWishesViaApi(
+          page,
+          wishlist.id,
+          wishes.map((wish) => wish.id),
+        ),
+      ).toBe(3);
+
+      await page.goto(`/wishlists/${wishlist.id}`);
+      const items = listItems(page);
+      const loadMore = page
+        .getByRole('main')
+        .getByRole('button', { name: t('wishlists.view.loadMore'), exact: true });
+
+      await expect(items).toHaveCount(50);
+      await loadMore.click();
+      await expect(items).toHaveCount(100);
+      await expect(loadMore).toBeEnabled();
+      await loadMore.click();
+      await expect(items).toHaveCount(TOTAL);
+      await expect(loadMore).toHaveCount(0);
+
+      const shown = await items.getByRole('link').allTextContents();
+      expect(shown).toHaveLength(TOTAL);
+      expect(new Set(shown).size).toBe(TOTAL);
+      expect([...shown].sort()).toEqual([...titles].sort());
+    } finally {
+      await deleteWishlistsViaApi(page, [wishlist.id]);
+      await deleteWishesViaApi(
+        page,
+        wishes.map((wish) => wish.id),
+      );
+    }
   });
 });

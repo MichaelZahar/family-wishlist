@@ -60,6 +60,28 @@ export async function createWishViaApi(page: Page, wish: WishRequest): Promise<C
   return created;
 }
 
+// W-5: очистка желаний сценария в конце (пул admin общей семьи делят сценарии). `404` — желание
+// уже удалено сценарием.
+export async function deleteWishesViaApi(page: Page, wishIds: readonly string[]) {
+  const statuses = await page.evaluate(
+    async (ids) => {
+      const result: number[] = [];
+      for (const id of ids) {
+        const response = await fetch(`/api/wishes/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    [...wishIds],
+  );
+  for (const status of statuses) {
+    expect([204, 404], 'ответ W-5 `DELETE /api/wishes/:wishId`').toContain(status);
+  }
+}
+
 // Элементы пула `/wishes`: элемент списка в `main`.
 export function poolItems(page: Page) {
   return page.getByRole('main').getByRole('listitem');

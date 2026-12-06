@@ -2,12 +2,12 @@ import { expect, type Page } from '@playwright/test';
 
 import { t } from './app.ts';
 
-// Вишлисты F4 без UI: L-1, L-2 из контекста страницы (specs/003-wishlists/quickstart.md,
+// Вишлисты F4 без UI: L-1, L-2, L-5, L-7 из контекста страницы (specs/003-wishlists/quickstart.md,
 // «Автоматическая проверка»). Запрос `fetch` страницы несёт её cookie сессии и заголовок `Origin`
-// приложения: без `Origin` L-2 отвечает `403` (FR-045). Лимитов частоты у роутов F4 нет.
+// приложения: без `Origin` изменяющие роуты отвечают `403` (FR-045). Лимитов частоты у роутов F4 нет.
 //
-// Удаление созданных вишлистов (L-5) и создание событий (EV-2) появятся с US4 и US5: помощник
-// дополняется в T058 и T070. До этого сценарии не удаляют свои вишлисты (лимит 50, D-15).
+// Сценарий удаляет созданные вишлисты в конце (`deleteWishlistsViaApi`): у профиля ≤ 50 вишлистов
+// (D-15). Создание событий (EV-2) появится с US5 (T070).
 
 export interface CreatedWishlist {
   id: string;
@@ -50,6 +50,51 @@ export async function listWishlistsViaApi(page: Page): Promise<CreatedWishlist[]
     id,
     title,
   }));
+}
+
+// L-7: желания добавляются пакетами ≤ 50 (`AddWishesInput`); новые — в конце, в порядке пула.
+export async function addWishesViaApi(page: Page, wishlistId: string, wishIds: readonly string[]) {
+  const statuses = await page.evaluate(
+    async ({ id, ids }) => {
+      const result: number[] = [];
+      for (let start = 0; start < ids.length; start += 50) {
+        const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}/wishes`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ wishIds: ids.slice(start, start + 50) }),
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    { id: wishlistId, ids: [...wishIds] },
+  );
+  expect(statuses, 'ответы L-7 `POST /api/wishlists/:wishlistId/wishes`').toEqual(
+    statuses.map(() => 204),
+  );
+  return statuses.length;
+}
+
+// L-5: очистка в конце сценария. `404` — вишлист уже удалён сценарием (через UI) или не создан.
+export async function deleteWishlistsViaApi(page: Page, wishlistIds: readonly string[]) {
+  const statuses = await page.evaluate(
+    async (ids) => {
+      const result: number[] = [];
+      for (const id of ids) {
+        const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    [...wishlistIds],
+  );
+  for (const status of statuses) {
+    expect([204, 404], 'ответ L-5 `DELETE /api/wishlists/:wishlistId`').toContain(status);
+  }
 }
 
 export async function openWishlists(page: Page) {

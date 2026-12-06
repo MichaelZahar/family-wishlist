@@ -196,7 +196,7 @@ description: 'Task list for F4 · Вишлисты'
 
 - [x] T050 [US3] Добавить `removeWish(scope, wishlistId, wishId)` и `wishlistIdsOfWish(scope, wishId)` в `apps/api/src/modules/wishlists/repository.ts` (условный `DELETE … RETURNING`; `JOIN wish … deleted_at IS NULL`, R-12) и роуты L-8, L-10 в `routes.ts` (L-10 — `assertCan` `wishlist.view` и `wishPool.view`). Записи `DELETE /api/wishlists/:wishlistId/wishes/:wishId`, `GET /api/wishes/:wishId/wishlists` в `ISOLATION_COVERED_ROUTES`. Тесты T045–T047 и `route-coverage.test.ts` зелёные
 - [x] T051 [US3] Реализовать `apps/web/src/components/WishWishlists.tsx` и подключить в `apps/web/src/pages/WishPage.tsx`; `useWishWishlists`, `useRemoveWish` в `apps/web/src/api/wishlists.ts`; «Исключить» в `apps/web/src/pages/WishlistPage.tsx`; инвалидация `['wishlists']` после W-4 в `WishEditPage.tsx` и после W-5 в `WishPage.tsx`; ключи `wishlists.wishBlock.*`, `wishlists.view.removeWish` в `ru.json` и `en.json`. Тесты T048, T049 зелёные
-- [ ] T052 [US3] Дополнить e2e `e2e/wishlists.spec.ts`, блок US3 — шаги 5–7 и 13 `quickstart.md`, admin общей семьи: отметка двух вишлистов на странице желания за ≤ 3 действия (AC-3, SC-002); изменённое название видно в обоих; исключение из одного (AC-4); удалённое из пула желание пропадает из вишлиста (AC-7). Расход лимитов: 0 × E-1, 0 × E-10
+- [x] T052 [US3] Дополнить e2e `e2e/wishlists.spec.ts`, блок US3 — шаги 5–7 и 13 `quickstart.md`, admin общей семьи: отметка двух вишлистов на странице желания за ≤ 3 действия (AC-3, SC-002); изменённое название видно в обоих; исключение из одного (AC-4); удалённое из пула желание пропадает из вишлиста (AC-7). Расход лимитов: 0 × E-1, 0 × E-10
 
 **Checkpoint**: AC-3, AC-4, AC-7 проходят; L-8, L-10 в `ISOLATION_COVERED_ROUTES`
 
@@ -220,7 +220,7 @@ description: 'Task list for F4 · Вишлисты'
 
 - [x] T056 [US4] Добавить `updateWishlist(scope, id, input)` (условный `UPDATE … RETURNING`, `created_at` не меняется) и `deleteWishlist(scope, id)` (условный `DELETE … RETURNING`, R-11) в `apps/api/src/modules/wishlists/repository.ts`; L-4 (только название; событие — T067) и L-5 в `routes.ts`. Записи `PUT /api/wishlists/:wishlistId`, `DELETE /api/wishlists/:wishlistId` в `ISOLATION_COVERED_ROUTES`. Тесты T053, T054 и `route-coverage.test.ts` зелёные
 - [x] T057 [US4] Реализовать `apps/web/src/pages/WishlistEditPage.tsx` на `WishlistForm`; «Изменить» и «Удалить» через `ConfirmDialog` в `WishlistPage.tsx`; `useUpdateWishlist`, `useDeleteWishlist` в `apps/web/src/api/wishlists.ts`; маршрут `/wishlists/:wishlistId/edit` в `App.tsx`; ключи `wishlists.edit.title`, `wishlists.view.edit`, `wishlists.view.delete`, `wishlists.delete.*` в `ru.json` и `en.json`. Тест T055 зелёный
-- [ ] T058 [US4] Дополнить e2e `e2e/wishlists.spec.ts`, блок US4 — шаг 14 `quickstart.md` и изменение названия, admin общей семьи: «Удалить» → «Отмена» — вишлист на месте; подтверждение — вишлиста нет, адрес — «не найдено», желания в пуле (AC-5, AC-6); помощник `deleteWishlistsViaApi` через L-5 в `e2e/support/wishlists.ts` и очистка созданных вишлистов в конце сценариев US1 и US4 в `e2e/wishlists.spec.ts` (T038: L-5 до US4 нет). Расход лимитов: 0 × E-1, 0 × E-10
+- [x] T058 [US4] Дополнить e2e `e2e/wishlists.spec.ts`, блок US4 — шаг 14 `quickstart.md` и изменение названия, admin общей семьи: «Удалить» → «Отмена» — вишлист на месте; подтверждение — вишлиста нет, адрес — «не найдено», желания в пуле (AC-5, AC-6); помощник `deleteWishlistsViaApi` через L-5 в `e2e/support/wishlists.ts` и очистка созданных вишлистов в конце сценариев US1 и US4 в `e2e/wishlists.spec.ts` (T038: L-5 до US4 нет). Расход лимитов: 0 × E-1, 0 × E-10
 
 **Checkpoint**: AC-5, AC-6 проходят; L-4, L-5 в `ISOLATION_COVERED_ROUTES`
 
@@ -275,7 +275,7 @@ description: 'Task list for F4 · Вишлисты'
 
 - [x] T073 [US6] Дополнить `listWishes` (`position > <курсор>`) и `poolPage` (курсор W-1 F2, `modules/wishes/cursor.ts`) в `apps/api/src/modules/wishlists/repository.ts`; схемы query L-6 (`wishlistWishesQuerySchema` с `superRefine` через `decodePositionCursor`) и L-9 (`wishPoolQuerySchema` с проверкой F2) в `routes.ts`: невалидный курсор отклоняет схема до обработчика и без сессии. Значения курсора — только параметры Drizzle, без `sql.raw`. Тест T071 зелёный
 - [x] T074 [US6] Добавить «Показать ещё» (`fetchNextPage`) в `apps/web/src/pages/WishlistPage.tsx` и `WishlistAddPage.tsx`; ключ `wishlists.view.loadMore` в `ru.json` и `en.json`. Тест T072 зелёный; при склейке страниц — удаление повторов по `id` с сохранением последнего вхождения в `WishlistPage.tsx` и `WishlistAddPage.tsx`; лимит 50 отметок — по всем загруженным страницам
-- [ ] T075 [US6] Дополнить e2e `e2e/wishlists.spec.ts`, блок US6, admin общей семьи: 120 желаний через W-2 и новый вишлист; добавление тремя L-7 по ≤ 50; вишлист показывает 50, «Показать ещё» — 100, ещё раз — 120, кнопки больше нет, повторов нет (AC-9); вишлист удаляется в конце. Расход лимитов: 0 × E-1, 0 × E-10
+- [x] T075 [US6] Дополнить e2e `e2e/wishlists.spec.ts`, блок US6, admin общей семьи: 120 желаний через W-2 и новый вишлист; добавление тремя L-7 по ≤ 50; вишлист показывает 50, «Показать ещё» — 100, ещё раз — 120, кнопки больше нет, повторов нет (AC-9); вишлист удаляется в конце. Расход лимитов: 0 × E-1, 0 × E-10
 
 **Checkpoint**: AC-9, SC-006 проходят; все user stories работают
 
