@@ -1,6 +1,6 @@
 # API Contract: F3 · Разбор ссылок
 
-Контракт фиксируется на шаге plan (конституция IV). Реализация — zod-схемы в `packages/shared/src/wishes/`, вносит `architect`.
+Контракт фиксируется на шаге plan (конституция IV). Реализация — zod-схемы в `packages/shared/src/wishes/`, вносит `architect` первой задачей после контрактного теста библиотек (`tasks.md`).
 Базовый путь — `/api`. Тела — JSON. Сессия — cookie Better Auth.
 
 ## Общие правила
@@ -69,11 +69,11 @@
 | W-3 | `GET /wishes/:wishId`    | `wishPool.view`      | —                   | `200 Wish`             | Как F2                     | F2; FR-016, FR-020                      |
 | W-4 | `PUT /wishes/:wishId`    | `wishPool.edit`      | `WishInput`         | `200 Wish`             | Как F2                     | F2; FR-002, FR-011…FR-015               |
 | W-5 | `DELETE /wishes/:wishId` | `wishPool.edit`      | —                   | `204`                  | Как F2                     | F2, без изменений                       |
-| W-6 | `POST /wishes/parse`     | `wishPool.edit`      | `LinkParseRequest`  | `200 LinkParseResult`  | `400`, `401`, `403`, `429` | FR-001, FR-021…FR-040, FR-043, FR-044   |
+| W-6 | `POST /wishes/parse`     | `wishPool.edit`      | `LinkParseRequest`  | `200 LinkParseResult`  | `400`, `401`, `403`, `429` | FR-001, FR-021…FR-040, FR-043…FR-045    |
 
 Уточнения:
 
-- W-6: порядок отказов — `403 ORIGIN_NOT_ALLOWED` → `400` по телу → `429 RATE_LIMITED` → `401 UNAUTHENTICATED` → `403 FORBIDDEN` (`research.md`, R-2). До ответа `200` исходящих и DNS-запросов нет.
+- W-6: порядок отказов — `403 ORIGIN_NOT_ALLOWED` → `400` по телу → `429 RATE_LIMITED` → `401 UNAUTHENTICATED` → `403 FORBIDDEN` (`research.md`, R-2). До прохождения всех проверок отказа исходящих и DNS-запросов нет; разбор сверх предела одновременных разборов (FR-045) — тоже без них.
 - W-6: `403` — отказ `assertCan` (`FORBIDDEN`) или `Origin` (`ORIGIN_NOT_ALLOWED`). В F3 обе роли имеют `wishPool.edit`: ответ `FORBIDDEN` проверяется тестом с подменой `assertCan` (C19).
 - W-6: параметра пути нет — записи в `ISOLATION_COVERED_ROUTES` нет. Роут не читает данных семьи (R-2).
 - W-6: тело больше 8 КБ — `400 VALIDATION_ERROR`, `fields: []`. `url`: пустая строка — `too_small`; нет поля или не строка — `invalid_type`; нарушает `WishUrl` — `invalid_format` или `too_big`. Ответ — `400`, `fields: [{ "path": "url", … }]`; разбора нет (Edge Cases спеки).
@@ -121,18 +121,18 @@
 
 ## Схемы `packages/shared`
 
-Появятся в `packages/shared/src/wishes/`; реэкспорт — `packages/shared/src/index.ts`. Вносит `architect` первой задачей implement.
+Появятся в `packages/shared/src/wishes/`; реэкспорт — `packages/shared/src/index.ts`. Вносит `architect` первой задачей после контрактного теста библиотек.
 
-| Экспорт                                              | Назначение                                                                                                  |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `PARSE_STATUSES`, `parseStatusSchema`, `ParseStatus` | Состояние разбора желания (`schemas.ts`)                                                                    |
-| `WISH_STORE_MAX_LENGTH`                              | `100`                                                                                                       |
-| `wishImageUrlSchema`, `wishStoreSchema`              | Поля `WishInput` и `LinkParseFound`                                                                         |
-| `isAllowedHostName`, `isAllowedImageUrl`             | Правила имени R-6 и проверка `WishImageUrl` без zod: их вызывают SSRF-клиент и разбор API (R-6, R-15) и web |
-| `wishInputSchema`, `WishInput`                       | Тело W-2, W-4 с полями F3 и правилами согласованности                                                       |
-| `wishSchema`, `Wish`                                 | Ответ W-1…W-4 с полями F3; без `.transform()` (F2 R-13)                                                     |
-| `linkParseRequestSchema`, `LinkParseRequest`         | Тело W-6 (`link-parse.ts`)                                                                                  |
-| `linkParseResultSchema`, `LinkParseResult`           | Ответ W-6: `z.discriminatedUnion('status', …)`; без `.transform()`                                          |
+| Экспорт                                              | Назначение                                                                                                                                                |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PARSE_STATUSES`, `parseStatusSchema`, `ParseStatus` | Состояние разбора желания (`schemas.ts`)                                                                                                                  |
+| `WISH_STORE_MAX_LENGTH`                              | `100`                                                                                                                                                     |
+| `wishImageUrlSchema`, `wishStoreSchema`              | Поля `WishInput` и `LinkParseFound`                                                                                                                       |
+| `isAllowedHostName`, `isAllowedImageUrl`             | Правила имени R-6 и проверка `WishImageUrl` без zod: их вызывают SSRF-клиент и разбор API (R-6, R-15) и web; без модулей Node (`node:net` в браузере нет) |
+| `wishInputSchema`, `WishInput`                       | Тело W-2, W-4 с полями F3 и правилами согласованности                                                                                                     |
+| `wishSchema`, `Wish`                                 | Ответ W-1…W-4 с полями F3; без `.transform()` (F2 R-13)                                                                                                   |
+| `linkParseRequestSchema`, `LinkParseRequest`         | Тело W-6 (`link-parse.ts`)                                                                                                                                |
+| `linkParseResultSchema`, `LinkParseResult`           | Ответ W-6: `z.discriminatedUnion('status', …)`; без `.transform()`                                                                                        |
 
 - Разбор страницы, список запрещённых адресов и проверка адреса ссылки — в API (`apps/api/src/outbound/`, `apps/api/src/modules/link-parse/`): для клиента это не контракт.
 - Изменение `wishSchema` — изменение контракта F2: тесты `packages/shared` и API, проверяющие набор полей `Wish`, обновляются в той же задаче.
@@ -153,7 +153,7 @@
   - Поля адреса картинки нет (✅ Q-34). Найденная картинка — миниатюрой; кнопка «Убрать картинку» очищает `imageUrl`, `parseStatus` не меняет (FR-011).
   - Фиксация ссылки — при вставке, потере фокуса полем ссылки и отправке формы (R-21).
   - Индикатор разбора и сообщение о сбое — одна область `role="status"`; поля и кнопка сохранения доступны во время разбора (FR-005, SC-012).
-  - Ответ W-6 после отправки формы, после следующей фиксации ссылки или после ухода со страницы отбрасывается; запрос отменяется (FR-006).
+  - Ответ W-6 после успешного сохранения (W-2/W-4), после следующей фиксации ссылки или после ухода со страницы отбрасывается; запрос отменяется (FR-006). Неудачная отправка (ошибка проверки, `400`, сетевой сбой) разбор не отменяет: его ответ заполняет пустые поля (R-21).
   - `429`, `401`, сетевой сбой W-6 — то же сообщение о сбое (FR-040).
   - Форма изменения отправляет `imageUrl`, `store`, `parseStatus` текущего состояния; без смены ссылки — значения желания (✅ Q-32).
 - Клиент API: `ApiFetchInit` получает `signal` — отмена W-6 (`apps/web/src/api/client.ts`).
