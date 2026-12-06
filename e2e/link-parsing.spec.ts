@@ -7,6 +7,7 @@ import {
   expect,
   FULL_PAGE,
   isParseRequest,
+  LINK_PAGE_IMAGE_ORIGIN,
   parseStatus,
   pasteUrl,
   routeLinkImages,
@@ -20,15 +21,15 @@ import {
   SHARED_PARSE_MEMBER_1_STATE,
   SHARED_PARSE_MEMBER_2_STATE,
 } from './support/shared-family.ts';
-import { poolItems } from './support/wishes.ts';
+import { createWishesViaApi, createWishViaApi, poolItems } from './support/wishes.ts';
 
 // F3 · Разбор ссылок (specs/004-link-parsing). Страницы магазина отдаёт локальный сервер
 // `e2e/support/link-pages.ts` на `127.0.0.1`; API разбирает их при `LINK_PARSE_ALLOW_LOOPBACK=true`
 // (`playwright.config.ts`). Картинки `https://images.example.test/…` — `page.route` из файла.
 // Сценарии идут под участниками общей семьи T050 (`shared-family.setup.ts`): участник 1 — US1,
-// участник 2 — US2. Ссылки сценариев уникальны на запуск (query `run`): пул участника делят
+// US3, US4, участник 2 — US2. Ссылки сценариев уникальны на запуск (query `run`): пул участника делят
 // сценарии и повтор в CI.
-// Расход лимитов (файл): 0 × E-1, 0 × E-10; W-6 — 7 × участник 1, 9 × участник 2.
+// Расход лимитов (файл): 0 × E-1, 0 × E-10; W-6 — 9 × участник 1, 9 × участник 2.
 
 const titleField = (page: Page) => page.getByLabel(t('wishes.form.title'), { exact: true });
 const priceField = (page: Page) => page.getByLabel(t('wishes.form.price'), { exact: true });
@@ -412,5 +413,450 @@ test.describe('US2: безопасный разбор', () => {
     await expectFirstInPool(page, title, url);
     // Разбора не было: сервер страниц ссылку сценария не получал.
     expect(linkPages.requests.filter((request) => request.url.includes(run))).toEqual([]);
+  });
+});
+
+// --- US3, US4: желания с картинкой и магазином ---
+
+// Набор полей формы желания: поля адреса картинки нет (AC-15, ✅ Q-34).
+const FORM_FIELD_NAMES = ['title', 'description', 'url', 'price', 'currency', 'store'];
+
+async function formFieldNames(page: Page): Promise<string[]> {
+  const controls = await page
+    .getByRole('main')
+    .locator('form')
+    .locator('input, textarea, select')
+    .all();
+  return Promise.all(controls.map(async (control) => (await control.getAttribute('name')) ?? ''));
+}
+
+// Картинка желания W-2: путь уникален на запуск — запросы картинок считаются по пути.
+function wishImageUrl(name: string): string {
+  return `${LINK_PAGE_IMAGE_ORIGIN}/${name}.png`;
+}
+
+// Ссылка желания W-2: W-2 по ней не обращается (contracts/api.md), сервер страниц не нужен.
+function shopUrl(run: string): string {
+  return `https://shop.example.test/item/${run}`;
+}
+
+// Элемент пула с желанием `title`.
+function poolItem(page: Page, title: string) {
+  return poolItems(page).filter({ has: page.getByRole('link', { name: title, exact: true }) });
+}
+
+// Пул открыт, желание `title` — первое.
+async function openPool(page: Page, title: string) {
+  await page.goto('/wishes');
+  await expect(page.getByRole('heading', { level: 1, name: t('wishes.pool.title') })).toBeVisible();
+  await expect(
+    poolItems(page).first().getByRole('link', { name: title, exact: true }),
+  ).toBeVisible();
+}
+
+// Картинка загружена браузером: `naturalWidth` > 0.
+async function expectImageLoaded(image: ReturnType<Page['locator']>) {
+  await expect
+    .poll(() =>
+      image.evaluate((element) => (element as unknown as { naturalWidth: number }).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+}
+
+test.describe('US3: картинка и магазин в пуле и на странице желания', () => {
+  // T061 · User Story 3 · quickstart.md, шаги 9, 10, 18, 19 (AC-9, AC-15; FR-011, FR-012,
+  // FR-017…FR-019; N-PRV-04, N-UX-06). Участник 1 общей семьи (T050). Желания с картинкой —
+  // через W-2 (`e2e/support/wishes.ts`), без разбора.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 1 × W-6 (участник 1).
+
+  test('AC-9, FR-017, FR-018: миниатюра и магазин в пуле и на странице желания; картинка без Referer', async ({
+    openContext,
+  }) => {
+    // 0 × W-6.
+    const context = await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE });
+    const page = await context.newPage();
+    const images = await routeLinkImages(context);
+    const run = uniqueSuffix();
+    const title = `С картинкой ${run}`;
+    const store = `Магазин ${run}`;
+    const imageUrl = wishImageUrl(`pool-${run}`);
+    await page.goto('/wishes');
+    const wish = await createWishViaApi(page, {
+      title,
+      url: shopUrl(run),
+      imageUrl,
+      store,
+      parseStatus: 'success',
+    });
+
+    await test.step('пул: миниатюра 64 × 64 и магазин под названием', async () => {
+      await openPool(page, title);
+      const item = poolItem(page, title);
+      const image = item.locator('img');
+      await expect(image).toHaveAttribute('src', imageUrl);
+      await expect(image).toHaveAttribute('loading', 'lazy');
+      await expect(image).toHaveAttribute('width', '64');
+      await expect(image).toHaveAttribute('height', '64');
+      await expectImageLoaded(image);
+      await expect(item.locator('[aria-hidden="true"]')).toHaveCount(0);
+      await expect(item.locator('p.wish-store')).toHaveText(store);
+    });
+
+    await test.step('страница желания: картинка 240 px и магазин с подписью', async () => {
+      await page.goto(`/wishes/${wish.id}`);
+      const main = page.getByRole('main');
+      await expect(main.getByRole('heading', { level: 1, name: title })).toBeVisible();
+      const image = main.locator('img');
+      await expect(image).toHaveAttribute('src', imageUrl);
+      await expect(image).toHaveAttribute('width', '240');
+      await expectImageLoaded(image);
+      const meta = main.locator('dl.wish-meta');
+      await expect(meta.locator('dt')).toHaveText(t('wishes.view.store'));
+      await expect(meta.locator('dd')).toHaveText(store);
+    });
+
+    // FR-018, N-PRV-04: пул и страница желания запросили картинку, ни один запрос — без `Referer`.
+    expect(images.count(new URL(imageUrl).pathname)).toBeGreaterThanOrEqual(1);
+    images.expectNoReferer();
+  });
+
+  test('AC-9, FR-019: картинка не загружается — заглушка в пуле и на странице желания, магазин виден', async ({
+    openContext,
+  }) => {
+    // 0 × W-6. Домен картинок «заблокирован»: `route.abort()` (quickstart.md, шаг 19).
+    const context = await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE });
+    const page = await context.newPage();
+    const images = await routeLinkImages(context, { abort: true });
+    const run = uniqueSuffix();
+    const title = `Картинка недоступна ${run}`;
+    const store = `Магазин ${run}`;
+    const imageUrl = wishImageUrl(`blocked-${run}`);
+    await page.goto('/wishes');
+    const wish = await createWishViaApi(page, {
+      title,
+      url: shopUrl(run),
+      imageUrl,
+      store,
+      parseStatus: 'success',
+    });
+
+    await test.step('пул: заглушка 64 × 64 вместо картинки, магазин виден', async () => {
+      await openPool(page, title);
+      const item = poolItem(page, title);
+      await expect.poll(() => images.count(new URL(imageUrl).pathname)).toBeGreaterThan(0);
+      await expect(item.locator('img')).toHaveCount(0);
+      const placeholder = item.locator('[aria-hidden="true"]');
+      await expect(placeholder).toHaveCount(1);
+      await expect(placeholder).toHaveCSS('width', '64px');
+      await expect(placeholder).toHaveCSS('height', '64px');
+      await expect(item.locator('p.wish-store')).toHaveText(store);
+    });
+
+    await test.step('страница желания: заглушка вместо картинки, магазин виден', async () => {
+      await page.goto(`/wishes/${wish.id}`);
+      const main = page.getByRole('main');
+      await expect(main.getByRole('heading', { level: 1, name: title })).toBeVisible();
+      await expect(main.locator('img')).toHaveCount(0);
+      await expect(main.locator('[aria-hidden="true"]')).toHaveCount(1);
+      await expect(main.locator('dl.wish-meta dd')).toHaveText(store);
+    });
+
+    images.expectNoReferer();
+  });
+
+  test('FR-017, N-PERF-03: картинки ниже экрана не запрошены до прокрутки и запрошены после неё', async ({
+    openContext,
+  }) => {
+    // 0 × W-6. Страница пула — 50 желаний (`WISH_POOL_PAGE_SIZE`): все — желания сценария.
+    // Порог ленивой загрузки Chromium — не больше 3000 px от края экрана; «ниже порога» —
+    // строки, верх которых дальше нижнего края экрана на 3000 px + запас 500 px.
+    const LAZY_DISTANCE_PX = 3_500;
+    const COUNT = 50;
+    const context = await openContext({
+      storageState: SHARED_PARSE_MEMBER_1_STATE,
+      viewport: { width: 1280, height: 600 },
+    });
+    const page = await context.newPage();
+    const images = await routeLinkImages(context);
+    const run = uniqueSuffix();
+    // Последнее созданное — первое в пуле: строка `i` пула — желание `COUNT - 1 - i`.
+    const wishes = Array.from({ length: COUNT }, (_, index) => ({
+      title: `Ленивая ${run} ${String(index).padStart(2, '0')}`,
+      url: shopUrl(`${run}-${String(index)}`),
+      imageUrl: wishImageUrl(`lazy-${run}-${String(index)}`),
+      store: 'Shop',
+      parseStatus: 'success' as const,
+    }));
+    // Страница без картинок пула: пул, загруженный во время создания, запросил бы картинки
+    // первых созданных желаний до проверки.
+    await openCreateForm(page);
+    await createWishesViaApi(page, wishes);
+
+    const top = wishes[COUNT - 1];
+    if (!top) throw new Error('нет желаний сценария');
+    await openPool(page, top.title);
+    await expect(poolItems(page)).toHaveCount(COUNT);
+
+    // Строки, далёкие от экрана: верх строки ниже `высота экрана + LAZY_DISTANCE_PX`.
+    // Прокрутки ещё не было: `boundingBox().y` — расстояние от верха экрана.
+    const rows = await poolItems(page).all();
+    const tops = await Promise.all(rows.map(async (row) => (await row.boundingBox())?.y ?? 0));
+    const viewportHeight = page.viewportSize()?.height ?? 0;
+    const farRows = tops.flatMap((rowTop, row) =>
+      rowTop > viewportHeight + LAZY_DISTANCE_PX ? [row] : [],
+    );
+    expect(farRows.length, 'строк ниже порога ленивой загрузки').toBeGreaterThanOrEqual(5);
+    const farPaths = farRows.map((row) => {
+      const wish = wishes[COUNT - 1 - row];
+      if (!wish) throw new Error(`нет желания строки ${String(row)}`);
+      return new URL(wish.imageUrl).pathname;
+    });
+
+    await test.step('до прокрутки: картинки экрана загружены, картинки ниже порога не запрошены', async () => {
+      await expect.poll(() => images.count(new URL(top.imageUrl).pathname)).toBeGreaterThan(0);
+      await expectImageLoaded(poolItems(page).first().locator('img'));
+      // Загрузчик картинок успел отработать: число запросов не меняется секунду.
+      let previous = -1;
+      await expect
+        .poll(
+          () => {
+            const current = images.requests.length;
+            const stable = current === previous;
+            previous = current;
+            return stable;
+          },
+          { intervals: [1_000] },
+        )
+        .toBe(true);
+      expect(
+        farPaths.filter((path) => images.count(path) > 0),
+        'запрошенные картинки ниже порога',
+      ).toEqual([]);
+    });
+
+    await test.step('после прокрутки вниз: картинки нижних строк запрошены', async () => {
+      await poolItems(page).last().scrollIntoViewIfNeeded();
+      await expect.poll(() => farPaths.filter((path) => images.count(path) === 0)).toEqual([]);
+      await expectImageLoaded(poolItems(page).last().locator('img'));
+    });
+
+    images.expectNoReferer();
+  });
+
+  test('AC-15, FR-011, FR-012: /full → «Убрать картинку», изменить магазин, сохранить; поля адреса картинки нет', async ({
+    openContext,
+    linkPages,
+  }) => {
+    // 1 × W-6.
+    const context = await openContext({
+      storageState: SHARED_PARSE_MEMBER_1_STATE,
+      permissions: CLIPBOARD_PERMISSIONS,
+    });
+    const page = await context.newPage();
+    await routeLinkImages(context);
+    const url = linkPages.url(`/full?run=${uniqueSuffix()}`);
+    const store = `Мой магазин ${uniqueSuffix()}`;
+    await openCreateForm(page);
+
+    await test.step('quickstart, шаг 10 (✅ Q-34): поля адреса картинки нет', async () => {
+      expect(await formFieldNames(page)).toEqual(FORM_FIELD_NAMES);
+    });
+
+    await test.step('quickstart, шаг 9 (AC-15): «Убрать картинку» — миниатюры нет, магазин и ссылка прежние', async () => {
+      const parse = waitForParse(page);
+      await pasteUrl(page, url);
+      await parse;
+      await expect(formImageElement(page)).toHaveAttribute('src', FULL_PAGE.imageUrl);
+      // Найденная картинка — миниатюрой; поля адреса картинки по-прежнему нет.
+      expect(await formFieldNames(page)).toEqual(FORM_FIELD_NAMES);
+
+      await formImage(page)
+        .getByRole('button', { name: t('wishes.form.removeImage') })
+        .click();
+      await expect(formImage(page)).toHaveCount(0);
+      await expect(storeField(page)).toHaveValue(FULL_PAGE.siteName);
+      await expect(urlField(page)).toHaveValue(url);
+      await expect(titleField(page)).toHaveValue(FULL_PAGE.title);
+    });
+
+    await test.step('FR-012: изменить магазин и сохранить — картинки нет, магазин введённый', async () => {
+      await storeField(page).fill(store);
+      await saveButton(page).click();
+      const path = await expectFirstInPool(page, FULL_PAGE.title, url);
+      const first = poolItems(page).first();
+      await expect(first.locator('img')).toHaveCount(0);
+      await expect(first.locator('[aria-hidden="true"]')).toHaveCount(1);
+      await expect(first.locator('p.wish-store')).toHaveText(store);
+      // FR-011: «Убрать картинку» `parseStatus` не меняет.
+      expect(await readWish(page, path)).toMatchObject({
+        url,
+        imageUrl: null,
+        store,
+        parseStatus: 'success',
+      });
+
+      await page.goto(path);
+      const main = page.getByRole('main');
+      await expect(main.getByRole('heading', { level: 1, name: FULL_PAGE.title })).toBeVisible();
+      await expect(main.locator('img')).toHaveCount(0);
+      await expect(main.locator('dl.wish-meta dd')).toHaveText(store);
+    });
+  });
+});
+
+test.describe('US4: изменение ссылки желания', () => {
+  // T065 · User Story 4 · quickstart.md, шаги 11–13 (AC-13, AC-14, ✅ Q-32; FR-002, FR-014,
+  // FR-015, FR-020). Участник 1 общей семьи (T050). Желания — через W-2 (`e2e/support/wishes.ts`).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 1 × W-6 (участник 1).
+
+  let page: Page;
+  // Запросы W-6 страницы сценария.
+  let parseRequests: number;
+
+  test.beforeEach(async ({ openContext }) => {
+    const context = await openContext({
+      storageState: SHARED_PARSE_MEMBER_1_STATE,
+      permissions: CLIPBOARD_PERMISSIONS,
+    });
+    await routeLinkImages(context);
+    page = await context.newPage();
+    parseRequests = 0;
+    page.on('request', (request) => {
+      if (isParseRequest(request.url(), request.method())) parseRequests += 1;
+    });
+    await page.goto('/wishes');
+  });
+
+  async function openEditForm(wishId: string) {
+    await page.goto(`/wishes/${wishId}/edit`);
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.edit.title') }),
+    ).toBeVisible();
+    await expect(titleField(page)).not.toHaveValue('');
+  }
+
+  // Сохранение формы изменения: переход на страницу желания.
+  async function saveEdit(wishId: string) {
+    await saveButton(page).click();
+    await expect(page).toHaveURL(`/wishes/${wishId}`);
+  }
+
+  test('AC-13, FR-014: замена ссылки на /title-only — картинка очищена, магазин 127.0.0.1, название прежнее', async ({
+    linkPages,
+  }) => {
+    // 1 × W-6.
+    const run = uniqueSuffix();
+    const title = `Заменю ссылку ${run}`;
+    const url = linkPages.url(`/title-only?run=${run}`);
+    const wish = await createWishViaApi(page, {
+      title,
+      url: shopUrl(run),
+      price: '990',
+      currency: 'RUB',
+      imageUrl: wishImageUrl(`edit-${run}`),
+      store: `Прежний магазин ${run}`,
+      parseStatus: 'success',
+    });
+    await openEditForm(wish.id);
+    await expect(formImageElement(page)).toHaveAttribute('src', wishImageUrl(`edit-${run}`));
+    await expect(storeField(page)).toHaveValue(`Прежний магазин ${run}`);
+
+    const parse = waitForParse(page);
+    await pasteUrl(page, url);
+    expect((await (await parse).json()) as unknown).toMatchObject({ status: 'partial' });
+    await expect(formImage(page)).toHaveCount(0);
+    await expect(storeField(page)).toHaveValue('127.0.0.1');
+    await expect(titleField(page)).toHaveValue(title);
+    // W-3 отдаёт цену с двумя знаками после точки; форма показывает её как есть.
+    await expect(priceField(page)).toHaveValue('990.00');
+    await expect(currencyField(page)).toHaveValue('RUB');
+    await expect(parseStatus(page)).toHaveText('');
+
+    await saveEdit(wish.id);
+    expect(await readWish(page, `/wishes/${wish.id}`)).toEqual({
+      status: 200,
+      title,
+      url,
+      price: '990.00',
+      currency: 'RUB',
+      store: '127.0.0.1',
+      imageUrl: null,
+      parseStatus: 'partial',
+    });
+    const main = page.getByRole('main');
+    await expect(main.locator('img')).toHaveCount(0);
+    await expect(main.locator('dl.wish-meta dd')).toHaveText('127.0.0.1');
+    expect(parseRequests).toBe(1);
+  });
+
+  test('AC-14, FR-015: очистка ссылки и сохранение — нет картинки и магазина; «Магазин» недоступен', async () => {
+    // 0 × W-6.
+    const run = uniqueSuffix();
+    const title = `Уберу ссылку ${run}`;
+    const wish = await createWishViaApi(page, {
+      title,
+      url: shopUrl(run),
+      imageUrl: wishImageUrl(`clear-${run}`),
+      store: `Магазин ${run}`,
+      parseStatus: 'success',
+    });
+    await openEditForm(wish.id);
+    await expect(formImageElement(page)).toHaveAttribute('src', wishImageUrl(`clear-${run}`));
+    await expect(storeField(page)).toBeEnabled();
+
+    await urlField(page).fill('');
+    await expect(storeField(page)).toBeDisabled();
+    await saveEdit(wish.id);
+
+    expect(await readWish(page, `/wishes/${wish.id}`)).toEqual({
+      status: 200,
+      title,
+      url: null,
+      price: null,
+      currency: null,
+      store: null,
+      imageUrl: null,
+      parseStatus: 'not_parsed',
+    });
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    await expect(main.locator('img')).toHaveCount(0);
+    await expect(main.locator('dl.wish-meta')).toHaveCount(0);
+    expect(parseRequests).toBe(0);
+  });
+
+  test('✅ Q-32, FR-020: желание F2 со ссылкой сохраняется без смены ссылки — разбора нет, поля не изменились', async () => {
+    // 0 × W-6.
+    const run = uniqueSuffix();
+    const title = `Желание F2 ${run}`;
+    const url = shopUrl(run);
+    const wish = await createWishViaApi(page, {
+      title,
+      description: 'Описание F2',
+      url,
+      price: '1500',
+      currency: 'EUR',
+    });
+    const before = await readWish(page, `/wishes/${wish.id}`);
+    expect(before).toMatchObject({ url, store: null, imageUrl: null, parseStatus: 'not_parsed' });
+
+    await openEditForm(wish.id);
+    await expect(urlField(page)).toHaveValue(url);
+    await expect(formImage(page)).toHaveCount(0);
+    // Фокус и уход с поля ссылки — фиксация без смены ссылки (R-21).
+    await urlField(page).focus();
+    const parse = page
+      .waitForRequest((request) => isParseRequest(request.url(), request.method()), {
+        timeout: 2_000,
+      })
+      .then(
+        () => true,
+        () => false,
+      );
+    await saveEdit(wish.id);
+
+    expect(await parse, 'запрос W-6 при сохранении без смены ссылки').toBe(false);
+    expect(parseRequests).toBe(0);
+    expect(await readWish(page, `/wishes/${wish.id}`)).toEqual(before);
   });
 });

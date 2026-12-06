@@ -22,6 +22,7 @@ import { t, test as appTest } from './app.ts';
 export {
   CP1251_PAGE,
   FULL_PAGE,
+  LINK_PAGE_IMAGE_ORIGIN,
   TITLE_ONLY_PAGE,
   XSS_PAGE,
   type LinkPages,

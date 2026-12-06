@@ -3,6 +3,8 @@ import { expect, type Page } from '@playwright/test';
 // Желания F2 без UI: W-2 `POST /api/wishes` из контекста страницы (quickstart.md, «Автоматическая
 // проверка»). Запрос `fetch` страницы несёт её cookie сессии и заголовок `Origin` приложения:
 // без `Origin` W-2 отвечает `403` (FR-033). Лимитов у роутов желаний нет.
+// F3 (T061): поля `imageUrl`, `store`, `parseStatus` присылает клиент; W-2 по `url` и `imageUrl`
+// не обращается (specs/004-link-parsing/contracts/api.md): желание с картинкой — без W-6.
 
 export interface WishRequest {
   title: string;
@@ -10,6 +12,9 @@ export interface WishRequest {
   url?: string;
   price?: string;
   currency?: string;
+  imageUrl?: string;
+  store?: string;
+  parseStatus?: 'not_parsed' | 'success' | 'partial' | 'failed';
 }
 
 export interface CreatedWish {
@@ -36,6 +41,9 @@ export async function createWishesViaApi(
           url: input.url ?? null,
           price: input.price ?? null,
           currency: input.currency ?? null,
+          imageUrl: input.imageUrl ?? null,
+          store: input.store ?? null,
+          parseStatus: input.parseStatus ?? null,
         }),
       });
       if (response.status !== 201) {
