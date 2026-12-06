@@ -2,10 +2,12 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import { useWishlists } from '../api/wishlists';
+import { EventDate } from '../components/EventDate';
 import { errorMessageKey } from '../i18n/error-message';
 
 // User Story 1, L-1 `GET /api/wishlists` (specs/003-wishlists/contracts/api.md, «Страницы web»;
-// FR-002, FR-003, FR-007). Порядок — порядок ответа: новые первыми. Событие вишлиста — User Story 5.
+// FR-002, FR-003, FR-007). Порядок — порядок ответа: новые первыми. Событие — название и дата
+// (FR-003, FR-038).
 export function WishlistsPage() {
   const { t } = useTranslation();
   const query = useWishlists();
@@ -32,6 +34,12 @@ export function WishlistsPage() {
                 <Link to={`/wishlists/${encodeURIComponent(wishlist.id)}`} className="wish-title">
                   {wishlist.title}
                 </Link>
+                {wishlist.event && (
+                  <p className="item-line">
+                    {wishlist.event.title} ·{' '}
+                    <EventDate date={wishlist.event.date} yearly={wishlist.event.yearly} />
+                  </p>
+                )}
               </div>
             </li>
           ))}

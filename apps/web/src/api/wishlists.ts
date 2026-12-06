@@ -15,6 +15,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { ApiError, apiFetch } from './client';
 import {
+  eventsQueryKey,
   wishlistPoolQueryKey,
   wishlistQueryKey,
   wishlistsQueryKey,
@@ -153,9 +154,11 @@ export function useCreateWishlist() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createWishlist,
-    onSuccess: (wishlist) => {
+    onSuccess: (wishlist, input) => {
       queryClient.setQueryData(wishlistQueryKey(wishlist.id), wishlist);
       void queryClient.invalidateQueries({ queryKey: wishlistsQueryKey, exact: true });
+      // «Новое событие» создано вместе с вишлистом (FR-030): список событий устарел.
+      if (input.newEvent) void queryClient.invalidateQueries({ queryKey: eventsQueryKey });
     },
   });
 }
@@ -235,9 +238,11 @@ export function useUpdateWishlist() {
   return useMutation({
     mutationFn: updateWishlist,
     // Без ожидания перезапроса: открытая форма не держит переход на страницу вишлиста.
-    onSuccess: (wishlist, { wishlistId }) => {
+    onSuccess: (wishlist, { wishlistId, input }) => {
       queryClient.setQueryData(wishlistQueryKey(wishlistId), wishlist);
       void queryClient.invalidateQueries({ queryKey: wishlistsQueryKey, exact: true });
+      // «Новое событие» создано вместе с изменением (FR-030): список событий устарел.
+      if (input.newEvent) void queryClient.invalidateQueries({ queryKey: eventsQueryKey });
     },
   });
 }

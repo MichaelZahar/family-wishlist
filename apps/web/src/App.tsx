@@ -6,6 +6,9 @@ import { createQueryClient } from './api/query-client';
 import { RequireAuth } from './auth/RequireAuth';
 import { useLanguageSync } from './auth/language-sync';
 import { RequireGuest } from './auth/RequireGuest';
+import { EventCreatePage } from './pages/EventCreatePage';
+import { EventEditPage } from './pages/EventEditPage';
+import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
 import { InvitationsPage } from './pages/InvitationsPage';
 import { InvitePage } from './pages/InvitePage';
@@ -53,6 +56,9 @@ export function AppRoutes() {
           <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
           <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
           <Route path="/wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/events/new" element={<EventCreatePage />} />
+          <Route path="/events/:eventId/edit" element={<EventEditPage />} />
         </Route>
       </Route>
       <Route path="/invite" element={<InvitePage />} />

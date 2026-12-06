@@ -203,8 +203,11 @@ function optionWith(select: HTMLSelectElement, title: string): HTMLOptionElement
 }
 
 // Ждём варианты EV-1: событие с данным названием появилось в списке.
-async function findEventOption(title: string): Promise<HTMLOptionElement> {
-  const select = await findEventSelect();
+async function findEventOption(
+  title: string,
+  language: Language = 'ru',
+): Promise<HTMLOptionElement> {
+  const select = await findEventSelect(language);
   return waitFor(() => {
     const option = optionWith(select, title);
     if (!option) throw new Error(`нет варианта события «${title}»`);
@@ -273,7 +276,7 @@ describe('WishlistForm: событие (F4 T065)', () => {
       const { future, pastYearly } = sampleEvents();
       const { fetchMock } = renderWithEvents([future, pastYearly]);
 
-      await findEventOption(future.title);
+      await findEventOption(future.title, language);
       const select = await findEventSelect(language);
       const texts = optionTexts(select);
       expect(texts[0]).toBe(text(language, 'wishlists.form.noEvent'));

@@ -11,6 +11,7 @@ import {
   useWishlistWishes,
 } from '../api/wishlists';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { EventDate } from '../components/EventDate';
 import { Price } from '../components/Price';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
@@ -79,6 +80,13 @@ export function WishlistPage() {
   return (
     <main className="page">
       <h1>{wishlist.data.title}</h1>
+      {/* Событие вишлиста: название и дата (FR-003, FR-038). */}
+      {wishlist.data.event && (
+        <p className="item-line">
+          {wishlist.data.event.title} ·{' '}
+          <EventDate date={wishlist.data.event.date} yearly={wishlist.data.event.yearly} />
+        </p>
+      )}
       <div className="button-row">
         <Link to={`${basePath}/add`}>{t('wishlists.view.addWishes')}</Link>
         <Link to={`${basePath}/edit`}>{t('wishlists.view.edit')}</Link>

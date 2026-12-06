@@ -7,6 +7,7 @@
     "label": "Main navigation",
     "wishes": "My wishes",
     "wishlists": "My wishlists",
+    "events": "Events",
     "invitations": "Invitations",
     "settings": "Settings",
     "signOut": "Sign out"
@@ -165,9 +166,13 @@
     },
     "form": {
       "title": "Title",
+      "event": "Event",
+      "noEvent": "No event",
+      "newEvent": "New event",
       "save": "Save",
       "errors": {
-        "titleRequired": "Enter a title."
+        "titleRequired": "Enter a title.",
+        "eventPast": "This event has already passed. Choose another one or create a new one."
       }
     },
     "delete": {
@@ -179,6 +184,46 @@
     "wishBlock": {
       "title": "Wishlists",
       "empty": "No wishlists yet."
+    }
+  },
+  "events": {
+    "list": {
+      "title": "Events",
+      "create": "Create event",
+      "empty": "No events yet. Create your first one.",
+      "edit": "Edit",
+      "delete": "Delete"
+    },
+    "new": {
+      "title": "New event"
+    },
+    "edit": {
+      "title": "Edit event",
+      "backToList": "Back to events"
+    },
+    "types": {
+      "birthday": "Birthday",
+      "anniversary": "Anniversary",
+      "custom": "Other"
+    },
+    "yearly": "every year",
+    "form": {
+      "type": "Type",
+      "title": "Event title",
+      "date": "Date",
+      "yearly": "Repeat every year",
+      "save": "Save event",
+      "errors": {
+        "titleRequired": "Enter an event title.",
+        "datePast": "A one-time event cannot be in the past.",
+        "dateInvalid": "Enter a date between 1900 and 2100."
+      }
+    },
+    "delete": {
+      "confirmTitle": "Delete this event?",
+      "confirmText": "The event will be deleted. Its wishlists stay, without an event.",
+      "confirm": "Delete",
+      "cancel": "Cancel"
     }
   },
   "errors": {

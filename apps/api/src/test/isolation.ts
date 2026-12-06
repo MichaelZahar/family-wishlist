@@ -52,6 +52,12 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
   { route: 'GET /api/wishlists/:wishlistId/pool', test: 'modules/wishlists/pool.test.ts' },
   // F4 L-10 · specs/003-wishlists/tasks.md T046, T050.
   { route: 'GET /api/wishes/:wishId/wishlists', test: 'modules/wishlists/wish-wishlists.test.ts' },
+  // F4 EV-3 · specs/003-wishlists/tasks.md T060, T066.
+  { route: 'GET /api/events/:eventId', test: 'modules/events/get.test.ts' },
+  // F4 EV-4 · specs/003-wishlists/tasks.md T060, T066.
+  { route: 'PUT /api/events/:eventId', test: 'modules/events/update.test.ts' },
+  // F4 EV-5 · specs/003-wishlists/tasks.md T060, T066.
+  { route: 'DELETE /api/events/:eventId', test: 'modules/events/delete.test.ts' },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

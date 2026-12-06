@@ -11,8 +11,17 @@ import { and, asc, count, desc, eq, exists, gt, inArray, isNull, sql } from 'dri
 
 import type { ProfileScope } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
-import { event, profile, wish, wishlist, wishlistItem } from '../../db/schema/index.js';
+import { event, wish, wishlist, wishlistItem } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
+import { isPastOneTime } from '../events/dates.js';
+import {
+  customFieldError,
+  findEventForBinding,
+  insertEventWithinLimit,
+  lockProfile,
+  type EventValues,
+  type Tx,
+} from '../events/repository.js';
 import { encodeCursor, type WishCursor } from '../wishes/cursor.js';
 import { after as afterPoolCursor, toWish, wishColumns } from '../wishes/repository.js';
 import { encodePositionCursor } from './cursor.js';
@@ -22,7 +31,11 @@ import { encodePositionCursor } from './cursor.js';
 // (C5, I-2). family_id и владелец новых строк — только из scope (I-1). Каждый подзапрос
 // к wishlist_item фильтрует wishlist_item.family_id = scope.familyId (C5, R-6, R-15).
 
-export type WishlistInputValues = { title: string };
+export type WishlistInputValues = {
+  title: string;
+  eventId?: string | null | undefined;
+  newEvent?: EventValues | undefined;
+};
 
 function wishlistInScope(scope: ProfileScope) {
   return and(eq(wishlist.familyId, scope.familyId), eq(wishlist.ownerProfileId, scope.profileId));
@@ -126,20 +139,71 @@ async function findWishlist(
   return row ? toWishlist(row) : null;
 }
 
-// L-2 (R-7): блокировка строки профиля упорядочивает одновременные создания одного профиля;
-// при 50 вишлистах — 409, ничего не создано. Привязка к событию — T067.
+// Событие вишлиста из тела L-2, L-4 (R-10, R-13), одна транзакция с записью вишлиста:
+// - eventId — событие области (иначе 404, D-13); разовое с датой раньше «сегодня» — 400 { eventId },
+//   кроме текущей привязки вишлиста (D-18, FR-047);
+// - newEvent — разовое с прошедшей датой — 400 { newEvent.date } (D-16); создаётся под блокировкой
+//   профиля (её берёт вызывающий) с лимитом 50 (D-17, R-7);
+// - ни того ни другого — без события (полная замена, FR-036).
+// Возвращает id события для wishlist.event_id. Проверка лимита событий — в insertEventWithinLimit,
+// после остальных проверок: порядок 404 → 400 → 409 (R-2).
+type EventBinding =
+  { kind: 'none' } | { kind: 'existing'; eventId: string } | { kind: 'new'; input: EventValues };
+
+function eventBinding(input: WishlistInputValues): EventBinding {
+  if (input.newEvent !== undefined) return { kind: 'new', input: input.newEvent };
+  if (input.eventId != null) return { kind: 'existing', eventId: input.eventId };
+
+  return { kind: 'none' };
+}
+
+async function checkExistingEvent(
+  tx: Tx,
+  scope: ProfileScope,
+  eventId: string,
+  currentEventId: string | null,
+  now: Date,
+): Promise<void> {
+  const found = await findEventForBinding(tx, scope, eventId);
+  if (!found) throw new AppError('NOT_FOUND');
+  if (found.id !== currentEventId && isPastOneTime(found, now)) {
+    throw customFieldError('eventId');
+  }
+}
+
+async function readWishlist(tx: Tx, scope: ProfileScope, wishlistId: string): Promise<Wishlist> {
+  const [row] = await tx
+    .select(wishlistColumns)
+    .from(wishlist)
+    .leftJoin(event, eventOfWishlist(scope))
+    .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+    .limit(1);
+  if (!row) throw new Error('wishlist: строка не найдена после записи');
+
+  return toWishlist(row);
+}
+
+// L-2 (R-7, R-10): блокировка строки профиля упорядочивает одновременные создания вишлистов
+// и событий одного профиля. Порядок отказов: событие вне области — 404, прошедшая дата — 400,
+// 50 вишлистов — 409 WISHLIST_LIMIT_REACHED, 50 событий при newEvent — 409 EVENT_LIMIT_REACHED.
+// Отказ — ничего не создано.
 async function createWishlist(
   db: Db,
   scope: ProfileScope,
   input: WishlistInputValues,
+  now: Date,
 ): Promise<Wishlist> {
+  const binding = eventBinding(input);
+  if (binding.kind === 'new' && isPastOneTime(binding.input, now)) {
+    throw customFieldError('newEvent.date');
+  }
+
   return db.transaction(async (tx) => {
-    const [owner] = await tx
-      .select({ id: profile.id })
-      .from(profile)
-      .where(and(eq(profile.id, scope.profileId), eq(profile.familyId, scope.familyId)))
-      .for('no key update');
-    if (!owner) throw new AppError('NOT_FOUND');
+    await lockProfile(tx, scope);
+
+    if (binding.kind === 'existing') {
+      await checkExistingEvent(tx, scope, binding.eventId, null, now);
+    }
 
     const [counted] = await tx
       .select({ total: count() })
@@ -147,13 +211,25 @@ async function createWishlist(
       .where(wishlistInScope(scope));
     if ((counted?.total ?? 0) >= WISHLIST_LIMIT) throw new AppError('WISHLIST_LIMIT_REACHED');
 
+    const eventId =
+      binding.kind === 'new'
+        ? (await insertEventWithinLimit(tx, scope, binding.input)).id
+        : binding.kind === 'existing'
+          ? binding.eventId
+          : null;
+
     const [row] = await tx
       .insert(wishlist)
-      .values({ familyId: scope.familyId, ownerProfileId: scope.profileId, title: input.title })
-      .returning({ id: wishlist.id, title: wishlist.title, createdAt: wishlist.createdAt });
+      .values({
+        familyId: scope.familyId,
+        ownerProfileId: scope.profileId,
+        title: input.title,
+        eventId,
+      })
+      .returning({ id: wishlist.id });
     if (!row) throw new Error('wishlist: строка не создана');
 
-    return { id: row.id, title: row.title, event: null, createdAt: row.createdAt.toISOString() };
+    return readWishlist(tx, scope, row.id);
   });
 }
 
@@ -288,30 +364,44 @@ async function poolPage(
   };
 }
 
-// L-4 (FR-022, FR-023): условный UPDATE в области; created_at не меняется. Привязка к событию —
-// T067. Вишлист вне области — null.
+// L-4 (FR-022, FR-023, FR-036, R-10): полная замена названия и события; created_at не меняется.
+// Блокировки — в порядке L-2: профиль (только при newEvent), затем строка вишлиста.
+// Порядок отказов: вишлист или событие вне области — 404, прошедшая дата — 400, 50 событий — 409.
+// Вишлист вне области — null.
 async function updateWishlist(
   db: Db,
   scope: ProfileScope,
   wishlistId: string,
   input: WishlistInputValues,
+  now: Date,
 ): Promise<Wishlist | null> {
+  const binding = eventBinding(input);
+
   return db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(wishlist)
-      .set({ title: input.title })
-      .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
-      .returning({ id: wishlist.id });
-    if (!updated) return null;
+    if (binding.kind === 'new') await lockProfile(tx, scope);
 
-    const [row] = await tx
-      .select(wishlistColumns)
+    const [current] = await tx
+      .select({ id: wishlist.id, eventId: wishlist.eventId })
       .from(wishlist)
-      .leftJoin(event, eventOfWishlist(scope))
-      .where(and(wishlistInScope(scope), eq(wishlist.id, updated.id)))
-      .limit(1);
+      .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+      .for('no key update');
+    if (!current) return null;
 
-    return row ? toWishlist(row) : null;
+    let eventId: string | null = null;
+    if (binding.kind === 'existing') {
+      await checkExistingEvent(tx, scope, binding.eventId, current.eventId, now);
+      eventId = binding.eventId;
+    } else if (binding.kind === 'new') {
+      if (isPastOneTime(binding.input, now)) throw customFieldError('newEvent.date');
+      eventId = (await insertEventWithinLimit(tx, scope, binding.input)).id;
+    }
+
+    await tx
+      .update(wishlist)
+      .set({ title: input.title, eventId })
+      .where(and(wishlistInScope(scope), eq(wishlist.id, current.id)));
+
+    return readWishlist(tx, scope, current.id);
   });
 }
 
@@ -387,12 +477,13 @@ async function wishlistIdsOfWish(
 
 export interface WishlistRepository {
   listWishlists(scope: ProfileScope): Promise<Wishlist[]>;
-  createWishlist(scope: ProfileScope, input: WishlistInputValues): Promise<Wishlist>;
+  createWishlist(scope: ProfileScope, input: WishlistInputValues, now: Date): Promise<Wishlist>;
   findWishlist(scope: ProfileScope, wishlistId: string): Promise<Wishlist | null>;
   updateWishlist(
     scope: ProfileScope,
     wishlistId: string,
     input: WishlistInputValues,
+    now: Date,
   ): Promise<Wishlist | null>;
   deleteWishlist(scope: ProfileScope, wishlistId: string): Promise<boolean>;
   listWishes(
@@ -414,9 +505,10 @@ export interface WishlistRepository {
 export function createWishlistRepository(db: Db): WishlistRepository {
   return {
     listWishlists: (scope) => listWishlists(db, scope),
-    createWishlist: (scope, input) => createWishlist(db, scope, input),
+    createWishlist: (scope, input, now) => createWishlist(db, scope, input, now),
     findWishlist: (scope, wishlistId) => findWishlist(db, scope, wishlistId),
-    updateWishlist: (scope, wishlistId, input) => updateWishlist(db, scope, wishlistId, input),
+    updateWishlist: (scope, wishlistId, input, now) =>
+      updateWishlist(db, scope, wishlistId, input, now),
     deleteWishlist: (scope, wishlistId) => deleteWishlist(db, scope, wishlistId),
     listWishes: (scope, wishlistId, afterPosition) =>
       listWishes(db, scope, wishlistId, afterPosition),

@@ -19,7 +19,7 @@ import { AppError } from '../../plugins/errors.js';
 import { decodeCursor } from '../wishes/cursor.js';
 import { poolQuerySchema } from '../wishes/routes.js';
 import { decodePositionCursor } from './cursor.js';
-import { createWishlistRepository } from './repository.js';
+import { createWishlistRepository, type WishlistInputValues } from './repository.js';
 
 // Вишлисты: specs/003-wishlists/contracts/api.md, L-1…L-10. Порядок в обработчике:
 // requireActor → assertCan → ownProfile → формат параметра пути (isUuid, иначе 404) → репозиторий
@@ -44,6 +44,11 @@ const wishesQuerySchema = wishlistWishesQuerySchema.superRefine(({ cursor }, ctx
   }
 });
 
+// Тело L-2, L-4 → значения репозитория; лишние поля схема уже отбросила.
+function wishlistValues(body: z.output<typeof wishlistInputSchema>): WishlistInputValues {
+  return { title: body.title, eventId: body.eventId, newEvent: body.newEvent };
+}
+
 export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
   const wishlists = createWishlistRepository(db);
 
@@ -61,17 +66,20 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }
 
   // L-2. Тело проверяет схема роута до обработчика: невалидное — 400 и без сессии (R-2).
   // Поля вне схемы, включая familyId и ownerProfileId, отбрасываются (I-1).
-  // eventId и newEvent — T067.
+  // newEvent создаёт событие — нужно и event.edit (R-1, R-10).
   app.post(
     '/api/wishlists',
     { schema: { body: wishlistInputSchema, response: { 201: wishlistSchema } } },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.edit');
+      if (request.body.newEvent !== undefined) assertCan(actor, 'event.edit');
 
-      const created = await wishlists.createWishlist(ownProfile(actor), {
-        title: request.body.title,
-      });
+      const created = await wishlists.createWishlist(
+        ownProfile(actor),
+        wishlistValues(request.body),
+        new Date(),
+      );
 
       return reply.code(201).send(created);
     },
@@ -97,7 +105,8 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }
   );
 
   // L-4. Тело проверяет схема роута до обработчика: невалидное — 400 и без сессии (R-2).
-  // createdAt и место в списке не меняются (FR-023). eventId и newEvent — T067.
+  // Полная замена: без eventId и newEvent вишлист отвязывается от события (FR-036).
+  // createdAt и место в списке не меняются (FR-023). newEvent — нужно и event.edit (R-1, R-10).
   app.put(
     '/api/wishlists/:wishlistId',
     {
@@ -110,14 +119,18 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.edit');
+      if (request.body.newEvent !== undefined) assertCan(actor, 'event.edit');
 
       const scope = ownProfile(actor);
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      const updated = await wishlists.updateWishlist(scope, wishlistId, {
-        title: request.body.title,
-      });
+      const updated = await wishlists.updateWishlist(
+        scope,
+        wishlistId,
+        wishlistValues(request.body),
+        new Date(),
+      );
       if (!updated) throw new AppError('NOT_FOUND');
 
       return updated;
