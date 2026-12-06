@@ -1,4 +1,4 @@
-import type { LinkParseResult } from '@family-wishlist/shared';
+import { type LinkParseResult, linkParseResultSchema } from '@family-wishlist/shared';
 
 import {
   type FetchFailureReason,
@@ -77,7 +77,11 @@ export async function parseLink(url: string, options: ParseLinkOptions): Promise
 
   active += 1;
   try {
-    return await run(url, options);
+    const outcome = await run(url, options);
+    // R-4, T053: ответ вне контракта — сбой разбора, не 500 сериализатора. Ошибка zod
+    // не передаётся ни в лог, ни в reportError: в ней значения со страницы (R53-4, S-1, C14).
+    if (!linkParseResultSchema.safeParse(outcome.result).success) return failed('internal');
+    return outcome;
   } catch {
     return failed('internal');
   } finally {

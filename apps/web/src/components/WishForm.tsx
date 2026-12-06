@@ -10,7 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ApiError } from '../api/client';
+import { ApiError, isAbortError } from '../api/client';
 import { parseLink } from '../api/link-parse';
 import {
   errorMessageKey,
@@ -131,14 +131,6 @@ export type WishFormInitial = Pick<Wish, WishField | 'imageUrl' | 'parseStatus'>
 
 // Состояние разбора в форме: индикатор и сообщение о сбое (R-21).
 type ParseState = 'idle' | 'parsing' | 'failed';
-
-function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { name?: unknown }).name === 'AbortError'
-  );
-}
 
 // Ссылка, для которой запускается W-6: не пуста и проходит `wishUrlSchema` (R-21).
 function isParsableUrl(url: string): boolean {

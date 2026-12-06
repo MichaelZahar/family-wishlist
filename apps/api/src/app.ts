@@ -71,14 +71,12 @@ export async function buildApp(
     }),
   });
 
-  // R-12: включённый обход loopback виден в журнале при старте.
+  // R-12: включённый обход loopback виден в журнале при старте — при сборке приложения,
+  // до первого запроса, чтобы запись не попадала в журнал первого запроса.
   if (config.linkParseAllowLoopback) {
-    base.addHook('onReady', (done) => {
-      base.log.warn(
-        'LINK_PARSE_ALLOW_LOOPBACK=true: разбор ссылок разрешает адрес 127.0.0.1; только для локальных e2e',
-      );
-      done();
-    });
+    base.log.warn(
+      'LINK_PARSE_ALLOW_LOOPBACK=true: разбор ссылок разрешает адрес 127.0.0.1; только для локальных e2e',
+    );
   }
 
   base.setValidatorCompiler(validatorCompiler);
