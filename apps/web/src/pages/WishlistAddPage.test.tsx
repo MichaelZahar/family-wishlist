@@ -1,0 +1,278 @@
+import {
+  wishlistPoolResponseSchema,
+  wishlistSchema,
+  type WishlistPoolResponse,
+} from '@family-wishlist/shared';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { wishlistPoolQueryKey, wishlistWishesQueryKey } from '../api/query-keys';
+import i18n from '../i18n';
+import { jsonBody, requestsTo, text, urlOf } from '../test/page';
+import { errorResponse, jsonResponse, renderWithProviders, type FetchMock } from '../test/render';
+import { WishlistAddPage } from './WishlistAddPage';
+
+// F4 T032 · User Story 1, L-9 `GET /api/wishlists/:wishlistId/pool`, L-7
+// `POST /api/wishlists/:wishlistId/wishes` (FR-008, FR-020; R-19; contracts/api.md, «Страницы web»:
+// «Пул для выбора»). Данные вымышленные (C14).
+
+const WISHLIST_ID = '00000000-0000-4000-8000-000000000601';
+const POOL_PATH = `/api/wishlists/${WISHLIST_ID}/pool`;
+const ADD_PATH = `/api/wishlists/${WISHLIST_ID}/wishes`;
+const WISHLIST_PAGE = 'страница вишлиста';
+const SELECTION_LIMIT = 50;
+const CURSOR = 'b3BhcXVlLWN1cnNvci0x';
+
+const WISHLIST = wishlistSchema.parse({
+  id: WISHLIST_ID,
+  title: 'На день рождения',
+  event: null,
+  createdAt: '2026-12-05T10:00:00.000Z',
+});
+
+function idOf(index: number): string {
+  return `00000000-0000-4000-8000-${String(700 + index).padStart(12, '0')}`;
+}
+
+function poolWish(index: number, title: string, inWishlist: boolean) {
+  return {
+    id: idOf(index),
+    title,
+    description: null,
+    url: null,
+    price: null,
+    currency: null,
+    createdAt: '2026-12-05T10:00:00.000Z',
+    inWishlist,
+  };
+}
+
+const POOL: WishlistPoolResponse = wishlistPoolResponseSchema.parse({
+  wishes: [
+    poolWish(1, 'Наушники', false),
+    poolWish(2, 'Книга', true),
+    poolWish(3, 'Кружка', false),
+  ],
+  nextCursor: null,
+});
+
+// Две страницы пула: 50 + 2 желания, ни одно не в вишлисте.
+const MANY_TITLES = Array.from(
+  { length: SELECTION_LIMIT + 2 },
+  (_, index) => `Желание ${index + 1}`,
+);
+const PAGE_1: WishlistPoolResponse = wishlistPoolResponseSchema.parse({
+  wishes: MANY_TITLES.slice(0, SELECTION_LIMIT).map((title, index) =>
+    poolWish(index + 10, title, false),
+  ),
+  nextCursor: CURSOR,
+});
+const PAGE_2: WishlistPoolResponse = wishlistPoolResponseSchema.parse({
+  wishes: MANY_TITLES.slice(SELECTION_LIMIT).map((title, index) =>
+    poolWish(index + 10 + SELECTION_LIMIT, title, false),
+  ),
+  nextCursor: null,
+});
+
+// Загруженные ранее состав и пул: после L-7 они устарели (R-19).
+const CACHED_PAGES = { pages: [{ wishes: [], nextCursor: null }], pageParams: [undefined] };
+
+function TestRoutes() {
+  return (
+    <Routes>
+      <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
+      <Route path="/wishlists/:wishlistId" element={<p>{WISHLIST_PAGE}</p>} />
+    </Routes>
+  );
+}
+
+// Страницы пула по `cursor` запроса: `''` — первая страница.
+function renderAdd(pages: Record<string, WishlistPoolResponse>) {
+  const result = renderWithProviders(<TestRoutes />, {
+    route: `/wishlists/${WISHLIST_ID}/add`,
+    handlers: {
+      [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, WISHLIST),
+      [`GET ${POOL_PATH}`]: () => {
+        const input = (globalThis.fetch as FetchMock).mock.calls.at(-1)?.[0];
+        const cursor = input === undefined ? null : urlOf(input).searchParams.get('cursor');
+        const response = pages[cursor ?? ''];
+        return response ? jsonResponse(200, response) : errorResponse(404, 'NOT_FOUND');
+      },
+      [`POST ${ADD_PATH}`]: () => new Response(null, { status: 204 }),
+    },
+  });
+  result.queryClient.setQueryData(wishlistWishesQueryKey(WISHLIST_ID), CACHED_PAGES);
+  result.queryClient.setQueryData(wishlistPoolQueryKey(WISHLIST_ID), CACHED_PAGES);
+  return result;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Флажок желания: доступное имя содержит название (подпись — label).
+function checkboxOf(title: string): HTMLInputElement {
+  const box = screen.getByRole('checkbox', { name: new RegExp(`^${escapeRegExp(title)}(\\s|$)`) });
+  expect(box).toBeInstanceOf(HTMLInputElement);
+  return box as HTMLInputElement;
+}
+
+async function findSubmit(): Promise<HTMLButtonElement> {
+  return screen.findByRole<HTMLButtonElement>('button', {
+    name: text('ru', 'wishlists.add.submit'),
+  });
+}
+
+function unavailable(button: HTMLButtonElement): boolean {
+  return button.disabled || button.getAttribute('aria-disabled') === 'true';
+}
+
+describe('WishlistAddPage', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F4 T032 FR-020, L-9: первая страница пула — без cursor; у каждого желания флажок с подписью-названием', async () => {
+    const { fetchMock } = renderAdd({ '': POOL });
+
+    await screen.findByText('Наушники');
+    for (const wish of POOL.wishes) {
+      expect(checkboxOf(wish.title).type).toBe('checkbox');
+    }
+    const requests = requestsTo(fetchMock, 'GET', POOL_PATH);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url.searchParams.has('cursor')).toBe(false);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F4 T032 FR-020: inWishlist: true — отметка wishlists.add.inWishlist, флажок неактивен (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderAdd({ '': POOL });
+      await screen.findByText('Книга');
+
+      const present = checkboxOf('Книга');
+      expect(present.disabled).toBe(true);
+      const item = present.closest('li');
+      expect(item).not.toBeNull();
+      expect(
+        within(item as HTMLElement).getByText(text(language, 'wishlists.add.inWishlist')),
+      ).toBeDefined();
+
+      const free = checkboxOf('Наушники');
+      expect(free.disabled).toBe(false);
+      expect(
+        within(free.closest('li') as HTMLElement).queryByText(
+          text(language, 'wishlists.add.inWishlist'),
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it('F4 T032 FR-008: без выбора кнопка «Добавить» недоступна и запроса нет', async () => {
+    const { fetchMock } = renderAdd({ '': POOL });
+    await screen.findByText('Наушники');
+
+    const submit = await findSubmit();
+    expect(unavailable(submit)).toBe(true);
+    fireEvent.click(submit);
+    expect(requestsTo(fetchMock, 'POST', ADD_PATH)).toHaveLength(0);
+  });
+
+  it("F4 T032 FR-008, AC-2, R-19: «Добавить» — один POST с выбранными wishIds, инвалидация ['wishlists', id, 'wishes'] и ['wishlists', id, 'pool'], переход на вишлист", async () => {
+    const { fetchMock, queryClient } = renderAdd({ '': POOL });
+    await screen.findByText('Наушники');
+
+    fireEvent.click(checkboxOf('Наушники'));
+    fireEvent.click(checkboxOf('Кружка'));
+    const submit = await findSubmit();
+    expect(unavailable(submit)).toBe(false);
+    fireEvent.click(submit);
+
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+    const posts = requestsTo(fetchMock, 'POST', ADD_PATH);
+    expect(posts).toHaveLength(1);
+    const body = jsonBody(posts[0]);
+    expect(Object.keys(body)).toEqual(['wishIds']);
+    expect([...(body.wishIds as string[])].sort()).toEqual([idOf(1), idOf(3)].sort());
+    expect(queryClient.getQueryState(wishlistWishesQueryKey(WISHLIST_ID))?.isInvalidated).toBe(
+      true,
+    );
+    expect(queryClient.getQueryState(wishlistPoolQueryKey(WISHLIST_ID))?.isInvalidated).toBe(true);
+  });
+
+  it('F4 T032 FR-008: снятая отметка в запрос не попадает', async () => {
+    const { fetchMock } = renderAdd({ '': POOL });
+    await screen.findByText('Наушники');
+
+    fireEvent.click(checkboxOf('Наушники'));
+    fireEvent.click(checkboxOf('Кружка'));
+    fireEvent.click(checkboxOf('Наушники'));
+    fireEvent.click(await findSubmit());
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'POST', ADD_PATH)).toHaveLength(1);
+    });
+    expect(jsonBody(requestsTo(fetchMock, 'POST', ADD_PATH)[0]).wishIds).toEqual([idOf(3)]);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F4 T032 «Страницы web»: выбрано 50 — остальные флажки неактивны, сообщение wishlists.add.selectionLimit, в L-7 ≤ 50 wishIds (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderAdd({ '': PAGE_1, [CURSOR]: PAGE_2 });
+      await screen.findByText(MANY_TITLES[0]!);
+      expect(screen.queryByText(text(language, 'wishlists.add.selectionLimit'))).toBeNull();
+
+      // «Показать ещё» — тот же текст, что у пула F2.
+      fireEvent.click(
+        await screen.findByRole('button', { name: text(language, 'wishes.pool.loadMore') }),
+      );
+      await screen.findByText(MANY_TITLES[SELECTION_LIMIT]!);
+
+      for (const title of MANY_TITLES.slice(0, SELECTION_LIMIT)) {
+        fireEvent.click(checkboxOf(title));
+      }
+
+      expect(await screen.findByText(text(language, 'wishlists.add.selectionLimit'))).toBeDefined();
+      for (const title of MANY_TITLES.slice(SELECTION_LIMIT)) {
+        const rest = checkboxOf(title);
+        expect(rest.disabled, title).toBe(true);
+        expect(rest.checked, title).toBe(false);
+      }
+      // Попытка отметить неактивный флажок выбор не меняет.
+      fireEvent.click(checkboxOf(MANY_TITLES[SELECTION_LIMIT]!));
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: text(language, 'wishlists.add.submit') }),
+      );
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'POST', ADD_PATH)).toHaveLength(1);
+      });
+      const wishIds = jsonBody(requestsTo(fetchMock, 'POST', ADD_PATH)[0]).wishIds as string[];
+      expect(wishIds.length).toBeLessThanOrEqual(SELECTION_LIMIT);
+      expect([...wishIds].sort()).toEqual(PAGE_1.wishes.map((wish) => wish.id).sort());
+    },
+  );
+
+  it('F4 T032 «Страницы web»: снятие отметки при 50 выбранных снова делает флажки активными', async () => {
+    renderAdd({ '': PAGE_1, [CURSOR]: PAGE_2 });
+    await screen.findByText(MANY_TITLES[0]!);
+    fireEvent.click(
+      await screen.findByRole('button', { name: text('ru', 'wishes.pool.loadMore') }),
+    );
+    await screen.findByText(MANY_TITLES[SELECTION_LIMIT]!);
+    for (const title of MANY_TITLES.slice(0, SELECTION_LIMIT)) {
+      fireEvent.click(checkboxOf(title));
+    }
+    expect(checkboxOf(MANY_TITLES[SELECTION_LIMIT]!).disabled).toBe(true);
+
+    fireEvent.click(checkboxOf(MANY_TITLES[0]!));
+
+    await waitFor(() => {
+      expect(checkboxOf(MANY_TITLES[SELECTION_LIMIT]!).disabled).toBe(false);
+    });
+    expect(screen.queryByText(text('ru', 'wishlists.add.selectionLimit'))).toBeNull();
+  });
+});
