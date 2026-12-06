@@ -22,14 +22,20 @@ import {
 } from './support/wishes.ts';
 import {
   addWishesViaApi,
+  createEventViaApi,
   createWishlistViaApi,
+  deleteEventsViaApi,
   deleteWishlistsViaApi,
+  eventDateText,
+  listEventsViaApi,
   listItems,
   listWishlistsViaApi,
+  localDate,
   openWishlists,
 } from './support/wishlists.ts';
 
-// F4 · Вишлисты (specs/003-wishlists). Вишлисты и желания создаются через UI или L-2, W-2 из
+// F4 · Вишлисты (specs/003-wishlists). Вишлисты, события и желания создаются через UI или L-2,
+// EV-2, W-2 из
 // контекста страницы: лимитов частоты у этих роутов нет (quickstart.md, «Автоматическая проверка»).
 // Сценарий удаляет созданные вишлисты в конце (L-5, T058): у профиля ≤ 50 вишлистов (D-15).
 // Сценарии проверяют только свои вишлисты и желания: профили общей семьи делят сценарии.
@@ -496,6 +502,152 @@ test.describe('US4: изменение и удаление вишлиста', ()
       });
     } finally {
       await deleteWishlistsViaApi(page, [wishlist.id]);
+    }
+  });
+});
+
+test.describe('US5: повод и дата', () => {
+  // T070 · User Story 5 · quickstart.md, шаги 8–12 (AC-8, AC-10, AC-11, AC-17; FR-003, FR-030,
+  // FR-032, FR-037, FR-038, FR-049). Admin общей семьи. Даты — по локальному календарю: будущая —
+  // через год от сегодняшней, прошедшая — вчера. Граница UTC−12 — только тестами API (R-8).
+  // Очистка в конце — EV-5 и L-5 по названиям с уникальным суффиксом: у профиля ≤ 50 событий и
+  // вишлистов (D-15, D-17). Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('AC-10, AC-17, AC-8, FR-030, AC-11: событие с «ежегодным» по умолчанию; прошедшее разовое не создано; привязка к вишлисту; «Новое событие» из формы; удаление события', async ({
+    page,
+  }) => {
+    const suffix = uniqueSuffix();
+    const future = localDate({ years: 1 });
+    const yesterday = localDate({ days: -1 });
+    const birthdayTitle = `День рождения ${suffix}`;
+    const pastTitle = `Вчерашнее ${suffix}`;
+    const graduationTitle = `Выпускной ${suffix}`;
+    const newYearTitle = `Новый год ${suffix}`;
+    await page.goto('/');
+    const graduation = await createEventViaApi(page, {
+      type: 'custom',
+      title: graduationTitle,
+      date: future,
+      yearly: false,
+    });
+    const forHusband = await createWishlistViaApi(page, `Для мужа ${suffix}`);
+    const forFriends = await createWishlistViaApi(page, `Для друзей ${suffix}`);
+    const eventForm = page.getByRole('main');
+
+    try {
+      await test.step('quickstart, шаг 8 (AC-10, FR-049, FR-038): «День рождения» — «ежегодное» включено; в списке — день и месяц с пометкой «ежегодно»', async () => {
+        await page
+          .getByRole('navigation', { name: t('nav.label') })
+          .getByRole('link', { name: t('nav.events') })
+          .click();
+        await expect(page).toHaveURL('/events');
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('events.list.title') }),
+        ).toBeVisible();
+        await eventForm.getByRole('link', { name: t('events.list.create') }).click();
+        await expect(page).toHaveURL('/events/new');
+
+        await eventForm
+          .getByLabel(t('events.form.type'), { exact: true })
+          .selectOption({ label: t('events.types.birthday') });
+        await expect(eventForm.getByLabel(t('events.form.yearly'), { exact: true })).toBeChecked();
+        await eventForm.getByLabel(t('events.form.title'), { exact: true }).fill(birthdayTitle);
+        await eventForm.getByLabel(t('events.form.date'), { exact: true }).fill(future);
+        await eventForm.getByRole('button', { name: t('events.form.save') }).click();
+
+        await expect(page).toHaveURL('/events');
+        const item = listItems(page).filter({ hasText: birthdayTitle });
+        await expect(item).toHaveCount(1);
+        await expect(item).toContainText(t('events.types.birthday'));
+        await expect(item).toContainText(eventDateText(future, true));
+        await expect(item).toContainText(t('events.yearly'));
+      });
+
+      await test.step('quickstart, шаг 9 (AC-17, FR-032): «Другое» с датой вчера — «ежегодное» выключено, ошибка под датой, событие не создано', async () => {
+        await page.goto('/events/new');
+        await eventForm
+          .getByLabel(t('events.form.type'), { exact: true })
+          .selectOption({ label: t('events.types.custom') });
+        await expect(
+          eventForm.getByLabel(t('events.form.yearly'), { exact: true }),
+        ).not.toBeChecked();
+        await eventForm.getByLabel(t('events.form.title'), { exact: true }).fill(pastTitle);
+        const date = eventForm.getByLabel(t('events.form.date'), { exact: true });
+        await date.fill(yesterday);
+        await eventForm.getByRole('button', { name: t('events.form.save') }).click();
+
+        await expect(date).toHaveAttribute('aria-invalid', 'true');
+        await expect(
+          page.getByRole('alert').filter({ hasText: t('events.form.errors.datePast') }),
+        ).toBeVisible();
+        await expect(page).toHaveURL('/events/new');
+        expect((await listEventsViaApi(page)).map((item) => item.title)).not.toContain(pastTitle);
+      });
+
+      await test.step('quickstart, шаг 10 (AC-8, FR-003, FR-038): привязка события к вишлисту — название и дата в вишлисте и в списке', async () => {
+        await page.goto(`/wishlists/${forHusband.id}/edit`);
+        const select = eventForm.getByLabel(t('wishlists.form.event'), { exact: true });
+        const option = select.locator('option', { hasText: graduationTitle });
+        await expect(option).toHaveCount(1);
+        await select.selectOption((await option.getAttribute('value')) ?? '');
+        await page.getByRole('button', { name: t('wishlists.form.save') }).click();
+
+        await expect(page).toHaveURL(`/wishlists/${forHusband.id}`);
+        await expect(eventForm).toContainText(graduationTitle);
+        await expect(eventForm).toContainText(eventDateText(future, false));
+
+        await openWishlists(page);
+        const item = listItems(page).filter({ hasText: forHusband.title });
+        await expect(item).toContainText(graduationTitle);
+        await expect(item).toContainText(eventDateText(future, false));
+      });
+
+      await test.step('quickstart, шаг 11 (FR-030): «Новое событие» из формы вишлиста — вишлист привязан, событие в списке событий', async () => {
+        await page.goto(`/wishlists/${forFriends.id}/edit`);
+        await eventForm
+          .getByLabel(t('wishlists.form.event'), { exact: true })
+          .selectOption({ label: t('wishlists.form.newEvent') });
+        const fields = eventForm.getByRole('group', { name: t('wishlists.form.newEvent') });
+        await expect(fields).toBeVisible();
+        await fields
+          .getByLabel(t('events.form.type'), { exact: true })
+          .selectOption({ label: t('events.types.custom') });
+        await fields.getByLabel(t('events.form.title'), { exact: true }).fill(newYearTitle);
+        await fields.getByLabel(t('events.form.date'), { exact: true }).fill(future);
+        await page.getByRole('button', { name: t('wishlists.form.save') }).click();
+
+        await expect(page).toHaveURL(`/wishlists/${forFriends.id}`);
+        await expect(eventForm).toContainText(newYearTitle);
+        await expect(eventForm).toContainText(eventDateText(future, false));
+
+        await page.goto('/events');
+        await expect(listItems(page).filter({ hasText: newYearTitle })).toHaveCount(1);
+      });
+
+      await test.step('quickstart, шаг 12 (AC-11, FR-037): удаление события «Новый год» — события нет, вишлист без события', async () => {
+        const item = listItems(page).filter({ hasText: newYearTitle });
+        await item.getByRole('button', { name: t('events.list.delete'), exact: true }).click();
+        const dialog = page.getByRole('alertdialog', { name: t('events.delete.confirmTitle') });
+        await expect(dialog).toContainText(t('events.delete.confirmText'));
+        await dialog.getByRole('button', { name: t('events.delete.confirm'), exact: true }).click();
+
+        await expect(dialog).toHaveCount(0);
+        await expect(listItems(page).filter({ hasText: newYearTitle })).toHaveCount(0);
+        await expect(listItems(page).filter({ hasText: birthdayTitle })).toHaveCount(1);
+        expect((await listEventsViaApi(page)).map((event) => event.title)).not.toContain(
+          newYearTitle,
+        );
+
+        await page.goto(`/wishlists/${forFriends.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: forFriends.title })).toBeVisible();
+        await expect(eventForm).not.toContainText(newYearTitle);
+        await expect(eventForm).not.toContainText(eventDateText(future, false));
+      });
+    } finally {
+      const own = (await listEventsViaApi(page)).filter((event) => event.title.endsWith(suffix));
+      await deleteEventsViaApi(page, [graduation.id, ...own.map((event) => event.id)]);
+      await deleteWishlistsViaApi(page, [forHusband.id, forFriends.id]);
     }
   });
 });

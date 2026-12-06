@@ -2,12 +2,12 @@ import { expect, type Page } from '@playwright/test';
 
 import { t } from './app.ts';
 
-// Вишлисты F4 без UI: L-1, L-2, L-5, L-7 из контекста страницы (specs/003-wishlists/quickstart.md,
+// Вишлисты и события F4 без UI: L-1, L-2, L-5, L-7, EV-1, EV-2, EV-5 из контекста страницы (specs/003-wishlists/quickstart.md,
 // «Автоматическая проверка»). Запрос `fetch` страницы несёт её cookie сессии и заголовок `Origin`
 // приложения: без `Origin` изменяющие роуты отвечают `403` (FR-045). Лимитов частоты у роутов F4 нет.
 //
 // Сценарий удаляет созданные вишлисты в конце (`deleteWishlistsViaApi`): у профиля ≤ 50 вишлистов
-// (D-15). Создание событий (EV-2) появится с US5 (T070).
+// (D-15), и созданные события (`deleteEventsViaApi`): у профиля ≤ 50 событий (D-17).
 
 export interface CreatedWishlist {
   id: string;
@@ -112,4 +112,88 @@ export async function openWishlists(page: Page) {
 // желания пула на `/wishlists/:id/add`.
 export function listItems(page: Page) {
   return page.getByRole('main').getByRole('listitem');
+}
+
+export interface EventFixture {
+  type: 'birthday' | 'anniversary' | 'custom';
+  title: string;
+  date: string;
+  yearly: boolean;
+}
+
+export interface CreatedEvent extends EventFixture {
+  id: string;
+}
+
+// EV-2: событие актора; страница открыта на адресе приложения.
+export async function createEventViaApi(page: Page, input: EventFixture): Promise<CreatedEvent> {
+  const result = await page.evaluate(async (body) => {
+    const response = await fetch('/api/events', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (response.status !== 201) {
+      return { status: response.status, body: await response.text(), created: null };
+    }
+    return { status: 201, body: null, created: (await response.json()) as CreatedEvent };
+  }, input);
+  expect({ status: result.status, body: result.body }, 'ответ EV-2 `POST /api/events`').toEqual({
+    status: 201,
+    body: null,
+  });
+  if (!result.created) throw new Error('EV-2 не вернул событие');
+  return result.created;
+}
+
+// EV-1: события актора, новые первыми.
+export async function listEventsViaApi(page: Page): Promise<CreatedEvent[]> {
+  const result = await page.evaluate(async () => {
+    const response = await fetch('/api/events', { credentials: 'include' });
+    const body: unknown = await response.json();
+    return { status: response.status, body };
+  });
+  expect(result.status, 'ответ EV-1 `GET /api/events`').toBe(200);
+  return (result.body as { events: CreatedEvent[] }).events;
+}
+
+// EV-5: очистка в конце сценария. `404` — событие уже удалено сценарием или не создано.
+export async function deleteEventsViaApi(page: Page, eventIds: readonly string[]) {
+  const statuses = await page.evaluate(
+    async (ids) => {
+      const result: number[] = [];
+      for (const id of ids) {
+        const response = await fetch(`/api/events/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    [...eventIds],
+  );
+  for (const status of statuses) {
+    expect([204, 404], 'ответ EV-5 `DELETE /api/events/:eventId`').toContain(status);
+  }
+}
+
+// Локальная календарная дата `YYYY-MM-DD` (quickstart.md, «Автоматическая проверка»): будущая —
+// через год от сегодняшней, прошедшая — вчера.
+export function localDate({ years = 0, days = 0 }: { years?: number; days?: number }): string {
+  const date = new Date();
+  date.setFullYear(date.getFullYear() + years);
+  date.setDate(date.getDate() + days);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// Текст `EventDate` (R-18) для языка ru: разовое — полная дата, ежегодное — день и месяц.
+export function eventDateText(date: string, yearly: boolean): string {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  const options: Intl.DateTimeFormatOptions = yearly
+    ? { timeZone: 'UTC', day: 'numeric', month: 'long' }
+    : { timeZone: 'UTC', dateStyle: 'long' };
+  return new Intl.DateTimeFormat('ru', options).format(Date.UTC(year, month - 1, day));
 }
