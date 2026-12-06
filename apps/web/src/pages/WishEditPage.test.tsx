@@ -32,6 +32,9 @@ const WISH: Wish = wishSchema.parse({
   url: 'https://example.test/headphones',
   price: '1500.50',
   currency: 'AED',
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
 });
 
@@ -144,6 +147,11 @@ describe('WishEditPage', () => {
       url: null,
       price: '1500.50',
       currency: 'AED',
+      // F3 FR-015, AC-14; specs/004-link-parsing/contracts/api.md, W-4: полная замена —
+      // без ссылки картинка и магазин очищены, parseStatus — not_parsed.
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
     });
     expect(writeRequests(fetchMock)).toEqual([`PUT ${WISH_PATH}`]);
   });

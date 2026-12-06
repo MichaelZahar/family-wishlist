@@ -21,5 +21,6 @@ export const auth = createAuth({
     webDistDir: undefined,
     sentryWebDsn: undefined,
     isProduction: false,
+    linkParseAllowLoopback: false,
   },
 });

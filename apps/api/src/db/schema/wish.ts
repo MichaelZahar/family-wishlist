@@ -25,6 +25,12 @@ export const wish = pgTable(
     // R-5: numeric(11, 2), в API — строка.
     price: numeric('price', { precision: 11, scale: 2 }),
     currency: text('currency'),
+    // specs/004-link-parsing/data-model.md, «wish: новые столбцы». R-17: хранится как пришло.
+    imageUrl: text('image_url'),
+    // R-16.
+    store: text('store'),
+    // R-5, N-OBS-03.
+    parseStatus: text('parse_status').default('not_parsed').notNull(),
     // R-4: точность до миллисекунды — как у Date и курсора.
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow().notNull(),
     // D-09: мягкое удаление.
@@ -66,6 +72,21 @@ export const wish = pgTable(
     check(
       'wish_currency_check',
       sql`${table.currency} IS NULL OR ${table.currency} ~ '^[A-Z]{3}$'`,
+    ),
+    // F3 FR-025. Правила между столбцами — только в zod (R-18, N-BAK-03).
+    check(
+      'wish_image_url_check',
+      sql`${table.imageUrl} IS NULL OR (char_length(${table.imageUrl}) <= 2048 AND ${table.imageUrl} ~* '^https://')`,
+    ),
+    // F3 FR-023.
+    check(
+      'wish_store_check',
+      sql`${table.store} IS NULL OR (char_length(${table.store}) BETWEEN 1 AND 100 AND ${table.store} = btrim(${table.store}))`,
+    ),
+    // F3 R-5.
+    check(
+      'wish_parse_status_check',
+      sql`${table.parseStatus} IN ('not_parsed', 'success', 'partial', 'failed')`,
     ),
   ],
 );

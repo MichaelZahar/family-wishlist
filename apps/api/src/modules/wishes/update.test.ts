@@ -31,12 +31,15 @@ import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 // ошибок валидации»; research.md R-1 («Член семьи» ❌, «admin» ❌ — здесь, через
 // `expectIsolated`), R-2, R-10, R-12, R-13, R-18, R-20 (S-1); data-model.md I-4; AC-4, AC-6…AC-8.
 // `assertCan` настоящий: проверка 403 FORBIDDEN — `forbidden.test.ts`.
+// F3 T012. Источник: specs/004-link-parsing/tasks.md T012; spec.md FR-011…FR-015;
+// contracts/api.md W-4, «Уточнения»; research.md R-17, R-18; data-model.md I-5, I-6, I-8.
 
 const FOREIGN_ORIGIN = 'https://evil.example.com';
 const WISH_KEYS = Object.keys(wishSchema.shape).sort();
 const NOT_FOUND_BODY = { error: { code: 'NOT_FOUND', message: 'NOT_FOUND' } };
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
 const LONG_ID = 'a'.repeat(101);
+const OLD_IMAGE_URL = 'https://img.example.test/old.png';
 const NEW_VALUES = {
   title: 'Новое название',
   description: 'Новое описание',
@@ -140,6 +143,9 @@ describe('F2 T036 W-4 PUT /api/wishes/:wishId', () => {
       url: 'https://example.test/old',
       price: '100',
       currency: 'EUR',
+      imageUrl: OLD_IMAGE_URL,
+      store: 'Old Shop',
+      parseStatus: 'success',
       createdAt: new Date('2026-03-01T08:00:00.123Z'),
     });
 
@@ -180,6 +186,9 @@ describe('F2 T036 W-4 PUT /api/wishes/:wishId', () => {
         url: 'https://Example.test/New%20path/?q=2#y',
         price: '2500.50',
         currency: 'USD',
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
         createdAt: target.createdAt.toISOString(),
       });
       expect(await row(target.id)).toMatchObject({
@@ -593,5 +602,116 @@ describe('F2 T036 W-4 PUT /api/wishes/:wishId', () => {
       // Контроль: роут W-4 существует.
       expectWish(await putWish(target.id, NEW_VALUES, { cookie }));
     });
+  });
+  describe('F3 T012: imageUrl, store, parseStatus (R-17, R-18, FR-011…FR-015)', () => {
+    it('F3 T012 FR-011, FR-012, R-17: W-4 с imageUrl, store, parseStatus "partial" → 200; значения сохранены и возвращены как пришли', async () => {
+      const { target, cookie } = await ownFullWish();
+      const imageUrl = 'HTTPS://Img.test/A.png';
+
+      const body = expectWish(
+        await putWish(
+          target.id,
+          {
+            title: 'С картинкой',
+            url: 'https://shop.test/new',
+            imageUrl,
+            store: 'New Shop',
+            parseStatus: 'partial',
+          },
+          { cookie },
+        ),
+      );
+
+      expect(body).toMatchObject({ imageUrl, store: 'New Shop', parseStatus: 'partial' });
+      expect(await row(target.id)).toMatchObject({
+        imageUrl,
+        store: 'New Shop',
+        parseStatus: 'partial',
+      });
+    });
+
+    it('F3 T012 R-18, F2 R-10: полная замена — отсутствующие imageUrl, store очищаются, parseStatus → "not_parsed"', async () => {
+      const { target, cookie } = await ownFullWish();
+      expect(target).toMatchObject({
+        imageUrl: OLD_IMAGE_URL,
+        store: 'Old Shop',
+        parseStatus: 'success',
+      });
+
+      const body = expectWish(
+        await putWish(target.id, { title: 'Та же ссылка', url: target.url }, { cookie }),
+      );
+
+      expect(body).toMatchObject({
+        url: target.url,
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
+      });
+      expect(await row(target.id)).toMatchObject({
+        url: target.url,
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
+      });
+    });
+
+    it('F3 T012 FR-020: желание фабрики без полей F3 → W-4 возвращает imageUrl: null, store: null, parseStatus: "not_parsed"', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const target = await createWish(ctx, { family, profileId: admin.profileId });
+      const cookie = await sessionCookie(ctx, admin);
+
+      const body = expectWish(await putWish(target.id, { title: 'Изменено' }, { cookie }));
+
+      expect(body).toMatchObject({ imageUrl: null, store: null, parseStatus: 'not_parsed' });
+    });
+
+    it.each([
+      [
+        'I-5, FR-015: без url с imageUrl',
+        { title: 'A', imageUrl: 'https://img.test/a.png', parseStatus: 'success' },
+        [
+          { path: 'imageUrl', code: 'custom' },
+          { path: 'parseStatus', code: 'custom' },
+        ],
+      ],
+      [
+        'I-5, FR-015: без url со store',
+        { title: 'A', store: 'Shop' },
+        [{ path: 'store', code: 'custom' }],
+      ],
+      [
+        'I-6: imageUrl с parseStatus "failed"',
+        {
+          title: 'A',
+          url: 'https://shop.test/1',
+          imageUrl: 'https://img.test/a.png',
+          parseStatus: 'failed',
+        },
+        [{ path: 'parseStatus', code: 'custom' }],
+      ],
+      [
+        'M-3: imageUrl с адресом IP',
+        {
+          title: 'A',
+          url: 'https://shop.test/1',
+          imageUrl: 'https://10.0.0.1/a.png',
+          parseStatus: 'success',
+        },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+    ])(
+      'F3 T012 %s → 400 VALIDATION_ERROR; строка не изменилась',
+      async (_title, payload, fields) => {
+        const { target, cookie } = await ownFullWish();
+        const before = await row(target.id);
+
+        const response = await putWish(target.id, payload, { cookie });
+
+        expectFields(response, fields);
+        expect(await row(target.id)).toEqual(before);
+        expect(before).toMatchObject({ imageUrl: OLD_IMAGE_URL, store: 'Old Shop' });
+      },
+    );
   });
 });

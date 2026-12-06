@@ -43,6 +43,9 @@ const CONCRETE: Wish = wishSchema.parse({
   url: CONCRETE_URL,
   price: '1500.50',
   currency: 'AED',
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
 });
 
@@ -53,6 +56,9 @@ const ABSTRACT: Wish = wishSchema.parse({
   url: null,
   price: null,
   currency: null,
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:01.000Z',
 });
 

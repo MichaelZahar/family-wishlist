@@ -176,4 +176,52 @@ describe('apiFetch', () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ code: 'UNKNOWN', status: 0 });
   });
+
+  // F3 T016 (specs/004-link-parsing/research.md, R-21; FR-006; contracts/api.md, «Страницы web»):
+  // отмена запроса W-6.
+  it('F3 T016 R-21: POST с body и signal передаёт тот же signal в fetch', async () => {
+    const controller = new AbortController();
+    const body = { url: 'https://shop.example.test/item' };
+    const fetchMock = stubFetchOnce(jsonResponse(200, { status: 'failed' }));
+
+    await apiFetch('/api/wishes/parse', { method: 'POST', body, signal: controller.signal });
+
+    const { input, init } = onlyCall(fetchMock);
+    expect(input).toBe('/api/wishes/parse');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBe(JSON.stringify(body));
+    expect(init.signal).toBe(controller.signal);
+  });
+
+  it('F3 T016 R-21, FR-006: отменённый запрос отклоняется AbortError, а не ApiError', async () => {
+    // Заглушка ведёт себя как fetch браузера: висит до ответа и отклоняется AbortError по сигналу.
+    // Без переданного сигнала она отвечает 200 — тогда тест падает на отсутствии отклонения.
+    const fetchMock = vi.fn<(...args: FetchArgs) => Promise<Response>>(
+      (_input, init) =>
+        new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) {
+            resolve(jsonResponse(200, { status: 'failed' }));
+            return;
+          }
+          signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    const pending = rejection(
+      apiFetch('/api/wishes/parse', {
+        method: 'POST',
+        body: { url: 'https://shop.example.test/item' },
+        signal: controller.signal,
+      }),
+    );
+    controller.abort();
+    const error = await pending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(error).not.toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ name: 'AbortError' });
+  });
 });

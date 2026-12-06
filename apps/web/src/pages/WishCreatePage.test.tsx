@@ -27,6 +27,9 @@ const CREATED: Wish = wishSchema.parse({
   url: 'https://example.test/mug',
   price: '1500.50',
   currency: 'AED',
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
 });
 

@@ -18,6 +18,11 @@ import { expectEnvelope, type TestResponse } from '../../test/http.js';
 // FR-001…FR-012, FR-030, FR-031, FR-033, SC-004, SC-005; contracts/api.md W-2, «Общие правила»,
 // «Типы», «Примеры ошибок валидации»; research.md R-2, R-5, R-8, R-9, R-12, R-13;
 // data-model.md I-1.
+// F3 T012. Источник: specs/004-link-parsing/tasks.md T012; spec.md FR-009…FR-015, FR-020;
+// contracts/api.md W-2, «Типы», «Уточнения», «Примеры ошибок валидации»; research.md R-17, R-18;
+// data-model.md I-5…I-8. FR-010, I-7 (обращение по `url` и `imageUrl`) проверяют статические
+// тесты `no-outbound.test.ts` F2 и T022: `safe-fetch` работает на `node:http`, заглушка
+// `globalThis.fetch` его не видит.
 
 const FOREIGN_ORIGIN = 'https://evil.example.com';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -25,6 +30,21 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const ISO_MS_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const WISH_KEYS = Object.keys(wishSchema.shape).sort();
 const URL_PREFIX = 'https://example.test/';
+// contracts/api.md F3, `Wish`.
+const F3_WISH_KEYS = [
+  'id',
+  'title',
+  'description',
+  'url',
+  'price',
+  'currency',
+  'imageUrl',
+  'store',
+  'parseStatus',
+  'createdAt',
+].sort();
+const SHOP_URL = 'https://shop.test/1';
+const IMAGE_URL = 'HTTPS://Img.test/A.png';
 
 type SendOptions = {
   cookie?: string;
@@ -112,6 +132,9 @@ describe('F2 T016 W-2 POST /api/wishes', () => {
         url: null,
         price: '1500.50',
         currency: 'RUB',
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
         createdAt: expect.stringMatching(ISO_MS_PATTERN) as unknown,
       });
     });
@@ -357,6 +380,165 @@ describe('F2 T016 W-2 POST /api/wishes', () => {
         // Контроль: отказ дан проверкой Origin, а не отсутствием роута.
         expectCreated(await postWish(payload, { cookie }));
         expect(await wishCount()).toBe(1);
+      },
+    );
+  });
+  describe('F3 T012: imageUrl, store, parseStatus (R-17, R-18, FR-009…FR-015)', () => {
+    it('F3 T012 C13, I-8: ключи Wish ровно id, title, description, url, price, currency, imageUrl, store, parseStatus, createdAt', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(await postWish({ title: 'Ключи' }, { cookie }));
+
+      expect(Object.keys(body).sort()).toEqual(F3_WISH_KEYS);
+    });
+
+    it('F3 T012 FR-009, FR-011, FR-012, R-17: imageUrl, store, parseStatus "success" → 201; значения сохранены и возвращены как пришли', async () => {
+      const { family, admin, cookie } = await actor();
+      const url = 'https://Shop.test/Item%201?q=1';
+
+      const body = expectCreated(
+        await postWish(
+          { title: 'Лампа', url, imageUrl: IMAGE_URL, store: 'Shop', parseStatus: 'success' },
+          { cookie },
+        ),
+      );
+
+      expect(body).toMatchObject({
+        url,
+        imageUrl: IMAGE_URL,
+        store: 'Shop',
+        parseStatus: 'success',
+      });
+      const [row] = await ctx.db.select().from(wish).where(eq(wish.id, body.id));
+      expect(row).toMatchObject({
+        familyId: family.id,
+        ownerProfileId: admin.profileId,
+        url,
+        imageUrl: IMAGE_URL,
+        store: 'Shop',
+        parseStatus: 'success',
+      });
+    });
+
+    it.each(['partial', 'failed'] as const)(
+      'F3 T012 R-5, R-18: parseStatus "%s" со ссылкой и магазином без картинки → 201, значение сохранено',
+      async (parseStatus) => {
+        const { cookie } = await actor();
+
+        const body = expectCreated(
+          await postWish({ title: 'A', url: SHOP_URL, store: 'Shop', parseStatus }, { cookie }),
+        );
+
+        expect(body).toMatchObject({ imageUrl: null, store: 'Shop', parseStatus });
+        const [row] = await ctx.db.select().from(wish).where(eq(wish.id, body.id));
+        expect(row).toMatchObject({ imageUrl: null, store: 'Shop', parseStatus });
+      },
+    );
+
+    it('F3 T012 R-16, R-18: store обрезается по краям → сохранено без пробелов', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(
+        await postWish({ title: 'A', url: SHOP_URL, store: '  Shop  ' }, { cookie }),
+      );
+
+      expect(body.store).toBe('Shop');
+    });
+
+    it.each([
+      ['""', { url: SHOP_URL, imageUrl: '', store: '' }],
+      ['null', { url: SHOP_URL, imageUrl: null, store: null, parseStatus: null }],
+      ['нет поля', { url: SHOP_URL }],
+      ['store из пробелов', { url: SHOP_URL, store: '   ' }],
+    ])(
+      'F3 T012 R-18, F2 R-9: %s → imageUrl: null, store: null, parseStatus: "not_parsed"; в БД так же',
+      async (_title, fields) => {
+        const { cookie } = await actor();
+
+        const body = expectCreated(await postWish({ title: 'A', ...fields }, { cookie }));
+
+        expect(body).toMatchObject({ imageUrl: null, store: null, parseStatus: 'not_parsed' });
+        const [row] = await ctx.db.select().from(wish).where(eq(wish.id, body.id));
+        expect(row).toMatchObject({ imageUrl: null, store: null, parseStatus: 'not_parsed' });
+      },
+    );
+
+    it('F3 T012 FR-020: без ссылки и полей F3 → imageUrl: null, store: null, parseStatus: "not_parsed"', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(await postWish({ title: 'Без ссылки' }, { cookie }));
+
+      expect(body).toMatchObject({
+        url: null,
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
+      });
+    });
+
+    it.each([
+      // contracts/api.md, «Примеры ошибок валидации», строки W-2.
+      [
+        { title: 'A', url: SHOP_URL, imageUrl: 'http://img.test/a.png', parseStatus: 'success' },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+      // M-3: адрес IP и имена с завершающей точкой.
+      [
+        { title: 'A', url: SHOP_URL, imageUrl: 'https://10.0.0.1/a.png', parseStatus: 'success' },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+      [
+        { title: 'A', url: SHOP_URL, imageUrl: 'https://0x7f000001/a.png', parseStatus: 'success' },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+      [
+        { title: 'A', url: SHOP_URL, imageUrl: 'https://localhost./a.png', parseStatus: 'success' },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+      [
+        {
+          title: 'A',
+          url: SHOP_URL,
+          imageUrl: 'https://router.local./a.png',
+          parseStatus: 'success',
+        },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+      [
+        { title: 'A', imageUrl: 'https://img.test/a.png', parseStatus: 'success' },
+        [
+          { path: 'imageUrl', code: 'custom' },
+          { path: 'parseStatus', code: 'custom' },
+        ],
+      ],
+      [{ title: 'A', store: 'Shop' }, [{ path: 'store', code: 'custom' }]],
+      [
+        { title: 'A', url: SHOP_URL, imageUrl: 'https://img.test/a.png' },
+        [{ path: 'parseStatus', code: 'custom' }],
+      ],
+      [
+        { title: 'A', url: SHOP_URL, parseStatus: 'ok' },
+        [{ path: 'parseStatus', code: 'invalid_value' }],
+      ],
+      [{ title: 'A', url: SHOP_URL, store: 's'.repeat(101) }, [{ path: 'store', code: 'too_big' }]],
+      // contracts/api.md, «Уточнения»: префикс `https://` обязателен.
+      [
+        { title: 'A', url: SHOP_URL, imageUrl: 'https:img.test/a', parseStatus: 'success' },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+      [
+        { title: 'A', url: SHOP_URL, imageUrl: 'https:\\img.test/a', parseStatus: 'success' },
+        [{ path: 'imageUrl', code: 'invalid_format' }],
+      ],
+    ])(
+      'F3 T012 M-3, R-17, R-18, I-5, I-6: тело %j → 400 VALIDATION_ERROR, fields %j; строк в wish не добавлено',
+      async (payload, fields) => {
+        const { cookie } = await actor();
+
+        const response = await postWish(payload, { cookie });
+
+        expectFields(response, fields);
+        expect(await wishCount()).toBe(0);
       },
     );
   });

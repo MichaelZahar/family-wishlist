@@ -107,6 +107,9 @@ describe('F2 T030 W-3 GET /api/wishes/:wishId', () => {
         url: 'https://Example.test/A%20b/?q=1#x',
         price: '1500.50',
         currency: 'EUR',
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
         createdAt: '2026-05-01T10:20:30.456Z',
       });
     });
@@ -128,6 +131,9 @@ describe('F2 T030 W-3 GET /api/wishes/:wishId', () => {
         url: null,
         price: null,
         currency: null,
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
         createdAt: plain.createdAt.toISOString(),
       });
     });
@@ -140,6 +146,57 @@ describe('F2 T030 W-3 GET /api/wishes/:wishId', () => {
 
       expectWish(response);
       expect(response.headers['cache-control']).toBe('no-store');
+    });
+  });
+
+  // F3 T012: specs/004-link-parsing/tasks.md T012; spec.md FR-011, FR-012, FR-020;
+  // contracts/api.md W-3; research.md R-17, R-18; data-model.md I-8.
+  describe('F3 T012: imageUrl, store, parseStatus (FR-020, R-17, R-18)', () => {
+    it('F3 T012 FR-020: желание фабрики без полей F3 → imageUrl: null, store: null, parseStatus: "not_parsed"', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const plain = await createWish(ctx, {
+        family,
+        profileId: admin.profileId,
+        url: 'https://shop.test/f2',
+      });
+
+      const body = expectWish(await getWish(plain.id, await sessionCookie(ctx, admin)));
+
+      expect(body).toMatchObject({
+        url: 'https://shop.test/f2',
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
+      });
+    });
+
+    it('F3 T012 FR-011, FR-012, R-17, C13, I-8: желание с полями F3 → значения как сохранены, HTTPS://Img.test/A.png посимвольно', async () => {
+      const { family, member } = await familyWithMember();
+      const parsed = await createWish(ctx, {
+        family,
+        profileId: member.profileId,
+        title: 'Лампа',
+        url: 'https://shop.test/lamp',
+        imageUrl: 'HTTPS://Img.test/A.png',
+        store: 'Shop',
+        parseStatus: 'partial',
+        createdAt: new Date('2026-05-02T00:00:00.000Z'),
+      });
+
+      const body = expectWish(await getWish(parsed.id, await sessionCookie(ctx, member)));
+
+      expect(body).toEqual({
+        id: parsed.id,
+        title: 'Лампа',
+        description: null,
+        url: 'https://shop.test/lamp',
+        price: null,
+        currency: null,
+        imageUrl: 'HTTPS://Img.test/A.png',
+        store: 'Shop',
+        parseStatus: 'partial',
+        createdAt: '2026-05-02T00:00:00.000Z',
+      });
     });
   });
 
