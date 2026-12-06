@@ -9,8 +9,8 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '../i18n';
-import { requestsTo, text } from '../test/page';
-import { jsonResponse, renderWithProviders } from '../test/render';
+import { findAlert, requestsTo, text } from '../test/page';
+import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
 import { WishlistPage } from './WishlistPage';
 
 // F4 T031 · User Story 1, L-3 `GET /api/wishlists/:wishlistId`, L-6 `GET /api/wishlists/:wishlistId/wishes`
@@ -22,6 +22,7 @@ const ABSTRACT_ID = '00000000-0000-4000-8000-000000000512';
 const CONCRETE_URL = 'https://Example.test/A%20b/?q=1#x';
 const ADD_PAGE = 'страница добавления из пула';
 const WISH_PAGE = 'страница желания';
+const LIST_PAGE = 'список вишлистов';
 
 const WISHLIST: Wishlist = wishlistSchema.parse({
   id: WISHLIST_ID,
@@ -63,6 +64,7 @@ function TestRoutes() {
       <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
       <Route path="/wishlists/:wishlistId/add" element={<p>{ADD_PAGE}</p>} />
       <Route path="/wishes/:wishId" element={<p>{WISH_PAGE}</p>} />
+      <Route path="/wishlists" element={<p>{LIST_PAGE}</p>} />
     </Routes>
   );
 }
@@ -193,5 +195,50 @@ describe('WishlistPage', () => {
       screen.queryByRole('button', { name: text('ru', 'wishlists.view.loadMore') }),
     ).toBeNull();
     expect(requestsTo(fetchMock, 'GET', `/api/wishlists/${WISHLIST_ID}/wishes`)).toHaveLength(1);
+  });
+
+  // F4 T042 · User Story 2 (FR-040…FR-042; contracts/api.md, «Страницы web»: «`404` на страницах
+  // вишлиста и события — `errors.notFound` и ссылка на список»).
+  function renderForeign(wishlistId: string) {
+    return renderWithProviders(<TestRoutes />, {
+      route: `/wishlists/${wishlistId}`,
+      handlers: {
+        [`GET /api/wishlists/${wishlistId}`]: () => errorResponse(404, 'NOT_FOUND'),
+        [`GET /api/wishlists/${wishlistId}/wishes`]: () => errorResponse(404, 'NOT_FOUND'),
+      },
+    });
+  }
+
+  function expectNoWishlistData() {
+    expect(screen.queryByText('На день рождения')).toBeNull();
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    expect(screen.queryByRole('link', { name: text('ru', 'wishlists.view.addWishes') })).toBeNull();
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F4 T042 AC-13, FR-040: 404 — errors.notFound и ссылка wishlists.view.backToList на /wishlists, данных нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderForeign(WISHLIST_ID);
+
+      await findAlert(text(language, 'errors.notFound'));
+      const back = screen.getByRole('link', { name: text(language, 'wishlists.view.backToList') });
+      expect(back.getAttribute('href')).toBe('/wishlists');
+      expectNoWishlistData();
+
+      fireEvent.click(back);
+      expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    },
+  );
+
+  it('F4 T042 FR-042: wishlistId не в формате UUID — запрос уходит как есть, 404 даёт тот же отказ', async () => {
+    const { fetchMock } = renderForeign('not-a-uuid');
+
+    await findAlert(text('ru', 'errors.notFound'));
+    expect(requestsTo(fetchMock, 'GET', '/api/wishlists/not-a-uuid')).toHaveLength(1);
+    expect(
+      screen.getByRole('link', { name: text('ru', 'wishlists.view.backToList') }),
+    ).toBeDefined();
+    expectNoWishlistData();
   });
 });

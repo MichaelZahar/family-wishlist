@@ -39,6 +39,9 @@ const WISH = {
   createdAt: '2026-12-05T10:00:00.000Z',
 };
 
+// Вишлист для маршрутов `/wishlists/:wishlistId` (F4 T042). Данные вымышленные (C14).
+const WISHLIST_ID = '00000000-0000-4000-8000-000000000501';
+
 describe('AppRoutes', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('ru');
@@ -106,6 +109,26 @@ describe('AppRoutes', () => {
         request.url.pathname.startsWith('/api/wishes'),
       );
       expect(wishRequests).toEqual([]);
+    },
+  );
+
+  // F4 T042 · User Story 2, сценарий 5 (FR-043): маршруты F4 под `RequireAuth`; без сессии
+  // запросов L-1…L-9 нет.
+  it.each([
+    '/wishlists',
+    '/wishlists/new',
+    `/wishlists/${WISHLIST_ID}`,
+    `/wishlists/${WISHLIST_ID}/add`,
+  ])(
+    'F4 T042, FR-043, US2-5: без сессии %s ведёт на /login, запросов к /api/wishlists нет',
+    async (route) => {
+      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+
+      await expectPage('login.title');
+      const wishlistRequests = allRequests(fetchMock).filter((request) =>
+        request.url.pathname.startsWith('/api/wishlists'),
+      );
+      expect(wishlistRequests).toEqual([]);
     },
   );
 
