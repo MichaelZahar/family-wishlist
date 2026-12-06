@@ -1,0 +1,185 @@
+# API Contract: F3 · Разбор ссылок
+
+Контракт фиксируется на шаге plan (конституция IV). Реализация — zod-схемы в `packages/shared/src/wishes/`, вносит `architect`.
+Базовый путь — `/api`. Тела — JSON. Сессия — cookie Better Auth.
+
+## Общие правила
+
+Действуют «Общие правила» F1 (`specs/001-auth-family/contracts/api.md`) и F2 (`specs/002-wish-pool/contracts/api.md`). Ниже — только дополнения F3.
+
+- Новых кодов ошибок нет: перечисление `ERROR_CODES` из 13 кодов не меняется. Сбой разбора — не ошибка API: `200` с `{ "status": "failed" }` (`research.md`, R-4).
+- Новый лимит частоты: W-6 — 30 / мин на пользователя, `429 RATE_LIMITED` с `Retry-After` (`research.md`, R-3).
+- W-6 проверяет действие `wishPool.edit` через `assertCan` до любого исходящего запроса и DNS-запроса (C12, C19, FR-038, FR-039).
+- W-6 не читает и не пишет БД; результат разбора не хранится (FR-008).
+- W-2 и W-4 по-прежнему не обращаются по `url` и `imageUrl` (FR-010, FR-003 F2).
+- Ответы W-6 и ответы с желанием не содержат данных о бронях (FR-041, C13, N-PRV-01).
+- Внешние страницы загружает только SSRF-клиент `apps/api/src/outbound/safe-fetch.ts` (конституция V; `research.md`, R-6…R-12).
+
+## Типы
+
+Типы F2 (`CurrencyCode`, `WishTitle`, `WishDescription`, `WishUrl`, `WishPrice`) не меняются.
+
+| Тип                | Поля и правила                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ParseStatus`      | `"not_parsed"` \| `"success"` \| `"partial"` \| `"failed"` (`research.md`, R-5)                                                                                                                                                                                                                                                                                                                                                                       |
+| `ParseOutcome`     | `"success"` \| `"partial"` \| `"failed"` — исход W-6 (R-4)                                                                                                                                                                                                                                                                                                                                                                                            |
+| `WishImageUrl`     | Строка ≤ 2048; без пробелов по краям и управляющих символов ASCII; разбирается `new URL()`; схема `https:`; без имени пользователя и пароля; порт пуст; хост — по `URL.hostname` после приведения WHATWG: правила имени `research.md`, R-6, целиком (без завершающей точки, есть точка, не `localhost`, не `*.localhost`, `*.local`, `*.internal`) и не адрес IPv4/IPv6. Нарушение — `invalid_format`, длина — `too_big`; значение не меняется (R-17) |
+| `WishStore`        | Строка; обрезка пробелов по краям; 1…100 (R-16); без управляющих символов ASCII, иначе `invalid_format`                                                                                                                                                                                                                                                                                                                                               |
+| `WishInput`        | `{ title, description?, url?, price?, currency?, imageUrl?, store?, parseStatus? }`                                                                                                                                                                                                                                                                                                                                                                   |
+| `Wish`             | `{ id, title, description, url, price, currency, imageUrl, store, parseStatus, createdAt }`                                                                                                                                                                                                                                                                                                                                                           |
+| `LinkParseRequest` | `{ url }` — `url` по правилам `WishUrl`, обязателен и не пуст                                                                                                                                                                                                                                                                                                                                                                                         |
+| `LinkParseResult`  | `LinkParseFound` \| `LinkParseFailed`                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `LinkParseFound`   | `{ status: "success" \| "partial", title, price, currency, imageUrl, store }`                                                                                                                                                                                                                                                                                                                                                                         |
+| `LinkParseFailed`  | `{ status: "failed" }` — других полей нет                                                                                                                                                                                                                                                                                                                                                                                                             |
+
+`WishInput`, дополнения F3:
+
+- `imageUrl`, `store`: значение типа, `null`, пустая строка или поле отсутствует. Три последних варианта — «значения нет» (F2, R-9).
+- `parseStatus`: значение типа, `null` или поле отсутствует; два последних — `not_parsed`. Пустая строка и значение вне типа — `invalid_value`.
+- Согласованность — ошибка `custom` на поле с лишним значением (`research.md`, R-18):
+
+| Условие                                                     | `fields[].path` |
+| ----------------------------------------------------------- | --------------- |
+| `url` пуст, `imageUrl` задан                                | `imageUrl`      |
+| `url` пуст, `store` задан                                   | `store`         |
+| `url` пуст, `parseStatus` ≠ `not_parsed`                    | `parseStatus`   |
+| `imageUrl` задан, `parseStatus` не `success` и не `partial` | `parseStatus`   |
+
+`Wish`, дополнения F3:
+
+- `imageUrl`, `store` — значение или `null`; пустых строк нет. `parseStatus` — всегда задан.
+- Желание F2 после миграции: `imageUrl: null`, `store: null`, `parseStatus: "not_parsed"` (FR-020).
+- Других полей нет: данных о бронях в ответе нет (FR-041).
+
+`LinkParseFound`:
+
+- `title` — `WishTitle` или `null`; ≤ 200 символов после санитизации (FR-022, FR-023).
+- `price`, `currency` — оба заданы или оба `null` (FR-024). `price` — в формате `WishPrice` F2 без нормализации к двум знакам: `"1999"`, `"1999.9"`.
+- `imageUrl` — `WishImageUrl` или `null` (FR-025).
+- `store` — `WishStore`, задан всегда (FR-013, R-16).
+- `status: "success"` — `title` и `imageUrl` заданы; `"partial"` — иначе, но задано хотя бы одно из `title`, пары `price` + `currency`, `imageUrl` (R-4).
+- Значения — только текст: без тегов HTML, управляющих символов и символов направления текста (FR-022, R-15).
+
+## Роуты
+
+| #   | Метод и путь             | Действие `assertCan` | Тело или query      | Успех                  | Ошибки                     | Требования                              |
+| --- | ------------------------ | -------------------- | ------------------- | ---------------------- | -------------------------- | --------------------------------------- |
+| W-1 | `GET /wishes`            | `wishPool.view`      | query `{ cursor? }` | `200 WishPoolResponse` | Как F2                     | F2; `Wish` с полями F3 (FR-016, FR-020) |
+| W-2 | `POST /wishes`           | `wishPool.edit`      | `WishInput`         | `201 Wish`             | Как F2                     | F2; FR-009…FR-012, FR-015               |
+| W-3 | `GET /wishes/:wishId`    | `wishPool.view`      | —                   | `200 Wish`             | Как F2                     | F2; FR-016, FR-020                      |
+| W-4 | `PUT /wishes/:wishId`    | `wishPool.edit`      | `WishInput`         | `200 Wish`             | Как F2                     | F2; FR-002, FR-011…FR-015               |
+| W-5 | `DELETE /wishes/:wishId` | `wishPool.edit`      | —                   | `204`                  | Как F2                     | F2, без изменений                       |
+| W-6 | `POST /wishes/parse`     | `wishPool.edit`      | `LinkParseRequest`  | `200 LinkParseResult`  | `400`, `401`, `403`, `429` | FR-001, FR-021…FR-040, FR-043, FR-044   |
+
+Уточнения:
+
+- W-6: порядок отказов — `403 ORIGIN_NOT_ALLOWED` → `400` по телу → `429 RATE_LIMITED` → `401 UNAUTHENTICATED` → `403 FORBIDDEN` (`research.md`, R-2). До ответа `200` исходящих и DNS-запросов нет.
+- W-6: `403` — отказ `assertCan` (`FORBIDDEN`) или `Origin` (`ORIGIN_NOT_ALLOWED`). В F3 обе роли имеют `wishPool.edit`: ответ `FORBIDDEN` проверяется тестом с подменой `assertCan` (C19).
+- W-6: параметра пути нет — записи в `ISOLATION_COVERED_ROUTES` нет. Роут не читает данных семьи (R-2).
+- W-6: тело больше 8 КБ — `400 VALIDATION_ERROR`, `fields: []`. `url`: пустая строка — `too_small`; нет поля или не строка — `invalid_type`; нарушает `WishUrl` — `invalid_format` или `too_big`. Ответ — `400`, `fields: [{ "path": "url", … }]`; разбора нет (Edge Cases спеки).
+- W-6: ссылка проходит `WishUrl`, но не загружается (порт вне 80/443, `user:pass@`, запрещённый адрес) — `200 { "status": "failed" }`, не `400` (FR-027…FR-029).
+- W-6: ответ на любой сбой — ровно `{ "status": "failed" }`; тело одинаково для заблокированного адреса, таймаута, не-HTML, страницы > 2 МБ и страницы без метаданных (FR-027, SC-004). Причина — только в журнале (FR-043).
+- W-6: ответ — не позже 6 с от приёма запроса, включая сбой (FR-037). Разбор сверх предела одновременных разборов процесса — сразу `{ "status": "failed" }` (`research.md`, R-3).
+- W-6: `429` счётчик увеличивают все запросы, прошедшие проверку тела, включая `401` и `403`; ключ — пользователь, без сессии — адрес клиента (R-3).
+- W-6: ответ — `Cache-Control: no-store` (F1, «Общие правила»).
+- W-6: заголовок `Accept-Language` запроса передаётся странице по правилу R-11; cookie и прочие заголовки — нет (FR-036).
+- W-6: поля тела вне схемы игнорируются.
+- W-2, W-4: значения `imageUrl`, `store`, `parseStatus` присылает клиент; происхождение из W-6 API не проверяет (✅ Q-34; `research.md`, R-5, R-17).
+- W-4: полная замена (F2 R-10): отсутствующие `imageUrl`, `store` очищаются, `parseStatus` становится `not_parsed`.
+- W-2, W-4: значение `imageUrl` хранится и отдаётся как пришло.
+
+Примеры ошибок валидации:
+
+| Тело                                                                                                                  | Роут | `fields`                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------- | ---- | ----------------------------------------------------------------------------------------- |
+| `{ "url": "" }`                                                                                                       | W-6  | `[{ "path": "url", "code": "too_small" }]`                                                |
+| `{ "url": "ftp://example.test" }`                                                                                     | W-6  | `[{ "path": "url", "code": "invalid_format" }]`                                           |
+| `{ "title": "A", "url": "https://shop.test/1", "imageUrl": "http://img.test/a.png", "parseStatus": "success" }`       | W-2  | `[{ "path": "imageUrl", "code": "invalid_format" }]`                                      |
+| `{ "title": "A", "url": "https://shop.test/1", "imageUrl": "https://10.0.0.1/a.png", "parseStatus": "success" }`      | W-2  | `[{ "path": "imageUrl", "code": "invalid_format" }]`                                      |
+| `{ "title": "A", "url": "https://shop.test/1", "imageUrl": "https://0x7f000001/a.png", "parseStatus": "success" }`    | W-2  | `[{ "path": "imageUrl", "code": "invalid_format" }]`                                      |
+| `{ "title": "A", "url": "https://shop.test/1", "imageUrl": "https://localhost./a.png", "parseStatus": "success" }`    | W-2  | `[{ "path": "imageUrl", "code": "invalid_format" }]`                                      |
+| `{ "title": "A", "url": "https://shop.test/1", "imageUrl": "https://router.local./a.png", "parseStatus": "success" }` | W-2  | `[{ "path": "imageUrl", "code": "invalid_format" }]`                                      |
+| `{ "title": "A", "imageUrl": "https://img.test/a.png", "parseStatus": "success" }`                                    | W-2  | `[{ "path": "imageUrl", "code": "custom" }, { "path": "parseStatus", "code": "custom" }]` |
+| `{ "title": "A", "store": "Shop" }`                                                                                   | W-2  | `[{ "path": "store", "code": "custom" }]`                                                 |
+| `{ "title": "A", "url": "https://shop.test/1", "imageUrl": "https://img.test/a.png" }`                                | W-2  | `[{ "path": "parseStatus", "code": "custom" }]`                                           |
+| `{ "title": "A", "url": "https://shop.test/1", "parseStatus": "ok" }`                                                 | W-2  | `[{ "path": "parseStatus", "code": "invalid_value" }]`                                    |
+| `{ "title": "A", "url": "https://shop.test/1", "store": "<101 символ>" }`                                             | W-2  | `[{ "path": "store", "code": "too_big" }]`                                                |
+
+Пример ответа W-6:
+
+```json
+{
+  "status": "success",
+  "title": "Наушники Sony WH-1000XM6",
+  "price": "34990",
+  "currency": "RUB",
+  "imageUrl": "https://cdn.shop.test/img/wh1000xm6.jpg",
+  "store": "Shop"
+}
+```
+
+## Схемы `packages/shared`
+
+Появятся в `packages/shared/src/wishes/`; реэкспорт — `packages/shared/src/index.ts`. Вносит `architect` первой задачей implement.
+
+| Экспорт                                              | Назначение                                                                                                  |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `PARSE_STATUSES`, `parseStatusSchema`, `ParseStatus` | Состояние разбора желания (`schemas.ts`)                                                                    |
+| `WISH_STORE_MAX_LENGTH`                              | `100`                                                                                                       |
+| `wishImageUrlSchema`, `wishStoreSchema`              | Поля `WishInput` и `LinkParseFound`                                                                         |
+| `isAllowedHostName`, `isAllowedImageUrl`             | Правила имени R-6 и проверка `WishImageUrl` без zod: их вызывают SSRF-клиент и разбор API (R-6, R-15) и web |
+| `wishInputSchema`, `WishInput`                       | Тело W-2, W-4 с полями F3 и правилами согласованности                                                       |
+| `wishSchema`, `Wish`                                 | Ответ W-1…W-4 с полями F3; без `.transform()` (F2 R-13)                                                     |
+| `linkParseRequestSchema`, `LinkParseRequest`         | Тело W-6 (`link-parse.ts`)                                                                                  |
+| `linkParseResultSchema`, `LinkParseResult`           | Ответ W-6: `z.discriminatedUnion('status', …)`; без `.transform()`                                          |
+
+- Разбор страницы, список запрещённых адресов и проверка адреса ссылки — в API (`apps/api/src/outbound/`, `apps/api/src/modules/link-parse/`): для клиента это не контракт.
+- Изменение `wishSchema` — изменение контракта F2: тесты `packages/shared` и API, проверяющие набор полей `Wish`, обновляются в той же задаче.
+
+## Страницы web
+
+Пути F2 не меняются. Изменения:
+
+| Компонент или путь                                 | Изменение                                                                                               | Сценарий спеки     |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------ |
+| `WishForm` (`/wishes/new`, `/wishes/:wishId/edit`) | Разбор при фиксации ссылки (R-21); индикатор и сообщение; миниатюра и «Убрать картинку»; поле «Магазин» | User Story 1, 3, 4 |
+| `/wishes` (`PoolPage`)                             | Миниатюра 64 × 64 или заглушка, магазин; ленивая загрузка картинок                                      | User Story 3       |
+| `/wishes/:wishId` (`WishPage`)                     | Картинка до 240 px, магазин                                                                             | User Story 3       |
+
+- Картинка — компонент `WishImage`: `alt=""`, `referrerpolicy="no-referrer"`, `decoding="async"`, `width`/`height`; в пуле — `loading="lazy"`. Ошибка загрузки — заглушка (FR-017…FR-019; `research.md`, R-22).
+- `WishForm`:
+  - Поле «Магазин» — `store`, `maxLength` 100; недоступно при пустой ссылке (FR-012, FR-015).
+  - Поля адреса картинки нет (✅ Q-34). Найденная картинка — миниатюрой; кнопка «Убрать картинку» очищает `imageUrl`, `parseStatus` не меняет (FR-011).
+  - Фиксация ссылки — при вставке, потере фокуса полем ссылки и отправке формы (R-21).
+  - Индикатор разбора и сообщение о сбое — одна область `role="status"`; поля и кнопка сохранения доступны во время разбора (FR-005, SC-012).
+  - Ответ W-6 после отправки формы, после следующей фиксации ссылки или после ухода со страницы отбрасывается; запрос отменяется (FR-006).
+  - `429`, `401`, сетевой сбой W-6 — то же сообщение о сбое (FR-040).
+  - Форма изменения отправляет `imageUrl`, `store`, `parseStatus` текущего состояния; без смены ссылки — значения желания (✅ Q-32).
+- Клиент API: `ApiFetchInit` получает `signal` — отмена W-6 (`apps/web/src/api/client.ts`).
+
+Ошибки полей формы, дополнения к таблице F2:
+
+| `fields[].path` | `fields[].code`  | Ключ i18n                          |
+| --------------- | ---------------- | ---------------------------------- |
+| `store`         | `too_big`        | `errors.validation.too_big`        |
+| `store`         | `invalid_format` | `errors.validation.invalid_format` |
+| `store`         | `custom`         | `errors.generic`                   |
+| `imageUrl`      | Любой            | `errors.generic`                   |
+| `parseStatus`   | Любой            | `errors.generic`                   |
+
+`imageUrl` и `parseStatus` пользователь не вводит: ошибка по ним — ошибка формы, а не поля.
+
+## Ключи i18n
+
+Новые ключи — в `ru.json` и `en.json` одновременно (C15, FR-042).
+
+| Ключ                      | Назначение                           |
+| ------------------------- | ------------------------------------ |
+| `wishes.form.store`       | Поле «Магазин»                       |
+| `wishes.form.image`       | Подпись миниатюры в форме            |
+| `wishes.form.removeImage` | Кнопка «Убрать картинку»             |
+| `wishes.form.parsing`     | Индикатор «Заполняем по ссылке…»     |
+| `wishes.form.parseFailed` | Сбой разбора: заполните поля вручную |
+| `wishes.view.store`       | Подпись магазина на странице желания |
+
+Таблица — минимальный состав. Ключ сверх неё добавляется в обе локали; изменение таблицы — через `architect`.
