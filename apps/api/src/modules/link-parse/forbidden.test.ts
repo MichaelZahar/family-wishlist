@@ -114,3 +114,57 @@ describe('F3 T035 C19 W-6: отказ assertCan → 403 FORBIDDEN до разб�
     },
   );
 });
+
+describe('F3 T053 R53-5, R-3: ответы 403 FORBIDDEN увеличивают счётчик лимита W-6', () => {
+  const LIMIT = 30;
+  let ctx: TestApp;
+  let pages: LinkPages;
+
+  // Счётчики лимита живут в экземпляре приложения: у теста — своё приложение.
+  beforeAll(async () => {
+    pages = await startLinkPages();
+    ctx = await createTestApp({}, { config: { linkParseAllowLoopback: true }, resolveHost });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    pages.reset();
+    resolveHost.mockClear();
+  });
+
+  afterEach(() => {
+    assertCan.mockReset();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+    await pages.close();
+  });
+
+  function parse(cookie: string) {
+    return ctx.app.inject({
+      method: 'POST',
+      url: '/api/wishes/parse',
+      headers: { cookie, origin: ctx.config.appUrl },
+      payload: { url: pages.url('/full', HOST) },
+    });
+  }
+
+  it('R-3: 30 ответов 403 FORBIDDEN → 31-й запрос 429 RATE_LIMITED; разборов нет', async () => {
+    const { admin } = await createFamily(ctx);
+    const cookie = await sessionCookie(ctx, admin);
+    denyAll();
+
+    for (let attempt = 1; attempt <= LIMIT; attempt += 1) {
+      const response = await parse(cookie);
+      expect(response.statusCode, `запрос № ${attempt}`).toBe(403);
+      expectEnvelope(response, 403, 'FORBIDDEN');
+    }
+
+    expectEnvelope(await parse(cookie), 429, 'RATE_LIMITED');
+    expect(assertCan).toHaveBeenCalledTimes(LIMIT);
+    expect(resolveHost).not.toHaveBeenCalled();
+    expect(pages.requests).toHaveLength(0);
+  });
+});

@@ -4,9 +4,10 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 import { type ErrorEnvelope, linkParseResultSchema } from '@family-wishlist/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolveHost } from '../../outbound/safe-fetch.js';
+import { buildLoggerOptions, type ReportError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import { createFamily, createWish, resetDb, sessionCookie } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
@@ -20,6 +21,8 @@ import {
   TITLE_ONLY_PAGE,
   XSS_PAGE,
 } from '../../test/link-pages.js';
+import type * as SanitizeModule from './sanitize.js';
+import { sanitize } from './sanitize.js';
 
 // F3 T033: W-6 `POST /api/wishes/parse` (specs/004-link-parsing/contracts/api.md, W-6,
 // «Уточнения», «Примеры ошибок валидации»; research.md R-1, R-4, R-11, R-16, R-24; spec.md
@@ -32,6 +35,17 @@ import {
 //
 // Сети нет: страницы — `link-pages` на 127.0.0.1, имена `*.shop.test` разрешает подменённый
 // `resolveHost`. Данные вымышленные (C14).
+//
+// `sanitize` подменён обёрткой над настоящей функцией: по умолчанию поведение прежнее; блок
+// T053 R53-4 / T054 S-1 подменяет результат значением вне `linkParseResultSchema`.
+
+vi.mock('./sanitize.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof SanitizeModule>();
+  return { ...actual, sanitize: vi.fn(actual.sanitize) };
+});
+
+const actualSanitize = (await vi.importActual<typeof SanitizeModule>('./sanitize.js')).sanitize;
+const sanitizeMock = vi.mocked(sanitize);
 
 const PARSE_URL = '/api/wishes/parse';
 const HOST = 'www.shop.test';
@@ -405,5 +419,97 @@ describe('F3 T033 W-6 «Примеры ошибок валидации»: 400 б
     });
 
     expect(expectResult(response)).toMatchObject({ status: 'success' });
+  });
+});
+
+// T053 R53-4, T054 S-1: результат разбора, не прошедший `linkParseResultSchema`, — это сбой
+// разбора, а не ошибка сервера (research.md R-4: исход разбора — всегда LinkParseResult; FR-027).
+// Сериализатор ответа не должен становиться последней проверкой: его отказ — 500 и запись в журнал
+// со значением со страницы.
+describe('F3 T053 R53-4, T054 S-1 W-6: результат вне контракта → 200 failed, журнал пуст', () => {
+  // Метка значения со страницы: не должна попасть ни в ответ, ни в журнал.
+  const MARKER = 'leak-marker-0000';
+  const logLines: string[] = [];
+  const reportError = vi.fn<ReportError>();
+  let guarded: TestApp;
+  let guardedCookie: string;
+
+  beforeAll(async () => {
+    guarded = await createTestApp(
+      {
+        logger: {
+          ...buildLoggerOptions(),
+          level: 'trace',
+          stream: {
+            write(chunk: string) {
+              logLines.push(chunk);
+            },
+          },
+        },
+      },
+      { config: { linkParseAllowLoopback: true }, resolveHost, reportError },
+    );
+  });
+
+  afterAll(async () => {
+    await guarded.close();
+  });
+
+  beforeEach(async () => {
+    const { admin } = await createFamily(guarded);
+    guardedCookie = await sessionCookie(guarded, admin);
+    reportError.mockClear();
+    logLines.length = 0;
+  });
+
+  afterEach(() => {
+    sanitizeMock.mockImplementation(actualSanitize);
+  });
+
+  // Записи журнала, кроме штатных записей Fastify о запросе.
+  function unexpectedLogEntries(): { level: number; msg?: unknown }[] {
+    return logLines
+      .map((line) => JSON.parse(line) as { level: number; msg?: unknown })
+      .filter(({ msg }) => msg !== 'incoming request' && msg !== 'request completed');
+  }
+
+  it.each<[string, Partial<SanitizeModule.ParsedFields>]>([
+    ['store длиной 101', { store: `${MARKER}${'м'.repeat(101 - MARKER.length)}` }],
+    ['imageUrl со схемой http:', { imageUrl: `http://img.shop.test/${MARKER}.jpg` }],
+    ['title длиной 201', { title: `${MARKER}${'а'.repeat(201 - MARKER.length)}` }],
+  ])(
+    'S-1, R-4: sanitize вернул %s → 200 {"status":"failed"}, не 500; журнал и reportError пусты',
+    async (_title, patch) => {
+      sanitizeMock.mockImplementation((metadata, pageUrl) => ({
+        ...actualSanitize(metadata, pageUrl),
+        ...patch,
+      }));
+
+      const response = await guarded.app.inject({
+        method: 'POST',
+        url: PARSE_URL,
+        headers: { origin: guarded.config.appUrl, cookie: guardedCookie },
+        payload: { url: pages.url('/full', HOST) },
+      });
+
+      expect(sanitizeMock).toHaveBeenCalled();
+      expectFailed(response);
+      expect(response.body).not.toContain(MARKER);
+      expect(reportError).not.toHaveBeenCalled();
+      expect(unexpectedLogEntries()).toEqual([]);
+      expect(logLines.join('')).not.toContain(MARKER);
+    },
+  );
+
+  it('S-1 контроль: с настоящим sanitize тот же запрос → 200 success, журнал без записей вне запроса', async () => {
+    const response = await guarded.app.inject({
+      method: 'POST',
+      url: PARSE_URL,
+      headers: { origin: guarded.config.appUrl, cookie: guardedCookie },
+      payload: { url: pages.url('/full', HOST) },
+    });
+
+    expect(expectResult(response)).toMatchObject({ status: 'success' });
+    expect(unexpectedLogEntries()).toEqual([]);
   });
 });

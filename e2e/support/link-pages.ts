@@ -57,7 +57,7 @@ export function waitForParse(page: Page): Promise<Response> {
 }
 
 // Картинки страниц — `https://images.example.test/…` (R-23): ответ из локального файла, в сеть
-// запрос не уходит. Каждый запрос записывается вместе с заголовком `Referer` (FR-017, N-PRV-04).
+// запрос не уходит. Каждый запрос записывается вместе с заголовком `Referer` (FR-018, N-PRV-04).
 const IMAGE_FILE = fileURLToPath(new URL('./link-image.png', import.meta.url));
 
 export interface ImageRequest {

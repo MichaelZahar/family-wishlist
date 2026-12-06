@@ -116,7 +116,7 @@ test.describe('US1: заполнение формы по ссылке', () => {
       expect(Date.now() - started, 'время от вставки до заполнения, мс').toBeLessThanOrEqual(6_000);
       expect((await parse).status()).toBe(200);
       await expect(parseStatus(page)).toHaveText('');
-      // Миниатюра запрошена без `Referer` (FR-017).
+      // Миниатюра запрошена без `Referer` (FR-018).
       await expect.poll(() => images.count('/full.jpg')).toBeGreaterThan(0);
       images.expectNoReferer();
     });

@@ -748,6 +748,34 @@ describe('WishForm F3 T038: разбор ссылки', () => {
       expect(await valueOf('price')).toBe(FOUND_A.price);
       expect(await valueOf('currency')).toBe(FOUND_A.currency);
     });
+
+    it('T053 R53-1, FR-014, FR-015: набранная без фиксации ссылка B после разбора A — onSubmit без картинки и магазина A, W-6 для B не вызывается', async () => {
+      const { calls, container, onSubmit } = renderParseForm();
+      await fill({ title: 'Моё' });
+      await pasteUrl(LINK_A);
+      await waitForCalls(calls, 1);
+      calls[0]?.respond(found(FOUND_A));
+      await waitFor(async () => {
+        expect((await findStore()).value).toBe(FOUND_A.store);
+      });
+      expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_A.imageUrl);
+
+      // Ссылка B набрана без вставки и без потери фокуса — не зафиксирована.
+      fireEvent.change(await findField('ru', 'url'), { target: { value: LINK_B } });
+      await submit();
+
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+      const input = onSubmit.mock.calls[0]?.[0];
+      expect(input?.url).toBe(LINK_B);
+      expect(input?.imageUrl).toBeNull();
+      expect(input?.store).toBeNull();
+      expect(input?.parseStatus).toBe('not_parsed');
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(calls.some((call) => call.url === LINK_B)).toBe(false);
+    });
   });
 
   describe('FR-006, AC-16, решение M1: отправка во время разбора', () => {
@@ -830,6 +858,46 @@ describe('WishForm F3 T038: разбор ссылки', () => {
         expect(thumbnail(container)?.getAttribute('src')).toBe(FOUND_A.imageUrl);
       },
     );
+
+    it('T053 R53-2, AC-16: потеря фокуса ссылкой перед успешной отправкой — W-6 запущен один раз и отменён после успеха', async () => {
+      const { calls, onSubmit } = renderParseForm();
+      await fill({ title: 'Моё', url: LINK_A });
+      await blurUrl();
+      await waitForCalls(calls, 1);
+      expect(calls[0]?.url).toBe(LINK_A);
+      expect(calls[0]?.signal?.aborted).toBe(false);
+
+      await submit();
+
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(calls[0]?.signal?.aborted).toBe(true);
+      });
+      expect(onSubmit.mock.calls[0]?.[0].url).toBe(LINK_A);
+      await flush();
+      expect(calls).toHaveLength(1);
+    });
+
+    it('T053 R53-2, M1: потеря фокуса ссылкой перед отправкой с отказом 400 — W-6 запущен один раз и не отменён', async () => {
+      const onSubmit: SubmitMock = vi.fn(() =>
+        Promise.reject(new ApiError('VALIDATION_ERROR', 400, [{ path: 'title', code: 'too_big' }])),
+      );
+      const { calls } = renderParseForm(onSubmit);
+      await fill({ title: 'Моё', url: LINK_A });
+      await blurUrl();
+      await waitForCalls(calls, 1);
+
+      await submit();
+
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.signal?.aborted).toBe(false);
+    });
 
     it('R-21: размонтирование формы отменяет запрос', async () => {
       const { calls, unmount } = renderParseForm();
