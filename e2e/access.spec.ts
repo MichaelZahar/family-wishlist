@@ -1,12 +1,13 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { expect, LOCALE, t, test, uniqueSuffix } from './support/app.ts';
+import { expect, expectLoginPage, LOCALE, t, test, uniqueSuffix } from './support/app.ts';
 import { LINK_PAGE_IMAGE_ORIGIN, routeLinkImages } from './support/link-pages.ts';
 import {
   readSharedFamily,
   SHARED_ACCESS_OWNER_STATE,
   SHARED_EMPTY_POOL_STATE,
   SHARED_PARSE_MEMBER_1_STATE,
+  SHARED_PARSE_MEMBER_2_STATE,
 } from './support/shared-family.ts';
 import { createWishesViaApi, deleteWishesViaApi, type WishRequest } from './support/wishes.ts';
 import {
@@ -16,9 +17,11 @@ import {
   deleteEventsViaApi,
   deleteWishlistsViaApi,
   eventDateText,
+  familyProfileIdViaApi,
   listItems,
   localDate,
   openWishlists,
+  shareWishlistViaApi,
 } from './support/wishlists.ts';
 
 // F5 · Доступ к вишлисту (specs/006-wishlist-access). Роли общей семьи (research.md, R-20):
@@ -262,6 +265,127 @@ test.describe('US1: открыть вишлист участнику семьи'
     } finally {
       await deleteWishlistsViaApi(page, wishlistIds);
       await deleteEventsViaApi(page, eventIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
+  });
+});
+
+test.describe('US2: вишлист видят только получатели', () => {
+  // T035 · User Story 2 · quickstart.md, шаги 6 и 22 (AC-3, FR-014, FR-038, FR-042). Вишлист и
+  // желание `accessOwner` — через W-2, L-2, L-7; открытие `parseMember1` — через L-12
+  // (`shareWishlistViaApi`). Член семьи без доступа — `parseMember2`; гость — контекст
+  // `openContext` без `storageState`: выход из общих сессий ЗАПРЕЩЁН. Данные удаляются в `finally`.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × G-1, 0 × L-14.
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  test('AC-3, FR-014, FR-042: член семьи без доступа — «Вишлист недоступен» и «не найдено»; получатель без действий изменения; без сессии — `/login`', async ({
+    page,
+    openContext,
+  }) => {
+    const { parseMember1 } = readSharedFamily();
+    const run = uniqueSuffix();
+    const wishlistTitle = `Только для получателя ${run}`;
+    const wishTitle = `Тайный подарок ${run}`;
+
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    let wishlistId = '';
+
+    try {
+      await test.step('подготовка: вишлист `accessOwner` с желанием открыт `parseMember1` (L-12)', async () => {
+        await page.goto('/');
+        const wishes = await createWishesViaApi(page, [{ title: wishTitle }]);
+        wishIds.push(...wishes.map((wish) => wish.id));
+        const wishlist = await createWishlistViaApi(page, wishlistTitle);
+        wishlistIds.push(wishlist.id);
+        wishlistId = wishlist.id;
+        await addWishesViaApi(page, wishlist.id, wishIds);
+        await shareWishlistViaApi(page, wishlist.id, [
+          await familyProfileIdViaApi(page, parseMember1.displayName),
+        ]);
+      });
+
+      await test.step('quickstart, шаг 6 (AC-3, FR-038): член семьи без доступа — `/shared/<id>` «Вишлист недоступен», `/wishlists/<id>` «не найдено», данных нет', async () => {
+        const otherPage = await (
+          await openContext({ storageState: SHARED_PARSE_MEMBER_2_STATE })
+        ).newPage();
+
+        await otherPage.goto(`/shared/${wishlistId}`);
+        await expect(otherPage).toHaveURL(`/shared/${wishlistId}`);
+        const sharedMain = otherPage.getByRole('main');
+        await expect(sharedMain.getByRole('alert')).toHaveText(t('shared.view.unavailable'));
+        await expect(sharedMain.getByRole('heading', { level: 1 })).toHaveCount(0);
+        await expect(sharedMain).not.toContainText(wishlistTitle);
+        await expect(sharedMain).not.toContainText(wishTitle);
+        await expect(listItems(otherPage)).toHaveCount(0);
+
+        await otherPage.goto(`/wishlists/${wishlistId}`);
+        await expect(otherPage).toHaveURL(`/wishlists/${wishlistId}`);
+        const ownerMain = otherPage.getByRole('main');
+        await expect(ownerMain.getByRole('alert')).toHaveText(t('errors.notFound'));
+        await expect(ownerMain.getByRole('heading', { level: 1 })).toHaveCount(0);
+        await expect(ownerMain).not.toContainText(wishlistTitle);
+        await expect(ownerMain).not.toContainText(wishTitle);
+        await expect(
+          ownerMain.getByRole('region', { name: t('wishlists.access.title') }),
+        ).toHaveCount(0);
+
+        // «Открытые мне» члена семьи без доступа не содержат вишлиста.
+        await otherPage.goto('/shared');
+        await expect(
+          otherPage.getByRole('heading', { level: 1, name: t('shared.list.title') }),
+        ).toBeVisible();
+        await expect(otherPage.getByRole('main')).not.toContainText(wishlistTitle);
+      });
+
+      await test.step('AC-3, FR-014: получатель видит вишлист без действий изменения и блока «Доступ»; страница владельца — «не найдено»', async () => {
+        const recipientPage = await (
+          await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE })
+        ).newPage();
+
+        await recipientPage.goto(`/shared/${wishlistId}`);
+        const main = recipientPage.getByRole('main');
+        await expect(
+          recipientPage.getByRole('heading', { level: 1, name: wishlistTitle }),
+        ).toBeVisible();
+        await expect(listItems(recipientPage)).toHaveCount(1);
+        await expect(listItems(recipientPage).first()).toContainText(wishTitle);
+        await expect(main.getByRole('region', { name: t('wishlists.access.title') })).toHaveCount(
+          0,
+        );
+        await expect(main.getByRole('checkbox')).toHaveCount(0);
+        await expect(main.getByRole('textbox')).toHaveCount(0);
+        for (const key of [
+          'wishlists.view.addWishes',
+          'wishlists.view.removeWish',
+          'wishlists.view.edit',
+          'wishlists.view.delete',
+          'wishlists.access.title',
+        ]) {
+          await expect(main.getByText(t(key), { exact: true })).toHaveCount(0);
+        }
+
+        // Страница владельца `/wishlists/<id>` получателю недоступна: L-3 → `404`.
+        await recipientPage.goto(`/wishlists/${wishlistId}`);
+        const ownerMain = recipientPage.getByRole('main');
+        await expect(ownerMain.getByRole('alert')).toHaveText(t('errors.notFound'));
+        await expect(ownerMain).not.toContainText(wishlistTitle);
+        await expect(
+          ownerMain.getByRole('region', { name: t('wishlists.access.title') }),
+        ).toHaveCount(0);
+      });
+
+      await test.step('quickstart, шаг 22 (FR-042): без сессии `/shared` и `/shared/<id>` — переход на `/login`', async () => {
+        // Контекст без `storageState` вместо выхода получателя: общие сессии не завершаются.
+        const guestPage = await (await openContext()).newPage();
+        await guestPage.goto('/shared');
+        await expectLoginPage(guestPage);
+        await guestPage.goto(`/shared/${wishlistId}`);
+        await expectLoginPage(guestPage);
+        await expect(guestPage.getByRole('main')).not.toContainText(wishlistTitle);
+      });
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
       await deleteWishesViaApi(page, wishIds);
     }
   });

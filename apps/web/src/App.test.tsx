@@ -161,6 +161,34 @@ describe('AppRoutes', () => {
     },
   );
 
+  // F5 T033 · User Story 2, сценарий 10 (FR-042, R-17): маршруты `/shared` и `/shared/:wishlistId`
+  // под `RequireAuth`; без сессии запросов SH-1, SH-2 нет. Контроль — с сессией `/shared` открывает
+  // «Открытые мне», а не `/login`.
+  it.each(['/shared', `/shared/${WISHLIST_ID}`])(
+    'F5 T033 FR-042, US2 сценарий 10: без сессии %s ведёт на /login, запросов к /api/shared-wishlists нет',
+    async (route) => {
+      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+
+      await expectPage('login.title');
+      const sharedRequests = allRequests(fetchMock).filter((request) =>
+        request.url.pathname.startsWith('/api/shared-wishlists'),
+      );
+      expect(sharedRequests).toEqual([]);
+    },
+  );
+
+  it('F5 T033 FR-042: с сессией /shared открывает «Открытые мне», не ведёт на /login', async () => {
+    renderWithProviders(<AppRoutes />, {
+      route: '/shared',
+      me: makeMe(),
+      handlers: {
+        'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+      },
+    });
+
+    await expectPage('shared.list.title');
+  });
+
   it.each([
     ['/events', 'events.list.title'],
     ['/events/new', 'events.new.title'],

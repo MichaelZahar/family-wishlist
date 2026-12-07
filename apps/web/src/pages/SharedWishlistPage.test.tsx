@@ -1,11 +1,14 @@
 import {
   sharedWishlistPageSchema,
   type SharedWishlistPage as PageData,
+  type SharedWishlistsResponse,
 } from '@family-wishlist/shared';
-import { screen, within } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { sharedWishlistQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import {
   eventDateText,
@@ -16,7 +19,7 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
-import { jsonResponse, renderWithProviders } from '../test/render';
+import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
 import { SharedWishlistPage } from './SharedWishlistPage';
 
 // F5 T023 · User Story 1 (сценарии 3, 4, 7), страница открытого вишлиста `/shared/:wishlistId`: SH-2
@@ -179,6 +182,79 @@ describe('SharedWishlistPage', () => {
       expect(document.querySelector('a[href^="/wishlists"]')).toBeNull();
     },
   );
+
+  // F5 T033 · User Story 2 (FR-042, R-17; contracts/api.md, «Страницы web»; Edge Cases «Доступ
+  // отозван, пока страница вишлиста у получателя открыта»): `404` SH-2 — текст
+  // `shared.view.unavailable`, ссылка `shared.view.backToList` на `/shared`, данных вишлиста нет,
+  // кэш «Открытые мне» `['shared']` инвалидирован.
+  describe('404 SH-2 (T033)', () => {
+    const SHARED_LIST: SharedWishlistsResponse = {
+      wishlists: [
+        { id: WISHLIST_ID, title: 'На день рождения', ownerDisplayName: 'Анна', event: null },
+      ],
+      nextCursor: null,
+    };
+
+    // Кэш «Открытые мне» до ответа SH-2: после 404 его запись должна стать инвалидированной.
+    function seedSharedList(queryClient: QueryClient) {
+      queryClient.setQueryData(sharedWishlistsQueryKey, {
+        pages: [SHARED_LIST],
+        pageParams: [undefined],
+      });
+      expect(queryClient.getQueryState(sharedWishlistsQueryKey)?.isInvalidated).toBe(false);
+    }
+
+    async function expectUnavailable(language: Language, queryClient: QueryClient) {
+      expect(await screen.findByText(text(language, 'shared.view.unavailable'))).toBeDefined();
+      const back = screen.getByRole('link', { name: text(language, 'shared.view.backToList') });
+      expect(back.getAttribute('href')).toBe('/shared');
+      // Данных вишлиста нет: ни названия, ни имени владельца, ни желаний.
+      const body = visibleText(document.body.textContent);
+      expect(body).not.toContain('На день рождения');
+      expect(body).not.toContain(ownerText(language, 'Анна'));
+      for (const wish of PAGE.wishes) expect(body).not.toContain(wish.title);
+      expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+      expect(screen.queryByText(text(language, 'shared.view.empty'))).toBeNull();
+      await waitFor(() => {
+        expect(queryClient.getQueryState(sharedWishlistsQueryKey)?.isInvalidated).toBe(true);
+      });
+    }
+
+    it.each(['ru', 'en'] as const)(
+      "F5 T033 FR-042, R-17: ответ SH-2 — 404 → shared.view.unavailable, ссылка shared.view.backToList на /shared, данных нет, ['shared'] инвалидирован (%s)",
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const { queryClient, fetchMock } = renderWithProviders(<TestRoutes />, {
+          route: `/shared/${WISHLIST_ID}`,
+          handlers: { [`GET ${PAGE_PATH}`]: () => errorResponse(404, 'NOT_FOUND') },
+        });
+        seedSharedList(queryClient);
+
+        await expectUnavailable(language, queryClient);
+        expect(writeRequests(fetchMock)).toEqual([]);
+      },
+    );
+
+    it("F5 T033 Edge Cases: доступ отозван при открытой странице — повторный SH-2 → 404: загруженные желания скрыты, shared.view.unavailable, ['shared'] инвалидирован", async () => {
+      let status = 200;
+      const { queryClient } = renderWithProviders(<TestRoutes />, {
+        route: `/shared/${WISHLIST_ID}`,
+        handlers: {
+          [`GET ${PAGE_PATH}`]: () =>
+            status === 200 ? jsonResponse(200, PAGE) : errorResponse(404, 'NOT_FOUND'),
+        },
+      });
+      await screen.findByText('Наушники');
+      seedSharedList(queryClient);
+
+      status = 404;
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey: sharedWishlistQueryKey(WISHLIST_ID) });
+      });
+
+      await expectUnavailable('ru', queryClient);
+    });
+  });
 
   it('F5 T023 S-10, R-17: в SharedWishlistView имя владельца и название вишлиста с U+202E — в <bdi> или с unicode-bidi: isolate', async () => {
     const title = '‮На праздник';

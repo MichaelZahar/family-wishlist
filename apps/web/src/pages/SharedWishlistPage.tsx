@@ -1,6 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 
+import { ApiError } from '../api/client';
+import { sharedWishlistsQueryKey } from '../api/query-keys';
 import { useSharedWishlist } from '../api/shared';
 import { mergePages } from '../api/wishlists';
 import { SharedWishlistView } from '../components/SharedWishlistView';
@@ -12,7 +16,18 @@ import { errorMessageKey } from '../i18n/error-message';
 export function SharedWishlistPage() {
   const { t } = useTranslation();
   const { wishlistId = '' } = useParams();
+  const queryClient = useQueryClient();
   const query = useSharedWishlist(wishlistId);
+
+  // User Story 2, FR-042: `404` SH-2 — доступа нет или он отозван при открытой странице.
+  const unavailable = query.error instanceof ApiError && query.error.code === 'NOT_FOUND';
+
+  // Список «Открытые мне» устарел. Только точный ключ `['shared']`: префикс задел бы и текущий
+  // `['shared', wishlistId]` с активным наблюдателем — повторный SH-2 и снова `404`.
+  useEffect(() => {
+    if (!unavailable) return;
+    void queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey, exact: true });
+  }, [unavailable, queryClient]);
 
   if (query.status === 'pending') {
     return (
@@ -27,7 +42,7 @@ export function SharedWishlistPage() {
     return (
       <main className="page">
         <p role="alert" className="form-error">
-          {t(errorMessageKey(query.error))}
+          {unavailable ? t('shared.view.unavailable') : t(errorMessageKey(query.error))}
         </p>
         <p className="form-footer">
           <Link to="/shared">{t('shared.view.backToList')}</Link>

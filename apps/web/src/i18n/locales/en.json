@@ -212,6 +212,7 @@
     "view": {
       "empty": "This wishlist has no wishes yet.",
       "loadMore": "Show more wishes",
+      "unavailable": "This wishlist is unavailable.",
       "backToList": "Back to shared wishlists"
     },
     "wish": {
