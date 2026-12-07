@@ -154,10 +154,11 @@
 | C22 | Настройки сервиса Railway меняются в интерфейсе; изменение ДОЛЖНО попасть в ADR-002 в том же PR                                                                                                                  | `docs/adr.md`, ADR-002                                |
 | C23 | Выполненная задача в `tasks.md` отмечается `[x]` в нижнем регистре: Prettier переписывает `[X]`                                                                                                                  | `docs/process-log.md`, F1, сбой 2                     |
 | C24 | CSP `img-src` НЕ ДОЛЖЕН расширяться сверх `https:`; `<img>` картинки желания — с `referrerpolicy="no-referrer"`; экраны только для бронирующего не загружают картинку по адресу владельца без отдельного решения | `docs/adr.md`, ADR-008                                |
+| C25 | Оркестратор и агенты НЕ ДОЛЖНЫ использовать `--no-verify`                                                                                                                                                        | `docs/process-log.md`, F3, сбой 3                     |
 
 ## Состояние
 
-Фаза 3 «Walking skeleton» завершена: прод на Railway — `https://family-wishlist-production-30258392.up.railway.app`, деплой из `main` после зелёного CI (PR #4, #5; ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, `wish`, `event`, `wishlist`, `wishlist_item`, таблицы Better Auth. На ветке F3 `wish` дополнена полями `image_url`, `store`, `parse_status`.
+Фаза 3 «Walking skeleton» завершена: прод на Railway — `https://family-wishlist-production-30258392.up.railway.app`, деплой из `main` после зелёного CI (PR #4, #5; ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, `wish`, `event`, `wishlist`, `wishlist_item`, таблицы Better Auth. Поля `wish` из F3: `image_url`, `store`, `parse_status`.
 
 - F1 (`specs/001-auth-family`) реализована и смержена (PR #2). Запись о процессе — `docs/process-log.md`.
 - Защита `main` включена: merge только через PR с зелёным CI; правило действует и для admin.
@@ -165,7 +166,7 @@
 - F2 «Пул желаний» (`specs/002-wish-pool`) реализована и смержена (PR #8). Запись о процессе — `docs/process-log.md`.
 - Волна 0 (остаток фазы 2: hooks, skills, `pnpm wt:new`) завершена и смержена (PR #9). Идёт волна 1 по `docs/plan.md`, раздел 5.1.
 - F4 «Вишлисты» (`specs/003-wishlists`) реализована и смержена (PR #10). Запись о процессе — `docs/process-log.md`.
-- F3 «Разбор ссылок» (`specs/004-link-parsing`) реализована на ветке `004-link-parsing`; PR #12, CI зелёный, ждёт merge. ADR-008 (CSP `img-src`) принят. Миграция F3 пересоздана как `0004_mushy_havok` поверх миграций F4 после merge `main`.
+- F3 «Разбор ссылок» (`specs/004-link-parsing`) реализована и смержена (PR #12). Запись о процессе — `docs/process-log.md`. ADR-008 (CSP `img-src`) принят. Миграция F3 — `0004_mushy_havok`, после миграций F4.
 
 | Не настроено                                      | Когда                                    |
 | ------------------------------------------------- | ---------------------------------------- |
