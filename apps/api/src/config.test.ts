@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from './config.js';
+import { createTestApp } from './test/app.js';
 
 // Значения очевидно фиктивные (C14): настоящих секретов и адресов в тестах нет.
 const FAKE_SECRET = 'fake-secret-for-tests-only-0123456789'; // 37 символов
@@ -37,6 +38,8 @@ describe('T003 loadConfig: обязательные переменные и зн
       apiHost: '127.0.0.1',
       trustProxy: false,
       isProduction: false,
+      // F3 T014, R-12: обход loopback по умолчанию выключен.
+      linkParseAllowLoopback: false,
     });
   });
 
@@ -428,4 +431,130 @@ describe('D1, D2 loadConfig: WEB_DIST_DIR и SENTRY_WEB_DSN', () => {
       expect(message).not.toContain(raw);
     },
   );
+});
+
+// F3 T014: LINK_PARSE_ALLOW_LOOPBACK (specs/004-link-parsing/research.md, R-12, «Переменные
+// окружения»; находка L-2; DoD P-4). По тесту на каждое правило.
+describe('F3 T014 loadConfig: LINK_PARSE_ALLOW_LOOPBACK', () => {
+  const NAME = 'LINK_PARSE_ALLOW_LOOPBACK';
+  // Фиктивные значения (C14).
+  const FAKE_RAILWAY_ENVIRONMENT_ID = 'fake-railway-env-0000-t014';
+  const FAKE_WEB_DIST_DIR = '/srv/fake-web-dist-t014';
+
+  it.each([
+    ['нет переменной', undefined],
+    ['пустая строка', ''],
+    ['false', 'false'],
+  ])('F3 T014 R-12: %s → linkParseAllowLoopback: false', (_title, raw) => {
+    expect(loadConfig({ ...validEnv, [NAME]: raw }).linkParseAllowLoopback).toBe(false);
+  });
+
+  it('F3 T014 R-12: true → linkParseAllowLoopback: true', () => {
+    expect(loadConfig({ ...validEnv, [NAME]: 'true' }).linkParseAllowLoopback).toBe(true);
+  });
+
+  it.each(['1', 'yes', 'TRUE', 'True', ' true', '0', 'no', 'FALSE'])(
+    'F3 T014 R-12: значение "%s" — ошибка конфигурации с именем переменной',
+    (raw) => {
+      expect(errorMessage({ ...validEnv, [NAME]: raw })).toContain(NAME);
+    },
+  );
+
+  it('F3 T014 R-12, P-4: true при NODE_ENV=production — ошибка с именем переменной', () => {
+    // Остальной набор production корректен: ошибка — только из-за обхода.
+    const productionEnv = {
+      ...validEnv,
+      NODE_ENV: 'production',
+      APP_URL: 'https://app.example.test',
+      CLIENT_IP_HEADER: 'x-real-ip',
+    };
+    expect(loadConfig(productionEnv).linkParseAllowLoopback).toBe(false);
+
+    const message = errorMessage({ ...productionEnv, [NAME]: 'true' });
+
+    expect(message).toContain(NAME);
+    expect(message).not.toContain('TRUST_PROXY');
+    expect(message).not.toContain('APP_URL');
+  });
+
+  it('F3 T014 R-12, L-2: true при заданной RAILWAY_ENVIRONMENT_ID — ошибка с именем переменной без значения', () => {
+    const railwayEnv = { ...validEnv, RAILWAY_ENVIRONMENT_ID: FAKE_RAILWAY_ENVIRONMENT_ID };
+    expect(loadConfig(railwayEnv).linkParseAllowLoopback).toBe(false);
+
+    const message = errorMessage({ ...railwayEnv, [NAME]: 'true' });
+
+    expect(message).toContain(NAME);
+    expect(message).not.toContain(FAKE_RAILWAY_ENVIRONMENT_ID);
+  });
+
+  it('F3 T014 R-12, L-2: true при заданной WEB_DIST_DIR — ошибка с именем переменной без значения', () => {
+    const imageEnv = { ...validEnv, WEB_DIST_DIR: FAKE_WEB_DIST_DIR };
+    expect(loadConfig(imageEnv).linkParseAllowLoopback).toBe(false);
+
+    const message = errorMessage({ ...imageEnv, [NAME]: 'true' });
+
+    expect(message).toContain(NAME);
+    expect(message).not.toContain(FAKE_WEB_DIST_DIR);
+  });
+
+  it('F3 T014 R-12, L-2: resolveHost из переменных окружения не читается', () => {
+    const config = loadConfig({
+      ...validEnv,
+      [NAME]: 'true',
+      RESOLVE_HOST: '127.0.0.1',
+      LINK_PARSE_RESOLVE_HOST: '127.0.0.1',
+      LINK_PARSE_DNS_SERVERS: '127.0.0.1',
+    });
+
+    expect(config).toEqual({
+      databaseUrl: FAKE_DATABASE_URL,
+      appUrl: 'http://app.example.test:5173',
+      betterAuthSecret: FAKE_SECRET,
+      apiPort: 3000,
+      apiHost: '127.0.0.1',
+      trustProxy: false,
+      isProduction: false,
+      linkParseAllowLoopback: true,
+    });
+    expect(Object.keys(config).filter((key) => /resolve|dns/i.test(key))).toEqual([]);
+  });
+});
+
+describe('F3 T014 buildApp: запись warn при включённом обходе (R-12)', () => {
+  type LogRecord = { level: number; msg?: string };
+  const WARN = 40;
+
+  async function startupLog(linkParseAllowLoopback: boolean): Promise<LogRecord[]> {
+    const chunks: string[] = [];
+    const ctx = await createTestApp(
+      {
+        logger: {
+          level: 'trace',
+          stream: {
+            write(chunk: string) {
+              chunks.push(chunk);
+            },
+          },
+        },
+      },
+      { config: { linkParseAllowLoopback } },
+    );
+
+    try {
+      await ctx.app.ready();
+    } finally {
+      await ctx.close();
+    }
+
+    return chunks.map((chunk) => JSON.parse(chunk) as LogRecord);
+  }
+
+  it('F3 T014 R-12: включённый обход — ровно одна запись warn при старте с именем переменной; выключенный — ни одной', async () => {
+    const withoutBypass = await startupLog(false);
+    expect(withoutBypass.filter((record) => record.level === WARN)).toEqual([]);
+
+    const warnings = (await startupLog(true)).filter((record) => record.level === WARN);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.msg).toContain('LINK_PARSE_ALLOW_LOOPBACK');
+  });
 });

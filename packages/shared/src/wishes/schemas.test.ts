@@ -2,13 +2,20 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 
 import {
+  isAllowedHostName,
+  isAllowedImageUrl,
+  PARSE_STATUSES,
+  parseStatusSchema,
   WISH_POOL_PAGE_SIZE,
+  WISH_STORE_MAX_LENGTH,
   wishDescriptionSchema,
+  wishImageUrlSchema,
   wishInputSchema,
   wishPoolQuerySchema,
   wishPoolResponseSchema,
   wishPriceSchema,
   wishSchema,
+  wishStoreSchema,
   wishTitleSchema,
   wishUrlSchema,
 } from './schemas.js';
@@ -26,6 +33,9 @@ const wish = {
   url: null,
   price: '1500.00',
   currency: 'RUB',
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
   createdAt: CREATED_AT,
 };
 
@@ -218,13 +228,25 @@ describe('T003 WishInput (FR-010, R-9)', () => {
       url: null,
       price: null,
       currency: null,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
     });
   });
 
   it('T003, R-9: пустые строки → null', () => {
     expect(
       wishInputSchema.parse({ title: 'A', description: '', url: '', price: '', currency: '' }),
-    ).toEqual({ title: 'A', description: null, url: null, price: null, currency: null });
+    ).toEqual({
+      title: 'A',
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
+    });
   });
 
   it('T003, FR-010: цена и валюта вместе принимаются', () => {
@@ -254,7 +276,16 @@ describe('T003 WishInput (FR-010, R-9)', () => {
     });
 
     expect(Object.keys(parsed).sort()).toEqual(
-      ['currency', 'description', 'price', 'title', 'url'].sort(),
+      [
+        'currency',
+        'description',
+        'imageUrl',
+        'parseStatus',
+        'price',
+        'store',
+        'title',
+        'url',
+      ].sort(),
     );
   });
 
@@ -271,9 +302,21 @@ describe('T003 WishInput (FR-010, R-9)', () => {
 });
 
 describe('T003 Wish (R-13)', () => {
-  it('T003: ключи — ровно id, title, description, url, price, currency, createdAt', () => {
+  // F3 T004: набор полей обновлён по specs/004-link-parsing/contracts/api.md, «Типы».
+  it('T003, T004: ключи — ровно id, title, description, url, price, currency, imageUrl, store, parseStatus, createdAt', () => {
     expect(Object.keys(wishSchema.shape).sort()).toEqual(
-      ['createdAt', 'currency', 'description', 'id', 'price', 'title', 'url'].sort(),
+      [
+        'createdAt',
+        'currency',
+        'description',
+        'id',
+        'imageUrl',
+        'parseStatus',
+        'price',
+        'store',
+        'title',
+        'url',
+      ].sort(),
     );
   });
 
@@ -332,5 +375,346 @@ describe('T003 WishPoolResponse', () => {
       wishes: [],
       nextCursor: null,
     });
+  });
+});
+
+// --- F3 «Разбор ссылок» ---
+// T004: specs/004-link-parsing/contracts/api.md, «Типы» и «Примеры ошибок валидации»;
+// research.md, R-6, R-16…R-18; FR-011…FR-015, FR-023, FR-025. Домены — *.test (C14).
+
+const SHOP_URL = 'https://shop.test/1';
+const IMAGE_URL = 'https://img.test/a.png';
+
+/** Валидный адрес картинки заданной длины. */
+function imageUrlOfLength(length: number): string {
+  const prefix = 'https://img.test/';
+  const url = prefix + 'a'.repeat(length - prefix.length);
+  expect(url).toHaveLength(length);
+  return url;
+}
+
+describe('T004 ParseStatus (R-5)', () => {
+  it('T004, R-5: PARSE_STATUSES — ровно not_parsed, success, partial, failed', () => {
+    expect([...PARSE_STATUSES]).toEqual(['not_parsed', 'success', 'partial', 'failed']);
+  });
+
+  it.each(['not_parsed', 'success', 'partial', 'failed'])('T004, R-5: "%s" принимается', (s) => {
+    expect(parseStatusSchema.parse(s)).toBe(s);
+  });
+
+  it.each(['', 'ok', 'SUCCESS'])('T004, R-5: %j → invalid_value', (s) => {
+    expect(codesOf(parseStatusSchema.safeParse(s))).toEqual(['invalid_value']);
+  });
+});
+
+describe('T004 WishStore (R-16, FR-023)', () => {
+  it('T004, R-16: WISH_STORE_MAX_LENGTH — 100', () => {
+    expect(WISH_STORE_MAX_LENGTH).toBe(100);
+  });
+
+  it('T004, R-16: пробелы по краям обрезаются', () => {
+    expect(wishStoreSchema.parse('  Shop  ')).toBe('Shop');
+  });
+
+  it('T004, R-16: 100 символов после обрезки принимается', () => {
+    const store = 'м'.repeat(100);
+
+    expect(wishStoreSchema.parse(`  ${store}  `)).toBe(store);
+  });
+
+  it('T004, R-16: 101 символ → too_big', () => {
+    expect(codesOf(wishStoreSchema.safeParse('м'.repeat(101)))).toEqual(['too_big']);
+  });
+
+  it('T004, R-16: "   " → too_small', () => {
+    expect(codesOf(wishStoreSchema.safeParse('   '))).toEqual(['too_small']);
+  });
+
+  it.each([
+    ['\\t внутри', 'a\tb'],
+    ['U+0000 внутри', 'a\u0000b'],
+    ['U+007F внутри', 'a\u007Fb'],
+  ])('T004, R-16: %s → invalid_format', (_case, store) => {
+    expect(codesOf(wishStoreSchema.safeParse(store))).toEqual(['invalid_format']);
+  });
+});
+
+describe('T004 WishImageUrl (R-6, R-17, FR-025)', () => {
+  it('T004, R-17: 2048 символов принимается', () => {
+    const url = imageUrlOfLength(2048);
+
+    expect(wishImageUrlSchema.parse(url)).toBe(url);
+  });
+
+  it('T004, R-17: 2049 символов → too_big', () => {
+    expect(codesOf(wishImageUrlSchema.safeParse(imageUrlOfLength(2049)))).toEqual(['too_big']);
+  });
+
+  it.each([
+    'https://img.test/a.png',
+    'HTTPS://Img.test/A.png',
+    'https://cdn.shop.test/img/a.jpg?w=200#x',
+    'https://xn--80aswg.xn--p1ai/a.png',
+  ])('T004, R-17: "%s" принимается без изменений', (url) => {
+    expect(wishImageUrlSchema.parse(url)).toBe(url);
+  });
+
+  const rejected: [string, string][] = [
+    ['http:', 'http://img.test/a'],
+    ['ftp:', 'ftp://img.test/a'],
+    ['data:', 'data:image/png;base64,AAAA'],
+    ['не URL', 'img.test/a'],
+    ['https: без "//"', 'https:img.test/a'],
+    ['https: с обратной косой', 'https:\\img.test/a'],
+    ['пустая строка', ''],
+    ['имя и пароль', 'https://u:p@img.test/a'],
+    ['имя пользователя', 'https://u@img.test/a'],
+    ['порт', 'https://img.test:8443/a'],
+    ['IPv4', 'https://10.0.0.1/a'],
+    ['IPv6', 'https://[2001:db8::1]/a'],
+    ['IPv4-mapped IPv6', 'https://[::ffff:127.0.0.1]/a'],
+    ['IPv4 hex (M-3)', 'https://0x7f000001/a'],
+    ['IPv4 десятичное число (M-3)', 'https://2130706433/a'],
+    ['IPv4 сокращённый (M-3)', 'https://127.1/a'],
+    ['localhost', 'https://localhost/a'],
+    ['localhost.', 'https://localhost./a'],
+    ['router.local.', 'https://router.local./a'],
+    ['foo.localhost.', 'https://foo.localhost./a'],
+    ['img.test.', 'https://img.test./a'],
+    ['*.localhost', 'https://foo.localhost/a'],
+    ['*.local', 'https://router.local/a'],
+    ['*.internal', 'https://api.internal/a'],
+    ['*.INTERNAL', 'https://API.INTERNAL/a'],
+    ['без точки', 'https://intranet/a'],
+    ['пробел в начале', ' https://img.test/a'],
+    ['пробел в конце', 'https://img.test/a '],
+    ['\\t внутри', 'https://img.test/a\tb'],
+    ['\\n внутри', 'https://img.test/a\nb'],
+    ['U+0000 внутри', 'https://img.test/a\u0000b'],
+    ['U+007F внутри', 'https://img.test/a\u007Fb'],
+  ];
+
+  it.each(rejected)('T004, R-17: %s → invalid_format', (_case, url) => {
+    expect(codesOf(wishImageUrlSchema.safeParse(url))).toEqual(['invalid_format']);
+  });
+
+  it.each(rejected)('T004, R-17: isAllowedImageUrl — %s → false', (_case, url) => {
+    expect(isAllowedImageUrl(url)).toBe(false);
+  });
+
+  it('T004, R-17: isAllowedImageUrl — 2049 символов → false, 2048 → true', () => {
+    expect(isAllowedImageUrl(imageUrlOfLength(2049))).toBe(false);
+    expect(isAllowedImageUrl(imageUrlOfLength(2048))).toBe(true);
+  });
+
+  it.each(['https://img.test/a.png', 'HTTPS://Img.test/A.png'])(
+    'T004, R-17: isAllowedImageUrl — "%s" → true',
+    (url) => {
+      expect(isAllowedImageUrl(url)).toBe(true);
+    },
+  );
+});
+
+describe('T004 isAllowedHostName (R-6)', () => {
+  it.each(['shop.test', 'cdn.shop.test', 'xn--80aswg.xn--p1ai', 'localhost.test'])(
+    'T004, R-6: "%s" → true',
+    (host) => {
+      expect(isAllowedHostName(host)).toBe(true);
+    },
+  );
+
+  it.each([
+    'localhost',
+    'LOCALHOST',
+    'localhost.',
+    'router.local.',
+    'foo.localhost.',
+    'shop.test.',
+    'foo.localhost',
+    'router.local',
+    'api.internal',
+    'Router.Local',
+    'intranet',
+    'postgres',
+    '',
+  ])('T004, R-6: "%s" → false', (host) => {
+    expect(isAllowedHostName(host)).toBe(false);
+  });
+});
+
+describe('T004 WishInput: поля F3 (R-18, FR-011…FR-015)', () => {
+  it('T004, F2 R-9: store из одних пробелов → null', () => {
+    expect(wishInputSchema.parse({ title: 'A', url: SHOP_URL, store: '   ' })).toMatchObject({
+      store: null,
+    });
+  });
+
+  it.each(['', null, undefined])('T004, R-18: imageUrl, store %j → null', (value) => {
+    expect(
+      wishInputSchema.parse({ title: 'A', url: SHOP_URL, imageUrl: value, store: value }),
+    ).toMatchObject({ imageUrl: null, store: null });
+  });
+
+  it.each([null, undefined])('T004, R-18: parseStatus %j → not_parsed', (value) => {
+    expect(wishInputSchema.parse({ title: 'A', parseStatus: value })).toMatchObject({
+      parseStatus: 'not_parsed',
+    });
+  });
+
+  it.each(['', 'ok'])('T004, R-18: parseStatus %j → invalid_value', (value) => {
+    expect(
+      fieldsOf(wishInputSchema.safeParse({ title: 'A', url: SHOP_URL, parseStatus: value })),
+    ).toEqual([{ path: 'parseStatus', code: 'invalid_value' }]);
+  });
+
+  it('T004, R-17: значения из разбора принимаются; imageUrl не меняется, store обрезается', () => {
+    expect(
+      wishInputSchema.parse({
+        title: 'A',
+        url: SHOP_URL,
+        imageUrl: 'HTTPS://Img.test/A.png',
+        store: '  Shop  ',
+        parseStatus: 'success',
+      }),
+    ).toMatchObject({
+      url: SHOP_URL,
+      imageUrl: 'HTTPS://Img.test/A.png',
+      store: 'Shop',
+      parseStatus: 'success',
+    });
+  });
+
+  it.each(['success', 'partial'])('T004, R-18: imageUrl с parseStatus "%s" принимается', (s) => {
+    expect(
+      wishInputSchema.safeParse({ title: 'A', url: SHOP_URL, imageUrl: IMAGE_URL, parseStatus: s })
+        .success,
+    ).toBe(true);
+  });
+
+  it.each(['not_parsed', 'success', 'partial', 'failed'])(
+    'T004, R-18: ссылка без картинки, parseStatus "%s" принимается',
+    (s) => {
+      expect(
+        wishInputSchema.safeParse({ title: 'A', url: SHOP_URL, store: 'Shop', parseStatus: s })
+          .success,
+      ).toBe(true);
+    },
+  );
+
+  it.each([
+    [
+      'url пуст, imageUrl задан',
+      { title: 'A', imageUrl: IMAGE_URL, parseStatus: 'success' },
+      [
+        { path: 'imageUrl', code: 'custom' },
+        { path: 'parseStatus', code: 'custom' },
+      ],
+    ],
+    [
+      'url пуст, store задан',
+      { title: 'A', url: '', store: 'Shop' },
+      [{ path: 'store', code: 'custom' }],
+    ],
+    [
+      'url пуст, parseStatus failed',
+      { title: 'A', url: null, parseStatus: 'failed' },
+      [{ path: 'parseStatus', code: 'custom' }],
+    ],
+    [
+      'imageUrl задан, parseStatus not_parsed',
+      { title: 'A', url: SHOP_URL, imageUrl: IMAGE_URL, parseStatus: 'not_parsed' },
+      [{ path: 'parseStatus', code: 'custom' }],
+    ],
+    [
+      'imageUrl задан, parseStatus failed',
+      { title: 'A', url: SHOP_URL, imageUrl: IMAGE_URL, parseStatus: 'failed' },
+      [{ path: 'parseStatus', code: 'custom' }],
+    ],
+  ])('T004, R-18: %s → %j', (_case, body, fields) => {
+    expect(fieldsOf(wishInputSchema.safeParse(body))).toEqual(fields);
+  });
+
+  it.each([
+    [
+      { title: 'A', url: SHOP_URL, imageUrl: 'http://img.test/a.png', parseStatus: 'success' },
+      [{ path: 'imageUrl', code: 'invalid_format' }],
+    ],
+    [
+      { title: 'A', url: SHOP_URL, imageUrl: 'https://10.0.0.1/a.png', parseStatus: 'success' },
+      [{ path: 'imageUrl', code: 'invalid_format' }],
+    ],
+    [
+      { title: 'A', url: SHOP_URL, imageUrl: 'https://0x7f000001/a.png', parseStatus: 'success' },
+      [{ path: 'imageUrl', code: 'invalid_format' }],
+    ],
+    [
+      { title: 'A', url: SHOP_URL, imageUrl: 'https://localhost./a.png', parseStatus: 'success' },
+      [{ path: 'imageUrl', code: 'invalid_format' }],
+    ],
+    [
+      {
+        title: 'A',
+        url: SHOP_URL,
+        imageUrl: 'https://router.local./a.png',
+        parseStatus: 'success',
+      },
+      [{ path: 'imageUrl', code: 'invalid_format' }],
+    ],
+    [
+      { title: 'A', imageUrl: IMAGE_URL, parseStatus: 'success' },
+      [
+        { path: 'imageUrl', code: 'custom' },
+        { path: 'parseStatus', code: 'custom' },
+      ],
+    ],
+    [{ title: 'A', store: 'Shop' }, [{ path: 'store', code: 'custom' }]],
+    [{ title: 'A', url: SHOP_URL, imageUrl: IMAGE_URL }, [{ path: 'parseStatus', code: 'custom' }]],
+    [
+      { title: 'A', url: SHOP_URL, parseStatus: 'ok' },
+      [{ path: 'parseStatus', code: 'invalid_value' }],
+    ],
+    [{ title: 'A', url: SHOP_URL, store: 'м'.repeat(101) }, [{ path: 'store', code: 'too_big' }]],
+  ])('T004, «Примеры ошибок валидации» W-2: %j → %j', (body, fields) => {
+    expect(fieldsOf(wishInputSchema.safeParse(body))).toEqual(fields);
+  });
+});
+
+describe('T004 Wish: поля F3 (R-18, FR-020, FR-041)', () => {
+  const parsedWish = {
+    ...wish,
+    url: SHOP_URL,
+    imageUrl: 'HTTPS://Img.test/A.png',
+    store: 'Shop',
+    parseStatus: 'success',
+  };
+
+  it('T004, FR-020: желание F2 после миграции принимается', () => {
+    expect(wishSchema.parse(wish)).toEqual(wish);
+  });
+
+  it('T004: желание с картинкой и магазином принимается без изменений', () => {
+    expect(wishSchema.parse(parsedWish)).toEqual(parsedWish);
+  });
+
+  it.each([
+    ['parseStatus отсутствует', { ...wish, parseStatus: undefined }],
+    ['parseStatus null', { ...wish, parseStatus: null }],
+    ['parseStatus вне списка', { ...wish, parseStatus: 'ok' }],
+    ['store пуст', { ...wish, store: '' }],
+    ['imageUrl пуст', { ...wish, imageUrl: '' }],
+  ])('T004, R-18: %s → отказ', (_case, value) => {
+    expect(wishSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('T004, C13, I-8: .encode отбрасывает familyId, ownerProfileId, deletedAt и поле брони', () => {
+    const encoded = wishSchema.encode({
+      ...parsedWish,
+      familyId: WISH_ID,
+      ownerProfileId: WISH_ID,
+      deletedAt: null,
+      reservedByProfileId: WISH_ID,
+    } as z.input<typeof wishSchema>);
+
+    expect(encoded).toEqual(parsedWish);
   });
 });

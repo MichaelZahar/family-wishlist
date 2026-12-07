@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
+import type { ParseStatus } from '@family-wishlist/shared';
 import { eq, sql } from 'drizzle-orm';
 
 import { type Auth, createAuth } from '../auth/auth.js';
@@ -278,12 +279,21 @@ export type TestWish = typeof wish.$inferSelect;
 type WishFields = Partial<
   Pick<
     typeof wish.$inferInsert,
-    'title' | 'description' | 'url' | 'price' | 'currency' | 'createdAt' | 'deletedAt'
-  >
+    | 'title'
+    | 'description'
+    | 'url'
+    | 'price'
+    | 'currency'
+    | 'imageUrl'
+    | 'store'
+    | 'createdAt'
+    | 'deletedAt'
+  > & { parseStatus: ParseStatus }
 >;
 
 // Желание в пуле профиля. Прямая вставка: состояния «удалено» и заданное `createdAt` через API
-// не получить. Без переопределений — валидное абстрактное желание без необязательных полей.
+// не получить. Без переопределений — валидное абстрактное желание без необязательных полей;
+// поля F3 (T011): `imageUrl`, `store` — NULL, `parseStatus` — значение по умолчанию столбца.
 export async function createWish(
   ctx: TestContext,
   opts: { family: TestFamily; profileId: string } & WishFields,

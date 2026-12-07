@@ -189,7 +189,7 @@ describe('T013 тестовые фабрики', () => {
     });
   });
 
-  it('T011 createWish: без переопределений — валидное желание в пуле профиля своей семьи (D-01)', async () => {
+  it('T011 createWish: без переопределений — валидное желание в пуле профиля своей семьи; F3: imageUrl, store — null, parseStatus — not_parsed (D-01, FR-020)', async () => {
     const { family, admin } = await createFamily(ctx);
 
     const created = await createWish(ctx, { family, profileId: admin.profileId });
@@ -203,6 +203,9 @@ describe('T013 тестовые фабрики', () => {
       url: null,
       price: null,
       currency: null,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
       deletedAt: null,
     });
     expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -211,7 +214,7 @@ describe('T013 тестовые фабрики', () => {
     expect(created.createdAt).toBeInstanceOf(Date);
   });
 
-  it('T011 createWish: поля переопределяются, цена — строка numeric(11, 2) (R-5, D-09)', async () => {
+  it('T011 createWish: поля переопределяются, включая imageUrl, store, parseStatus F3; цена — строка numeric(11, 2) (R-5, D-09, F3 R-5, R-17)', async () => {
     const { family } = await createFamily(ctx);
     const owner = await addMember(ctx, family);
     const createdAt = new Date('2026-01-02T03:04:05.678Z');
@@ -225,6 +228,9 @@ describe('T013 тестовые фабрики', () => {
       url: 'https://shop.example.test/bike',
       price: '1500.5',
       currency: 'EUR',
+      imageUrl: 'HTTPS://Img.example.test/Bike.png',
+      store: 'Bike Shop',
+      parseStatus: 'partial',
       createdAt,
       deletedAt,
     });
@@ -239,6 +245,9 @@ describe('T013 тестовые фабрики', () => {
       url: 'https://shop.example.test/bike',
       price: '1500.50',
       currency: 'EUR',
+      imageUrl: 'HTTPS://Img.example.test/Bike.png',
+      store: 'Bike Shop',
+      parseStatus: 'partial',
       createdAt,
       deletedAt,
     });

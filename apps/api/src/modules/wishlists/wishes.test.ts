@@ -152,8 +152,54 @@ describe('F4 T025 L-6 GET /api/wishlists/:wishlistId/wishes, первая стр
         url: 'https://Example.test/A%20b/?q=1#x',
         price: '1500.50',
         currency: 'EUR',
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
         createdAt: '2026-05-01T10:20:30.456Z',
       },
+    ]);
+  });
+
+  // F3 T097 · specs/004-link-parsing FR-049; research.md R-29, находка M-4: L-6 отдаёт поля F3
+  // желания как есть; желание F2 — значения по умолчанию.
+  it('F3 T097 FR-049, R-29: imageUrl, store, parseStatus: "success" — ровно значения из БД; желание F2 — null, null, "not_parsed"; ответ проходит wishlistWishesResponseSchema', async () => {
+    const { owner, cookie } = await actor();
+    const list = await createWishlist(ctx, owner);
+    const parsed = await createWish(ctx, {
+      ...owner,
+      title: 'Кофемолка',
+      url: 'https://www.shop.test/item/a',
+      imageUrl: 'https://img.shop.test/A%20b/item.jpg?size=640#x',
+      store: 'Магазин A',
+      parseStatus: 'success',
+      createdAt: new Date('2026-12-06T10:00:01.000Z'),
+    });
+    const legacy = await createWish(ctx, {
+      ...owner,
+      title: 'Желание до F3',
+      createdAt: new Date('2026-12-06T10:00:00.000Z'),
+    });
+    await add(list.id, owner, parsed.id);
+    await add(list.id, owner, legacy.id);
+
+    const body = expectPage(await getWishes(list.id, cookie));
+
+    expect(wishlistWishesResponseSchema.parse(body)).toEqual(body);
+    expect(
+      body.wishes.map(({ id, imageUrl, store, parseStatus }) => ({
+        id,
+        imageUrl,
+        store,
+        parseStatus,
+      })),
+    ).toEqual([
+      {
+        id: parsed.id,
+        imageUrl: 'https://img.shop.test/A%20b/item.jpg?size=640#x',
+        store: 'Магазин A',
+        parseStatus: 'success',
+      },
+      { id: legacy.id, imageUrl: null, store: null, parseStatus: 'not_parsed' },
     ]);
   });
 

@@ -70,6 +70,9 @@ const WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
       url: CONCRETE_URL,
       price: null,
       currency: null,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:02.000Z',
     },
     {
@@ -79,6 +82,9 @@ const WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
       url: null,
       price: '1500.50',
       currency: 'AED',
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:01.000Z',
     },
   ],
@@ -280,6 +286,9 @@ describe('WishlistPage', () => {
       url: null,
       price: null,
       currency: null,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:00.000Z',
     };
   }
@@ -633,5 +642,194 @@ describe('WishlistPage', () => {
 
       expect(mainText()).not.toContain(text('ru', 'events.yearly'));
     });
+  });
+});
+
+// F3 T095 · User Story 3, сценарий 6: миниатюра и магазин на странице вишлиста F4
+// (specs/004-link-parsing/spec.md FR-049; research.md R-29, R-22; contracts/api.md, «Страницы web»:
+// `WishlistPage` — строка желания как в пуле). Интерфейс тот же, что зафиксирован в
+// PoolPage.test.tsx (T055):
+//   - у КАЖДОГО желания — `WishImage` 64 × 64 с `loading="lazy"`: при `imageUrl` —
+//     `<img width="64" height="64" loading="lazy" referrerpolicy="no-referrer" alt="">`, без
+//     картинки (включая желания F2) и при ошибке загрузки — заглушка `aria-hidden="true"` с
+//     inline-размером 64px × 64px;
+//   - магазин — отдельный элемент с текстом магазина, после ссылки-названия и вне её;
+//     без магазина (`store: null`) элемента магазина нет;
+//   - кнопка «Исключить» F4 остаётся в строке.
+const F3_IMAGE_ID = '00000000-0000-4000-8000-000000000531';
+const F3_STORE_ONLY_ID = '00000000-0000-4000-8000-000000000532';
+const F3_LEGACY_ID = '00000000-0000-4000-8000-000000000533';
+const F3_IMAGE_SRC = 'https://img.shop.test/wishlist-a.jpg';
+const F3_IMAGE_STORE = 'Магазин A';
+const F3_PARTIAL_STORE = 'shop.test';
+const F3_IMAGE_TITLE = 'Кофемолка';
+const F3_STORE_ONLY_TITLE = 'Только название';
+const F3_LEGACY_TITLE = 'Желание до F3';
+
+const F3_WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
+  wishes: [
+    {
+      id: F3_IMAGE_ID,
+      title: F3_IMAGE_TITLE,
+      description: null,
+      url: 'https://www.shop.test/item/a',
+      price: null,
+      currency: null,
+      imageUrl: F3_IMAGE_SRC,
+      store: F3_IMAGE_STORE,
+      parseStatus: 'success',
+      createdAt: '2026-12-06T10:00:02.000Z',
+    },
+    {
+      // Картинка не найдена: заглушка, магазин есть.
+      id: F3_STORE_ONLY_ID,
+      title: F3_STORE_ONLY_TITLE,
+      description: null,
+      url: 'https://shop.test/item/b',
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: F3_PARTIAL_STORE,
+      parseStatus: 'partial',
+      createdAt: '2026-12-06T10:00:01.000Z',
+    },
+    {
+      // Желание F2: без ссылки, картинки и магазина (FR-020).
+      id: F3_LEGACY_ID,
+      title: F3_LEGACY_TITLE,
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
+      createdAt: '2026-12-06T10:00:00.000Z',
+    },
+  ],
+  nextCursor: null,
+});
+
+// Заглушка `WishImage`: `aria-hidden="true"` с inline-размером.
+function placeholdersIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[aria-hidden="true"]')).filter(
+    (element) => element.style.width !== '' && element.style.height !== '',
+  );
+}
+
+function imagesIn(root: HTMLElement): HTMLImageElement[] {
+  return Array.from(root.querySelectorAll('img'));
+}
+
+function expectPlaceholder64(item: HTMLElement, title: string) {
+  expect(imagesIn(item), `${title}: <img> вместо заглушки`).toHaveLength(0);
+  const placeholders = placeholdersIn(item);
+  expect(placeholders, `${title}: заглушка 64 × 64 с aria-hidden="true"`).toHaveLength(1);
+  expect(placeholders[0]?.style.width).toBe('64px');
+  expect(placeholders[0]?.style.height).toBe('64px');
+}
+
+// Магазин — текст после названия, вне ссылки-названия.
+function expectStoreUnderTitle(item: HTMLElement, title: string, store: string) {
+  const titleLink = within(item).getByRole('link', { name: title });
+  const storeElement = within(item).getByText(store);
+  expect(titleLink.contains(storeElement), 'магазин внутри ссылки-названия').toBe(false);
+  expect(
+    titleLink.compareDocumentPosition(storeElement) & Node.DOCUMENT_POSITION_FOLLOWING,
+    'магазин не после названия',
+  ).toBeTruthy();
+}
+
+describe('WishlistPage F3 T095: миниатюра и магазин (FR-049)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  async function renderF3() {
+    renderWishlist(F3_WISHES);
+    await screen.findByRole('link', { name: F3_IMAGE_TITLE });
+  }
+
+  it('F3 T095 FR-049, US3-6, R-29: желание с картинкой — <img> 64 × 64, loading="lazy", referrerpolicy="no-referrer", alt=""', async () => {
+    await renderF3();
+
+    const images = imagesIn(itemOf(F3_IMAGE_TITLE));
+    expect(images).toHaveLength(1);
+    const img = images[0];
+    expect(img?.getAttribute('src')).toBe(F3_IMAGE_SRC);
+    expect(img?.getAttribute('width')).toBe('64');
+    expect(img?.getAttribute('height')).toBe('64');
+    expect(img?.getAttribute('loading')).toBe('lazy');
+    expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(img?.getAttribute('alt')).toBe('');
+    expect(placeholdersIn(itemOf(F3_IMAGE_TITLE))).toHaveLength(0);
+  });
+
+  it('F3 T095 FR-049, R-29: у каждого желания — ровно одна миниатюра 64 × 64: картинка или заглушка; желания без картинки, включая F2, — заглушка', async () => {
+    await renderF3();
+
+    const items = screen.getAllByRole('listitem');
+    expect(items).toHaveLength(F3_WISHES.wishes.length);
+    for (const item of items) {
+      const count = imagesIn(item).length + placeholdersIn(item).length;
+      expect(count, item.textContent).toBe(1);
+    }
+    expectPlaceholder64(itemOf(F3_STORE_ONLY_TITLE), F3_STORE_ONLY_TITLE);
+    expectPlaceholder64(itemOf(F3_LEGACY_TITLE), F3_LEGACY_TITLE);
+    // Ни одной картинки, кроме картинки желания: адрес из ответа — только в src.
+    expect(imagesIn(document.body).map((img) => img.getAttribute('src'))).toEqual([F3_IMAGE_SRC]);
+  });
+
+  it('F3 T095 FR-049, FR-020: вишлист из желаний F2 (WISHES) — заглушка у каждого желания', async () => {
+    renderWishlist(WISHES);
+    await screen.findByRole('link', { name: 'Наушники' });
+
+    for (const wish of WISHES.wishes) {
+      expectPlaceholder64(itemOf(wish.title), wish.title);
+    }
+  });
+
+  it('F3 T095 FR-049, FR-019: ошибка загрузки картинки — заглушка 64 × 64, магазин виден', async () => {
+    await renderF3();
+    const img = imagesIn(itemOf(F3_IMAGE_TITLE))[0];
+    expect(img, `${F3_IMAGE_TITLE}: нет <img>`).toBeDefined();
+
+    fireEvent.error(img as HTMLImageElement);
+
+    await waitFor(() => {
+      expectPlaceholder64(itemOf(F3_IMAGE_TITLE), F3_IMAGE_TITLE);
+    });
+    expectStoreUnderTitle(itemOf(F3_IMAGE_TITLE), F3_IMAGE_TITLE, F3_IMAGE_STORE);
+  });
+
+  it('F3 T095 FR-049, FR-016: магазин — текст под названием у желаний с картинкой и без неё', async () => {
+    await renderF3();
+
+    expectStoreUnderTitle(itemOf(F3_IMAGE_TITLE), F3_IMAGE_TITLE, F3_IMAGE_STORE);
+    expectStoreUnderTitle(itemOf(F3_STORE_ONLY_TITLE), F3_STORE_ONLY_TITLE, F3_PARTIAL_STORE);
+  });
+
+  it('F3 T095 FR-049, FR-020: желание F2 (imageUrl: null, store: null) — заглушка, магазина нет; кнопка «Исключить» на месте', async () => {
+    await renderF3();
+
+    const legacy = itemOf(F3_LEGACY_TITLE);
+    expectPlaceholder64(legacy, F3_LEGACY_TITLE);
+    const remove = text('ru', 'wishlists.view.removeWish');
+    // Без ссылки, цены и магазина — только название и кнопка «Исключить».
+    expect(visibleText(legacy.textContent)).toBe(visibleText(`${F3_LEGACY_TITLE}${remove}`));
+    expect(legacy.textContent).not.toContain('null');
+  });
+
+  it('F3 T095 FR-049, R-29: кнопка «Исключить» F4 остаётся в строке у желаний с картинкой, с заглушкой и F2', async () => {
+    await renderF3();
+
+    for (const title of [F3_IMAGE_TITLE, F3_STORE_ONLY_TITLE, F3_LEGACY_TITLE]) {
+      expect(
+        within(itemOf(title)).getByRole('button', {
+          name: text('ru', 'wishlists.view.removeWish'),
+        }),
+        title,
+      ).toBeDefined();
+    }
   });
 });

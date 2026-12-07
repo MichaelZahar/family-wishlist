@@ -18,6 +18,9 @@ export type Config = {
   sentryWebDsn: string | undefined;
   // `NODE_ENV=production` в переданном окружении: включает ограничения R-7 (TRUST_PROXY, APP_URL).
   isProduction: boolean;
+  // Обход блокировки loopback для разбора ссылок: разрешён ровно `127.0.0.1` (F3, R-12).
+  // Только локальные e2e; в production — ошибка конфигурации.
+  linkParseAllowLoopback: boolean;
 };
 
 export const CLIENT_IP_HEADERS = ['x-real-ip'] as const;
@@ -93,6 +96,9 @@ const portSchema = z
 
 const optionalString = () => z.preprocess(emptyToUndefined, z.string().optional());
 
+// Только пусто, `false` или `true` — без приведения регистра и пробелов (R-12).
+const LINK_PARSE_ALLOW_LOOPBACK_VALUES = ['false', 'true'] as const;
+
 const envSchema = z.object({
   DATABASE_URL: required(),
   APP_URL: required().transform((value, ctx) => {
@@ -126,6 +132,15 @@ const envSchema = z.object({
       .refine(isHttpDsn, { error: 'ожидается DSN Sentry со схемой http или https' })
       .optional(),
   ),
+  LINK_PARSE_ALLOW_LOOPBACK: z.preprocess(
+    emptyToUndefined,
+    z
+      .enum(LINK_PARSE_ALLOW_LOOPBACK_VALUES, { error: 'ожидается пусто, false или true' })
+      .default('false')
+      .transform((value) => value === 'true'),
+  ),
+  // Признак среды Railway (R-12, L-2): значение не читается и не выводится (C14).
+  RAILWAY_ENVIRONMENT_ID: optionalString(),
 });
 
 // DSN Sentry — URL с публичным ключом: `https://<ключ>@<хост>/<проект>`.
@@ -178,6 +193,23 @@ function productionProblems(parsed: ParsedEnv): string[] {
   return problems;
 }
 
+// Обход loopback запрещён в production, в Railway и в образе (R-12, L-2, DoD P-4).
+// Значения переменных в сообщение не попадают (C14).
+function linkParseLoopbackProblems(parsed: ParsedEnv, isProduction: boolean): string[] {
+  if (!parsed.LINK_PARSE_ALLOW_LOOPBACK) return [];
+
+  const reasons = [
+    ...(isProduction ? ['NODE_ENV=production'] : []),
+    ...(parsed.RAILWAY_ENVIRONMENT_ID === undefined ? [] : ['задана RAILWAY_ENVIRONMENT_ID']),
+    ...(parsed.WEB_DIST_DIR === undefined ? [] : ['задана WEB_DIST_DIR']),
+  ];
+  if (reasons.length === 0) return [];
+
+  return [
+    `LINK_PARSE_ALLOW_LOOPBACK: значение true запрещено (${reasons.join(', ')}); только для локальных e2e`,
+  ];
+}
+
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const result = envSchema.safeParse(env);
 
@@ -194,6 +226,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems = [
     ...clientIpProblems(parsed),
     ...(isProduction ? productionProblems(parsed) : []),
+    ...linkParseLoopbackProblems(parsed, isProduction),
   ];
   if (problems.length > 0) throw configError(problems);
 
@@ -208,5 +241,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     webDistDir: parsed.WEB_DIST_DIR,
     sentryWebDsn: parsed.SENTRY_WEB_DSN,
     isProduction,
+    linkParseAllowLoopback: parsed.LINK_PARSE_ALLOW_LOOPBACK,
   };
 }

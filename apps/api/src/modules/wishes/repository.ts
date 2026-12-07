@@ -9,7 +9,8 @@ import { encodeCursor, type WishCursor } from './cursor.js';
 
 // Желания пула (specs/002-wish-pool/data-model.md, «wish»; I-1, I-3). Каждый метод принимает
 // WishScope первым аргументом и фильтрует по family_id и owner_profile_id (C5, I-2): область
-// задаёт только authz (ownPool, R-1). Сеть не используется: по url желания запросов нет (FR-003).
+// задаёт только authz (ownPool, R-1). Сеть не используется: по url и imageUrl желания запросов нет
+// (FR-003; F3 I-7).
 
 export type WishInputValues = z.output<typeof wishInputSchema>;
 
@@ -26,6 +27,9 @@ export const wishColumns = {
   url: wish.url,
   price: wish.price,
   currency: wish.currency,
+  imageUrl: wish.imageUrl,
+  store: wish.store,
+  parseStatus: wish.parseStatus,
   createdAt: wish.createdAt,
 };
 
@@ -36,11 +40,14 @@ export type WishRow = {
   url: string | null;
   price: string | null;
   currency: string | null;
+  imageUrl: string | null;
+  store: string | null;
+  parseStatus: string;
   createdAt: Date;
 };
 
 // numeric(11, 2) приходит строкой с двумя знаками (R-5); createdAt — ISO с миллисекундами (R-4).
-// Валюту в БД ограничивает CHECK, список — wishSchema при сериализации ответа.
+// Валюту и parse_status в БД ограничивает CHECK, список — wishSchema при сериализации ответа.
 export function toWish(row: WishRow): Wish {
   return {
     id: row.id,
@@ -49,6 +56,9 @@ export function toWish(row: WishRow): Wish {
     url: row.url,
     price: row.price,
     currency: row.currency as Wish['currency'],
+    imageUrl: row.imageUrl,
+    store: row.store,
+    parseStatus: row.parseStatus as Wish['parseStatus'],
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -69,6 +79,9 @@ async function createWish(db: Db, scope: WishScope, input: WishInputValues): Pro
       url: input.url,
       price: input.price,
       currency: input.currency,
+      imageUrl: input.imageUrl,
+      store: input.store,
+      parseStatus: input.parseStatus,
     })
     .returning(wishColumns);
 
@@ -120,7 +133,8 @@ async function findWish(db: Db, scope: WishScope, wishId: string): Promise<Wish 
   return row ? toWish(row) : null;
 }
 
-// W-4. Полная замена полей (R-10): отсутствующие необязательные поля уже null после схемы.
+// W-4. Полная замена полей (R-10): отсутствующие необязательные поля уже null после схемы,
+// parseStatus — значение схемы (F3 R-18).
 // Один условный UPDATE: вне области, удалённое или несуществующее — null (R-2, FR-024);
 // created_at не меняется (FR-021, I-4).
 async function updateWish(
@@ -137,6 +151,9 @@ async function updateWish(
       url: input.url,
       price: input.price,
       currency: input.currency,
+      imageUrl: input.imageUrl,
+      store: input.store,
+      parseStatus: input.parseStatus,
     })
     .where(and(inScope(scope), eq(wish.id, wishId), isNull(wish.deletedAt)))
     .returning(wishColumns);

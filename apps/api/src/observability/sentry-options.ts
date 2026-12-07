@@ -1,4 +1,4 @@
-import type { NodeOptions } from '@sentry/node';
+import { httpIntegration, type NodeOptions } from '@sentry/node';
 
 import { scrubEvent } from './scrub.js';
 
@@ -30,6 +30,10 @@ export function buildSentryOptions(env: Env): NodeOptions | undefined {
       databaseQueryData: false,
     },
     tracesSampleRate: 0,
+    // F3 M-1 (R-20): исходящие запросы `safe-fetch` — без заголовков трассировки (`sentry-trace`,
+    // `baggage`), span и breadcrumbs с адресом страницы.
+    tracePropagationTargets: [],
+    integrations: [httpIntegration({ breadcrumbs: false, ignoreOutgoingRequests: () => true })],
     beforeSend: scrubEvent,
   };
 }

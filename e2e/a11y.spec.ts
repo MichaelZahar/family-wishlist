@@ -17,10 +17,25 @@ import {
   SHARED_ADMIN_STATE,
   SHARED_EMPTY_POOL_STATE,
 } from './support/shared-family.ts';
-import { createWishViaApi, poolItems } from './support/wishes.ts';
 import {
+  LINK_PAGE_IMAGE_ORIGIN,
+  mockParse,
+  parseStatus,
+  routeLinkImages,
+  urlField,
+} from './support/link-pages.ts';
+import {
+  createWishesViaApi,
+  createWishViaApi,
+  deleteWishesViaApi,
+  poolItems,
+} from './support/wishes.ts';
+import {
+  addWishesViaApi,
   createWishlistFixture,
+  createWishlistViaApi,
   deleteWishlistFixture,
+  deleteWishlistsViaApi,
   listItems,
   type WishlistFixture,
 } from './support/wishlists.ts';
@@ -284,6 +299,178 @@ test.describe('F2: admin общей семьи', () => {
     ).toBeVisible();
     await expect(page.getByLabel(t('wishes.form.title'), { exact: true })).toHaveValue(wish.title);
     await expectNoBlockingViolations(page);
+  });
+});
+
+test.describe('F3: admin общей семьи', () => {
+  // T074 · SC-012, N-UX-02: состояния разбора ссылки на `/wishes/new`, пул с картинками
+  // и заглушками, `/wishes/:wishId` с картинкой. Ответы W-6 — `page.route` (`mockParse`) по
+  // контракту `LinkParseResult`, до API запрос не доходит; картинки
+  // `https://images.example.test/…` — из файла (`routeLinkImages`).
+  // T095 · FR-049: `/wishlists/:wishlistId` с картинкой и заглушкой.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  // Картинки `routeLinkImages` — PNG 1 × 1: `naturalWidth` 1 — картинка загружена.
+  const formImage = (page: Page) =>
+    page.getByRole('main').getByRole('figure', { name: t('wishes.form.image') });
+
+  test('SC-012, N-UX-02: «/wishes/new» — без нарушений serious и critical: индикатор разбора, миниатюра с кнопкой «Убрать картинку», сообщение о сбое', async ({
+    page,
+  }) => {
+    const run = uniqueSuffix();
+    const images = await routeLinkImages(page.context());
+    const parse = await mockParse(page);
+    await page.goto('/wishes/new');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+    ).toBeVisible();
+
+    // Индикатор: ответ W-6 задержан до проверки.
+    await urlField(page).fill(`https://shop.example.test/a11y-parse?run=${run}`);
+    await urlField(page).blur();
+    await expect(parseStatus(page)).toHaveText(t('wishes.form.parsing'));
+    expect(parse.count).toBe(1);
+    await expectNoBlockingViolations(page);
+
+    // Миниатюра с кнопкой «Убрать картинку».
+    parse.respond({
+      status: 'success',
+      title: `a11y разбор ${run}`,
+      price: '34990',
+      currency: 'RUB',
+      imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/a11y-form-${run}.png`,
+      store: 'Shop',
+    });
+    await expect(formImage(page).locator('img')).toHaveJSProperty('naturalWidth', 1);
+    expect(images.count(`/a11y-form-${run}.png`)).toBe(1);
+    await expect(
+      formImage(page).getByRole('button', { name: t('wishes.form.removeImage'), exact: true }),
+    ).toBeVisible();
+    await expect(parseStatus(page)).toHaveText('');
+    await expectNoBlockingViolations(page);
+
+    // Сообщение о сбое: новая ссылка.
+    parse.respond({ status: 'failed' });
+    await urlField(page).fill(`https://shop.example.test/a11y-failed?run=${run}`);
+    await urlField(page).blur();
+    await expect(parseStatus(page)).toHaveText(t('wishes.form.parseFailed'));
+    await expect(formImage(page)).toHaveCount(0);
+    expect(parse.count).toBe(2);
+    await expectNoBlockingViolations(page);
+  });
+
+  test('SC-012, N-UX-02: «/wishes» с картинками и заглушками — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    // Картинка, которая не загрузилась, — заглушка (FR-019).
+    await page.route(`${LINK_PAGE_IMAGE_ORIGIN}/a11y-broken-*`, (route) => route.abort());
+    await page.goto('/');
+    const [withImage, withoutImage, broken] = await createWishesViaApi(page, [
+      {
+        title: `a11y картинка ${run}`,
+        url: `https://shop.example.test/a11y-pool-1?run=${run}`,
+        imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/a11y-pool-${run}.png`,
+        store: 'Shop',
+        parseStatus: 'success',
+        price: '1500',
+        currency: 'RUB',
+      },
+      {
+        title: `a11y без картинки ${run}`,
+        url: `https://shop.example.test/a11y-pool-2?run=${run}`,
+      },
+      {
+        title: `a11y сбой картинки ${run}`,
+        url: `https://shop.example.test/a11y-pool-3?run=${run}`,
+        imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/a11y-broken-${run}.png`,
+        store: 'Shop',
+        parseStatus: 'partial',
+      },
+    ]);
+    if (!withImage || !withoutImage || !broken) throw new Error('W-2 не вернул желания');
+
+    await page.goto('/wishes');
+    const row = (title: string) =>
+      poolItems(page).filter({ has: page.getByRole('link', { name: title, exact: true }) });
+    await expect(row(withImage.title).locator('img')).toHaveJSProperty('naturalWidth', 1);
+    await expect(row(withoutImage.title).locator('.wish-image-placeholder')).toHaveCount(1);
+    await expect(row(broken.title).locator('.wish-image-placeholder')).toHaveCount(1);
+    await expect(row(broken.title).locator('img')).toHaveCount(0);
+    await expectNoBlockingViolations(page);
+  });
+
+  test('SC-012, N-UX-02: «/wishes/:wishId» с картинкой — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const run = uniqueSuffix();
+    const images = await routeLinkImages(page.context());
+    await page.goto('/');
+    const wish = await createWishViaApi(page, {
+      title: `a11y желание с картинкой ${run}`,
+      url: `https://shop.example.test/a11y-view?run=${run}`,
+      imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/a11y-view-${run}.png`,
+      store: 'Shop',
+      parseStatus: 'success',
+      price: '99.90',
+      currency: 'EUR',
+    });
+
+    await page.goto(`/wishes/${wish.id}`);
+    await expect(page.getByRole('heading', { level: 1, name: wish.title })).toBeVisible();
+    await expect(page.getByRole('main').locator('img.wish-image')).toHaveJSProperty(
+      'naturalWidth',
+      1,
+    );
+    expect(images.count(`/a11y-view-${run}.png`)).toBe(1);
+    await expect(page.getByRole('main')).toContainText(t('wishes.view.store'));
+    await expectNoBlockingViolations(page);
+  });
+
+  test('F3 T095 FR-049, N-UX-02: «/wishlists/:wishlistId» с картинкой и заглушкой — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    // Вишлист и желания сценария — L-2, L-7, W-2; удаляются в конце (пул admin делят сценарии).
+    const run = uniqueSuffix();
+    const images = await routeLinkImages(page.context());
+    await page.goto('/');
+    // Данные создаются внутри `try`: уборка — при сбое на любом шаге, в том числе на L-2.
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    try {
+      const withImage = await createWishViaApi(page, {
+        title: `a11y вишлист картинка ${run}`,
+        url: `https://shop.example.test/a11y-wishlist-1?run=${run}`,
+        imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/a11y-wishlist-${run}.png`,
+        store: 'Shop',
+        parseStatus: 'success',
+        price: '1500',
+        currency: 'RUB',
+      });
+      wishIds.push(withImage.id);
+      const withoutImage = await createWishViaApi(page, {
+        title: `a11y вишлист без картинки ${run}`,
+      });
+      wishIds.push(withoutImage.id);
+      const wishlist = await createWishlistViaApi(page, `a11y вишлист F3 ${run}`);
+      wishlistIds.push(wishlist.id);
+
+      await addWishesViaApi(page, wishlist.id, [withImage.id, withoutImage.id]);
+      await page.goto(`/wishlists/${wishlist.id}`);
+      await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+      const row = (title: string) =>
+        listItems(page).filter({ has: page.getByRole('link', { name: title, exact: true }) });
+      await expect(row(withImage.title).locator('img')).toHaveJSProperty('naturalWidth', 1);
+      // Проверка a11y, не ленивой загрузки: картинка запрошена хотя бы раз.
+      expect(images.count(`/a11y-wishlist-${run}.png`)).toBeGreaterThanOrEqual(1);
+      await expect(row(withoutImage.title).locator('.wish-image-placeholder')).toHaveCount(1);
+      await expectNoBlockingViolations(page);
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
   });
 });
 

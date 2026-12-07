@@ -8,6 +8,8 @@ export * from './auth/schemas.js';
 export * from './wishes/currencies.js';
 export * from './wishes/schemas.js';
 
+// Контракт F3 «Разбор ссылок» — specs/004-link-parsing/contracts/api.md.
+export * from './wishes/link-parse.js';
 // Контракт F4 «Вишлисты» — specs/003-wishlists/contracts/api.md.
 export * from './events/schemas.js';
 export * from './wishlists/schemas.js';

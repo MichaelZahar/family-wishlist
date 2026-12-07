@@ -26,6 +26,7 @@ import {
 } from 'vitest';
 
 import { familyInvitation, session, verification } from './db/schema/index.js';
+import type { ResolveHost } from './outbound/safe-fetch.js';
 import { buildLoggerOptions } from './plugins/errors.js';
 import { createTestApp, type TestApp } from './test/app.js';
 import {
@@ -38,6 +39,7 @@ import {
   sessionCookie,
 } from './test/factories.js';
 import { cookieOf, expectEnvelope, type TestResponse } from './test/http.js';
+import { LINK_PAGE_IMAGE_ORIGIN, type LinkPages, startLinkPages } from './test/link-pages.js';
 
 // T071. Источник: specs/001-auth-family/tasks.md T071; spec.md FR-032; docs/nfr.md N-PRV-03;
 // конституция V, C14. Сквозной сценарий через всё приложение: один логгер на уровне `trace`
@@ -770,6 +772,318 @@ describe('F2 T051 пул желаний W-1…W-5: в логах нет email, c
       'cookie сессии': [adminCookie, memberCookie, strangerCookie].flatMap(cookieForms),
       'поддельная cookie': [BOGUS_SESSION_TOKEN],
       'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+});
+
+// F3 T072. Источник: specs/004-link-parsing/tasks.md T072; spec.md FR-044; docs/nfr.md N-PRV-03;
+// конституция V, C14. Разбор ссылки W-6 (успех, редирект, сбой, отказы 400 и 401), W-2 и W-4
+// с `imageUrl`, `store`, `parseStatus`, чтение W-1 и W-3: в выводе логгера и `console` нет email,
+// значений cookie, токенов сессии и полного адреса ссылки — ни адреса целиком, ни пути, query
+// и фрагмента. Имя хоста в записи `link_parse` разрешено (R-20).
+//
+// Сети нет: страницы — `link-pages` на 127.0.0.1, DNS — подменённый `resolveHost`.
+const LINK_ADMIN_EMAIL = 'leak-t072-admin@example.test';
+const LINK_STRANGER_EMAIL = 'leak-t072-stranger@example.test';
+const LINK_HOST = 'www.shop.test';
+const LINK_QUERY = 'leak-t072-query-0001';
+const LINK_FRAGMENT = 'leak-t072-fragment-0001';
+const LINK_REDIRECT_QUERY = 'leak-t072-redirect-0001';
+const LINK_MISSING_PATH = '/leak-t072-missing-path-0001';
+const LINK_INVALID = 'ftp://www.shop.test/leak-t072-invalid-0001';
+const LINK_UNAUTHORIZED_PATH = 'leak-t072-unauthorized-0001';
+const WISH_LINK_PATH = 'leak-t072-wish-path-0001';
+const WISH_LINK_QUERY = 'leak-t072-wish-query-0001';
+const WISH_LINK_PATH_2 = 'leak-t072-wish-path-0002';
+const IMAGE_PATH = 'leak-t072-image-0001';
+const IMAGE_PATH_2 = 'leak-t072-image-0002';
+const IMAGE_INVALID_PATH = 'leak-t072-image-invalid-0001';
+const BOGUS_LINK_SESSION = 'leak-t072-bogus-session-token-0000000';
+
+describe('F3 T072 W-6, W-2, W-4 с imageUrl и store: в логах нет email, cookie, токенов сессии и полного адреса ссылки (N-PRV-03, FR-044, C14)', () => {
+  let ctx: TestApp;
+  let pages: LinkPages;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  const resolveHost: ResolveHost = (hostname) =>
+    hostname === LINK_HOST
+      ? Promise.resolve(['127.0.0.1'])
+      : Promise.reject(
+          Object.assign(new Error(`queryA ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' }),
+        );
+
+  beforeAll(async () => {
+    pages = await startLinkPages();
+    ctx = await createTestApp(
+      {
+        logger: {
+          ...buildLoggerOptions(),
+          level: 'trace',
+          stream: {
+            write(chunk: string) {
+              chunks.push(chunk);
+            },
+          },
+        },
+      },
+      { config: { linkParseAllowLoopback: true }, resolveHost },
+    );
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    pages.reset();
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+    await pages.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'PUT',
+    url: string,
+    options: { cookie?: string; payload?: object } = {},
+  ) {
+    const headers: Record<string, string> = {};
+
+    if (method !== 'GET') headers.origin = ctx.config.appUrl;
+    if (options.cookie) headers.cookie = options.cookie;
+
+    return ctx.app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            msg?: string;
+            event?: string;
+            outcome?: string;
+            host?: string;
+            req?: { method?: string; url?: string };
+          },
+      );
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it('T072 N-PRV-03, FR-044, C14: W-6 (success, редирект, failed, 400, 401) → W-2 → W-1 → W-3 → W-4 с imageUrl, store, parseStatus и отказы 400 — в логах нет email, cookie, токенов сессии и полного адреса ссылки', async () => {
+    const { family, admin } = await createFamily(ctx, { admin: { email: LINK_ADMIN_EMAIL } });
+    const stranger = await createFamily(ctx, { admin: { email: LINK_STRANGER_EMAIL } });
+    await createWish(ctx, {
+      family,
+      profileId: admin.profileId,
+      url: `https://${LINK_HOST}/${WISH_LINK_PATH_2}`,
+      imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/${IMAGE_PATH_2}.jpg`,
+      store: 'Shop',
+      parseStatus: 'partial',
+    });
+    const adminCookie = await sessionCookie(ctx, admin);
+    const strangerCookie = await sessionCookie(ctx, stranger.admin);
+    const cookieName = adminCookie.slice(0, adminCookie.indexOf('='));
+    const bogusCookie = `${cookieName}=${BOGUS_LINK_SESSION}.leak-t072-bogus-signature`;
+
+    let requests = 0;
+    const step = async (response: Promise<TestResponse>, status: number) => {
+      requests += 1;
+      const result = await response;
+
+      expect(result.statusCode, `${result.statusCode} вместо ${status}`).toBe(status);
+
+      return result;
+    };
+    const parse = (url: string, cookie: string | undefined, status: number) =>
+      step(
+        send('POST', '/api/wishes/parse', { ...(cookie ? { cookie } : {}), payload: { url } }),
+        status,
+      );
+
+    // W-6: успех с query и фрагментом; цепочка редиректов; страница 404; невалидный адрес;
+    // без сессии и с поддельной cookie.
+    const successLink = `${pages.url('/full', LINK_HOST)}?q=${LINK_QUERY}#${LINK_FRAGMENT}`;
+    const redirectLink = `${pages.url('/redirect/2', LINK_HOST)}?r=${LINK_REDIRECT_QUERY}`;
+    const missingLink = pages.url(LINK_MISSING_PATH, LINK_HOST);
+    const unauthorizedLink = `https://${LINK_HOST}/${LINK_UNAUTHORIZED_PATH}`;
+
+    const parsed = (await parse(successLink, adminCookie, 200)).json<{
+      status: string;
+      imageUrl: string | null;
+    }>();
+    expect(parsed.status).toBe('success');
+    expect((await parse(redirectLink, adminCookie, 200)).json<{ status: string }>().status).toBe(
+      'success',
+    );
+    expect((await parse(missingLink, adminCookie, 200)).json<{ status: string }>().status).toBe(
+      'failed',
+    );
+    await parse(LINK_INVALID, adminCookie, 400);
+    await parse(unauthorizedLink, undefined, 401);
+    await parse(unauthorizedLink, bogusCookie, 401);
+
+    // Разбор действительно ходил на страницы: успех, оба шага редиректа и 404.
+    expect(pages.count('/full')).toBe(2);
+    expect(pages.count('/redirect/2')).toBe(1);
+    expect(pages.count(LINK_MISSING_PATH)).toBe(1);
+
+    // W-2: желание с картинкой, магазином и состоянием разбора; отказы 400 с адресами в теле.
+    const wishLink = `https://${LINK_HOST}/${WISH_LINK_PATH}?ref=${WISH_LINK_QUERY}`;
+    const imageUrl = `${LINK_PAGE_IMAGE_ORIGIN}/${IMAGE_PATH}.jpg`;
+    const input = {
+      title: 'Leak check wish F3',
+      url: wishLink,
+      price: '34990',
+      currency: 'RUB',
+      imageUrl,
+      store: 'Shop',
+      parseStatus: 'success',
+    };
+    const created = (
+      await step(send('POST', '/api/wishes', { cookie: adminCookie, payload: input }), 201)
+    ).json<Wish>();
+    expect(created.imageUrl).toBe(imageUrl);
+    expect(created.store).toBe('Shop');
+    expect(created.parseStatus).toBe('success');
+    await step(
+      send('POST', '/api/wishes', {
+        cookie: adminCookie,
+        payload: { ...input, imageUrl: `http://images.example.test/${IMAGE_INVALID_PATH}.jpg` },
+      }),
+      400,
+    );
+    await step(
+      send('POST', '/api/wishes', {
+        cookie: adminCookie,
+        payload: { ...input, url: null },
+      }),
+      400,
+    );
+    await step(send('POST', '/api/wishes', { cookie: bogusCookie, payload: input }), 401);
+
+    // W-1, W-3: ответы с imageUrl и store.
+    const pool = (
+      await step(send('GET', '/api/wishes', { cookie: adminCookie }), 200)
+    ).json<WishPoolResponse>();
+    expect(pool.wishes.some((item) => item.imageUrl === imageUrl)).toBe(true);
+    await step(send('GET', `/api/wishes/${created.id}`, { cookie: adminCookie }), 200);
+    await step(send('GET', `/api/wishes/${created.id}`, { cookie: strangerCookie }), 404);
+
+    // W-4: замена картинки и ссылки, сброс картинки; отказ 400; другая семья.
+    const updated = (
+      await step(
+        send('PUT', `/api/wishes/${created.id}`, {
+          cookie: adminCookie,
+          payload: {
+            ...input,
+            url: `https://${LINK_HOST}/${WISH_LINK_PATH_2}`,
+            imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/${IMAGE_PATH_2}.jpg`,
+            parseStatus: 'partial',
+          },
+        }),
+        200,
+      )
+    ).json<Wish>();
+    expect(updated.parseStatus).toBe('partial');
+    await step(
+      send('PUT', `/api/wishes/${created.id}`, {
+        cookie: adminCookie,
+        payload: { ...input, imageUrl: null, parseStatus: 'failed' },
+      }),
+      200,
+    );
+    await step(
+      send('PUT', `/api/wishes/${created.id}`, {
+        cookie: adminCookie,
+        payload: { ...input, parseStatus: 'not_parsed' },
+      }),
+      400,
+    );
+    await step(
+      send('PUT', `/api/wishes/${created.id}`, { cookie: strangerCookie, payload: input }),
+      404,
+    );
+
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+
+    expect(sessionRows.length).toBeGreaterThanOrEqual(2);
+
+    // Каждый запрос и каждая попытка разбора дошли до логгера: без этого отсутствие секретов
+    // ничего не доказывает.
+    const lines = loggedLines();
+    const incoming = lines.filter((line) => line.req !== undefined);
+    const routes = new Set(incoming.map((line) => `${line.req?.method} ${line.req?.url}`));
+    const parseRecords = lines.filter((line) => line.event === 'link_parse');
+
+    expect(incoming.length).toBe(requests);
+    expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+    for (const route of [
+      'POST /api/wishes/parse',
+      'POST /api/wishes',
+      'GET /api/wishes',
+      `GET /api/wishes/${created.id}`,
+      `PUT /api/wishes/${created.id}`,
+    ]) {
+      expect(routes.has(route), `запрос ${route} в логе`).toBe(true);
+    }
+    expect(parseRecords.map((line) => line.outcome)).toEqual(['success', 'success', 'failed']);
+    expect(parseRecords.every((line) => line.host === LINK_HOST)).toBe(true);
+
+    expectNoSecrets({
+      email: [LINK_ADMIN_EMAIL, LINK_STRANGER_EMAIL],
+      'cookie сессии': [adminCookie, strangerCookie].flatMap(cookieForms),
+      'поддельная cookie': [BOGUS_LINK_SESSION],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+      'адрес ссылки W-6': [successLink, redirectLink, missingLink, LINK_INVALID, unauthorizedLink],
+      'часть адреса ссылки W-6': [
+        LINK_QUERY,
+        LINK_FRAGMENT,
+        LINK_REDIRECT_QUERY,
+        LINK_MISSING_PATH,
+        'leak-t072-invalid-0001',
+        LINK_UNAUTHORIZED_PATH,
+        `${LINK_HOST}:${pages.port}`,
+      ],
+      'адрес ссылки желания': [wishLink, WISH_LINK_PATH, WISH_LINK_QUERY, WISH_LINK_PATH_2],
+      'адрес картинки': [imageUrl, IMAGE_PATH, IMAGE_PATH_2, IMAGE_INVALID_PATH],
     });
   });
 });

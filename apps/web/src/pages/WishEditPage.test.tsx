@@ -1,17 +1,26 @@
 import { wishSchema, type Wish } from '@family-wishlist/shared';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { wishesQueryKey, wishlistsQueryKey, wishQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
-import { fieldErrorText, findAlert, jsonBody, requestsTo, text, writeRequests } from '../test/page';
+import {
+  fieldErrorText,
+  findAlert,
+  findStatus,
+  jsonBody,
+  requestsTo,
+  text,
+  writeRequests,
+} from '../test/page';
 import {
   errorResponse,
   jsonResponse,
   renderWithProviders,
   type FetchHandler,
+  type FetchMock,
 } from '../test/render';
 import { WishEditPage } from './WishEditPage';
 
@@ -33,6 +42,9 @@ const WISH: Wish = wishSchema.parse({
   url: 'https://example.test/headphones',
   price: '1500.50',
   currency: 'AED',
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
 });
 
@@ -145,6 +157,11 @@ describe('WishEditPage', () => {
       url: null,
       price: '1500.50',
       currency: 'AED',
+      // F3 FR-015, AC-14; specs/004-link-parsing/contracts/api.md, W-4: полная замена —
+      // без ссылки картинка и магазин очищены, parseStatus — not_parsed.
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
     });
     expect(writeRequests(fetchMock)).toEqual([`PUT ${WISH_PATH}`]);
   });
@@ -218,5 +235,340 @@ describe('WishEditPage', () => {
     expect(back.getAttribute('href')).toBe('/wishes');
     fireEvent.click(back);
     expect(await screen.findByText(POOL)).toBeDefined();
+  });
+});
+
+// T063 · F3 User Story 4: смена и удаление ссылки в форме изменения (specs/004-link-parsing/
+// research.md, R-5, R-21; spec.md FR-002, FR-006, FR-014, FR-015; AC-13, AC-14; ✅ Q-32, ✅ Q-38).
+// Форма изменения получает `imageUrl`, `store`, `parseStatus` желания, `sourceUrl` — ссылка
+// желания; `PUT` (W-4, полная замена) отправляет текущие `imageUrl`, `store`, `parseStatus`.
+
+const PARSE_ROUTE = 'POST /api/wishes/parse';
+const LINK_OLD = 'https://www.shop.test/item/old';
+const LINK_NEW = 'https://new.shop.test/item/new';
+const OLD_IMAGE = 'https://img.shop.test/old.jpg';
+const NEW_IMAGE = 'https://img.shop.test/new.jpg';
+
+const PARSED_WISH: Wish = wishSchema.parse({
+  id: WISH_ID,
+  title: 'Кофемолка',
+  description: null,
+  url: LINK_OLD,
+  price: '12990.50',
+  currency: 'EUR',
+  imageUrl: OLD_IMAGE,
+  store: 'Магазин старый',
+  parseStatus: 'success',
+  createdAt: '2026-12-06T10:00:00.000Z',
+});
+
+// Желание F2 со ссылкой, без цены, картинки и магазина.
+const LEGACY_WISH: Wish = wishSchema.parse({
+  id: WISH_ID,
+  title: 'Наушники',
+  description: null,
+  url: 'https://example.test/headphones',
+  price: null,
+  currency: null,
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
+  createdAt: '2026-12-05T10:00:00.000Z',
+});
+
+type ParseCall = { url: string; respond: (response: Response) => void };
+
+function renderParsedEdit(wish: Wish) {
+  const calls: ParseCall[] = [];
+  const result = renderWithProviders(<TestRoutes />, {
+    route: `/wishes/${wish.id}/edit`,
+    handlers: {
+      [`GET /api/wishes/${wish.id}`]: () => jsonResponse(200, wish),
+      [`PUT /api/wishes/${wish.id}`]: (init) =>
+        jsonResponse(200, {
+          ...wish,
+          ...(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as object),
+        }),
+      [PARSE_ROUTE]: (init) =>
+        new Promise<Response>((resolve) => {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            url: string;
+          };
+          calls.push({ url: body.url, respond: resolve });
+        }),
+    },
+  });
+  return { ...result, calls };
+}
+
+async function findFormOf(wish: Wish): Promise<void> {
+  await waitFor(() => {
+    const title = screen.getByLabelText(text('ru', 'wishes.form.title'));
+    expect((title as HTMLInputElement).value).toBe(wish.title);
+  });
+}
+
+async function storeField(): Promise<HTMLInputElement> {
+  return (await findField('wishes.form.store')) as HTMLInputElement;
+}
+
+function thumbnail(): HTMLImageElement | null {
+  return document.querySelector('img');
+}
+
+async function pasteUrl(value: string) {
+  const input = await findField('wishes.form.url');
+  fireEvent.paste(input, { clipboardData: { getData: () => value, types: ['text/plain'] } });
+  fireEvent.change(input, { target: { value } });
+}
+
+async function waitForParseCalls(calls: ParseCall[], count: number) {
+  await waitFor(() => {
+    expect(calls).toHaveLength(count);
+  });
+}
+
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+}
+
+async function savedBody(fetchMock: FetchMock): Promise<Record<string, unknown>> {
+  await waitFor(() => {
+    expect(requestsTo(fetchMock, 'PUT', WISH_PATH)).toHaveLength(1);
+  });
+  return jsonBody(requestsTo(fetchMock, 'PUT', WISH_PATH)[0]);
+}
+
+function parseRequests(fetchMock: FetchMock) {
+  return requestsTo(fetchMock, 'POST', '/api/wishes/parse');
+}
+
+describe('WishEditPage F3 T063: смена и удаление ссылки', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T063, R-21, FR-002, ✅ Q-32: форма получает картинку и магазин желания; sourceUrl — ссылка желания: потеря фокуса и вставка той же ссылки W-6 не вызывают', async () => {
+    const { fetchMock } = renderParsedEdit(PARSED_WISH);
+    await findFormOf(PARSED_WISH);
+
+    expect(thumbnail()?.getAttribute('src')).toBe(OLD_IMAGE);
+    expect(thumbnail()?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    const store = await storeField();
+    expect(store.value).toBe(PARSED_WISH.store);
+    expect(store.disabled).toBe(false);
+
+    fireEvent.blur(await findField('wishes.form.url'));
+    await pasteUrl(LINK_OLD);
+    fireEvent.blur(await findField('wishes.form.url'));
+    await settle();
+
+    expect(parseRequests(fetchMock)).toHaveLength(0);
+    expect(thumbnail()?.getAttribute('src')).toBe(OLD_IMAGE);
+    expect((await storeField()).value).toBe(PARSED_WISH.store);
+  });
+
+  it('T063, US4-3, R-5, ✅ Q-32: сохранение без смены ссылки — W-6 не вызван, PUT с прежними imageUrl, store, parseStatus', async () => {
+    const { fetchMock } = renderParsedEdit(PARSED_WISH);
+    await findFormOf(PARSED_WISH);
+
+    save();
+
+    expect(await savedBody(fetchMock)).toEqual({
+      title: PARSED_WISH.title,
+      description: null,
+      url: LINK_OLD,
+      price: PARSED_WISH.price,
+      currency: PARSED_WISH.currency,
+      imageUrl: OLD_IMAGE,
+      store: PARSED_WISH.store,
+      parseStatus: 'success',
+    });
+    expect(parseRequests(fetchMock)).toHaveLength(0);
+    expect(await screen.findByText(WISH_PAGE)).toBeDefined();
+  });
+
+  it('T063, US4-3, R-5, ✅ Q-32: желание F2 без смены ссылки — W-6 не вызван, PUT с imageUrl: null, store: null, parseStatus: not_parsed', async () => {
+    const { fetchMock } = renderParsedEdit(LEGACY_WISH);
+    await findFormOf(LEGACY_WISH);
+
+    fireEvent.blur(await findField('wishes.form.url'));
+    save();
+
+    const body = await savedBody(fetchMock);
+    expect(body.url).toBe(LEGACY_WISH.url);
+    expect(body.imageUrl).toBeNull();
+    expect(body.store).toBeNull();
+    expect(body.parseStatus).toBe('not_parsed');
+    expect(parseRequests(fetchMock)).toHaveLength(0);
+  });
+
+  it('T063, AC-13, US4-1, FR-014, ✅ Q-31, ✅ Q-38: замена ссылки — W-6 вызван, картинка и магазин очищены сразу; ответ partial — магазин из ответа, название и цена прежние', async () => {
+    const { calls, fetchMock } = renderParsedEdit(PARSED_WISH);
+    await findFormOf(PARSED_WISH);
+
+    await pasteUrl(LINK_NEW);
+    await waitForParseCalls(calls, 1);
+    expect(calls[0]?.url).toBe(LINK_NEW);
+    // До ответа: картинки и магазина прежней ссылки нет.
+    await waitFor(() => {
+      expect(thumbnail()).toBeNull();
+    });
+    expect((await storeField()).value).toBe('');
+
+    calls[0]?.respond(
+      jsonResponse(200, {
+        status: 'partial',
+        title: 'Другое название',
+        price: null,
+        currency: null,
+        imageUrl: null,
+        store: 'new.shop.test',
+      }),
+    );
+
+    await waitFor(async () => {
+      expect((await storeField()).value).toBe('new.shop.test');
+    });
+    expect(thumbnail()).toBeNull();
+    expect((await findField('wishes.form.title')).value).toBe(PARSED_WISH.title);
+
+    save();
+
+    expect(await savedBody(fetchMock)).toEqual({
+      title: PARSED_WISH.title,
+      description: null,
+      url: LINK_NEW,
+      price: PARSED_WISH.price,
+      currency: PARSED_WISH.currency,
+      imageUrl: null,
+      store: 'new.shop.test',
+      parseStatus: 'partial',
+    });
+  });
+
+  it.each<[string, () => Response, 'failed' | 'not_parsed']>([
+    ['ответ failed', () => jsonResponse(200, { status: 'failed' }), 'failed'],
+    ['отказ 429', () => errorResponse(429, 'RATE_LIMITED'), 'not_parsed'],
+  ])(
+    'T063, FR-014, Edge Cases: замена ссылки, %s — картинка и магазин очищены, parseStatus %s',
+    async (_title, respond, parseStatus) => {
+      const { calls, fetchMock } = renderParsedEdit(PARSED_WISH);
+      await findFormOf(PARSED_WISH);
+
+      await pasteUrl(LINK_NEW);
+      await waitForParseCalls(calls, 1);
+      calls[0]?.respond(respond());
+      await findStatus(text('ru', 'wishes.form.parseFailed'));
+
+      expect(thumbnail()).toBeNull();
+      expect((await storeField()).value).toBe('');
+      save();
+
+      const body = await savedBody(fetchMock);
+      expect(body.url).toBe(LINK_NEW);
+      expect(body.imageUrl).toBeNull();
+      expect(body.store).toBeNull();
+      expect(body.parseStatus).toBe(parseStatus);
+      expect(body.title).toBe(PARSED_WISH.title);
+    },
+  );
+
+  it.each<[string, string, string | null]>([
+    ['поле магазина не тронуто', '', null],
+    ['магазин введён во время разбора', '  Мой магазин ', 'Мой магазин'],
+  ])(
+    'T063, FR-006, FR-014, Edge Cases: замена ссылки и сохранение до ответа (%s) — PUT без картинки прежней ссылки, магазин — значение поля, parseStatus not_parsed',
+    async (_title, typed, expectedStore) => {
+      const { calls, fetchMock } = renderParsedEdit(PARSED_WISH);
+      await findFormOf(PARSED_WISH);
+
+      await pasteUrl(LINK_NEW);
+      await waitForParseCalls(calls, 1);
+      if (typed !== '') fireEvent.change(await storeField(), { target: { value: typed } });
+      save();
+
+      const body = await savedBody(fetchMock);
+      expect(body.url).toBe(LINK_NEW);
+      expect(body.imageUrl).toBeNull();
+      expect(body.store).toBe(expectedStore);
+      expect(body.parseStatus).toBe('not_parsed');
+      expect(JSON.stringify(body)).not.toContain(OLD_IMAGE);
+      expect(JSON.stringify(body)).not.toContain(PARSED_WISH.store ?? '');
+    },
+  );
+
+  it.each<[string, boolean]>([
+    ['с потерей фокуса', true],
+    ['сразу сохранение', false],
+  ])(
+    'T063, AC-14, US4-2, FR-015: очистка ссылки (%s) — картинка и магазин очищены, «Магазин» недоступен, PUT с url, imageUrl, store null и parseStatus not_parsed',
+    async (_title, blur) => {
+      const { fetchMock } = renderParsedEdit(PARSED_WISH);
+      await findFormOf(PARSED_WISH);
+
+      fireEvent.change(await findField('wishes.form.url'), { target: { value: '' } });
+      await waitFor(async () => {
+        expect((await storeField()).disabled).toBe(true);
+      });
+      if (blur) {
+        fireEvent.blur(await findField('wishes.form.url'));
+        await waitFor(() => {
+          expect(thumbnail()).toBeNull();
+        });
+        expect((await storeField()).value).toBe('');
+      }
+      save();
+
+      const body = await savedBody(fetchMock);
+      expect(body.url).toBeNull();
+      expect(body.imageUrl).toBeNull();
+      expect(body.store).toBeNull();
+      expect(body.parseStatus).toBe('not_parsed');
+      expect(parseRequests(fetchMock)).toHaveLength(0);
+    },
+  );
+
+  it('T063, US4-4, ✅ Q-32, FR-003: желание F2 — вставка другой ссылки заполняет пустые поля, картинку и магазин; заполненное название не меняется', async () => {
+    const { calls, fetchMock } = renderParsedEdit(LEGACY_WISH);
+    await findFormOf(LEGACY_WISH);
+    expect(thumbnail()).toBeNull();
+
+    await pasteUrl(LINK_NEW);
+    await waitForParseCalls(calls, 1);
+    expect(calls[0]?.url).toBe(LINK_NEW);
+    calls[0]?.respond(
+      jsonResponse(200, {
+        status: 'success',
+        title: 'Новое название',
+        price: '34990',
+        currency: 'RUB',
+        imageUrl: NEW_IMAGE,
+        store: 'Новый магазин',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(thumbnail()?.getAttribute('src')).toBe(NEW_IMAGE);
+    });
+    expect((await storeField()).value).toBe('Новый магазин');
+    expect((await findField('wishes.form.title')).value).toBe(LEGACY_WISH.title);
+    expect((await findField('wishes.form.price')).value).toBe('34990');
+    expect((await findField('wishes.form.currency')).value).toBe('RUB');
+
+    save();
+
+    expect(await savedBody(fetchMock)).toEqual({
+      title: LEGACY_WISH.title,
+      description: null,
+      url: LINK_NEW,
+      price: '34990',
+      currency: 'RUB',
+      imageUrl: NEW_IMAGE,
+      store: 'Новый магазин',
+      parseStatus: 'success',
+    });
   });
 });

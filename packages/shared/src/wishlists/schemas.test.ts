@@ -47,6 +47,9 @@ const wish = {
   url: 'https://example.test/game',
   price: '1500.00',
   currency: 'RUB',
+  imageUrl: null,
+  store: null,
+  parseStatus: 'not_parsed',
   createdAt: CREATED_AT,
 };
 

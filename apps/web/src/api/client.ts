@@ -22,6 +22,16 @@ export class ApiError extends Error {
 export interface ApiFetchInit {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  // Отмена запроса (R-21): отменённый запрос отклоняется `AbortError` как есть.
+  signal?: AbortSignal;
+}
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -38,11 +48,13 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     request.headers = { 'Content-Type': 'application/json' };
     request.body = JSON.stringify(init.body);
   }
+  if (init.signal) request.signal = init.signal;
 
   let response: Response;
   try {
     response = await fetch(path, request);
-  } catch {
+  } catch (error) {
+    if (isAbortError(error)) throw error;
     throw new ApiError('UNKNOWN', 0);
   }
 

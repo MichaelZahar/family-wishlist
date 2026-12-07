@@ -2,6 +2,7 @@ import {
   acceptInvitation,
   createInvitation,
   expect,
+  inviteMember,
   membersList,
   openSecretLink,
   registerFamily,
@@ -12,20 +13,24 @@ import {
 import {
   SHARED_ADMIN_STATE,
   SHARED_EMPTY_POOL_STATE,
+  SHARED_PARSE_MEMBER_1_STATE,
+  SHARED_PARSE_MEMBER_2_STATE,
   writeSharedFamily,
 } from './support/shared-family.ts';
 
 // Проект `setup` (`playwright.config.ts`): общая семья прогона для сценариев, которым не нужна
-// чистая семья (mobile, a11y, settings, password-reset, existing-email, wishes).
-// Расход лимитов: 1 × E-1 и 2 × E-10 на прогон (FR-020): участник F1 и участник с пустым
-// пулом желаний F2 (T053).
+// чистая семья (mobile, a11y, settings, password-reset, existing-email, wishes, link-parsing).
+// Расход лимитов: 1 × E-1 и 4 × E-10 на прогон (FR-020): участник F1, участник с пустым
+// пулом желаний F2 (T053), два участника для разбора ссылок F3 (T050). W-6 — 0.
 
 setup(
-  'общая семья: admin с сохранённой сессией, участник по приглашению и участник с пустым пулом',
+  'общая семья: admin с сохранённой сессией, участник по приглашению, участник с пустым пулом, два участника для разбора ссылок',
   async ({ page, openContext }) => {
     const admin = { ...uniqueAccount('shared-admin'), familyName: uniqueFamilyName() };
     const member = uniqueAccount('shared-member');
     const emptyPoolMember = uniqueAccount('shared-empty-pool');
+    const parseMember1 = uniqueAccount('shared-parse-1');
+    const parseMember2 = uniqueAccount('shared-parse-2');
 
     await registerFamily(page, admin, admin.familyName);
 
@@ -44,9 +49,17 @@ setup(
     await acceptInvitation(emptyPoolPage, emptyPoolMember, admin.familyName);
     await expect(membersList(emptyPoolPage)).toHaveCount(3);
 
+    // F3, T050: два участника для разбора ссылок — лимит W-6 у каждого свой (M8).
+    const parsePage1 = await inviteMember(page, openContext, parseMember1, admin.familyName);
+    await expect(membersList(parsePage1)).toHaveCount(4);
+    const parsePage2 = await inviteMember(page, openContext, parseMember2, admin.familyName);
+    await expect(membersList(parsePage2)).toHaveCount(5);
+
     // Файлы содержат cookie сессий вымышленных аккаунтов; каталог не коммитится.
     await page.context().storageState({ path: SHARED_ADMIN_STATE });
     await emptyPoolPage.context().storageState({ path: SHARED_EMPTY_POOL_STATE });
-    writeSharedFamily({ admin, member, emptyPoolMember });
+    await parsePage1.context().storageState({ path: SHARED_PARSE_MEMBER_1_STATE });
+    await parsePage2.context().storageState({ path: SHARED_PARSE_MEMBER_2_STATE });
+    writeSharedFamily({ admin, member, emptyPoolMember, parseMember1, parseMember2 });
   },
 );

@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+
 import {
   createInvitation,
   expect,
@@ -15,10 +17,26 @@ import {
   SHARED_ADMIN_STATE,
   SHARED_EMPTY_POOL_STATE,
 } from './support/shared-family.ts';
-import { createWishViaApi, poolItems, type WishRequest } from './support/wishes.ts';
 import {
+  LINK_PAGE_IMAGE_ORIGIN,
+  mockParse,
+  parseStatus,
+  routeLinkImages,
+  urlField,
+} from './support/link-pages.ts';
+import {
+  createWishViaApi,
+  deleteWishesViaApi,
+  poolItems,
+  type WishRequest,
+} from './support/wishes.ts';
+import {
+  addWishesViaApi,
   createWishlistFixture,
+  createWishlistViaApi,
   deleteWishlistFixture,
+  deleteWishlistsViaApi,
+  expectLongLinkRemoveButtonFits,
   listItems,
   type WishlistFixture,
 } from './support/wishlists.ts';
@@ -271,6 +289,154 @@ test.describe('F2: admin общей семьи', () => {
     await expect(page.getByLabel(t('wishes.form.title'), { exact: true })).toHaveValue(wish.title);
     await expectNoHorizontalScroll(page);
   });
+});
+
+// F3: магазин 100 символов без мест переноса (R-16) и картинка (R-22) к длинному желанию F2.
+function longWishWithImage(suffix: string, image: string): WishRequest {
+  return {
+    ...longWish(suffix),
+    imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/${image}.png`,
+    store: `Магазин-${'м'.repeat(100)}`.slice(0, 100),
+    parseStatus: 'success',
+  };
+}
+
+test.describe('F3: admin общей семьи', () => {
+  // T075 · SC-011, N-UX-01: пул с миниатюрами и длинным магазином, `/wishes/new` с миниатюрой
+  // и сообщением о сбое, `/wishes/:wishId` с картинкой. Ответы W-6 — `page.route`
+  // (`mockParse`) по контракту `LinkParseResult`; картинки — из файла (`routeLinkImages`).
+  // T095 · FR-049: `/wishlists/:wishlistId` с миниатюрой и длинным магазином.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  const formImage = (page: Page) =>
+    page.getByRole('main').getByRole('figure', { name: t('wishes.form.image') });
+
+  test('SC-011, N-UX-01: «/wishes» с миниатюрами и длинным магазином при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    await page.goto('/');
+    const wish = await createWishViaApi(page, longWishWithImage(run, `mobile-pool-${run}`));
+
+    await page.goto('/wishes');
+    const row = poolItems(page).filter({
+      has: page.getByRole('link', { name: wish.title, exact: true }),
+    });
+    // Картинки `routeLinkImages` — PNG 1 × 1: `naturalWidth` 1 — картинка загружена.
+    await expect(row.locator('img')).toHaveJSProperty('naturalWidth', 1);
+    await expect(row).toContainText(`Магазин-${'м'.repeat(91)}`);
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('SC-011, N-UX-01: «/wishes/new» с миниатюрой и с сообщением о сбое при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    const parse = await mockParse(page);
+    await page.goto('/wishes/new');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+    ).toBeVisible();
+
+    // Миниатюра, длинная ссылка, длинное название и магазин из разбора.
+    parse.respond({
+      status: 'success',
+      title: longWish(run).title,
+      price: '999999999',
+      currency: 'AED',
+      imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/mobile-form-${run}.png`,
+      store: `Магазин-${'м'.repeat(100)}`.slice(0, 100),
+    });
+    await urlField(page).fill(longWish(run).url ?? '');
+    await urlField(page).blur();
+    await expect(formImage(page).locator('img')).toHaveJSProperty('naturalWidth', 1);
+    await expect(
+      formImage(page).getByRole('button', { name: t('wishes.form.removeImage'), exact: true }),
+    ).toBeVisible();
+    expect(parse.count).toBe(1);
+    await expectNoHorizontalScroll(page);
+
+    // Сообщение о сбое: новая ссылка.
+    parse.respond({ status: 'failed' });
+    await urlField(page).fill(
+      `https://shop.example.test/${'failed-segment-'.repeat(20)}?run=${run}`,
+    );
+    await urlField(page).blur();
+    await expect(parseStatus(page)).toHaveText(t('wishes.form.parseFailed'));
+    await expect(formImage(page)).toHaveCount(0);
+    expect(parse.count).toBe(2);
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('SC-011, N-UX-01: «/wishes/:wishId» с картинкой при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    await page.goto('/');
+    const wish = await createWishViaApi(page, longWishWithImage(run, `mobile-view-${run}`));
+
+    await page.goto(`/wishes/${wish.id}`);
+    await expect(page.getByRole('heading', { level: 1, name: wish.title })).toBeVisible();
+    await expect(page.getByRole('main').locator('img.wish-image')).toHaveJSProperty(
+      'naturalWidth',
+      1,
+    );
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('F3 T095 FR-049, N-UX-01: «/wishlists/:wishlistId» с миниатюрой и длинным магазином при 360 px — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    // Вишлист и желания сценария — L-2, L-7, W-2; удаляются в конце (пул admin делят сценарии).
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    await page.goto('/');
+    // Данные создаются внутри `try`: уборка — при сбое на любом шаге, в том числе на L-2.
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    try {
+      const withImage = await createWishViaApi(
+        page,
+        longWishWithImage(run, `mobile-wishlist-${run}`),
+      );
+      wishIds.push(withImage.id);
+      const withoutImage = await createWishViaApi(page, longWish(`${run}-f2`));
+      wishIds.push(withoutImage.id);
+      const wishlist = await createWishlistViaApi(page, longTitle('360 px вишлист F3', run));
+      wishlistIds.push(wishlist.id);
+
+      await addWishesViaApi(page, wishlist.id, [withImage.id, withoutImage.id]);
+      await page.goto(`/wishlists/${wishlist.id}`);
+      await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+      const row = listItems(page).filter({
+        has: page.getByRole('link', { name: withImage.title, exact: true }),
+      });
+      // Картинки `routeLinkImages` — PNG 1 × 1: `naturalWidth` 1 — картинка загружена.
+      await expect(row.locator('img')).toHaveJSProperty('naturalWidth', 1);
+      await expect(row).toContainText(`Магазин-${'м'.repeat(91)}`);
+      await expect(
+        row.getByRole('button', { name: t('wishlists.view.removeWish'), exact: true }),
+      ).toBeVisible();
+      await expectNoHorizontalScroll(page);
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
+  });
+
+  // Ручной проход F3, шаг 27: при длинном названии и ссылке кнопка «Исключить» сжималась,
+  // подпись переносилась по слогам. Язык страницы — подмена E-2 (`routeProfileLanguage`).
+  for (const language of ['ru', 'en'] as const) {
+    test(`F3 T095 FR-049, N-UX-01, шаг 27 (${language}): «/wishlists/:wishlistId» при 360 px — название 200 и ссылка 2000 символов, кнопка «Исключить» целиком в строке, подпись в одну строку`, async ({
+      page,
+    }) => {
+      await expectLongLinkRemoveButtonFits(page, language);
+    });
+  }
 });
 
 // Длинное название без пробелов в конце: проверка переноса в узкой колонке.

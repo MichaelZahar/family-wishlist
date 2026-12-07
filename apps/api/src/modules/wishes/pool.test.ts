@@ -159,6 +159,9 @@ describe('F2 T017 W-1 GET /api/wishes, первая страница', () => {
       url: 'https://Example.test/A%20b/?q=1#x',
       price: '1500.50',
       currency: 'EUR',
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
       createdAt: '2026-05-01T10:20:30.456Z',
     });
   });
@@ -181,6 +184,9 @@ describe('F2 T017 W-1 GET /api/wishes, первая страница', () => {
         url: null,
         price: null,
         currency: null,
+        imageUrl: null,
+        store: null,
+        parseStatus: 'not_parsed',
         createdAt: plain.createdAt.toISOString(),
       },
     ]);
@@ -204,6 +210,55 @@ describe('F2 T017 W-1 GET /api/wishes, первая страница', () => {
     expectEnvelope(await getPool(), 401, 'UNAUTHENTICATED');
     // Контроль: отказ дан проверкой сессии, а не отсутствием роута.
     expectPool(await getPool(cookie));
+  });
+
+  // F3 T012: specs/004-link-parsing/tasks.md T012; spec.md FR-011, FR-012, FR-020;
+  // contracts/api.md W-1; research.md R-17, R-18; data-model.md I-8.
+  it('F3 T012 FR-020: желание фабрики без полей F3 → imageUrl: null, store: null, parseStatus: "not_parsed"', async () => {
+    const { family, admin, cookie } = await actor();
+    const plain = await createWish(ctx, { family, profileId: admin.profileId });
+
+    const body = expectPool(await getPool(cookie));
+
+    expect(body.wishes).toHaveLength(1);
+    expect(body.wishes[0]).toMatchObject({
+      id: plain.id,
+      imageUrl: null,
+      store: null,
+      parseStatus: 'not_parsed',
+    });
+  });
+
+  it('F3 T012 FR-011, FR-012, R-17, C13, I-8: желание с полями F3 → значения из БД как сохранены; ключи ровно как в wishSchema', async () => {
+    const { family, admin, cookie } = await actor();
+    const parsed = await createWish(ctx, {
+      family,
+      profileId: admin.profileId,
+      title: 'Лампа',
+      url: 'https://shop.test/lamp',
+      imageUrl: 'HTTPS://Img.test/A.png',
+      store: 'Shop',
+      parseStatus: 'success',
+      createdAt: new Date('2026-05-02T00:00:00.000Z'),
+    });
+
+    const body = expectPool(await getPool(cookie));
+
+    expect(body.wishes).toEqual([
+      {
+        id: parsed.id,
+        title: 'Лампа',
+        description: null,
+        url: 'https://shop.test/lamp',
+        price: null,
+        currency: null,
+        imageUrl: 'HTTPS://Img.test/A.png',
+        store: 'Shop',
+        parseStatus: 'success',
+        createdAt: '2026-05-02T00:00:00.000Z',
+      },
+    ]);
+    expect(Object.keys(body.wishes[0] ?? {}).sort()).toEqual(WISH_KEYS);
   });
 });
 

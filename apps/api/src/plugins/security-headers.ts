@@ -25,7 +25,8 @@ export function buildHelmetOptions(config: SecurityHeadersConfig): FastifyHelmet
         'default-src': ["'self'"],
         'script-src': ["'self'"],
         'style-src': ["'self'"],
-        'img-src': ["'self'", 'data:'],
+        // ADR-008, F3 R-19: картинки желаний — с источника магазина, только https.
+        'img-src': ["'self'", 'data:', 'https:'],
         'font-src': ["'self'"],
         'connect-src': ["'self'", ...sentryOrigin(config.sentryWebDsn)],
         'object-src': ["'none'"],

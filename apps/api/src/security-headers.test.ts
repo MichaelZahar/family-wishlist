@@ -17,11 +17,13 @@ const SENTRY_WEB_ORIGIN = 'https://o0.ingest.example.test';
 const SENTRY_PUBLIC_KEY = 'fakepublickey0000';
 const HSTS = 'max-age=31536000; includeSubDomains';
 
+// F3 T040 (ADR-008, research.md R-19, C24): `img-src` — картинки желаний с источника магазина
+// по https; прочие директивы D2 не меняются.
 const EXPECTED_CSP: Record<string, string[]> = {
   'default-src': ["'self'"],
   'script-src': ["'self'"],
   'style-src': ["'self'"],
-  'img-src': ["'self'", 'data:'],
+  'img-src': ["'self'", 'data:', 'https:'],
   'font-src': ["'self'"],
   'connect-src': ["'self'"],
   'object-src': ["'none'"],
@@ -118,6 +120,41 @@ describe('D2 Content-Security-Policy', () => {
         expect(String(response.headers['content-security-policy'])).not.toContain(
           SENTRY_PUBLIC_KEY,
         );
+      });
+    },
+  );
+});
+
+describe('F3 T040 ADR-008, R-19, C24: img-src для внешних картинок желаний', () => {
+  it.each(CASES)(
+    "ADR-008: $title — img-src ровно 'self' data: https:, без http: и *",
+    async (item) => {
+      await withApp({ sentryWebDsn: undefined }, async (ctx) => {
+        const response = await send(ctx, item);
+        const header = String(response.headers['content-security-policy']);
+        const csp = parseCsp(response);
+
+        expect(header).toMatch(/(?:^|;)\s*img-src 'self' data: https:\s*(?:;|$)/);
+        expect(csp['img-src']).toEqual(["'self'", 'data:', 'https:']);
+        expect(csp['img-src']).not.toContain('http:');
+        expect(csp['img-src']).not.toContain('*');
+      });
+    },
+  );
+
+  it.each(CASES)(
+    "R-19: $title — прочие директивы, включая connect-src 'self', и Referrer-Policy: no-referrer не изменились",
+    async (item) => {
+      await withApp({ sentryWebDsn: undefined }, async (ctx) => {
+        const response = await send(ctx, item);
+        const withoutImg = (csp: Record<string, string[]>) =>
+          Object.fromEntries(Object.entries(csp).filter(([name]) => name !== 'img-src'));
+        const rest = withoutImg(parseCsp(response));
+        const expectedRest = withoutImg(EXPECTED_CSP);
+
+        expect(rest).toEqual(expectedRest);
+        expect(rest['connect-src']).toEqual(["'self'"]);
+        expect(response.headers['referrer-policy']).toBe('no-referrer');
       });
     },
   );
