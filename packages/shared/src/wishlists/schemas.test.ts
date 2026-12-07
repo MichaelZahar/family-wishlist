@@ -38,6 +38,7 @@ const wishlist = {
   title: 'На день рождения',
   event,
   createdAt: CREATED_AT,
+  isOpen: false,
 };
 
 const wish = {
@@ -194,10 +195,21 @@ describe('T003 AddWishesInput (R-6)', () => {
 });
 
 describe('T003 Wishlist (R-13 F2)', () => {
-  it('T003: ключи — ровно id, title, event, createdAt', () => {
+  it('T003, F5 T005 (R-10): ключи — ровно id, title, event, createdAt, isOpen', () => {
     expect(Object.keys(wishlistSchema.shape).sort()).toEqual(
-      ['createdAt', 'event', 'id', 'title'].sort(),
+      ['createdAt', 'event', 'id', 'isOpen', 'title'].sort(),
     );
+  });
+
+  it.each([true, false])('F5 T005, FR-007: isOpen %s принимается', (isOpen) => {
+    const value = { ...wishlist, isOpen };
+
+    expect(wishlistSchema.parse(value)).toEqual(value);
+    expect(wishlistSchema.encode(value as z.input<typeof wishlistSchema>)).toEqual(value);
+  });
+
+  it.each([undefined, null, 'true', 1])('F5 T005, R-10: isOpen %j отклоняется', (isOpen) => {
+    expect(wishlistSchema.safeParse({ ...wishlist, isOpen }).success).toBe(false);
   });
 
   it('T003: вишлист с событием принимается', () => {
@@ -326,5 +338,60 @@ describe('T003 WishWishlistsResponse (R-14)', () => {
 
   it('T003: не UUID отклоняется', () => {
     expect(wishWishlistsResponseSchema.safeParse({ wishlistIds: ['x'] }).success).toBe(false);
+  });
+});
+
+// F5 T004: specs/006-wishlist-access/contracts/api.md, «Невидимые символы»; research.md F5, R-16;
+// FR-043…FR-045. `title` вишлиста и `newEvent.title` — правила `title` желания.
+
+describe('F5 T004 WishlistInput: невидимые символы (FR-043…FR-045)', () => {
+  it('F5 T004, AC-18: title "А\\u202EБ\\u200BВ" → "АБВ"', () => {
+    expect(wishlistInputSchema.parse({ title: 'А\u202EБ\u200BВ' })).toEqual({ title: 'АБВ' });
+  });
+
+  it('F5 T004, R-16: title "\\u200B a" → "a"', () => {
+    expect(wishlistInputSchema.parse({ title: '\u200B a' })).toEqual({ title: 'a' });
+  });
+
+  it('F5 T004, FR-045: 200 видимых символов с U+200B принимаются, 201 → too_big', () => {
+    const title = 'в'.repeat(200);
+
+    expect(wishlistInputSchema.parse({ title: `\u200B${title}` })).toEqual({ title });
+    expect(fieldsOf(wishlistInputSchema.safeParse({ title: `\u200B${title}в` }))).toEqual([
+      { path: 'title', code: 'too_big' },
+    ]);
+  });
+
+  it.each(['\u200B\u202E', '\uFEFF '])('F5 T004, FR-045: title %j → too_small', (title) => {
+    expect(fieldsOf(wishlistInputSchema.safeParse({ title }))).toEqual([
+      { path: 'title', code: 'too_small' },
+    ]);
+  });
+
+  it('F5 T004, Edge Cases: title с U+007F → invalid_format', () => {
+    expect(fieldsOf(wishlistInputSchema.safeParse({ title: 'a\u007Fb' }))).toEqual([
+      { path: 'title', code: 'invalid_format' },
+    ]);
+  });
+
+  it.each(['a\u200Cb', 'a\u200Db', 'a\u00ADb', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'])(
+    'F5 T004, FR-044: title %j сохраняется',
+    (title) => {
+      expect(wishlistInputSchema.parse({ title })).toEqual({ title });
+    },
+  );
+
+  it('F5 T004, FR-043: newEvent.title очищается', () => {
+    expect(
+      wishlistInputSchema.parse({ title: 'A', newEvent: { ...newEvent, title: '\u200BД\u202EР' } }),
+    ).toEqual({ title: 'A', newEvent });
+  });
+
+  it('F5 T004, FR-045: newEvent.title из одних символов FR-043 → too_small', () => {
+    expect(
+      fieldsOf(
+        wishlistInputSchema.safeParse({ title: 'A', newEvent: { ...newEvent, title: '\uFEFF ' } }),
+      ),
+    ).toEqual([{ path: 'newEvent.title', code: 'too_small' }]);
   });
 });

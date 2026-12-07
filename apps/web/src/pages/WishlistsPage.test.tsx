@@ -28,12 +28,14 @@ const LIST: WishlistsResponse = wishlistsResponseSchema.parse({
       title: 'На Новый год',
       event: null,
       createdAt: '2026-12-05T10:00:01.000Z',
+      isOpen: false,
     },
     {
       id: SECOND_ID,
       title: 'На день рождения',
       event: null,
       createdAt: '2026-12-05T10:00:00.000Z',
+      isOpen: false,
     },
   ],
 });
@@ -148,6 +150,7 @@ describe('WishlistsPage', () => {
             title: 'Просто так',
             event: null,
             createdAt: '2026-12-05T09:00:00.000Z',
+            isOpen: false,
           },
         ],
       });

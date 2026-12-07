@@ -19,6 +19,7 @@ import {
   wishTitleSchema,
   wishUrlSchema,
 } from './schemas.js';
+import { linkParseResultSchema } from './link-parse.js';
 
 // T003: contracts/api.md, «Типы» и «Примеры ошибок валидации»; Edge Cases spec.md;
 // research.md, R-5, R-8, R-9, R-13. Значения фиктивные (C14): домен example.test.
@@ -716,5 +717,95 @@ describe('T004 Wish: поля F3 (R-18, FR-020, FR-041)', () => {
     } as z.input<typeof wishSchema>);
 
     expect(encoded).toEqual(parsedWish);
+  });
+});
+
+// F5 T004: specs/006-wishlist-access/contracts/api.md, «Невидимые символы», «Примеры ошибок
+// валидации»; research.md F5, R-16; FR-043…FR-045; AC-18. Символы — escape-последовательности.
+
+describe('F5 T004 WishTitle: невидимые символы (FR-043…FR-045)', () => {
+  it('F5 T004, AC-18: "А\\u202EБ\\u200BВ" → "АБВ"', () => {
+    expect(wishTitleSchema.parse('А\u202EБ\u200BВ')).toBe('АБВ');
+  });
+
+  it('F5 T004, R-16: удаление до обрезки — "\\u200B a" → "a"', () => {
+    expect(wishTitleSchema.parse('\u200B a')).toBe('a');
+  });
+
+  it('F5 T004, FR-045: 200 видимых символов с U+200B внутри принимаются', () => {
+    const title = 'н'.repeat(200);
+
+    expect(wishTitleSchema.parse(`${title.slice(0, 100)}\u200B${title.slice(100)}`)).toBe(title);
+  });
+
+  it('F5 T004, FR-045: 201 видимый символ с U+200B → too_big', () => {
+    expect(codesOf(wishTitleSchema.safeParse(`${'н'.repeat(201)}\u200B`))).toEqual(['too_big']);
+  });
+
+  it.each([
+    ['\u200B\u202E', 'U+200B U+202E'],
+    ['\uFEFF ', 'U+FEFF и пробел'],
+  ])('F5 T004, FR-045: %j (%s) → too_small', (value) => {
+    expect(codesOf(wishTitleSchema.safeParse(value))).toEqual(['too_small']);
+  });
+
+  it.each(['a\u0000b', 'a\u007Fb'])(
+    'F5 T004, Edge Cases: управляющий символ ASCII в %j → invalid_format',
+    (value) => {
+      expect(codesOf(wishTitleSchema.safeParse(value))).toEqual(['invalid_format']);
+    },
+  );
+
+  it.each(['a\u200Cb', 'a\u200Db', 'a\u00ADb', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'])(
+    'F5 T004, FR-044: %j сохраняется',
+    (value) => {
+      expect(wishTitleSchema.parse(value)).toBe(value);
+    },
+  );
+
+  it('F5 T004, «Примеры ошибок валидации» W-2: { title: "\\u200B\\u202E" } → too_small', () => {
+    expect(fieldsOf(wishInputSchema.safeParse({ title: '\u200B\u202E' }))).toEqual([
+      { path: 'title', code: 'too_small' },
+    ]);
+  });
+});
+
+describe('F5 T004 WishInput.store, description: невидимые символы (FR-043, ✅ Q-63)', () => {
+  it('F5 T004, FR-043: U+FEFF в store удаляется', () => {
+    expect(
+      wishInputSchema.parse({ title: 'A', url: SHOP_URL, store: 'Sh\uFEFFop\u200B' }),
+    ).toMatchObject({
+      store: 'Shop',
+    });
+  });
+
+  it('F5 T004, FR-045: store из одних символов FR-043 → null', () => {
+    expect(
+      wishInputSchema.parse({ title: 'A', url: SHOP_URL, store: '\u200B\uFEFF\u202E' }),
+    ).toMatchObject({
+      store: null,
+    });
+  });
+
+  it('F5 T004, ✅ Q-63: description с символами FR-043 не меняется', () => {
+    const description = 'Опи\u200Bсание\u202E';
+
+    expect(wishInputSchema.parse({ title: 'A', description })).toMatchObject({ description });
+  });
+});
+
+describe('F5 T004 LinkParseFound: очищенные значения (R-16)', () => {
+  it('F5 T004, R-16: очищенные title и store принимаются и кодируются без изменений', () => {
+    const found = {
+      status: 'partial',
+      title: 'Наушники \u200D',
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: 'Shop\u00AD',
+    } as const;
+
+    expect(linkParseResultSchema.parse(found)).toEqual(found);
+    expect(linkParseResultSchema.encode(found)).toEqual(found);
   });
 });

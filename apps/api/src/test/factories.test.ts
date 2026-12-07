@@ -8,17 +8,21 @@ import {
   organization,
   profile,
   session,
+  shareLink,
   user,
   wish,
   wishlist,
   wishlistItem,
+  wishlistShare,
 } from '../db/schema/index.js';
+import { hashToken } from '../modules/invitations/token.js';
 import {
   addMember,
   addToWishlist,
   createEvent,
   createFamily,
   createInvitation,
+  createShareLink,
   createTestContext,
   createTwoFamilies,
   createWish,
@@ -27,6 +31,7 @@ import {
   invitationTokenHash,
   resetDb,
   sessionCookie,
+  shareWishlist,
   type TestContext,
 } from './factories.js';
 
@@ -413,6 +418,121 @@ describe('T013 тестовые фабрики', () => {
 
     expect(a.position).toBe(7);
     expect(b.position).toBe(8);
+  });
+
+  it('F5 T014 shareWishlist: доступ профиля к вишлисту с family_id семьи; created_at задаёт БД (D-07, I-1, I-6)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const recipient = await addMember(ctx, family);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const before = Date.now();
+
+    const created = await shareWishlist(ctx, {
+      family,
+      wishlistId: list.id,
+      profileId: recipient.profileId,
+    });
+    const rows = await ctx.db.select().from(wishlistShare);
+
+    expect(rows).toEqual([created]);
+    expect(created).toEqual({
+      wishlistId: list.id,
+      recipientProfileId: recipient.profileId,
+      familyId: family.id,
+      createdAt: expect.any(Date) as Date,
+    });
+    expect(created.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+  });
+
+  it('F5 T014 shareWishlist: createdAt переопределяется; один вишлист — несколько получателей (✅ Q-58)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const first = await addMember(ctx, family);
+    const second = await addMember(ctx, family);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const createdAt = new Date('2026-04-05T06:07:08.901Z');
+
+    await shareWishlist(ctx, {
+      family,
+      wishlistId: list.id,
+      profileId: first.profileId,
+      createdAt,
+    });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: second.profileId });
+    const [row] = await ctx.db
+      .select()
+      .from(wishlistShare)
+      .where(eq(wishlistShare.recipientProfileId, first.profileId));
+
+    expect(row).toEqual({
+      wishlistId: list.id,
+      recipientProfileId: first.profileId,
+      familyId: family.id,
+      createdAt,
+    });
+    expect(await ctx.db.select().from(wishlistShare)).toHaveLength(2);
+  });
+
+  it('F5 T014 createShareLink: активная ссылка — токен base64url 43 символа, в БД только SHA-256 hex (R-4, D-08, I-4)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const before = Date.now();
+
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const rows = await ctx.db.select().from(shareLink);
+
+    expect(Object.keys(link).sort()).toEqual(['id', 'token']);
+    expect(link.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(rows).toEqual([
+      {
+        id: link.id,
+        wishlistId: list.id,
+        familyId: family.id,
+        tokenHash: hashToken(link.token),
+        createdAt: expect.any(Date) as Date,
+        revokedAt: null,
+      },
+    ]);
+    expect(rows[0]!.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(rows[0]!.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    // Открытый токен в БД не хранится (I-4).
+    expect(JSON.stringify(rows)).not.toContain(link.token);
+  });
+
+  it('F5 T014 createShareLink: revokedAt без createdAt — createdAt = revokedAt, share_link_revoked_check выполнен (R-9)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    // revokedAt раньше часов Postgres: при DEFAULT now() для created_at строка нарушила бы CHECK.
+    const past = new Date('2026-01-02T03:04:05.678Z');
+    const future = new Date(Date.now() + 60_000);
+
+    const before = await createShareLink(ctx, { family, wishlistId: list.id, revokedAt: past });
+    const ahead = await createShareLink(ctx, { family, wishlistId: list.id, revokedAt: future });
+    const [beforeRow] = await ctx.db.select().from(shareLink).where(eq(shareLink.id, before.id));
+    const [aheadRow] = await ctx.db.select().from(shareLink).where(eq(shareLink.id, ahead.id));
+
+    expect(beforeRow).toMatchObject({ createdAt: past, revokedAt: past });
+    expect(aheadRow).toMatchObject({ createdAt: future, revokedAt: future });
+  });
+
+  it('F5 T014 createShareLink: createdAt и revokedAt переопределяются; отозванная и активная ссылки вишлиста вместе (D-21)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const createdAt = new Date('2026-04-05T06:07:08.901Z');
+    const revokedAt = new Date('2026-04-06T06:07:08.901Z');
+
+    const revoked = await createShareLink(ctx, {
+      family,
+      wishlistId: list.id,
+      createdAt,
+      revokedAt,
+    });
+    const active = await createShareLink(ctx, { family, wishlistId: list.id });
+    const [revokedRow] = await ctx.db.select().from(shareLink).where(eq(shareLink.id, revoked.id));
+    const [activeRow] = await ctx.db.select().from(shareLink).where(eq(shareLink.id, active.id));
+
+    expect(revokedRow).toMatchObject({ createdAt, revokedAt, tokenHash: hashToken(revoked.token) });
+    expect(activeRow).toMatchObject({ revokedAt: null, tokenHash: hashToken(active.token) });
+    expect(revoked.id).not.toBe(active.id);
+    expect(revoked.token).not.toBe(active.token);
   });
 
   it('T013 resetDb: очищает таблицы схемы, миграции остаются', async () => {

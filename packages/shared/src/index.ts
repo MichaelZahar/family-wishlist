@@ -14,6 +14,11 @@ export * from './wishes/link-parse.js';
 export * from './events/schemas.js';
 export * from './wishlists/schemas.js';
 
+// Контракт F5 «Доступ к вишлисту» — specs/006-wishlist-access/contracts/api.md.
+export * from './text/invisible.js';
+export * from './wishlists/access.js';
+export * from './wishlists/shared.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

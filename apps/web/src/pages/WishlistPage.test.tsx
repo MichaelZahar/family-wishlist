@@ -56,6 +56,7 @@ const WISHLIST: Wishlist = wishlistSchema.parse({
   title: 'На день рождения',
   event: null,
   createdAt: '2026-12-05T10:00:00.000Z',
+  isOpen: false,
 });
 
 const EMPTY: WishlistWishesResponse = { wishes: [], nextCursor: null };

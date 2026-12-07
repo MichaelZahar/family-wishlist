@@ -118,6 +118,8 @@ describe('F4 T053 L-4 PUT /api/wishlists/:wishlistId без события', () 
         title: 'Новое название',
         event: null,
         createdAt: '2026-05-01T10:20:30.456Z',
+        // F5 T015, R-10: без доступов и ссылок вишлист не открыт.
+        isOpen: false,
       });
       expect(response.headers['cache-control']).toBe('no-store');
       expect((await row(list.id))?.title).toBe('Новое название');

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { stripInvisible } from '../text/invisible.js';
 import { CURRENCY_CODES, currencyCodeSchema } from './currencies.js';
 import { checkPrice, CONTROL_CHAR_PATTERN, isWishUrl, parseUrl, rejectPattern } from './rules.js';
 
@@ -30,9 +31,11 @@ function isEmpty(value: unknown): boolean {
 // --- Поля WishInput ---
 
 // FR-006: обрезка пробелов по краям; 1…200 после обрезки.
+// F5 R-16, FR-043…FR-045: удаление символов FR-043 → обрезка → длина.
 // R-20, S-1: управляющие символы ASCII (U+0000…U+001F, U+007F) → invalid_format.
 export const wishTitleSchema = z
   .string()
+  .overwrite(stripInvisible)
   .trim()
   .min(1)
   .max(200)
@@ -162,8 +165,10 @@ const wishInputImageUrlSchema = z
   .transform(emptyToNull);
 
 // Как описание F2 (R-9): после обрезки пустая строка — «значения нет».
+// F5 R-16: удаление символов FR-043 → обрезка → ≤ 100.
 const wishInputStoreSchema = z
   .string()
+  .overwrite(stripInvisible)
   .trim()
   .max(WISH_STORE_MAX_LENGTH)
   .superRefine(rejectPattern(CONTROL_CHAR_PATTERN))

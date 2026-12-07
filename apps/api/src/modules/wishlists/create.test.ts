@@ -113,6 +113,8 @@ describe('F4 T023 L-2 POST /api/wishlists без события', () => {
         title: 'На день рождения',
         event: null,
         createdAt: expect.stringMatching(ISO_MS_PATTERN) as unknown,
+        // F5 T015, R-10: новый вишлист никому не открыт.
+        isOpen: false,
       });
     });
 

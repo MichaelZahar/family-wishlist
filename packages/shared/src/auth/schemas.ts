@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { stripInvisible } from '../text/invisible.js';
+
 // Контракт F1: specs/001-auth-family/contracts/api.md, «Типы» и «Собственные роуты».
 
 // --- Типы ---
@@ -18,8 +20,13 @@ export type Email = z.infer<typeof emailSchema>;
 export const passwordSchema = z.string().min(10).max(128);
 export type Password = z.infer<typeof passwordSchema>;
 
-export const displayNameSchema = z.string().trim().min(1).max(80);
+// Тела E-1, E-3, E-10. F5 R-16, FR-043…FR-045: удаление символов FR-043 → обрезка → 1…80.
+export const displayNameSchema = z.string().overwrite(stripInvisible).trim().min(1).max(80);
 export type DisplayName = z.infer<typeof displayNameSchema>;
+
+// Поле ответов (meSchema, memberSchema): без обрезки и удаления — строки до F5 отдаются
+// как есть, проверки при .encode значение не меняют (F5 R-16).
+export const displayNameValueSchema = z.string().min(1).max(80);
 
 export const familyNameSchema = z.string().trim().min(1).max(80);
 export type FamilyName = z.infer<typeof familyNameSchema>;
@@ -30,7 +37,11 @@ const invitationTokenSchema = z.string().min(1).max(128);
 
 export const meSchema = z.object({
   user: z.object({ id: idSchema, email: emailSchema }),
-  profile: z.object({ id: idSchema, displayName: displayNameSchema, language: languageSchema }),
+  profile: z.object({
+    id: idSchema,
+    displayName: displayNameValueSchema,
+    language: languageSchema,
+  }),
   family: z.object({ id: idSchema, name: familyNameSchema }),
   role: roleSchema,
 });
@@ -38,7 +49,7 @@ export type Me = z.infer<typeof meSchema>;
 
 export const memberSchema = z.object({
   profileId: idSchema,
-  displayName: displayNameSchema,
+  displayName: displayNameValueSchema,
   role: roleSchema,
 });
 export type Member = z.infer<typeof memberSchema>;

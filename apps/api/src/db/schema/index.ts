@@ -7,3 +7,4 @@ export * from './profile.js';
 export * from './wish.js';
 export * from './event.js';
 export * from './wishlist.js';
+export * from './wishlist-access.js';
