@@ -22,14 +22,14 @@
 
 Доступ гостя по ссылке.
 
-| Поле          | Тип                          | Правила                                                                                         |
-| ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `id`          | uuid, PK                     | `DEFAULT gen_random_uuid()`; `shareLinkId` субъекта «гость»; F6 — `reservation.share_link_id`   |
-| `wishlist_id` | uuid                         | NOT NULL; FK `(wishlist_id, family_id)` → `wishlist (id, family_id)` `ON DELETE CASCADE` (D-22) |
-| `family_id`   | uuid, FK → `organization.id` | NOT NULL (D-01, C5); `ON DELETE CASCADE`                                                        |
-| `token_hash`  | text                         | NOT NULL; SHA-256 токена, hex (D-08, N-SEC-05); токен не хранится                               |
-| `created_at`  | timestamptz(3)               | NOT NULL, `DEFAULT now()`                                                                       |
-| `revoked_at`  | timestamptz(3), NULL         | Задан — ссылка отозвана: L-15 или L-14 («Новая ссылка»)                                         |
+| Поле          | Тип                          | Правила                                                                                                                 |
+| ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `id`          | uuid, PK                     | `DEFAULT gen_random_uuid()`; `shareLinkId` субъекта «гость»; F6 — `reservation.share_link_id`                           |
+| `wishlist_id` | uuid                         | NOT NULL; FK `(wishlist_id, family_id)` → `wishlist (id, family_id)` `ON DELETE CASCADE` (D-22)                         |
+| `family_id`   | uuid, FK → `organization.id` | NOT NULL (D-01, C5); `ON DELETE CASCADE`                                                                                |
+| `token_hash`  | text                         | NOT NULL; SHA-256 токена, hex (D-08, N-SEC-05); токен не хранится                                                       |
+| `created_at`  | timestamptz(3)               | NOT NULL, `DEFAULT now()`                                                                                               |
+| `revoked_at`  | timestamptz(3), NULL         | Задан — ссылка отозвана: L-15 или L-14 («Новая ссылка»); значение — `GREATEST(statement_timestamp(), created_at)` (R-9) |
 
 Срока действия нет (✅ Q-65). Архив и автоматический отзыв — F9.
 
@@ -56,6 +56,8 @@
 - Цель FK на `wishlist` — существующее `wishlist_id_family_uidx` (F4, S-1).
 - Получатель ≠ владелец и получатель взрослый в БД не проверяются: условие ссылается на `wishlist.owner_profile_id` и `profile.user_id` другой таблицы (R-7).
 - Одна активная ссылка при одновременных L-14 — блокировка строки вишлиста; индекс — второй рубеж (R-9).
+- `share_link_revoked_check` при одновременных L-14: `revoked_at` — не `now()`, а `GREATEST(statement_timestamp(), created_at)`. `now()` — время начала транзакции: транзакция, ждавшая блокировку, получила бы `revoked_at` раньше `created_at` чужой ссылки и `23514` (R-9, S-2).
+- L-14 и L-15 берут блокировку `FOR NO KEY UPDATE` строки вишлиста: L-15 не пропускает ссылку, выпущенную одновременным L-14 (R-9, S-3).
 
 ## Индексы
 

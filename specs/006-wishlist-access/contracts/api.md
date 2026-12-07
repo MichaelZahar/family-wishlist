@@ -22,7 +22,8 @@
 
 - Ссылка — `${APP_URL}/s#<token>`; токен — 43 символа base64url (ADR-009; R-4).
 - Токен передаётся только заголовком `Authorization: Bearer <token>` запроса G-1. В пути, query и теле токена нет (FR-018).
-- Заголовок разбирает обработчик, не схема роута. Нет заголовка, другая схема, токен не 43 символа `[A-Za-z0-9_-]`, токен не найден или отозван — `404 NOT_FOUND`, ответ одинаков побайтно, кроме `Date` (FR-024, SC-005).
+- Заголовок разбирает обработчик, не схема роута. Схема `Bearer` — без учёта регистра (RFC 9110, 11.1), между схемой и токеном — один пробел (`research.md`, R-4). Нет заголовка, другая схема, токен не 43 символа `[A-Za-z0-9_-]`, токен не найден или отозван — `404 NOT_FOUND`, ответ одинаков побайтно (FR-024, SC-005).
+- При побайтном сравнении ответов исключаются `Date`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` и значение `Retry-After`: они зависят от времени и порядка запросов в счётчике лимита, а не от токена (`research.md`, R-22).
 - Лимит G-1 — 60 запросов в минуту на адрес клиента, до проверки токена: `429 RATE_LIMITED` с `Retry-After` одинаков для действительной и недействительной ссылки (FR-029; R-13).
 - Заголовки каждого ответа G-1, включая ошибки: `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `X-Robots-Tag: noindex` (FR-028; R-14).
 - Страница `/s` в проде (`index.html` из SPA-fallback): те же три заголовка (R-14).
@@ -148,7 +149,7 @@
 | `sharedWishlistSummarySchema`, `sharedWishlistsResponseSchema`, `SharedWishlistsResponse` | `wishlists/shared.ts`  | Ответ SH-1                                                            |
 | `sharedWishlistsQuerySchema`                                                              | `wishlists/shared.ts`  | Query SH-1: `{ cursor?: string 1…128 }`                               |
 
-- Схемы ответа без `.transform()` и `.overwrite()` (F2 R-13, R-16).
+- Схемы ответа без `.transform()` и `.overwrite()` (F2 R-13, R-16). Исключение — `linkParseFoundSchema` (ответ W-6): поля `title` и `store` строятся из `wishTitleSchema` и получают `.overwrite(stripInvisible)`; значения уже очищены разбором, повтор удаления их не меняет (`research.md`, R-16).
 - `sharedWishSchema` строится из `wishSchema` F2 через `.pick()`: правила полей — одни.
 
 Проверки входа в API, а не в `packages/shared` (практика F1–F4):
@@ -176,11 +177,15 @@
   - После L-12…L-15 — данные блока и пометка `isOpen` обновляются.
 - Строка желания `/shared/:wishlistId` и `/s` — `SharedWishRow`: картинка (`WishImage`: `referrerpolicy="no-referrer"`, `loading="lazy"`, заглушка), название, магазин, цена (`Price`), ссылка (`WishUrl`), описание. Описание свёрнуто; кнопка с `aria-expanded` раскрывает его на месте. Страницы желания и действий изменения нет (FR-011, FR-015).
 - Склейка страниц убирает повтор по `id`, оставляя последнее вхождение (FR-036; F4 R-5).
-- `404` SH-2 — `shared.view.unavailable` и ссылка на `/shared`.
+- `ownerDisplayName`, названия, описание и имена получателей — в `<bdi>` или с `unicode-bidi: isolate`: строки до F5 могут содержать U+202E (`research.md`, R-17).
+- `404` SH-2 — `shared.view.unavailable` и ссылка на `/shared`; `404` следующей страницы — так же, загруженные желания скрываются.
 - `/s`:
-  - Токен — из фрагмента адреса; в адресной строке остаётся; в ключ кэша, `localStorage`, `sessionStorage` не попадает (R-17).
+  - Токен — из фрагмента адреса; в адресной строке остаётся; в ключ кэша, `localStorage`, `sessionStorage` и тексты ошибок не попадает (R-15, R-17).
+  - Фрагмент не `^[A-Za-z0-9_-]{43}$` — страница `guest.invalid.*` без запроса G-1, как `InvitePage` (R-17).
+  - Смена фрагмента (`useLocation().hash`) удаляет кэш G-1 (R-17).
+  - Маршрут `/s` чувствителен к регистру: `/S` — не гостевая страница (R-14).
   - Запрос G-1 — `fetch` с `Authorization: Bearer`, `credentials: 'omit'`; без `apiFetch` (R-5, R-17).
-  - `404` — страница `guest.invalid.*`; `429` — `errors.rateLimited`.
+  - `404`, в том числе следующей страницы, — страница `guest.invalid.*`, загруженные желания скрываются; `429` — `errors.rateLimited`.
   - Признак входа — E-2 `GET /api/me` (R-6).
   - Язык — браузера (`ru`, `en`, иначе `en`); даты и цены — `Intl` по локали браузера (FR-031; R-17).
   - Без навигации приложения и без ссылок на данные семьи.
