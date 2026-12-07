@@ -42,7 +42,7 @@ admin меняет роль участника, удаляет участник�
 
 **Performance Goals**: E-4, E-6 p95 ≤ 300 мс; E-11, E-12, E-13 p95 ≤ 500 мс, E-12 — участник с 500 желаниями (SC-009, N-PERF-01)
 
-**Constraints**: права только в `authz`, `assertCan` до формата параметра и поиска (C12, C19); D-19 атомарно при гонке (FR-007); каскад удаления в одной транзакции (D-20); полей брони нет (C13); email и токены вне журнала (C14); `Origin` на E-11…E-13 (N-SEC-13); expand-миграция (N-BAK-03); от 360 px (N-UX-01); `ru` и `en` (C15)
+**Constraints**: права только в `authz`, `assertCan` до формата параметра и поиска (C12, C19); порядок отказов E-11, E-12 — `contracts/api.md`, «Общие правила»; D-19 атомарно при гонке (FR-007); каскад удаления в одной транзакции (D-20); полей брони нет (C13); email и токены вне журнала (C14); `Origin` на E-11…E-13 (N-SEC-13); expand-миграция (N-BAK-03); от 360 px (N-UX-01); `ru` и `en` (C15)
 
 **Scale/Scope**: ≤ 10 семей × ≤ 30 профилей (`docs/nfr.md`, раздел 1); 3 новых роута, 1 изменённый ответ, 1 код ошибки, 3 действия `authz`, 0 новых таблиц и столбцов, 1 миграция
 
@@ -70,7 +70,7 @@ _GATE: Must pass before Phase 0 research. Re-check after Phase 1 design._
 | VII. Границы модулей                          | ✅                | Контракт — `architect`; API, миграция — `backend-dev`; web — `frontend-dev`; тесты `apps/**`, e2e — `test-engineer`; спеки F1, F7 — `architect`                      |
 | VIII. Интерфейс                               | ✅                | Ключи `contracts/api.md`, «Ключи i18n», в `ru` и `en`; 360 px; e2e a11y и mobile на общей семье                                                                      |
 | IX. Документация                              | ✅                | Артефакты по `docs/style-guide.md`                                                                                                                                   |
-| Гейт 3, P-3. `security-reviewer`              | ✅ Запланирован   | Изменения `authz` и удаление аккаунта: ревью плана до tasks, после US1 + US2 + US3 (первые с новыми действиями) и перед PR                                           |
+| Гейт 3, P-3. `security-reviewer`              | ✅ Запланирован   | Изменения `authz` и удаление аккаунта: ревью плана до tasks, после US1…US4 (T035) и перед PR                                                                         |
 | DoD. Переменные окружения                     | ✅ Не применяется | Новых переменных нет                                                                                                                                                 |
 | DoD, P-5. Принятый риск                       | ✅                | RK-1…RK-4 (`research.md`, R-15) приняты (✅ Q-F7-2 → А); называются в описании PR                                                                                    |
 | DoD. Миграции обратно совместимы              | ✅                | `0005` снимает NOT NULL, меняет действие FK и точность времени; код F4 работает с новой схемой (`data-model.md`, «Миграция»)                                         |
@@ -97,17 +97,22 @@ specs/005-admin-panel/
 ### Source Code (repository root)
 
 ```text
-packages/shared/src/auth/
-├── errors.ts                    # + LAST_ADMIN
-├── schemas.ts                   # roleInputSchema, familyRenameInputSchema, familySchema, invitationHistory*;
-│                                #   invitationsResponseSchema удаляется после перехода API и web
-└── *.test.ts                    # границы FamilyName, Role, объединение по status, курсор 1…128
+packages/shared/src/
+├── index.ts                     # реэкспорт схем F7
+└── auth/
+    ├── errors.ts                # + LAST_ADMIN
+    ├── schemas.ts               # roleInputSchema, familyRenameInputSchema, familySchema, invitationHistory*;
+    │                            #   invitationsResponseSchema удаляется после перехода API и web
+    └── *.test.ts                # границы FamilyName, Role, объединение по status, курсор 1…128
 
 apps/api/
 ├── drizzle/0005_*.sql           # pnpm db:generate после rebase (P-17)
 └── src/
     ├── auth/better-auth.contract.test.ts   # + блок F7: NV-7…NV-11 (R-3) — первая задача
     ├── authz/policy.ts          # + member.changeRole, member.remove, family.rename
+    ├── plugins/errors.ts        # + LAST_ADMIN → 409
+    ├── plugins/errors.test.ts   # + LAST_ADMIN в CONTRACT_STATUS
+    ├── logging.test.ts          # + E-6, E-11…E-13: email, имена, токены вне журнала
     ├── db/schema/family-invitation.ts       # createdByProfileId NULL, onDelete set null × 2, createdAt precision 3
     ├── db/schema/family-invitation.test.ts  # каскад SET NULL
     ├── modules/family/
@@ -124,15 +129,21 @@ apps/api/
     │   ├── history.test.ts      # состояния, имена, пагинация, без токенов
     │   └── admin-routes.test.ts # ожидания FR-036 F1 → FR-041 (R-10)
     ├── test/isolation.ts        # + E-11, E-12
-    ├── test/factories.ts        # createInvitation с usedAt, revokedAt, expiresAt, createdByProfileId
+    ├── test/factories.ts        # addMember(ctx, family, opts?: UserOptions & { role? });
+    │                            #   createInvitation(ctx, family, createdBy: TestUser | null, opts) + usedAt, revokedAt;
+    │                            #   createChildProfile
+    ├── test/factories.test.ts   # тест помощников
     └── performance.test.ts      # + E-4, E-6, E-11…E-13 (R-16)
 
 apps/web/src/
+├── App.test.tsx                 # глобальный 401 → /login
 ├── api/
 │   ├── family.ts                # E-11, E-12, E-13
 │   ├── invitations.ts           # E-6 с курсором
 │   └── query-client.ts          # QueryCache/MutationCache: 401 → me = null (R-11)
+├── i18n/error-message.ts         # + LAST_ADMIN → errors.lastAdmin
 ├── pages/
+│   ├── Layout.test.tsx          # пункт «Приглашения» скрывается после смены своей роли
 │   ├── FamilyPage.tsx           # действия строки, диалог удаления, переименование
 │   ├── InvitationsPage.tsx      # история вместо списка действующих
 │   └── SettingsPage.tsx         # блок «Удаление аккаунта»
@@ -154,7 +165,7 @@ e2e/
 
 | Шаг | Содержание                                                                                                                                                                    | Зависит от |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 0   | ✅ Решения человека Q-F7-1, Q-F7-2; ревью плана `security-reviewer`; `/speckit-analyze`                                                                                       | —          |
+| 0   | ✅ Решения человека Q-F7-1, Q-F7-2; ✅ `/speckit-analyze` (`research.md`, «Правки по `/speckit-analyze`»); ⏳ ревью плана `security-reviewer` — записи нет                    | —          |
 | 1   | Контрактный тест Better Auth NV-7…NV-11 (R-3); расхождение — возврат на plan                                                                                                  | 0          |
 | 2   | Контракт `packages/shared` с тестами схем                                                                                                                                     | 1          |
 | 3   | Миграция `0005`, схема `family-invitation.ts`, действия `authz`, фабрики                                                                                                      | 2          |
@@ -192,11 +203,12 @@ e2e/
 
 ## Изменения вне `specs/005-admin-panel`
 
-| Файл                                     | Изменение                                                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `specs/001-auth-family/spec.md`          | FR-036, US3 сценарии 4 и 9, Edge Cases, Assumptions — замена списка действующих историей F7 (C16, R-10) |
-| `specs/001-auth-family/contracts/api.md` | E-6 и `/invitations` — ссылка на контракт F7                                                            |
-| `docs/briefs/F7-admin-panel.md`          | AC-19: переименование меняет только семью актора (✅ Q-F7-1); статус «утверждён» не меняется            |
+| Файл                                     | Изменение                                                                                                                                                             |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `specs/001-auth-family/spec.md`          | FR-036 F1, US3 сценарии 4 и 9, Edge Cases, Assumptions — замена списка действующих историей F7 (C16, R-10)                                                            |
+| `specs/001-auth-family/contracts/api.md` | E-6 и `/invitations` — ссылка на контракт F7                                                                                                                          |
+| `docs/briefs/F7-admin-panel.md`          | AC-19: переименование меняет только семью актора (✅ Q-F7-1); AC-6: второе действие — `409`, `403` или `401` (`/speckit-analyze`, F1); статус «утверждён» не меняется |
+| `docs/permissions.md`                    | «Семья»: строка «Отозвать приглашение из истории» вместо списка действующих (FR-041, R-10)                                                                            |
 
 ## Complexity Tracking
 

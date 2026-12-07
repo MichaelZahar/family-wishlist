@@ -11,7 +11,7 @@
 - Лимитов частоты нет (`spec.md`, Assumptions).
 - Все роуты — с сессией и только для admin. Действие проверяет `assertCan` до проверки формата параметра пути и до поиска (C19): member получает `403 FORBIDDEN` для своего, чужого и несуществующего идентификатора (FR-032).
 - `404 NOT_FOUND` — один ответ для участника другой семьи, детского профиля, несуществующего и удалённого участника и `:profileId` не в формате UUID (FR-033). Тело — только конверт.
-- Порядок отказов E-11, E-12: `403 ORIGIN_NOT_ALLOWED` → `400` по телу → `401` → `403 FORBIDDEN` → `404` (формат) → `401` или `403` (актор перечитан под блокировкой) → `404` (участник) → `409 LAST_ADMIN` (R-4, R-5).
+- Порядок отказов E-11, E-12: `403 ORIGIN_NOT_ALLOWED` → `400` по телу → `401` → `403 FORBIDDEN` → `404` (формат) → `401` или `403` (актор перечитан под блокировкой) → `404` (участник) → `409 LAST_ADMIN` (R-4, R-5). Источник порядка — этот пункт; `research.md`, `plan.md` и `tasks.md` на него ссылаются.
 - Семья — только из актора. `familyId`, `profileId`, `userId` и прочие поля вне схемы в теле игнорируются.
 - Ответы не содержат email, токенов, ссылок приглашений и данных о бронях (FR-024, FR-037, FR-039).
 
@@ -70,6 +70,7 @@ E-6 заменяет одноимённый роут F1: прежний отве
 - E-12: ответ одинаков при наличии и отсутствии данных участника (FR-037, N-PRV-02).
 - E-11, E-12: одновременные запросы одной семьи выполняются по очереди; после каждого в семье ≥ 1 admin (FR-007; R-4).
 - E-11, E-12: актор, удалённый или снятый с роли до получения блокировки, — `401 UNAUTHENTICATED` или `403 FORBIDDEN`; ничего не изменено (R-4).
+- E-11, E-12: второй запрос гонки двух admin получает `409 LAST_ADMIN`, если его актор остался admin, `403 FORBIDDEN`, если актор снят с роли, `401 UNAUTHENTICATED`, если актор удалён (AC-6, FR-007).
 - E-13: тот же `name` — `200`, название не меняется. Одновременные запросы — действует последний (Edge Cases).
 - E-13: `familyId` в теле игнорируется; переименовывается только семья актора (R-7; ✅ Q-F7-1).
 - E-13: новое название возвращают E-2 (`Me.family.name`) и E-9 (`familyName`) со следующего запроса (FR-030).
@@ -142,6 +143,7 @@ E-6 заменяет одноимённый роут F1: прежний отве
 - После E-12 для себя — как выход F1: кэш очищается, `me` = `null`, язык браузера, `/login` (AC-9).
 - `401 UNAUTHENTICATED` любого запроса — кэш очищается, `me` = `null`, переход на `/login` (FR-012; R-11).
 - `404` на E-11, E-12 — `errors.notFound`, перезапрос E-4. `409 LAST_ADMIN` — `errors.lastAdmin` над списком.
+- `403 FORBIDDEN` на E-11, E-12 (актор снят с роли другим admin или в другой вкладке) — `errors.forbidden` над списком, перезапрос E-2 и E-4: действия admin и пункт «Приглашения» скрываются без перезагрузки.
 - Переименование: поле «Название семьи» с текущим названием, «Сохранить»; ошибка поля — под полем; после `200` — перезапрос E-2 (FR-030).
 - История: даты — `DateTime` (FR-026); автор или вступивший `null` — `invitations.history.deletedMember`; «Отозвать» — только у `active`, `ConfirmDialog` F1; склейка страниц убирает повтор по `id`. Пусто — `invitations.history.empty` и «Создать приглашение» (FR-027).
 
@@ -165,13 +167,13 @@ E-6 заменяет одноимённый роут F1: прежний отве
 | `family.remove.confirmTitle`                                                                                                    | «Удалить участника {{name}}?»                                        |
 | `family.remove.confirmSelfTitle`                                                                                                | «Удалить ваш аккаунт?»                                               |
 | `family.remove.confirmText`                                                                                                     | Удаляются аккаунт, желания, вишлисты и события; восстановить нельзя  |
-| `family.remove.confirm`, `family.remove.cancel`                                                                                 | Кнопки диалога                                                       |
+| `family.remove.confirm`, `family.remove.cancel`                                                                                 | Кнопки диалога: «Удалить» / en «Delete», «Отмена» / en «Cancel»      |
 | `family.rename.label`                                                                                                           | «Название семьи»                                                     |
 | `family.rename.save`                                                                                                            | «Сохранить название»                                                 |
 | `family.rename.saved`                                                                                                           | «Название сохранено.»                                                |
-| `family.rename.errors.nameRequired`                                                                                             | Пустое название                                                      |
+| `family.rename.errors.nameRequired`                                                                                             | «Введите название семьи.» / en «Enter a family name.»                |
 | `invitations.history.title`                                                                                                     | «История приглашений»                                                |
-| `invitations.history.empty`                                                                                                     | Пустое состояние                                                     |
+| `invitations.history.empty`                                                                                                     | «Приглашений пока нет.» / en «No invitations yet.»                   |
 | `invitations.history.status.active`, `.used`, `.revoked`, `.expired`                                                            | Состояния                                                            |
 | `invitations.history.createdBy`, `invitations.history.usedBy`                                                                   | «Выпустил:», «Вступил:»                                              |
 | `invitations.history.createdAt`, `invitations.history.expiresAt`, `invitations.history.usedAt`, `invitations.history.revokedAt` | Подписи дат                                                          |
