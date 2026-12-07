@@ -35,6 +35,13 @@ async function shareWishlist(wishlistId: string, profileIds: string[]): Promise<
   });
 }
 
+// L-13: без тела и `Content-Type`, `204`. `profileId` уходит как есть: формат проверяет API.
+async function unshareWishlist(wishlistId: string, profileId: string): Promise<void> {
+  await apiFetch<undefined>(`${accessPath(wishlistId)}/shares/${encodeURIComponent(profileId)}`, {
+    method: 'DELETE',
+  });
+}
+
 // L-14: без тела; ответ `201 { url }` — ссылка с токеном, показывается один раз (FR-017).
 async function issueLink(wishlistId: string): Promise<ShareLinkCreated> {
   return shareLinkCreatedSchema.parse(
@@ -66,6 +73,17 @@ export function useShareWishlist(wishlistId: string) {
   const refresh = useRefreshAccess(wishlistId);
   return useMutation({
     mutationFn: (profileIds: string[]) => shareWishlist(wishlistId, profileIds),
+    onSuccess: refresh,
+    onError: refresh,
+  });
+}
+
+// L-13: «Отозвать доступ» без подтверждения (FR-006, Clarifications). `404` — доступ уже отозван
+// или участник ушёл из семьи в другой вкладке: кэш так же устарел.
+export function useUnshareWishlist(wishlistId: string) {
+  const refresh = useRefreshAccess(wishlistId);
+  return useMutation({
+    mutationFn: (profileId: string) => unshareWishlist(wishlistId, profileId),
     onSuccess: refresh,
     onError: refresh,
   });

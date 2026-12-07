@@ -6,7 +6,7 @@ import {
   type WishlistAccess as WishlistAccessData,
 } from '@family-wishlist/shared';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import i18n from '../i18n';
@@ -585,5 +585,127 @@ describe('WishlistAccess: ссылка для гостя', () => {
       expect(invalidates(invalidate, WISHLISTS_KEY)).toBe(true);
       expect(invalidates(invalidate, ACCESS_KEY)).toBe(true);
     });
+  });
+});
+
+// F5 T054 · User Story 4 (сценарий 1), «Отозвать доступ» в блоке «Доступ»: L-13
+// `DELETE /api/wishlists/:wishlistId/shares/:profileId` (FR-006, Clarifications: отзыв доступа —
+// без подтверждения; contracts/api.md, «Страницы web», «Ключи i18n» `wishlists.access.revoke`;
+// research.md R-8, R-17). Тест падает до T055: кнопки и ключа i18n ещё нет. Данные вымышленные (C14).
+describe('WishlistAccess: отзыв доступа', () => {
+  function sharePath(profileId: string): string {
+    return `${SHARES_PATH}/${profileId}`;
+  }
+
+  // Состояние доступа меняется L-13: перезапрос L-11 видит получателей без отозванного.
+  function renderRevokeBlock(recipientIds: string[]) {
+    const recipients = [...recipientIds];
+    const access = (): WishlistAccessData =>
+      wishlistAccessSchema.parse({
+        recipients: recipients.map((profileId) => ({ profileId, displayName: nameOf(profileId) })),
+        link: { active: false },
+      });
+    const unshare = (profileId: string) => () => {
+      const index = recipients.indexOf(profileId);
+      if (index === -1) return errorResponse(404, 'NOT_FOUND');
+      recipients.splice(index, 1);
+      return new Response(null, { status: 204 });
+    };
+    return renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} />, {
+      me: ME,
+      handlers: {
+        [`GET ${ACCESS_PATH}`]: () => jsonResponse(200, access()),
+        'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+        [`DELETE ${sharePath(BORIS)}`]: unshare(BORIS),
+        [`DELETE ${sharePath(VERA)}`]: unshare(VERA),
+        [`DELETE ${sharePath(GLEB)}`]: unshare(GLEB),
+      },
+    });
+  }
+
+  // Кнопка «Отозвать доступ» строки получателя: ближайший общий предок имени и ровно одной
+  // кнопки `wishlists.access.revoke`; имён других получателей в строке нет.
+  function revokeButtonOf(name: string, language: Language = 'ru'): HTMLButtonElement {
+    const label = text(language, 'wishlists.access.revoke');
+    const others = MEMBERS.members
+      .map((member) => member.displayName)
+      .filter((other) => other !== name);
+    let row: HTMLElement | null = screen.getByText(name);
+    while (row && within(row).queryAllByRole('button', { name: label }).length === 0) {
+      row = row.parentElement;
+    }
+    expect(row, `у получателя «${name}» нет кнопки «${label}»`).not.toBeNull();
+    const buttons = within(row as HTMLElement).getAllByRole('button', { name: label });
+    expect(buttons, `строка «${name}» — одна кнопка «${label}»`).toHaveLength(1);
+    for (const other of others) {
+      expect(within(row as HTMLElement).queryByText(other)).toBeNull();
+    }
+    expect(buttons[0]).toBeInstanceOf(HTMLButtonElement);
+    return buttons[0] as HTMLButtonElement;
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T054 FR-006, «Ключи i18n»: у каждого получателя — своя кнопка wishlists.access.revoke; запросов изменения нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRevokeBlock([BORIS, VERA]);
+
+      await screen.findByText('Вера');
+      await waitFor(() => {
+        expect(
+          screen.getAllByRole('button', { name: text(language, 'wishlists.access.revoke') }),
+        ).toHaveLength(2);
+      });
+      revokeButtonOf('Борис', language);
+      revokeButtonOf('Вера', language);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F5 T054 FR-006: получателей нет — кнопок wishlists.access.revoke нет', async () => {
+    renderRevokeBlock([]);
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.noRecipients'))).toBeDefined();
+    expect(
+      screen.queryAllByRole('button', { name: text('ru', 'wishlists.access.revoke') }),
+    ).toHaveLength(0);
+  });
+
+  it("F5 T054 FR-006, Clarifications, AC-4: нажатие без диалога — один DELETE L-13 без тела для этого профиля; инвалидация ['wishlists'] и ['wishlists', id, 'access']; получатель снова в кандидатах, другой получатель остаётся", async () => {
+    const { fetchMock, queryClient } = renderRevokeBlock([BORIS, VERA]);
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await waitFor(() => {
+      expectCandidates(['Глеб']);
+    });
+
+    fireEvent.click(revokeButtonOf('Вера'));
+
+    // Подтверждения нет (Clarifications): запрос уходит сразу.
+    expect(queryDialog()).toBeNull();
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'DELETE', sharePath(VERA))).toHaveLength(1);
+    });
+    expect(queryDialog()).toBeNull();
+    expectNoBody(requestsTo(fetchMock, 'DELETE', sharePath(VERA))[0]);
+    expect(writeRequests(fetchMock)).toEqual([`DELETE ${sharePath(VERA)}`]);
+    await waitFor(() => {
+      expect(invalidates(invalidate, WISHLISTS_KEY)).toBe(true);
+      expect(invalidates(invalidate, ACCESS_KEY)).toBe(true);
+    });
+
+    // Перезапрос L-11: Вера — снова кандидат с флажком, Борис — получатель с кнопкой.
+    await waitFor(() => {
+      expectCandidates(['Вера', 'Глеб']);
+    });
+    expect(checkbox('Вера').checked).toBe(false);
+    expect(
+      screen.getAllByRole('button', { name: text('ru', 'wishlists.access.revoke') }),
+    ).toHaveLength(1);
+    revokeButtonOf('Борис');
+    expect(requestsTo(fetchMock, 'DELETE', sharePath(BORIS))).toHaveLength(0);
   });
 });

@@ -200,6 +200,7 @@
       "candidates": "Share with family members",
       "noCandidates": "No one to share with: the wishlist is already shared with every family member.",
       "open": "Share",
+      "revoke": "Revoke access",
       "link": {
         "title": "Guest link",
         "none": "There is no link. With a link, the wishlist can be viewed without signing in.",

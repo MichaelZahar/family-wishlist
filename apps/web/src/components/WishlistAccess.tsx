@@ -6,6 +6,7 @@ import {
   useIssueLink,
   useRevokeLink,
   useShareWishlist,
+  useUnshareWishlist,
   useWishlistAccess,
 } from '../api/wishlist-access';
 import { useMe } from '../auth/use-me';
@@ -177,16 +178,20 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
 
 // Блок «Доступ» на странице вишлиста, только владелец: получатели L-11, открытие участникам E-4
 // через L-12 и ссылка для гостя L-14, L-15 (specs/006-wishlist-access/contracts/api.md, «Страницы
-// web»; research.md, R-8, R-9, R-17; FR-001, FR-002, FR-016…FR-021). Кандидаты — взрослые семьи без владельца и текущих получателей. Имена — в `<bdi>`:
+// web»; research.md, R-8, R-9, R-17; FR-001, FR-002, FR-006, FR-016…FR-021). «Отозвать доступ»
+// (L-13) — без подтверждения (FR-006, Clarifications). Кандидаты — взрослые семьи без владельца и текущих получателей. Имена — в `<bdi>`:
 // строки до F5 могут содержать U+202E (S-10).
 export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
   const { t } = useTranslation();
   const headingId = useId();
   const choiceIdPrefix = useId();
+  const recipientIdPrefix = useId();
   const me = useMe();
   const access = useWishlistAccess(wishlistId);
   const members = useFamilyMembers();
   const share = useShareWishlist(wishlistId);
+  const unshare = useUnshareWishlist(wishlistId);
+  const recipientsHeading = useRef<HTMLHeadingElement>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<ErrorMessageKey | null>(null);
   // Защита от повторного запроса до перерисовки кнопки.
@@ -226,10 +231,31 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
     }
   }
 
+  // После отзыва строка получателя и её кнопка исчезают: фокус — на заголовок «Кому открыт»,
+  // начало списка, где только что была кнопка. Кнопка осталась (ошибка без исчезновения строки) —
+  // фокус не трогается.
+  async function handleRevoke(profileId: string, button: HTMLButtonElement) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setError(null);
+    try {
+      await unshare.mutateAsync(profileId);
+    } catch (cause) {
+      setError(errorMessageKey(cause));
+    } finally {
+      inFlight.current = false;
+      if (!button.isConnected) recipientsHeading.current?.focus();
+    }
+  }
+
+  const busy = share.isPending || unshare.isPending;
+
   return (
     <section className="settings-section access-block" aria-labelledby={headingId}>
       <h2 id={headingId}>{t('wishlists.access.title')}</h2>
-      <h3>{t('wishlists.access.recipients')}</h3>
+      <h3 ref={recipientsHeading} tabIndex={-1}>
+        {t('wishlists.access.recipients')}
+      </h3>
       {access.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {access.status === 'error' && (
         <p role="alert" className="form-error">
@@ -241,11 +267,24 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
       )}
       {recipients.length > 0 && (
         <ul className="item-list">
-          {recipients.map((recipient) => (
-            <li key={recipient.profileId} className="item-row">
-              <bdi>{recipient.displayName}</bdi>
-            </li>
-          ))}
+          {recipients.map((recipient) => {
+            const nameId = `${recipientIdPrefix}-${recipient.profileId}`;
+            return (
+              <li key={recipient.profileId} className="item-row">
+                <bdi id={nameId}>{recipient.displayName}</bdi>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-describedby={nameId}
+                  onClick={(event) => {
+                    void handleRevoke(recipient.profileId, event.currentTarget);
+                  }}
+                >
+                  {t('wishlists.access.revoke')}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       <h3>{t('wishlists.access.candidates')}</h3>
@@ -267,7 +306,7 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
                       id={id}
                       type="checkbox"
                       checked={selected.has(member.profileId)}
-                      disabled={share.isPending}
+                      disabled={busy}
                       onChange={(event) => {
                         toggle(member.profileId, event.target.checked);
                       }}
@@ -283,7 +322,7 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
           <p className="form-footer">
             <button
               type="button"
-              disabled={share.isPending || chosen.length === 0}
+              disabled={busy || chosen.length === 0}
               onClick={() => {
                 void handleOpen();
               }}

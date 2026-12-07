@@ -40,6 +40,7 @@ import {
   localDate,
   openWishlists,
   shareWishlistViaApi,
+  wishlistWishItems,
 } from './support/wishlists.ts';
 
 // F5 · Доступ к вишлисту (specs/006-wishlist-access). Роли общей семьи (research.md, R-20):
@@ -674,6 +675,506 @@ test.describe('US3: ссылка для гостя', () => {
     } finally {
       await deleteWishlistsViaApi(page, wishlistIds);
       await deleteEventsViaApi(page, eventIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
+  });
+});
+
+// Строка с кнопкой (N-UX-01, P-18): подпись кнопки в одну строку и не обрезана, кнопка внутри
+// строки и не перекрывает соседний элемент `neighbour`. Отсутствия горизонтальной прокрутки
+// для этого недостаточно.
+async function expectRowButtonFits(row: Locator, neighbour: Locator, label: string) {
+  const button = row.getByRole('button', { name: label, exact: true });
+  await expect(button).toBeVisible();
+  await expect(button).toHaveText(label);
+  const measure = await button.evaluate((element) => {
+    type Rect = { top: number; width: number; height: number };
+    type Range = { selectNodeContents(node: unknown): void; getClientRects(): ArrayLike<Rect> };
+    const { document } = globalThis as unknown as { document: { createRange(): Range } };
+    const box = element as unknown as { scrollWidth: number; clientWidth: number };
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const tops = new Set(
+      Array.from(range.getClientRects())
+        .filter((rect) => rect.width > 0 && rect.height > 0)
+        .map((rect) => Math.round(rect.top)),
+    );
+    return { lines: tops.size, scrollWidth: box.scrollWidth, clientWidth: box.clientWidth };
+  });
+  expect(measure.lines, `подпись «${label}» — одна строка`).toBe(1);
+  expect(
+    measure.scrollWidth,
+    `подпись «${label}» не обрезана: scrollWidth ≤ clientWidth`,
+  ).toBeLessThanOrEqual(measure.clientWidth);
+
+  const [rowBox, buttonBox, neighbourBox] = await Promise.all([
+    row.boundingBox(),
+    button.boundingBox(),
+    neighbour.boundingBox(),
+  ]);
+  if (!rowBox || !buttonBox || !neighbourBox) throw new Error('строка, кнопка или сосед скрыты');
+  expect(buttonBox.x, 'кнопка не выходит за левый край строки').toBeGreaterThanOrEqual(
+    rowBox.x - 0.5,
+  );
+  expect(
+    buttonBox.x + buttonBox.width,
+    'кнопка не выходит за правый край строки',
+  ).toBeLessThanOrEqual(rowBox.x + rowBox.width + 0.5);
+  const overlaps =
+    buttonBox.x < neighbourBox.x + neighbourBox.width - 0.5 &&
+    neighbourBox.x < buttonBox.x + buttonBox.width - 0.5 &&
+    buttonBox.y < neighbourBox.y + neighbourBox.height - 0.5 &&
+    neighbourBox.y < buttonBox.y + buttonBox.height - 0.5;
+  expect(overlaps, `кнопка «${label}» не перекрывает соседний элемент строки`).toBe(false);
+}
+
+// Вид «Ссылка недействительна» гостевой страницы (FR-024): данных вишлиста и навигации нет.
+async function expectInvalidLink(target: Page, hidden: readonly string[]) {
+  const main = target.getByRole('main');
+  await expect(
+    target.getByRole('heading', { level: 1, name: t('guest.invalid.title') }),
+  ).toBeVisible();
+  await expect(main).toContainText(t('guest.invalid.text'));
+  for (const text of hidden) await expect(main).not.toContainText(text);
+  await expect(listItems(target)).toHaveCount(0);
+  await expect(target.getByRole('navigation')).toHaveCount(0);
+}
+
+// Получатель после отзыва доступа или удаления вишлиста (FR-006, FR-033): «Вишлист недоступен»
+// на прежнем адресе, без перехода на `/login`; на «Открытые мне» вишлиста нет.
+async function expectRecipientUnavailable(target: Page, wishlistId: string, hidden: string[]) {
+  await target.goto(`/shared/${wishlistId}`);
+  await expect(target).toHaveURL(`/shared/${wishlistId}`);
+  const main = target.getByRole('main');
+  await expect(main.getByRole('alert')).toHaveText(t('shared.view.unavailable'));
+  await expect(main.getByRole('heading', { level: 1 })).toHaveCount(0);
+  for (const text of hidden) await expect(main).not.toContainText(text);
+
+  await target
+    .getByRole('navigation', { name: t('nav.label') })
+    .getByRole('link', { name: t('nav.shared') })
+    .click();
+  await expect(target).toHaveURL('/shared');
+  await expect(
+    target.getByRole('heading', { level: 1, name: t('shared.list.title') }),
+  ).toBeVisible();
+  for (const text of hidden) await expect(target.getByRole('main')).not.toContainText(text);
+}
+
+// Счётчик запросов G-1 по всем страницам сценария (R-20).
+function publicRequestCounter() {
+  let count = 0;
+  return {
+    watch(target: Page) {
+      target.on('request', (request) => {
+        if (new URL(request.url()).pathname === PUBLIC_WISHLIST_PATH) count += 1;
+      });
+    },
+    count: () => count,
+  };
+}
+
+test.describe('US4: отзыв доступа и ссылки', () => {
+  // T056 · User Story 4 · quickstart.md, шаги 12–15 (AC-4, AC-6, AC-7; FR-006, FR-020, FR-021,
+  // FR-024; US4 сценарий 6). Вишлист и желание `accessOwner` — через W-2, L-2, L-7; открытие
+  // `parseMember1` — через L-12 (`shareWishlistViaApi`); ссылки — через UI блока «Доступ» (L-14,
+  // L-15). Гость — контекст `openContext` без `storageState`; выход из общих сессий ЗАПРЕЩЁН.
+  // Данные удаляются в `finally` (L-5).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 4 × G-1 (гость: прежняя ссылка до и после «Новая ссылка»,
+  // новая ссылка до и после «Отозвать ссылку»; `/s#abc` G-1 не запрашивает — U2) из ≤ 5,
+  // 2 × L-14 у `accessOwner` («Выпустить ссылку», «Новая ссылка» → подтвердить).
+  test.use({
+    storageState: SHARED_ACCESS_OWNER_STATE,
+    permissions: CLIPBOARD_PERMISSIONS,
+  });
+
+  test('AC-4, AC-6, AC-7, FR-006, FR-020, FR-021: «Новая ссылка» заменяет прежнюю; «Отозвать доступ» — получатель видит «Вишлист недоступен»; повторное открытие — вишлист первым; «Отозвать ссылку» — гость видит «ссылка недействительна»', async ({
+    page,
+    openContext,
+  }) => {
+    const { parseMember1 } = readSharedFamily();
+    const run = uniqueSuffix();
+    const wishlistTitle = `Отзыв доступа ${run}`;
+    const wishTitle = `Подарок для отзыва ${run}`;
+
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    let wishlistId = '';
+    let firstLink: SecretLink = { url: '' };
+    let secondLink: SecretLink = { url: '' };
+    const publicRequests = publicRequestCounter();
+
+    const access = page.getByRole('region', { name: t('wishlists.access.title') });
+    const linkButton = (key: string) =>
+      access.getByRole('button', { name: t(`wishlists.access.link.${key}`), exact: true });
+    const recipientRow = () =>
+      access.getByRole('listitem').filter({
+        has: page.getByRole('button', { name: t('wishlists.access.revoke'), exact: true }),
+        hasText: parseMember1.displayName,
+      });
+
+    // Гость: одна страница на сценарий; ссылка открывается полной загрузкой.
+    const guestPage = await (await openContext()).newPage();
+    publicRequests.watch(guestPage);
+    const leaks: (() => number)[] = [];
+
+    async function expectGuestWishlist() {
+      await expect(guestPage.getByRole('heading', { level: 1, name: wishlistTitle })).toBeVisible();
+      await expect(listItems(guestPage)).toHaveCount(1);
+      await expect(listItems(guestPage).first()).toContainText(wishTitle);
+    }
+
+    try {
+      await test.step('подготовка: вишлист `accessOwner` с желанием открыт `parseMember1` (W-2, L-2, L-7, L-12)', async () => {
+        await page.goto('/');
+        const wishes = await createWishesViaApi(page, [{ title: wishTitle }]);
+        wishIds.push(...wishes.map((wish) => wish.id));
+        const wishlist = await createWishlistViaApi(page, wishlistTitle);
+        wishlistIds.push(wishlist.id);
+        wishlistId = wishlist.id;
+        await addWishesViaApi(page, wishlist.id, wishIds);
+        await shareWishlistViaApi(page, wishlist.id, [
+          await familyProfileIdViaApi(page, parseMember1.displayName),
+        ]);
+      });
+
+      await test.step('quickstart, шаг 12 (AC-7, FR-020): «Новая ссылка» → «Отмена» — ссылка прежняя и работает у гостя', async () => {
+        await page.goto(`/wishlists/${wishlistId}`);
+        await expect(page.getByRole('heading', { level: 1, name: wishlistTitle })).toBeVisible();
+        await linkButton('issue').click();
+        firstLink = await readSecretLink(page, t('wishlists.access.link.panelLink'));
+        leaks.push(watchTokenInRequestUrls(guestPage, firstLink));
+        await linkButton('close').click();
+        await expect(
+          access.getByText(t('wishlists.access.link.active'), { exact: true }),
+        ).toBeVisible();
+
+        await linkButton('reissue').click();
+        const dialog = page.getByRole('alertdialog', {
+          name: t('wishlists.access.link.reissueConfirmTitle'),
+        });
+        await expect(dialog).toBeVisible();
+        await expect(dialog).toContainText(t('wishlists.access.link.reissueConfirmText'));
+        await dialog
+          .getByRole('button', { name: t('wishlists.access.link.reissueCancel'), exact: true })
+          .click();
+        await expect(dialog).toHaveCount(0);
+        await expect(linkButton('reissue')).toBeFocused();
+        // Отмена не выпускает ссылку: панели нет, ссылка активна.
+        await expect(
+          page.getByLabel(t('wishlists.access.link.panelLink'), { exact: true }),
+        ).toHaveCount(0);
+        await expect(
+          access.getByText(t('wishlists.access.link.active'), { exact: true }),
+        ).toBeVisible();
+
+        await openSecretLink(guestPage, firstLink);
+        await expectGuestWishlist();
+      });
+
+      await test.step('quickstart, шаг 12 (AC-7, FR-020): «Новая ссылка» → подтвердить — прежняя ссылка «недействительна», новая работает', async () => {
+        await linkButton('reissue').click();
+        const dialog = page.getByRole('alertdialog', {
+          name: t('wishlists.access.link.reissueConfirmTitle'),
+        });
+        await dialog
+          .getByRole('button', { name: t('wishlists.access.link.reissueConfirm'), exact: true })
+          .click();
+        await expect(dialog).toHaveCount(0);
+        secondLink = await readSecretLink(page, t('wishlists.access.link.panelLink'));
+        leaks.push(watchTokenInRequestUrls(guestPage, secondLink));
+        expect(secondLink.url === firstLink.url, 'новая ссылка совпадает с прежней').toBe(false);
+        await linkButton('close').click();
+        await expect(
+          access.getByText(t('wishlists.access.link.active'), { exact: true }),
+        ).toBeVisible();
+
+        await openSecretLink(guestPage, firstLink);
+        await expectInvalidLink(guestPage, [wishlistTitle, wishTitle]);
+
+        await openSecretLink(guestPage, secondLink);
+        await expectGuestWishlist();
+      });
+
+      const recipientPage = await (
+        await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE })
+      ).newPage();
+
+      await test.step('quickstart, шаг 13 (AC-4, FR-006, N-UX-01): «Отозвать доступ» у `parseMember1` без подтверждения — получатель видит «Вишлист недоступен» без повторного входа, на «Открытые мне» вишлиста нет', async () => {
+        await recipientPage.goto(`/shared/${wishlistId}`);
+        await expect(
+          recipientPage.getByRole('heading', { level: 1, name: wishlistTitle }),
+        ).toBeVisible();
+
+        await expect(recipientRow()).toHaveCount(1);
+        // Строка получателя с кнопкой — от 360 px (T055): подпись не сжата и не наезжает на имя.
+        const viewport = page.viewportSize();
+        await page.setViewportSize({ width: 360, height: 800 });
+        await expectRowButtonFits(
+          recipientRow(),
+          recipientRow().getByText(parseMember1.displayName, { exact: true }),
+          t('wishlists.access.revoke'),
+        );
+        if (viewport) await page.setViewportSize(viewport);
+
+        await recipientRow()
+          .getByRole('button', { name: t('wishlists.access.revoke'), exact: true })
+          .click();
+        // Без диалога подтверждения (Clarifications).
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        await expect(recipientRow()).toHaveCount(0);
+        await expect(
+          access.getByText(t('wishlists.access.noRecipients'), { exact: true }),
+        ).toBeVisible();
+        // Отозванный получатель снова среди кандидатов.
+        await expect(
+          access.getByRole('checkbox', { name: parseMember1.displayName, exact: true }),
+        ).toBeVisible();
+
+        await expectRecipientUnavailable(recipientPage, wishlistId, [wishlistTitle, wishTitle]);
+      });
+
+      await test.step('quickstart, шаг 14 (US4 сценарий 6, Clarifications): повторное открытие — вишлист первым на «Открытые мне» `parseMember1`', async () => {
+        const checkbox = access.getByRole('checkbox', {
+          name: parseMember1.displayName,
+          exact: true,
+        });
+        // P-13: флажок с асинхронным состоянием — `click()` и ожидание отметки.
+        await checkbox.click();
+        await expect(checkbox).toBeChecked();
+        await access.getByRole('button', { name: t('wishlists.access.open'), exact: true }).click();
+        await expect(recipientRow()).toHaveCount(1);
+
+        await recipientPage.reload();
+        await expect(recipientPage).toHaveURL('/shared');
+        const rows = listItems(recipientPage);
+        await expect(rows.first()).toBeVisible();
+        await expect(
+          rows.first().getByRole('link', { name: wishlistTitle, exact: true }),
+        ).toBeVisible();
+        await expect(rowOf(recipientPage, wishlistTitle)).toHaveCount(1);
+      });
+
+      await test.step('quickstart, шаг 15 (AC-6, FR-021, FR-024): «Отозвать ссылку» → подтвердить — гость видит «Ссылка недействительна», вид как у `/s#abc`; получатель доступ не теряет', async () => {
+        await linkButton('revoke').click();
+        const dialog = page.getByRole('alertdialog', {
+          name: t('wishlists.access.link.revokeConfirmTitle'),
+        });
+        await expect(dialog).toBeVisible();
+        await expect(dialog).toContainText(t('wishlists.access.link.revokeConfirmText'));
+        await dialog
+          .getByRole('button', { name: t('wishlists.access.link.revokeConfirm'), exact: true })
+          .click();
+        await expect(dialog).toHaveCount(0);
+        await expect(
+          access.getByText(t('wishlists.access.link.none'), { exact: true }),
+        ).toBeVisible();
+        await expect(linkButton('issue')).toBeVisible();
+        await expect(linkButton('reissue')).toHaveCount(0);
+        await expect(linkButton('revoke')).toHaveCount(0);
+
+        await openSecretLink(guestPage, secondLink);
+        await expectInvalidLink(guestPage, [wishlistTitle, wishTitle]);
+        const revokedView = await guestPage.getByRole('main').innerText();
+
+        // `/s#abc` — не токен по формату: G-1 не запрашивается (U2).
+        const before = publicRequests.count();
+        await openSecretLink(guestPage, { url: `${new URL(secondLink.url).origin}/s#abc` });
+        await expectInvalidLink(guestPage, [wishlistTitle, wishTitle]);
+        expect(await guestPage.getByRole('main').innerText()).toBe(revokedView);
+        await guestPage.waitForLoadState('networkidle');
+        expect(publicRequests.count() - before, 'запросов G-1 на `/s#abc`').toBe(0);
+
+        // Отзыв ссылки не трогает получателей (FR-021).
+        await recipientPage.goto(`/shared/${wishlistId}`);
+        await expect(
+          recipientPage.getByRole('heading', { level: 1, name: wishlistTitle }),
+        ).toBeVisible();
+      });
+
+      for (const leak of leaks) expect(leak(), 'запросов с токеном в адресе').toBe(0);
+      expect(publicRequests.count(), 'R-20: запросов G-1 за сценарий T056').toBeLessThanOrEqual(5);
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
+  });
+});
+
+test.describe('US5: изменения вишлиста видны получателям и гостю', () => {
+  // T058 · User Story 5 · quickstart.md, шаги 11 и 20 (AC-10, AC-11; FR-032, FR-033). Вишлист
+  // и 4 желания `accessOwner` — через W-2, L-2, L-7; открытие `parseMember1` — через L-12
+  // (`shareWishlistViaApi`); ссылка — через UI блока «Доступ» (L-14). Изменения — через UI F2, F4:
+  // «Исключить», изменение желания, удаление желания из пула, изменение названия, удаление
+  // вишлиста. Гость — контекст `openContext` без `storageState`; выход из общих сессий ЗАПРЕЩЁН.
+  // Данные удаляются в `finally` (L-5): вишлист удаляет сам сценарий, `404` допустим.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 3 × G-1 (гость: до изменений, после изменений, после
+  // удаления вишлиста) из ≤ 3, 1 × L-14 у `accessOwner`.
+  test.use({
+    storageState: SHARED_ACCESS_OWNER_STATE,
+    permissions: CLIPBOARD_PERMISSIONS,
+  });
+
+  test('AC-10, AC-11, FR-032, FR-033: получатель и гость после обновления видят текущий состав и новое название; после удаления вишлиста — «Вишлист недоступен» и «ссылка недействительна»', async ({
+    page,
+    openContext,
+  }) => {
+    const { parseMember1 } = readSharedFamily();
+    const run = uniqueSuffix();
+    const wishlistTitle = `Меняющийся вишлист ${run}`;
+    const renamedWishlist = `Переименованный вишлист ${run}`;
+    const kept = { title: `Неизменное желание ${run}` };
+    const excluded = { title: `Исключаемое желание ${run}` };
+    const renamed = { title: `Желание до правки ${run}` };
+    const renamedTitle = `Желание после правки ${run}`;
+    const removed = { title: `Удаляемое из пула ${run}` };
+    // L-7: желания одного запроса встают в порядке пула — созданное последним первым (F4 AC-2).
+    const wishInputs: WishRequest[] = [kept, excluded, renamed, removed];
+    const initialOrder = [removed.title, renamed.title, excluded.title, kept.title];
+    const finalOrder = [renamedTitle, kept.title];
+    const goneTexts = [wishlistTitle, excluded.title, renamed.title, removed.title];
+
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    const ids = new Map<string, string>();
+    let wishlistId = '';
+    let link: SecretLink = { url: '' };
+    const publicRequests = publicRequestCounter();
+
+    async function expectWishes(target: Page, title: string, order: readonly string[]) {
+      await expect(target.getByRole('heading', { level: 1, name: title })).toBeVisible();
+      const rows = listItems(target);
+      await expect(rows).toHaveCount(order.length);
+      for (const [index, wishTitle] of order.entries()) {
+        await expect(rows.nth(index)).toContainText(wishTitle);
+      }
+    }
+
+    try {
+      await test.step('подготовка: вишлист `accessOwner` с 4 желаниями открыт `parseMember1` (W-2, L-2, L-7, L-12)', async () => {
+        await page.goto('/');
+        const wishes = await createWishesViaApi(page, wishInputs);
+        for (const wish of wishes) ids.set(wish.title, wish.id);
+        wishIds.push(...wishes.map((wish) => wish.id));
+        const wishlist = await createWishlistViaApi(page, wishlistTitle);
+        wishlistIds.push(wishlist.id);
+        wishlistId = wishlist.id;
+        await addWishesViaApi(page, wishlist.id, wishIds);
+        await shareWishlistViaApi(page, wishlist.id, [
+          await familyProfileIdViaApi(page, parseMember1.displayName),
+        ]);
+
+        await page.goto(`/wishlists/${wishlistId}`);
+        const access = page.getByRole('region', { name: t('wishlists.access.title') });
+        await access
+          .getByRole('button', { name: t('wishlists.access.link.issue'), exact: true })
+          .click();
+        link = await readSecretLink(page, t('wishlists.access.link.panelLink'));
+        await access
+          .getByRole('button', { name: t('wishlists.access.link.close'), exact: true })
+          .click();
+      });
+
+      const recipientPage = await (
+        await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE })
+      ).newPage();
+      const guestPage = await (await openContext()).newPage();
+      publicRequests.watch(guestPage);
+      const leaks = watchTokenInRequestUrls(guestPage, link);
+
+      await test.step('до изменений: получатель и гость видят 4 желания в порядке вишлиста', async () => {
+        await recipientPage.goto(`/shared/${wishlistId}`);
+        await expectWishes(recipientPage, wishlistTitle, initialOrder);
+        await openSecretLink(guestPage, link);
+        await expectWishes(guestPage, wishlistTitle, initialOrder);
+      });
+
+      await test.step('quickstart, шаг 11 (AC-10, FR-032): владелец исключает желание, меняет название другого, удаляет третье из пула, переименовывает вишлист', async () => {
+        await page.goto(`/wishlists/${wishlistId}`);
+        await wishlistWishItems(page)
+          .filter({ has: page.getByRole('link', { name: excluded.title, exact: true }) })
+          .getByRole('button', { name: t('wishlists.view.removeWish'), exact: true })
+          .click();
+        await expect(
+          page.getByRole('main').getByRole('link', { name: excluded.title, exact: true }),
+        ).toHaveCount(0);
+
+        const renamedId = ids.get(renamed.title) ?? '';
+        await page.goto(`/wishes/${renamedId}/edit`);
+        const title = page.getByLabel(t('wishes.form.title'), { exact: true });
+        await expect(title).toHaveValue(renamed.title);
+        await title.fill(renamedTitle);
+        await page.getByRole('button', { name: t('wishes.form.save') }).click();
+        await expect(page).toHaveURL(`/wishes/${renamedId}`);
+        await expect(page.getByRole('heading', { level: 1, name: renamedTitle })).toBeVisible();
+
+        await page.goto(`/wishes/${ids.get(removed.title) ?? ''}`);
+        await page
+          .getByRole('main')
+          .getByRole('button', { name: t('wishes.view.delete'), exact: true })
+          .click();
+        await page
+          .getByRole('alertdialog', { name: t('wishes.delete.confirmTitle') })
+          .getByRole('button', { name: t('wishes.delete.confirm'), exact: true })
+          .click();
+        await expect(page).toHaveURL('/wishes');
+
+        await page.goto(`/wishlists/${wishlistId}/edit`);
+        const field = page.getByLabel(t('wishlists.form.title'), { exact: true });
+        await expect(field).toHaveValue(wishlistTitle);
+        await field.fill(renamedWishlist);
+        await page.getByRole('button', { name: t('wishlists.form.save') }).click();
+        await expect(page).toHaveURL(`/wishlists/${wishlistId}`);
+        await expect(page.getByRole('heading', { level: 1, name: renamedWishlist })).toBeVisible();
+      });
+
+      await test.step('quickstart, шаг 11 (AC-10, FR-032): получатель и гость после обновления видят текущий состав и новое название', async () => {
+        await recipientPage.reload();
+        await expectWishes(recipientPage, renamedWishlist, finalOrder);
+        for (const text of goneTexts) {
+          await expect(recipientPage.getByRole('main')).not.toContainText(text);
+        }
+        await recipientPage
+          .getByRole('navigation', { name: t('nav.label') })
+          .getByRole('link', { name: t('nav.shared') })
+          .click();
+        await expect(recipientPage).toHaveURL('/shared');
+        await expect(rowOf(recipientPage, renamedWishlist)).toHaveCount(1);
+        await expect(recipientPage.getByRole('main')).not.toContainText(wishlistTitle);
+
+        await openSecretLink(guestPage, link);
+        await expectWishes(guestPage, renamedWishlist, finalOrder);
+        for (const text of goneTexts) {
+          await expect(guestPage.getByRole('main')).not.toContainText(text);
+        }
+      });
+
+      await test.step('quickstart, шаг 20 (AC-11, FR-033): удаление вишлиста с подтверждением — получатель «Вишлист недоступен», гость «Ссылка недействительна»', async () => {
+        await page
+          .getByRole('main')
+          .getByRole('button', { name: t('wishlists.view.delete'), exact: true })
+          .click();
+        await page
+          .getByRole('alertdialog', { name: t('wishlists.delete.confirmTitle') })
+          .getByRole('button', { name: t('wishlists.delete.confirm'), exact: true })
+          .click();
+        await expect(page).toHaveURL('/wishlists');
+        await expect(page.getByRole('main')).not.toContainText(renamedWishlist);
+
+        await expectRecipientUnavailable(recipientPage, wishlistId, [
+          renamedWishlist,
+          renamedTitle,
+          kept.title,
+        ]);
+
+        await openSecretLink(guestPage, link);
+        await expectInvalidLink(guestPage, [renamedWishlist, renamedTitle, kept.title]);
+      });
+
+      expect(leaks(), 'запросов с токеном в адресе').toBe(0);
+      expect(publicRequests.count(), 'R-20: запросов G-1 за сценарий T058').toBeLessThanOrEqual(3);
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
       await deleteWishesViaApi(page, wishIds);
     }
   });
