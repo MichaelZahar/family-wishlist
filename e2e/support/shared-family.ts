@@ -29,6 +29,12 @@ export const SHARED_EMPTY_POOL_STATE = `${DIRECTORY}empty-pool.json`;
 export const SHARED_PARSE_MEMBER_1_STATE = `${DIRECTORY}parse-member-1.json`;
 export const SHARED_PARSE_MEMBER_2_STATE = `${DIRECTORY}parse-member-2.json`;
 
+// F5, T029: сессия владельца вишлистов сценариев доступа (`access.spec.ts`; specs/006-wishlist-access/
+// research.md, R-20). Пул и вишлисты admin и `member` проверяют `first()` сценарии F2 и F4 —
+// владелец F5 отдельный. Сценарии НЕ ДОЛЖНЫ выходить из этой сессии, менять её язык и имя;
+// каждый сценарий удаляет свои вишлисты (L-5).
+export const SHARED_ACCESS_OWNER_STATE = `${DIRECTORY}access-owner.json`;
+
 export interface SharedFamily {
   admin: Account & { familyName: string };
   // Участник, вступивший по приглашению. Его сессия не сохраняется.
@@ -38,6 +44,8 @@ export interface SharedFamily {
   // Участники для разбора ссылок; сессии — `SHARED_PARSE_MEMBER_1_STATE`, `…_2_STATE`.
   parseMember1: Account;
   parseMember2: Account;
+  // Владелец вишлистов F5; сессия — `SHARED_ACCESS_OWNER_STATE`.
+  accessOwner: Account;
 }
 
 export function writeSharedFamily(family: SharedFamily): void {

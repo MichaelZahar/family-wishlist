@@ -9,7 +9,7 @@ import {
   type WishRequest,
 } from './wishes.ts';
 
-// Вишлисты и события F4 без UI: L-1, L-2, L-5, L-7, EV-1, EV-2, EV-5 из контекста страницы (specs/003-wishlists/quickstart.md,
+// Вишлисты и события F4 без UI: L-1, L-2, L-5, L-7, EV-1, EV-2, EV-5 и L-12 F5 из контекста страницы (specs/003-wishlists/quickstart.md,
 // «Автоматическая проверка»). Запрос `fetch` страницы несёт её cookie сессии и заголовок `Origin`
 // приложения: без `Origin` изменяющие роуты отвечают `403` (FR-045). Лимитов частоты у роутов F4 нет.
 //
@@ -112,6 +112,50 @@ export async function deleteWishlistsViaApi(page: Page, wishlistIds: readonly st
   }
 }
 
+// F5 (specs/006-wishlist-access/contracts/api.md): E-4 `GET /api/family/members` — профиль
+// участника семьи актора по отображаемому имени. Имена аккаунтов e2e уникальны на запуск.
+export async function familyProfileIdViaApi(page: Page, displayName: string): Promise<string> {
+  const result = await page.evaluate(async () => {
+    const response = await fetch('/api/family/members', { credentials: 'include' });
+    const body: unknown = await response.json();
+    return { status: response.status, body };
+  });
+  expect(result.status, 'ответ E-4 `GET /api/family/members`').toBe(200);
+  const members = (result.body as { members: { profileId: string; displayName: string }[] })
+    .members;
+  const found = members.filter((member) => member.displayName === displayName);
+  expect(found, 'участник семьи с этим именем — один').toHaveLength(1);
+  return found[0]?.profileId ?? '';
+}
+
+// F5, L-12 `POST /api/wishlists/:wishlistId/shares` из контекста страницы: запрос несёт cookie
+// сессии и `Origin` приложения — без `Origin` L-12 отвечает `403` (FR-041). Страница открыта на
+// адресе приложения. Лимита частоты у L-12 нет (R-20); `profileIds` — 1…50 профилей семьи.
+export async function shareWishlistViaApi(
+  page: Page,
+  wishlistId: string,
+  profileIds: readonly string[],
+) {
+  const result = await page.evaluate(
+    async ({ id, ids }) => {
+      const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}/shares`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileIds: ids }),
+      });
+      // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
+      const body = response.status === 204 ? null : await response.text();
+      return { status: response.status, body };
+    },
+    { id: wishlistId, ids: [...profileIds] },
+  );
+  expect(result, 'ответ L-12 `POST /api/wishlists/:wishlistId/shares`').toEqual({
+    status: 204,
+    body: null,
+  });
+}
+
 export async function openWishlists(page: Page) {
   await page
     .getByRole('navigation', { name: t('nav.label') })
@@ -127,6 +171,15 @@ export async function openWishlists(page: Page) {
 // желания пула на `/wishlists/:id/add`.
 export function listItems(page: Page) {
   return page.getByRole('main').getByRole('listitem');
+}
+
+// Желания вишлиста на `/wishlists/:id`: строки с действием «Исключить». С F5 на странице есть
+// блок «Доступ» со своими списками получателей и участников (specs/006-wishlist-access): их строки
+// без «Исключить» и в состав вишлиста не входят.
+export function wishlistWishItems(page: Page) {
+  return listItems(page).filter({
+    has: page.getByRole('button', { name: t('wishlists.view.removeWish'), exact: true }),
+  });
 }
 
 export interface EventFixture {
