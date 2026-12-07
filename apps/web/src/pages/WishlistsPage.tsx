@@ -40,6 +40,10 @@ export function WishlistsPage() {
                     <EventDate date={wishlist.event.date} yearly={wishlist.event.yearly} />
                   </p>
                 )}
+                {/* F5: есть получатель или активная ссылка (FR-007; R-10). */}
+                {wishlist.isOpen && (
+                  <p className="item-line wishlist-open-mark">{t('wishlists.list.open')}</p>
+                )}
               </div>
             </li>
           ))}

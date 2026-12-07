@@ -18,6 +18,8 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { PoolPage } from './pages/PoolPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SharedListPage } from './pages/SharedListPage';
+import { SharedWishlistPage } from './pages/SharedWishlistPage';
 import { WishCreatePage } from './pages/WishCreatePage';
 import { WishEditPage } from './pages/WishEditPage';
 import { WishlistAddPage } from './pages/WishlistAddPage';
@@ -56,6 +58,8 @@ export function AppRoutes() {
           <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
           <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
           <Route path="/wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
+          <Route path="/shared" element={<SharedListPage />} />
+          <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/events/new" element={<EventCreatePage />} />
           <Route path="/events/:eventId/edit" element={<EventEditPage />} />

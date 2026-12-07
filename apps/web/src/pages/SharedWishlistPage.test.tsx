@@ -1,0 +1,192 @@
+import {
+  sharedWishlistPageSchema,
+  type SharedWishlistPage as PageData,
+} from '@family-wishlist/shared';
+import { screen, within } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import i18n from '../i18n';
+import {
+  eventDateText,
+  expectBidiIsolated,
+  requestsTo,
+  text,
+  visibleText,
+  writeRequests,
+  type Language,
+} from '../test/page';
+import { jsonResponse, renderWithProviders } from '../test/render';
+import { SharedWishlistPage } from './SharedWishlistPage';
+
+// F5 T023 · User Story 1 (сценарии 3, 4, 7), страница открытого вишлиста `/shared/:wishlistId`: SH-2
+// `GET /api/shared-wishlists/:wishlistId`, первая страница (FR-010…FR-012, FR-015; contracts/api.md,
+// «Страницы web», «Ключи i18n»; research.md R-17; S-10). Компонент: `<SharedWishlistPage />`;
+// заголовок и желания — `SharedWishlistView`, строки — `SharedWishRow` (`<li>`). «Показать ещё» и
+// `404` — US5, US7. Данные вымышленные (C14).
+
+const WISHLIST_ID = '00000000-0000-4000-8000-000000000951';
+const PAGE_PATH = `/api/shared-wishlists/${WISHLIST_ID}`;
+
+const PAGE: PageData = sharedWishlistPageSchema.parse({
+  wishlist: {
+    title: 'На день рождения',
+    ownerDisplayName: 'Анна',
+    event: { title: 'День рождения Анны', date: '1990-06-15', yearly: true },
+  },
+  // Порядок ответа — порядок вишлиста (position).
+  wishes: [
+    {
+      id: '00000000-0000-4000-8000-000000000961',
+      title: 'Наушники',
+      description: 'Беспроводные',
+      url: 'https://shop.example.test/item/1',
+      price: '12990.00',
+      currency: 'RUB',
+      imageUrl: 'https://img.example.test/1.jpg',
+      store: 'Магазин',
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000962',
+      title: 'Что-нибудь к чаю',
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: null,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000963',
+      title: 'Книга',
+      description: null,
+      url: null,
+      price: '990.00',
+      currency: 'RUB',
+      imageUrl: null,
+      store: null,
+    },
+  ],
+  nextCursor: null,
+});
+
+const EMPTY: PageData = {
+  wishlist: { title: 'Пока пусто', ownerDisplayName: 'Анна', event: null },
+  wishes: [],
+  nextCursor: null,
+};
+
+function TestRoutes() {
+  return (
+    <Routes>
+      <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
+    </Routes>
+  );
+}
+
+function renderPage(page: PageData) {
+  return renderWithProviders(<TestRoutes />, {
+    route: `/shared/${WISHLIST_ID}`,
+    handlers: { [`GET ${PAGE_PATH}`]: () => jsonResponse(200, page) },
+  });
+}
+
+function ownerText(language: Language, name: string): string {
+  return text(language, 'shared.owner').replace('{{name}}', name);
+}
+
+function rowTitles(): string[] {
+  return screen
+    .getAllByRole('listitem')
+    .map((item) => PAGE.wishes.find((wish) => item.textContent.includes(wish.title))?.title ?? '');
+}
+
+describe('SharedWishlistPage', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T023 FR-010, ✅ Q-59: название (h1), shared.owner с именем владельца, событие через EventDate с пометкой ежегодного; первая страница SH-2 — без cursor (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderPage(PAGE);
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'На день рождения' }),
+      ).toBeDefined();
+      const body = visibleText(document.body.textContent);
+      expect(body).toContain(ownerText(language, 'Анна'));
+      expect(body).toContain('День рождения Анны');
+      expect(body).toContain(eventDateText(language, '1990-06-15', true));
+      expect(body).toContain(text(language, 'events.yearly'));
+      const requests = requestsTo(fetchMock, 'GET', PAGE_PATH);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.url.searchParams.has('cursor')).toBe(false);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F5 T023 FR-010, FR-011: строки SharedWishRow в порядке ответа; поля строки — картинка, цена, ссылка', async () => {
+    renderPage(PAGE);
+    await screen.findByText('Наушники');
+
+    expect(rowTitles()).toEqual(['Наушники', 'Что-нибудь к чаю', 'Книга']);
+    const first = screen.getAllByRole('listitem')[0] as HTMLElement;
+    expect(first.querySelector('img')?.getAttribute('loading')).toBe('lazy');
+    expect(first.querySelector('img')?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(first.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(
+      'https://shop.example.test/item/1',
+    );
+    expect(
+      within(first).getByRole('button', { name: text('ru', 'shared.wish.showDescription') }),
+    ).toBeDefined();
+    expect(screen.queryByText(text('ru', 'shared.view.empty'))).toBeNull();
+  });
+
+  it('F5 T023 FR-011, FR-015: ссылок на /wishes/:wishId и /wishlists, действий изменения нет; без nextCursor кнопки shared.view.loadMore нет', async () => {
+    const { fetchMock } = renderPage(PAGE);
+    await screen.findByText('Наушники');
+
+    expect(document.querySelector('a[href^="/wishes"]')).toBeNull();
+    expect(document.querySelector('a[href^="/wishlists"]')).toBeNull();
+    for (const key of [
+      'wishlists.view.edit',
+      'wishlists.view.delete',
+      'wishlists.view.removeWish',
+      'wishlists.view.addWishes',
+      'wishes.view.edit',
+      'wishes.view.delete',
+      'shared.view.loadMore',
+    ]) {
+      expect(screen.queryByRole('button', { name: text('ru', key) })).toBeNull();
+      expect(screen.queryByRole('link', { name: text('ru', key) })).toBeNull();
+    }
+    expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(1);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T023 FR-015, US1 сценарий 7: пустой вишлист — название, имя владельца и shared.view.empty; строк и действий изменения нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderPage(EMPTY);
+
+      expect(await screen.findByText(text(language, 'shared.view.empty'))).toBeDefined();
+      expect(screen.getByRole('heading', { level: 1, name: 'Пока пусто' })).toBeDefined();
+      expect(visibleText(document.body.textContent)).toContain(ownerText(language, 'Анна'));
+      expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+      expect(screen.queryAllByRole('button')).toHaveLength(0);
+      expect(document.querySelector('a[href^="/wishlists"]')).toBeNull();
+    },
+  );
+
+  it('F5 T023 S-10, R-17: в SharedWishlistView имя владельца и название вишлиста с U+202E — в <bdi> или с unicode-bidi: isolate', async () => {
+    const title = '‮На праздник';
+    const owner = '‮Анна';
+    renderPage({ ...EMPTY, wishlist: { title, ownerDisplayName: owner, event: null } });
+
+    await screen.findByText(text('ru', 'shared.view.empty'));
+    expectBidiIsolated(title);
+    expectBidiIsolated(owner);
+  });
+});

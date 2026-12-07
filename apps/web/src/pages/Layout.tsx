@@ -64,6 +64,8 @@ export function Layout() {
           <Link to="/wishes">{t('nav.wishes')}</Link>
           {/* Вишлисты — сразу после пула (specs/003-wishlists/contracts/api.md, «Страницы web»). */}
           <Link to="/wishlists">{t('nav.wishlists')}</Link>
+          {/* «Открытые мне» — после «Мои вишлисты» (specs/006-wishlist-access/contracts/api.md). */}
+          <Link to="/shared">{t('nav.shared')}</Link>
           <Link to="/events">{t('nav.events')}</Link>
           {/* Приглашениями управляет только admin (`docs/permissions.md`, «Семья»). */}
           {me?.role === 'admin' && <Link to="/invitations">{t('nav.invitations')}</Link>}

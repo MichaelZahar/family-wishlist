@@ -21,6 +21,8 @@ import { meRoutes } from './modules/me/routes.js';
 import { registrationRoutes } from './modules/registration/routes.js';
 import { wishRoutes } from './modules/wishes/routes.js';
 import { createResolveHost, type ResolveHost } from './outbound/safe-fetch.js';
+import { sharedWishlistRoutes } from './modules/shared-wishlists/routes.js';
+import { wishlistAccessRoutes } from './modules/wishlist-access/routes.js';
 import { wishlistRoutes } from './modules/wishlists/routes.js';
 import {
   buildLoggerOptions,
@@ -114,6 +116,8 @@ export async function buildApp(
   });
   app.register(wishlistRoutes, { db });
   app.register(eventRoutes, { db });
+  app.register(wishlistAccessRoutes, { db });
+  app.register(sharedWishlistRoutes, { db });
 
   // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.
   if (webDistDir !== undefined) await registerStatic(base, webDistDir);

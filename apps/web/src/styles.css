@@ -419,3 +419,44 @@ body {
   border: 1px solid #767676;
   border-radius: 0.25rem;
 }
+
+/* F5: строка желания получателя и гостя (R-17). Страницы желания нет: название, магазин и
+   описание переносятся целиком, без многоточия и горизонтальной прокрутки (N-UX-01). */
+.shared-wish-row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 0.75rem;
+}
+
+.shared-wish-info {
+  flex: 1 1 0;
+  gap: 0.25rem;
+}
+
+.shared-wish-info .item-line {
+  font-size: 0.875rem;
+}
+
+/* Кнопка раскрытия не сжимается меньше подписи. */
+.shared-wish-toggle {
+  flex: none;
+  align-self: flex-start;
+}
+
+.shared-wish-description {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Пометка «Открыт» в списке вишлистов (FR-007). */
+.wishlist-open-mark {
+  font-size: 0.875rem;
+  color: #2e5e2e;
+}
+
+.access-block h3 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1rem;
+}

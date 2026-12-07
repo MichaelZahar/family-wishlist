@@ -32,6 +32,7 @@ import {
 import {
   errorResponse,
   jsonResponse,
+  makeMe,
   renderWithProviders,
   type FetchHandlers,
   type FetchMock,
@@ -833,4 +834,61 @@ describe('WishlistPage F3 T095: миниатюра и магазин (FR-049)', 
       ).toBeDefined();
     }
   });
+});
+
+// F5 T022 · User Story 1, блок «Доступ» на странице вишлиста (FR-001, FR-002; contracts/api.md,
+// «Страницы web»: `/wishlists/:wishlistId` — «+ блок «Доступ»»). Подробные проверки блока —
+// `components/WishlistAccess.test.tsx`.
+describe('WishlistPage: блок «Доступ» F5', () => {
+  const ACCESS_PATH = `/api/wishlists/${WISHLIST_ID}/access`;
+  const ME = makeMe({ role: 'member' });
+  const RECIPIENT_ID = '00000000-0000-4000-8000-000000000521';
+  const CANDIDATE_ID = '00000000-0000-4000-8000-000000000522';
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderWithAccess() {
+    return renderWithProviders(<TestRoutes />, {
+      route: `/wishlists/${WISHLIST_ID}`,
+      me: ME,
+      handlers: {
+        [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, WISHLIST),
+        [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, {
+            recipients: [{ profileId: RECIPIENT_ID, displayName: 'Борис' }],
+            link: { active: false },
+          }),
+        'GET /api/family/members': () =>
+          jsonResponse(200, {
+            members: [
+              { profileId: ME.profile.id, displayName: ME.profile.displayName, role: 'member' },
+              { profileId: RECIPIENT_ID, displayName: 'Борис', role: 'member' },
+              { profileId: CANDIDATE_ID, displayName: 'Вера', role: 'admin' },
+            ],
+          }),
+      },
+    });
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T022 FR-001, FR-002: на странице вишлиста — блок wishlists.access.title с получателями L-11 и флажками кандидатов (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderWithAccess();
+
+      expect(
+        await screen.findByRole('heading', { name: text(language, 'wishlists.access.title') }),
+      ).toBeDefined();
+      expect(await screen.findByText('Борис')).toBeDefined();
+      expect(await screen.findByRole('checkbox', { name: 'Вера' })).toBeDefined();
+      expect(screen.queryByRole('checkbox', { name: 'Борис' })).toBeNull();
+      expect(requestsTo(fetchMock, 'GET', ACCESS_PATH)).toHaveLength(1);
+      // Состав вишлиста на месте.
+      expect(await screen.findByRole('link', { name: 'Наушники' })).toBeDefined();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
 });

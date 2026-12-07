@@ -331,19 +331,22 @@ describe('Layout: навигация F4, события', () => {
   });
 
   it.each(['ru', 'en'] as const)(
-    'F4 T064, T065, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.events на /events (%s)',
+    'F4 T064, T065, F5 T022, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.shared, nav.events на /events (%s)',
     async (language) => {
       await i18n.changeLanguage(language);
       renderLayout(signOutSuccess, { ...ME, profile: { ...ME.profile, language } });
 
       const nav = await screen.findByRole('navigation', { name: text(language, 'nav.label') });
       const links = within(nav).getAllByRole('link');
-      expect(links.slice(1, 4).map((link) => link.getAttribute('href'))).toEqual([
+      // F5 T022: «Открытые мне» (`/shared`) — между «Мои вишлисты» и «События»
+      // (specs/006-wishlist-access/contracts/api.md, «Страницы web»; ✅ Q-58).
+      expect(links.slice(1, 5).map((link) => link.getAttribute('href'))).toEqual([
         '/wishes',
         '/wishlists',
+        '/shared',
         '/events',
       ]);
-      expect(links[3]?.textContent.trim()).toBe(text(language, 'nav.events'));
+      expect(links[4]?.textContent.trim()).toBe(text(language, 'nav.events'));
     },
   );
 
@@ -356,5 +359,43 @@ describe('Layout: навигация F4, события', () => {
 
   it('F4 T064 N-UX-04: подпись nav.events различается между ru и en', () => {
     expect(text('ru', 'nav.events')).not.toBe(text('en', 'nav.events'));
+  });
+});
+
+// F5 T022 · User Story 1, сценарий 5: пункт навигации «Открытые мне» (FR-008; contracts/api.md,
+// «Страницы web»: «Навигация `Layout`: «Открытые мне» (`/shared`) — после «Мои вишлисты»»; ✅ Q-58).
+describe('Layout: навигация F5', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T022 FR-008, ✅ Q-58: ссылка nav.shared на /shared — сразу после nav.wishlists (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderLayout(signOutSuccess, { ...ME, profile: { ...ME.profile, language } });
+
+      const nav = await screen.findByRole('navigation', { name: text(language, 'nav.label') });
+      const links = within(nav).getAllByRole('link');
+      const wishlists = links.findIndex((link) => link.getAttribute('href') === '/wishlists');
+      expect(wishlists).toBeGreaterThan(0);
+      const shared = links[wishlists + 1];
+      expect(shared?.getAttribute('href')).toBe('/shared');
+      expect(shared?.textContent.trim()).toBe(text(language, 'nav.shared'));
+    },
+  );
+
+  it.each(['member', 'admin'] as const)(
+    'F5 T022 FR-008: ссылка nav.shared есть у %s',
+    async (role) => {
+      renderLayout(signOutSuccess, { ...ME, role });
+
+      const link = await screen.findByRole('link', { name: text('ru', 'nav.shared') });
+      expect(link.getAttribute('href')).toBe('/shared');
+    },
+  );
+
+  it('F5 T022 N-UX-04: подпись nav.shared различается между ru и en', () => {
+    expect(text('ru', 'nav.shared')).not.toBe(text('en', 'nav.shared'));
   });
 });

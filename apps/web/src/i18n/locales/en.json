@@ -7,6 +7,7 @@
     "label": "Main navigation",
     "wishes": "My wishes",
     "wishlists": "My wishlists",
+    "shared": "Shared with me",
     "events": "Events",
     "invitations": "Invitations",
     "settings": "Settings",
@@ -146,7 +147,8 @@
     "list": {
       "title": "My wishlists",
       "create": "Create wishlist",
-      "empty": "No wishlists yet. Create your first one."
+      "empty": "No wishlists yet. Create your first one.",
+      "open": "Shared"
     },
     "new": {
       "title": "New wishlist"
@@ -190,6 +192,31 @@
     "wishBlock": {
       "title": "Wishlists",
       "empty": "No wishlists yet."
+    },
+    "access": {
+      "title": "Access",
+      "recipients": "Shared with",
+      "noRecipients": "This wishlist is not shared with anyone yet.",
+      "candidates": "Share with family members",
+      "noCandidates": "No one to share with: the wishlist is already shared with every family member.",
+      "open": "Share"
+    }
+  },
+  "shared": {
+    "list": {
+      "title": "Shared with me",
+      "empty": "No wishlists have been shared with you yet.",
+      "loadMore": "Show more"
+    },
+    "owner": "Owner: {{name}}",
+    "view": {
+      "empty": "This wishlist has no wishes yet.",
+      "loadMore": "Show more wishes",
+      "backToList": "Back to shared wishlists"
+    },
+    "wish": {
+      "showDescription": "Show description",
+      "hideDescription": "Hide description"
     }
   },
   "events": {

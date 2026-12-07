@@ -246,3 +246,21 @@ export function localDay(offsetDays = 0): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+// F5 S-10, R-17: пользовательская строка изолирована от окружающего текста — элемент, текст которого
+// ровно `value`, — `<bdi>` или с `unicode-bidi: isolate`. Строки до F5 могут содержать U+202E:
+// без изоляции символ меняет порядок соседнего текста. Изолирующий элемент — сама строка, а не
+// строка вместе с соседним текстом.
+export function expectBidiIsolated(value: string, container: ParentNode = document.body): void {
+  const candidates = Array.from(container.querySelectorAll<HTMLElement>('*')).filter(
+    (element) => element.textContent === value,
+  );
+  expect(candidates.length, `нет элемента с текстом «${value}»`).toBeGreaterThan(0);
+  const isolated = candidates.some(
+    (element) =>
+      element.tagName === 'BDI' ||
+      element.style.unicodeBidi === 'isolate' ||
+      getComputedStyle(element).unicodeBidi === 'isolate',
+  );
+  expect(isolated, `строка «${value}» не в <bdi> и без unicode-bidi: isolate`).toBe(true);
+}

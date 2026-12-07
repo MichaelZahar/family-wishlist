@@ -14,3 +14,9 @@ export const wishlistPoolQueryKey = (wishlistId: string) =>
 export const wishWishlistsQueryKey = (wishId: string) => ['wishes', wishId, 'wishlists'] as const;
 export const eventsQueryKey = ['events'] as const;
 export const eventQueryKey = (eventId: string) => ['events', eventId] as const;
+// Доступ к вишлисту и открытые вишлисты (F5, R-17). `['shared']` — список «Открытые мне»;
+// `['shared', wishlistId]` — открытый вишлист.
+export const wishlistAccessQueryKey = (wishlistId: string) =>
+  ['wishlists', wishlistId, 'access'] as const;
+export const sharedWishlistsQueryKey = ['shared'] as const;
+export const sharedWishlistQueryKey = (wishlistId: string) => ['shared', wishlistId] as const;
