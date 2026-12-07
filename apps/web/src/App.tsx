@@ -10,6 +10,7 @@ import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
+import { GuestWishlistPage } from './pages/GuestWishlistPage';
 import { InvitationsPage } from './pages/InvitationsPage';
 import { InvitePage } from './pages/InvitePage';
 import { Layout } from './pages/Layout';
@@ -65,6 +66,8 @@ export function AppRoutes() {
           <Route path="/events/:eventId/edit" element={<EventEditPage />} />
         </Route>
       </Route>
+      {/* Гостевой просмотр (R-6, R-17): без входа, без `SessionLayout`; `/S` — не гостевая (S-6). */}
+      <Route path="/s" caseSensitive element={<GuestWishlistPage />} />
       <Route path="/invite" element={<InvitePage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />

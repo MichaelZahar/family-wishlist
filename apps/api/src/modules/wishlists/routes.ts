@@ -28,11 +28,12 @@ const wishlistParamsSchema = z.object({ wishlistId: z.string() });
 const wishlistWishParamsSchema = z.object({ wishlistId: z.string(), wishId: z.string() });
 const wishParamsSchema = z.object({ wishId: z.string() });
 
-// L-6. Курсор проверяет схема query до обработчика: невалидный — 400 и без сессии (R-2, R-5).
+// L-6 и G-1 F5. Курсор проверяет схема query до обработчика: невалидный — 400 и без сессии
+// (R-2, R-5).
 // Ошибка длины (too_big) — единственная: invalid_format к ней не добавляется. Значение курсора
 // в issue не попадает.
 const WISHES_CURSOR_MAX = 32;
-const wishesQuerySchema = wishlistWishesQuerySchema.superRefine(({ cursor }, ctx) => {
+export const wishesQuerySchema = wishlistWishesQuerySchema.superRefine(({ cursor }, ctx) => {
   if (cursor === undefined || cursor.length === 0 || cursor.length > WISHES_CURSOR_MAX) return;
   if (decodePositionCursor(cursor) === null) {
     ctx.addIssue({

@@ -16,6 +16,7 @@ import {
   addToWishlist,
   createEvent,
   createFamily,
+  createShareLink,
   createWish,
   createWishlist,
   resetDb,
@@ -29,7 +30,8 @@ import {
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 
-// F5 T031 · User Story 2, столбец «Получатель». Источник: specs/006-wishlist-access/tasks.md T031;
+// F5 T031, T043 · User Story 2, столбец «Получатель». Источник: specs/006-wishlist-access/tasks.md
+// T031, T043 (L-14, L-15; факт ссылки получателю не раскрывается — US2 сценарий 5);
 // spec.md US2 (сценарии 3…5), Edge Cases («Роль получателя изменена»), FR-014, FR-037, ✅ Q-12,
 // ✅ Q-64; research.md R-22 («Столбец „Получатель“ (API)»), S-1, D1; docs/permissions.md,
 // «Пул желаний», «Вишлисты», «События и напоминания», столбец «Получатель»; AC-8.
@@ -158,6 +160,19 @@ const OWNER_WISHLIST_ROUTES: OwnerRoute[] = [
       url: `/api/wishlists/${s.wishlistId}/shares/${s.coRecipient.profileId}`,
     }),
   },
+  // F5 T043: ссылка не создаётся и активная не отзывается — снимок БД без изменений.
+  {
+    id: 'L-14',
+    cell: '«Вишлисты» × «Создать / отозвать ссылку» ❌ (выпустить)',
+    ok: 201,
+    request: (s) => ({ method: 'POST', url: `/api/wishlists/${s.wishlistId}/link` }),
+  },
+  {
+    id: 'L-15',
+    cell: '«Вишлисты» × «Создать / отозвать ссылку» ❌ (отозвать)',
+    ok: 204,
+    request: (s) => ({ method: 'DELETE', url: `/api/wishlists/${s.wishlistId}/link` }),
+  },
 ];
 
 // Роут над желанием или событием владельца: `id` желаний — из ответа SH-2, `id` события — из
@@ -278,6 +293,8 @@ describe('F5 T031 US2: столбец «Получатель» (R-22, AC-8, FR-0
     await addToWishlist(ctx, { wishlistId: list.id, wishId: second.id, familyId: family.id });
     await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
     await shareWishlist(ctx, { family, wishlistId: list.id, profileId: coRecipient.profileId });
+    // T043: вишлист открыт и по ссылке — L-15 получателя её не отзывает.
+    await createShareLink(ctx, { family, wishlistId: list.id });
 
     const ownWish = await createWish(ctx, { family, profileId: recipient.profileId });
     const ownExtraWish = await createWish(ctx, { family, profileId: recipient.profileId });
@@ -480,6 +497,46 @@ describe('F5 T031 US2: столбец «Получатель» (R-22, AC-8, FR-0
       }
     });
   });
+
+  describe.each(WHO)(
+    'факт ссылки получателю не раскрывается — %s (US2 сценарий 5, T043)',
+    (who) => {
+      it(`F5 T043 US2 сценарий 5, FR-013, ✅ Q-64 (${who}): владелец выпускает и отзывает ссылку через L-14, L-15 — ответы SH-1, SH-2 получателю не меняются, L-11 получателю → 404`, async () => {
+        const s = await setup(who);
+        const read = async () => [
+          (await send({ method: 'GET', url: '/api/shared-wishlists' }, s.recipientCookie)).body,
+          (
+            await send(
+              { method: 'GET', url: `/api/shared-wishlists/${s.wishlistId}` },
+              s.recipientCookie,
+            )
+          ).body,
+        ];
+        const before = await read();
+
+        const issued = await send(
+          { method: 'POST', url: `/api/wishlists/${s.wishlistId}/link` },
+          s.ownerCookie,
+        );
+        expect(issued.statusCode).toBe(201);
+        expect(await read()).toEqual(before);
+        await expectDenied(
+          { method: 'GET', url: `/api/wishlists/${s.wishlistId}/access` },
+          s.recipientCookie,
+        );
+
+        const revoked = await send(
+          { method: 'DELETE', url: `/api/wishlists/${s.wishlistId}/link` },
+          s.ownerCookie,
+        );
+        expect(revoked.statusCode).toBe(204);
+        expect(await read()).toEqual(before);
+        for (const body of before) {
+          expect(body).not.toMatch(/share|link|token|isOpen|recipient/i);
+        }
+      });
+    },
+  );
 
   describe('смена роли получателя (Edge Cases, ✅ Q-12)', () => {
     it.each([

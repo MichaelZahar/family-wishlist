@@ -1,11 +1,14 @@
 import type { CurrencyCode } from '@family-wishlist/shared';
 import { useTranslation } from 'react-i18next';
 
-// Цена в валюте желания по языку интерфейса (research.md, R-7; FR-018, N-UX-05).
+// Цена в валюте желания по языку интерфейса (research.md, R-7; FR-018, N-UX-05). `locale` —
+// локаль `Intl` вместо языка интерфейса: гостевая страница `/s` форматирует по локали браузера
+// (specs/006-wishlist-access/research.md, R-17; FR-031).
 
 interface PriceProps {
   price: string | null;
   currency: CurrencyCode | null;
+  locale?: string | undefined;
 }
 
 function formatPrice(language: string, price: string, currency: CurrencyCode): string {
@@ -22,8 +25,10 @@ function formatPrice(language: string, price: string, currency: CurrencyCode): s
   }).format(price as `${number}`);
 }
 
-export function Price({ price, currency }: PriceProps) {
+export function Price({ price, currency, locale }: PriceProps) {
   const { i18n } = useTranslation();
   if (price === null || currency === null) return null;
-  return <span className="wish-price">{formatPrice(i18n.language, price, currency)}</span>;
+  return (
+    <span className="wish-price">{formatPrice(locale ?? i18n.language, price, currency)}</span>
+  );
 }

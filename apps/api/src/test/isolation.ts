@@ -73,6 +73,16 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
     route: 'DELETE /api/wishlists/:wishlistId/shares/:profileId',
     test: 'modules/wishlist-access/unshare.test.ts',
   },
+  // F5 L-14 · specs/006-wishlist-access/tasks.md T037, T047.
+  {
+    route: 'POST /api/wishlists/:wishlistId/link',
+    test: 'modules/wishlist-access/link-issue.test.ts',
+  },
+  // F5 L-15 · specs/006-wishlist-access/tasks.md T038, T047.
+  {
+    route: 'DELETE /api/wishlists/:wishlistId/link',
+    test: 'modules/wishlist-access/link-revoke.test.ts',
+  },
   // F5 SH-2 · specs/006-wishlist-access/tasks.md T021, T026.
   { route: 'GET /api/shared-wishlists/:wishlistId', test: 'modules/shared-wishlists/get.test.ts' },
 ];

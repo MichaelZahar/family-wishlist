@@ -1,10 +1,11 @@
 import type { WishlistAccess } from '@family-wishlist/shared';
-import { and, asc, eq, exists, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 
 import type { ProfileScope } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { member, profile, shareLink, wishlist, wishlistShare } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
+import type { Tx } from '../events/repository.js';
 
 // Доступ к вишлисту владельца (specs/006-wishlist-access/research.md, R-2, R-8, R-10;
 // data-model.md, «wishlist_share», «share_link»). Каждый метод принимает ProfileScope первым
@@ -151,6 +152,72 @@ async function unshareWishlist(
   return deleted.length > 0;
 }
 
+// Строка вишлиста области FOR NO KEY UPDATE (R-9, S-3): одновременные L-14 и L-15 одного вишлиста
+// выполняются по очереди. Вишлист вне области — null.
+async function lockWishlist(
+  tx: Tx,
+  scope: ProfileScope,
+  wishlistId: string,
+): Promise<{ id: string } | null> {
+  const [locked] = await tx
+    .select({ id: wishlist.id })
+    .from(wishlist)
+    .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
+    .for('no key update');
+
+  return locked ?? null;
+}
+
+// Отзыв активной ссылки вишлиста (R-9, S-2): время — statement_timestamp(), а не now() (начало
+// транзакции); GREATEST с created_at сохраняет share_link_revoked_check при любом источнике
+// времени. Строка остаётся (R-7).
+async function revokeActive(tx: Tx, scope: ProfileScope, wishlistId: string): Promise<void> {
+  await tx
+    .update(shareLink)
+    .set({ revokedAt: sql`GREATEST(statement_timestamp(), ${shareLink.createdAt})` })
+    .where(
+      and(
+        eq(shareLink.wishlistId, wishlistId),
+        eq(shareLink.familyId, scope.familyId),
+        isNull(shareLink.revokedAt),
+      ),
+    );
+}
+
+// L-14 (R-4, R-9; D-21, I-3), одна транзакция: блокировка вишлиста области, отзыв активной
+// ссылки, вставка новой с хешем токена. Токен в БД не попадает (I-4). Вишлист вне области — false.
+async function issueLink(
+  db: Db,
+  scope: ProfileScope,
+  wishlistId: string,
+  tokenHash: string,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const locked = await lockWishlist(tx, scope, wishlistId);
+    if (!locked) return false;
+
+    await revokeActive(tx, scope, locked.id);
+    await tx
+      .insert(shareLink)
+      .values({ wishlistId: locked.id, familyId: scope.familyId, tokenHash });
+
+    return true;
+  });
+}
+
+// L-15 (R-9, S-3), одна транзакция: блокировка вишлиста области, отзыв активной ссылки. Активной
+// ссылки нет — true, состояние не меняется. Вишлист вне области — false.
+async function revokeLink(db: Db, scope: ProfileScope, wishlistId: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const locked = await lockWishlist(tx, scope, wishlistId);
+    if (!locked) return false;
+
+    await revokeActive(tx, scope, locked.id);
+
+    return true;
+  });
+}
+
 export interface WishlistAccessRepository {
   getAccess(scope: ProfileScope, wishlistId: string): Promise<WishlistAccess | null>;
   shareWishlist(
@@ -159,6 +226,8 @@ export interface WishlistAccessRepository {
     profileIds: readonly string[],
   ): Promise<boolean>;
   unshareWishlist(scope: ProfileScope, wishlistId: string, profileId: string): Promise<boolean>;
+  issueLink(scope: ProfileScope, wishlistId: string, tokenHash: string): Promise<boolean>;
+  revokeLink(scope: ProfileScope, wishlistId: string): Promise<boolean>;
 }
 
 // Методы принимают ProfileScope первым аргументом; соединение с БД связано заранее.
@@ -169,5 +238,7 @@ export function createWishlistAccessRepository(db: Db): WishlistAccessRepository
       shareWishlist(db, scope, wishlistId, profileIds),
     unshareWishlist: (scope, wishlistId, profileId) =>
       unshareWishlist(db, scope, wishlistId, profileId),
+    issueLink: (scope, wishlistId, tokenHash) => issueLink(db, scope, wishlistId, tokenHash),
+    revokeLink: (scope, wishlistId) => revokeLink(db, scope, wishlistId),
   };
 }

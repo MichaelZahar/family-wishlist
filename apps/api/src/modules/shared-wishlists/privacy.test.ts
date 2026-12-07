@@ -3,13 +3,14 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { runWithProfileInput } from '../../auth/profile-context.js';
-import { member, profile, wishlistShare } from '../../db/schema/index.js';
+import { member, profile, shareLink, wishlistShare } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
   addToWishlist,
   createEvent,
   createFamily,
+  createShareLink,
   createTwoFamilies,
   createWish,
   createWishlist,
@@ -22,7 +23,7 @@ import {
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 
-// F5 T032 · User Story 2: приватность открытых вишлистов. Источник: specs/006-wishlist-access/
+// F5 T032, T043 · User Story 2: приватность открытых вишлистов. Источник: specs/006-wishlist-access/
 // tasks.md T032; spec.md US2 (сценарии 1, 2, 7, 8), Edge Cases («Получатель удалён из семьи и снова
 // приглашён»), FR-013, FR-038…FR-040, ✅ Q-41, ✅ Q-57; contracts/api.md SH-1, SH-2, L-11, L-12,
 // «Изоляция»; research.md R-2, R-22; D-01; AC-2, AC-3, AC-16, AC-17; N-SEC-02.
@@ -215,6 +216,43 @@ describe('F5 T032 US2: приватность открытых вишлисто�
 
       expect(await sharedIds(await sessionCookie(ctx, a.admin))).toEqual([listA.id]);
       expect(await sharedIds(await sessionCookie(ctx, b.admin))).toEqual([listB.id]);
+    });
+  });
+
+  describe('ссылка вишлиста другой семьи (F5 T043, US2 сценарий 7, AC-16)', () => {
+    it('F5 T043 AC-16, N-SEC-02, US2 сценарий 7: пользователь семьи Б — L-14 и L-15 на вишлист семьи А → 404, ссылок не создано и не отозвано; владелец А → 201', async () => {
+      const { a, b } = await createTwoFamilies(ctx);
+      const list = await ownerWishlist(a.family, a.member);
+      const existing = await createShareLink(ctx, { family: a.family, wishlistId: list.id });
+
+      for (const user of [b.admin, b.member]) {
+        const cookie = await sessionCookie(ctx, user);
+        for (const method of ['POST', 'DELETE'] as const) {
+          await expectIsolated({
+            app: ctx.app,
+            db: ctx.db,
+            actorCookie: cookie,
+            request: {
+              method,
+              url: `/api/wishlists/${list.id}/link`,
+              headers: { origin: ctx.config.appUrl },
+            },
+          });
+        }
+      }
+
+      const rows = await ctx.db.select().from(shareLink).where(eq(shareLink.wishlistId, list.id));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.id).toBe(existing.id);
+      expect(rows[0]?.revokedAt).toBeNull();
+
+      // Контроль: владелец семьи А выпускает ссылку.
+      const issued = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/wishlists/${list.id}/link`,
+        headers: { cookie: await sessionCookie(ctx, a.member), origin: ctx.config.appUrl },
+      });
+      expect(issued.statusCode).toBe(201);
     });
   });
 

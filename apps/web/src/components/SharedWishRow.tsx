@@ -10,7 +10,8 @@ import { WishUrl } from './WishUrl';
 // research.md, R-17; FR-011, FR-012, FR-015). Страницы желания и действий изменения нет. Описание
 // свёрнуто: до раскрытия оно в элементе с `hidden`. Название, магазин и описание — в `<bdi>`:
 // строки до F5 могут содержать U+202E (S-10). Картинка — `WishImage` (ADR-008, C24).
-export function SharedWishRow({ wish }: { wish: SharedWish }) {
+// `locale` — локаль цены на `/s` (R-17, FR-031); без него — язык интерфейса.
+export function SharedWishRow({ wish, locale }: { wish: SharedWish; locale?: string | undefined }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const descriptionId = useId();
@@ -33,7 +34,7 @@ export function SharedWishRow({ wish }: { wish: SharedWish }) {
         )}
         {wish.price !== null && (
           <p className="item-line">
-            <Price price={wish.price} currency={wish.currency} />
+            <Price price={wish.price} currency={wish.currency} locale={locale} />
           </p>
         )}
         {wish.url !== null && (

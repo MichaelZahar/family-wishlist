@@ -15,6 +15,9 @@ const ASSETS_DIR = 'assets';
 const ASSETS_CACHE = 'public, max-age=31536000, immutable';
 // `index.html` ссылается на текущие имена файлов: браузер проверяет его при каждом открытии.
 const INDEX_CACHE = 'no-cache';
+// Гостевая страница: токен ссылки — во фрагменте адреса (specs/006-wishlist-access/research.md,
+// R-14, S-6; ADR-009). Путь сравнивается раскодированным и с учётом регистра, как маршрут web.
+const GUEST_PAGE_PATH = '/s';
 
 function cacheControlFor(root: string, filePath: string): string {
   const [first] = relative(root, filePath).split(sep);
@@ -35,7 +38,14 @@ export async function registerStatic(app: FastifyInstance, webDistDir: string): 
     index: [INDEX_FILE],
     serveDotFiles: false,
     cacheControl: false,
+    // Вызывается и для `reply.sendFile` из `spaFallback` (@fastify/static 11.0.0). Для `/s` и путей
+    // под ним `keepCacheControl` не вызывается: глобальный хук ставит `no-store` (FR-028, R-14).
     setHeaders: (reply, filePath) => {
+      if (isUnderPath(reply.request.url, GUEST_PAGE_PATH)) {
+        reply.header('x-robots-tag', 'noindex');
+        return;
+      }
+
       reply.header('cache-control', cacheControlFor(root, filePath));
       keepCacheControl(reply);
     },

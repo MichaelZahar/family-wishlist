@@ -31,10 +31,13 @@ import { buildLoggerOptions } from './plugins/errors.js';
 import { createTestApp, type TestApp } from './test/app.js';
 import {
   addMember,
+  addToWishlist,
   createEvent,
   createFamily,
+  createShareLink,
   createWish,
   createWishlist,
+  invitationTokenHash,
   resetDb,
   sessionCookie,
 } from './test/factories.js';
@@ -1413,4 +1416,152 @@ describe('F4 T076 вишлисты L-1…L-10 и события EV-1…EV-5: в 
       'токен сессии из БД': sessionRows.map((row) => row.token),
     });
   });
+});
+
+// F5 T044 (R-15; FR-030, SC-007; C14): G-1 с токеном ссылки в заголовке `Authorization` при 200,
+// 404, 429 и 500 (ошибка БД при поиске ссылки: запрос с хешем токена в параметрах заменяется
+// запросом, текст ошибки которого содержит этот параметр). Токена и его хеша нет в выводе логгера и
+// `console`. Токены — значения фабрики (C14).
+describe('F5 T044 G-1: в логах нет токена ссылки и его хеша (R-15, FR-030, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+  const GUEST_URL = '/api/public/wishlist';
+  const GUEST_LIMIT = 60;
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function guest(token: string, ip: string) {
+    return ctx.app.inject({
+      method: 'GET',
+      url: GUEST_URL,
+      headers: { authorization: `Bearer ${token}` },
+      remoteAddress: ip,
+    });
+  }
+
+  function output(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  // Запрос к БД с хешем токена в параметрах падает: текст ошибки Postgres содержит значение
+  // параметра (`invalid input syntax for type integer: "<хеш>"`).
+  // Возвращает число подменённых запросов и функцию отмены подмены.
+  function failLinkLookup(hash: string) {
+    const pool = ctx.db.$client;
+    const original: unknown = Reflect.get(pool, 'query');
+    const query = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+    const state = { failed: 0 };
+
+    Reflect.set(pool, 'query', (...args: unknown[]) => {
+      const values = (Array.isArray(args[1]) ? args[1] : []) as unknown[];
+      const index = values.indexOf(hash);
+      if (index === -1) return query(...args);
+
+      state.failed += 1;
+      const columns = values.map((_value, at) =>
+        at === index ? `$${at + 1}::text::int` : `$${at + 1}::text`,
+      );
+      return query({ text: `SELECT ${columns.join(', ')}` }, values);
+    });
+
+    return {
+      state,
+      restore: () => {
+        Reflect.set(pool, 'query', original);
+      },
+    };
+  }
+
+  it(
+    'F5 T044 R-15, FR-030, SC-007: G-1 → 200, 404 (отозванный и несуществующий), 429, 500 — в логах и console нет токенов и их хешей',
+    { timeout: 30_000 },
+    async () => {
+      const { family, admin } = await createFamily(ctx);
+      const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+      const wish = await createWish(ctx, { family, profileId: admin.profileId });
+      await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+      const revoked = await createShareLink(ctx, {
+        family,
+        wishlistId: list.id,
+        revokedAt: new Date(Date.now() - 60_000),
+      });
+      const active = await createShareLink(ctx, { family, wishlistId: list.id });
+      const unknown = 'LeAkT044unknownToken0123456789abcdefghijkl';
+      let requests = 0;
+
+      expect((await guest(active.token, '198.51.100.201')).statusCode).toBe(200);
+      expectEnvelope(await guest(revoked.token, '198.51.100.202'), 404, 'NOT_FOUND');
+      expectEnvelope(await guest(unknown, '198.51.100.203'), 404, 'NOT_FOUND');
+      requests += 3;
+
+      for (let attempt = 1; attempt <= GUEST_LIMIT; attempt += 1) {
+        await guest(active.token, '198.51.100.204');
+      }
+      expectEnvelope(await guest(active.token, '198.51.100.204'), 429, 'RATE_LIMITED');
+      requests += GUEST_LIMIT + 1;
+
+      const failing = failLinkLookup(invitationTokenHash(active.token));
+      try {
+        expectEnvelope(await guest(active.token, '198.51.100.205'), 500, 'INTERNAL_ERROR');
+      } finally {
+        failing.restore();
+      }
+      requests += 1;
+      expect(failing.state.failed).toBeGreaterThan(0);
+
+      // Каждый запрос дошёл до логгера; ошибка 500 записана.
+      const lines = chunks
+        .join('')
+        .split('\n')
+        .filter((line) => line !== '')
+        .map((line) => JSON.parse(line) as { msg?: string; req?: unknown });
+      expect(lines.filter((line) => line.req !== undefined).length).toBe(requests);
+      expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+      expect(lines.some((line) => line.msg === 'необработанная ошибка')).toBe(true);
+
+      const secrets = [active.token, revoked.token, unknown].flatMap((token) => [
+        token,
+        invitationTokenHash(token),
+      ]);
+      for (const [name, text] of Object.entries(output())) {
+        for (const [index, value] of secrets.entries()) {
+          // Сообщение без значения: секрет в отчёт о падении не попадает.
+          expect(text.includes(value), `${name}: найден токен или хеш №${index + 1}`).toBe(false);
+        }
+      }
+    },
+  );
 });

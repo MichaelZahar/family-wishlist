@@ -1,7 +1,9 @@
 import {
   membersResponseSchema,
+  shareLinkCreatedSchema,
   wishlistAccessSchema,
   type MembersResponse,
+  type ShareLinkCreated,
   type WishlistAccess,
 } from '@family-wishlist/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,8 +11,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from './client';
 import { familyMembersQueryKey, wishlistAccessQueryKey, wishlistsQueryKey } from './query-keys';
 
-// Доступ к вишлисту: получатели и открытие участникам
-// (specs/006-wishlist-access/contracts/api.md, L-11, L-12; research.md, R-17).
+// Доступ к вишлисту: получатели, открытие участникам и ссылка для гостя
+// (specs/006-wishlist-access/contracts/api.md, L-11, L-12, L-14, L-15; research.md, R-9, R-17).
 
 // `wishlistId` уходит как есть: формат проверяет API, ответ — `404`.
 function accessPath(wishlistId: string): string {
@@ -33,6 +35,18 @@ async function shareWishlist(wishlistId: string, profileIds: string[]): Promise<
   });
 }
 
+// L-14: без тела; ответ `201 { url }` — ссылка с токеном, показывается один раз (FR-017).
+async function issueLink(wishlistId: string): Promise<ShareLinkCreated> {
+  return shareLinkCreatedSchema.parse(
+    await apiFetch<unknown>(`${accessPath(wishlistId)}/link`, { method: 'POST' }),
+  );
+}
+
+// L-15: без тела, `204`.
+async function revokeLink(wishlistId: string): Promise<void> {
+  await apiFetch<undefined>(`${accessPath(wishlistId)}/link`, { method: 'DELETE' });
+}
+
 // L-11: получатели и состояние ссылки; только владелец.
 export function useWishlistAccess(wishlistId: string) {
   return useQuery({
@@ -49,15 +63,44 @@ export function useFamilyMembers() {
 // L-12: после открытия устарели `isOpen` вишлистов и блок «Доступ» (R-17). `404` — участник уже не
 // в семье или вишлист удалён в другой вкладке: кэш так же устарел.
 export function useShareWishlist(wishlistId: string) {
+  const refresh = useRefreshAccess(wishlistId);
+  return useMutation({
+    mutationFn: (profileIds: string[]) => shareWishlist(wishlistId, profileIds),
+    onSuccess: refresh,
+    onError: refresh,
+  });
+}
+
+// После L-12…L-15 устарели `isOpen` вишлистов и блок «Доступ» (R-17).
+function useRefreshAccess(wishlistId: string) {
   const queryClient = useQueryClient();
-  async function refresh() {
+  return async function refresh() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: wishlistsQueryKey }),
       queryClient.invalidateQueries({ queryKey: wishlistAccessQueryKey(wishlistId) }),
     ]);
-  }
+  };
+}
+
+// L-14: «Выпустить ссылку» и «Новая ссылка». Ответ с токеном не остаётся в кэше мутаций (S-11,
+// R-15): вызывающий забирает `url` в состояние компонента и сразу вызывает `reset()`; `gcTime: 0`
+// удаляет мутацию из `MutationCache` без наблюдателя. Ошибка — тоже инвалидация: `429` и `404`
+// не меняют ссылку, но блок мог устареть в другой вкладке.
+export function useIssueLink(wishlistId: string) {
+  const refresh = useRefreshAccess(wishlistId);
   return useMutation({
-    mutationFn: (profileIds: string[]) => shareWishlist(wishlistId, profileIds),
+    mutationFn: () => issueLink(wishlistId),
+    gcTime: 0,
+    onSuccess: refresh,
+    onError: refresh,
+  });
+}
+
+// L-15: «Отозвать ссылку».
+export function useRevokeLink(wishlistId: string) {
+  const refresh = useRefreshAccess(wishlistId);
+  return useMutation({
+    mutationFn: () => revokeLink(wishlistId),
     onSuccess: refresh,
     onError: refresh,
   });

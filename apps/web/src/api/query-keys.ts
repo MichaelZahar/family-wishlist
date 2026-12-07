@@ -20,3 +20,5 @@ export const wishlistAccessQueryKey = (wishlistId: string) =>
   ['wishlists', wishlistId, 'access'] as const;
 export const sharedWishlistsQueryKey = ['shared'] as const;
 export const sharedWishlistQueryKey = (wishlistId: string) => ['shared', wishlistId] as const;
+// Гостевой просмотр G-1 (F5, R-17): ключ без токена — токен не попадает в кэш запросов (R-15).
+export const publicWishlistQueryKey = ['public-wishlist'] as const;

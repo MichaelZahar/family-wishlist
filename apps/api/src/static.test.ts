@@ -91,6 +91,29 @@ describe('D1 статика web из API (WEB_DIST_DIR задана)', () => {
     },
   );
 
+  // F5 T044 (R-14, S-6; FR-028, AC-15): гостевая страница `/s` — `index.html` с заголовками
+  // защиты токена; путь сравнивается раскодированным и с учётом регистра; прочие пути SPA — как
+  // ADR-002. Проверка `/s` и негативных путей — в одном тесте: до T048 он падает на `/s`.
+  it('F5 T044 R-14, S-6, FR-028: /s, /s/x, /%73 → index.html, Cache-Control: no-store, X-Robots-Tag: noindex, Referrer-Policy: no-referrer; /S, /sx, /shared и прочие пути SPA — no-cache без X-Robots-Tag', async () => {
+    for (const url of ['/s', '/s/x', '/%73', '/s?x=1']) {
+      const response = await request('GET', url);
+
+      expect(response.statusCode, url).toBe(200);
+      expect(response.headers['content-type'], url).toMatch(/^text\/html/);
+      expect(response.body, url).toContain(INDEX_MARKER);
+      expect(response.headers['cache-control'], url).toBe('no-store');
+      expect(response.headers['x-robots-tag'], url).toBe('noindex');
+      expect(response.headers['referrer-policy'], url).toBe('no-referrer');
+    }
+
+    for (const url of ['/S', '/S/x', '/sx', '/shared', '/shared/x', '/', '/invite', '/wishlists']) {
+      const response = await request('GET', url);
+
+      expectIndexHtml(response);
+      expect(response.headers['x-robots-tag'], url).toBeUndefined();
+    }
+  });
+
   it('D1: SPA-fallback с query → index.html', async () => {
     expectIndexHtml(await request('GET', '/invite?x=1'));
   });

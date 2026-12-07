@@ -7,6 +7,7 @@ import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
+  createShareLink,
   createTwoFamilies,
   createWishlist,
   resetDb,
@@ -16,7 +17,7 @@ import {
 import { expectEnvelope } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 
-// F5 T024, C19, R-22 (L-11, L-12, L-13). Источник: specs/006-wishlist-access/tasks.md T024;
+// F5 T024, T042, C19, R-22 (L-11…L-15). Источник: specs/006-wishlist-access/tasks.md T024, T042;
 // contracts/api.md, «Общие правила» («403 FORBIDDEN — отказ assertCan … проверяется тестом с
 // подменой assertCan (C19)»), «Роуты» (столбец `assertCan`); research.md R-2, R-3, R-22. В F5 обе
 // роли имеют действия владельца: отказ `assertCan` получить можно только подменой. Мок действует на
@@ -77,6 +78,10 @@ async function setupFixture(ctx: TestApp) {
     wishlistId: otherFamily.id,
     profileId: b.member.profileId,
   });
+  // T042: активные ссылки — отказ L-14, L-15 их не отзывает (снимок БД без изменений).
+  await createShareLink(ctx, { family: a.family, wishlistId: own.id });
+  await createShareLink(ctx, { family: a.family, wishlistId: sameFamily.id });
+  await createShareLink(ctx, { family: b.family, wishlistId: otherFamily.id });
 
   return {
     own,
@@ -153,6 +158,26 @@ const PATH_ROUTES: RouteCase[] = [
     request: (fixture, wishlistId) => ({
       method: 'DELETE',
       url: `/api/wishlists/${wishlistId}/shares/${fixture.recipient.profileId}`,
+    }),
+  },
+  // F5 T042: L-14, L-15 (R-3, C19). Отказ assertCan — до формата параметра и поиска: ссылка не
+  // выпускается и не отзывается (БД без изменений).
+  {
+    route: 'L-14 POST /api/wishlists/:wishlistId/link',
+    action: 'shareLink.edit',
+    successStatus: 201,
+    request: (_fixture, wishlistId) => ({
+      method: 'POST',
+      url: `/api/wishlists/${wishlistId}/link`,
+    }),
+  },
+  {
+    route: 'L-15 DELETE /api/wishlists/:wishlistId/link',
+    action: 'shareLink.edit',
+    successStatus: 204,
+    request: (_fixture, wishlistId) => ({
+      method: 'DELETE',
+      url: `/api/wishlists/${wishlistId}/link`,
     }),
   },
 ];

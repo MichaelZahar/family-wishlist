@@ -7,11 +7,27 @@ import {
 } from '@family-wishlist/shared';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import i18n from '../i18n';
-import { expectBidiIsolated, jsonBody, requestsTo, text, writeRequests } from '../test/page';
-import { jsonResponse, makeMe, renderWithProviders } from '../test/render';
+import {
+  expectBidiIsolated,
+  expectNoBody,
+  expectNotInMarkup,
+  expectNotPersisted,
+  findButton,
+  findDialog,
+  findInput,
+  jsonBody,
+  queryDialog,
+  removeClipboard,
+  requestsTo,
+  stubClipboard,
+  text,
+  writeRequests,
+  type Language,
+} from '../test/page';
+import { errorResponse, jsonResponse, makeMe, renderWithProviders } from '../test/render';
 import { WishlistAccess } from './WishlistAccess';
 
 // F5 T022 · User Story 1, блок «Доступ» на странице вишлиста, часть получателей: L-11
@@ -239,5 +255,335 @@ describe('WishlistAccess: получатели', () => {
 
     await screen.findByText(spoofed);
     expectBidiIsolated(spoofed);
+  });
+});
+
+// F5 T046 · User Story 3 (сценарий 2), блок ссылки в «Доступе»: L-14
+// `POST /api/wishlists/:wishlistId/link`, L-15 `DELETE /api/wishlists/:wishlistId/link`
+// (FR-017, FR-020, FR-021; contracts/api.md, «Страницы web», «Ключи i18n» `wishlists.access.link.*`;
+// research.md R-9, R-15, R-17; ✅ Q-56, ✅ S-8, S-11). Ссылки нет — «Выпустить ссылку» без
+// подтверждения; ссылка активна — «Новая ссылка» и «Отозвать ссылку» через `ConfirmDialog`. Ответ
+// L-14 показывается один раз в `SecretLinkPanel` и не остаётся в кэше запросов и мутаций.
+// Токен — фиктивный формат R-4 (C14).
+describe('WishlistAccess: ссылка для гостя', () => {
+  const LINK_PATH = `/api/wishlists/${WISHLIST_ID}/link`;
+  const ORIGIN = 'https://app.example.test';
+  const TOKEN_1 = 'fake-guest-token-DDDDDDDDDDDDDDDDDDDDDDDDDD';
+  const TOKEN_2 = 'fake-guest-token-EEEEEEEEEEEEEEEEEEEEEEEEEE';
+  const URL_1 = `${ORIGIN}/s#${TOKEN_1}`;
+  const URL_2 = `${ORIGIN}/s#${TOKEN_2}`;
+
+  function link(key: string): string {
+    return text('ru', `wishlists.access.link.${key}`);
+  }
+
+  // Состояние ссылки меняется L-14 и L-15: перезапрос L-11 видит новое `link.active`.
+  function renderLinkBlock(
+    options: { active?: boolean; issue?: (call: number) => Response; urls?: string[] } = {},
+  ) {
+    let active = options.active ?? false;
+    let issued = 0;
+    const urls = options.urls ?? [URL_1, URL_2];
+    const result = renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} />, {
+      me: ME,
+      handlers: {
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, wishlistAccessSchema.parse({ recipients: [], link: { active } })),
+        'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+        [`POST ${LINK_PATH}`]: () => {
+          issued += 1;
+          const custom = options.issue?.(issued);
+          if (custom) return custom;
+          active = true;
+          return jsonResponse(201, { url: urls[issued - 1] ?? URL_2 });
+        },
+        [`DELETE ${LINK_PATH}`]: () => {
+          active = false;
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+    return result;
+  }
+
+  function accessSection(language: Language): HTMLElement {
+    const heading = screen.getByRole('heading', {
+      name: text(language, 'wishlists.access.title'),
+    });
+    const section = heading.closest('section');
+    expect(section, 'блок «Доступ» — <section>').not.toBeNull();
+    return section as HTMLElement;
+  }
+
+  function linkField(): HTMLInputElement | null {
+    const field = screen.queryByLabelText(link('panelLink'));
+    return field instanceof HTMLInputElement ? field : null;
+  }
+
+  // Секрет не остаётся ни в кэше запросов, ни в кэше мутаций (S-11).
+  function expectNotCached(secret: string, queryClient: QueryClient): void {
+    expectNotPersisted(secret, queryClient);
+    const mutations = queryClient
+      .getMutationCache()
+      .getAll()
+      .map((mutation) => JSON.stringify(mutation.state));
+    expect(mutations.join('\n')).not.toContain(secret);
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+    stubClipboard();
+  });
+
+  afterEach(() => {
+    removeClipboard();
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T046 FR-016, «Ключи i18n»: ссылки нет — заголовок link.title, текст link.none и «Выпустить ссылку»; «Новой ссылки» и «Отозвать ссылку» нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderLinkBlock();
+
+      expect(await screen.findByText(text(language, 'wishlists.access.link.none'))).toBeDefined();
+      expect(
+        screen.getByRole('heading', { name: text(language, 'wishlists.access.link.title') }),
+      ).toBeDefined();
+      expect(
+        screen.getByRole('button', { name: text(language, 'wishlists.access.link.issue') }),
+      ).toBeDefined();
+      for (const key of ['reissue', 'revoke']) {
+        expect(
+          screen.queryByRole('button', { name: text(language, `wishlists.access.link.${key}`) }),
+        ).toBeNull();
+      }
+      expect(screen.queryByText(text(language, 'wishlists.access.link.active'))).toBeNull();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F5 T046 FR-016, FR-017, SC-001, ✅ Q-56: «Выпустить ссылку» без подтверждения — один POST L-14 без тела; SecretLinkPanel со ссылкой и «Копировать»', async () => {
+    expect(TOKEN_1).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const clipboard = stubClipboard();
+    const { fetchMock } = renderLinkBlock();
+
+    fireEvent.click(await findButton(link('issue')));
+
+    expect(queryDialog()).toBeNull();
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'POST', LINK_PATH)).toHaveLength(1);
+    });
+    expectNoBody(requestsTo(fetchMock, 'POST', LINK_PATH)[0]);
+    expect(writeRequests(fetchMock)).toEqual([`POST ${LINK_PATH}`]);
+
+    expect(await screen.findByRole('heading', { name: link('panelTitle') })).toBeDefined();
+    const field = await findInput(link('panelLink'));
+    expect(field.value).toBe(URL_1);
+    expect(field.readOnly).toBe(true);
+    expect(screen.getByText(link('panelHint'))).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: link('copy') }));
+    await waitFor(() => {
+      expect(clipboard).toHaveBeenCalledWith(URL_1);
+    });
+    expect(await screen.findByText(link('copied'))).toBeDefined();
+  });
+
+  it('F5 T046 FR-017, S-11, R-15: закрытие панели — ссылка больше не показывается; адреса нет в QueryCache, MutationCache, хранилищах и разметке; после перезапроса — link.active', async () => {
+    const { queryClient } = renderLinkBlock();
+
+    fireEvent.click(await findButton(link('issue')));
+    expect((await findInput(link('panelLink'))).value).toBe(URL_1);
+
+    fireEvent.click(screen.getByRole('button', { name: link('close') }));
+
+    await waitFor(() => {
+      expect(linkField()).toBeNull();
+    });
+    expect(await screen.findByText(link('active'))).toBeDefined();
+    await waitFor(() => {
+      expectNotCached(TOKEN_1, queryClient);
+    });
+    expectNotInMarkup(TOKEN_1);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T046 FR-020, FR-021: ссылка активна — текст link.active, «Новая ссылка» и «Отозвать ссылку»; «Выпустить ссылку» нет; адреса ссылки нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderLinkBlock({ active: true });
+
+      expect(await screen.findByText(text(language, 'wishlists.access.link.active'))).toBeDefined();
+      expect(
+        screen.getByRole('button', { name: text(language, 'wishlists.access.link.reissue') }),
+      ).toBeDefined();
+      expect(
+        screen.getByRole('button', { name: text(language, 'wishlists.access.link.revoke') }),
+      ).toBeDefined();
+      expect(
+        screen.queryByRole('button', { name: text(language, 'wishlists.access.link.issue') }),
+      ).toBeNull();
+      expect(screen.queryByText(text(language, 'wishlists.access.link.none'))).toBeNull();
+      expect(linkField()).toBeNull();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['reissue', 'reissueConfirmTitle', 'reissueConfirmText', 'reissueCancel'],
+    ['revoke', 'revokeConfirmTitle', 'revokeConfirmText', 'revokeCancel'],
+  ] as const)(
+    'F5 T046 Clarifications, N-UX-02: «%s» открывает ConfirmDialog; «Отмена» — без запроса, диалог закрыт, фокус на кнопке',
+    async (action, titleKey, textKey, cancelKey) => {
+      const { fetchMock } = renderLinkBlock({ active: true });
+      const opener = await findButton(link(action));
+      opener.focus();
+
+      fireEvent.click(opener);
+
+      const dialog = await findDialog(link(titleKey));
+      expect(dialog.textContent).toContain(link(textKey));
+      expect(writeRequests(fetchMock)).toEqual([]);
+
+      fireEvent.click(screen.getByRole('button', { name: link(cancelKey) }));
+
+      await waitFor(() => {
+        expect(queryDialog()).toBeNull();
+      });
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: link(action) }));
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(screen.getByText(link('active'))).toBeDefined();
+    },
+  );
+
+  it('F5 T046 FR-020, R-9: подтверждение «Новой ссылки» — один POST L-14; новая панель с новой ссылкой', async () => {
+    const { fetchMock } = renderLinkBlock({ active: true, urls: [URL_2] });
+
+    fireEvent.click(await findButton(link('reissue')));
+    await findDialog(link('reissueConfirmTitle'));
+    fireEvent.click(screen.getByRole('button', { name: link('reissueConfirm') }));
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'POST', LINK_PATH)).toHaveLength(1);
+    });
+    expectNoBody(requestsTo(fetchMock, 'POST', LINK_PATH)[0]);
+    expect(writeRequests(fetchMock)).toEqual([`POST ${LINK_PATH}`]);
+    expect((await findInput(link('panelLink'))).value).toBe(URL_2);
+    await waitFor(() => {
+      expect(queryDialog()).toBeNull();
+    });
+  });
+
+  it('F5 T046 FR-017, S-11: выпуск, закрытие панели, «Новая ссылка» — в панели только новая ссылка; после закрытия обоих адресов нет в кэше', async () => {
+    const { queryClient } = renderLinkBlock();
+
+    fireEvent.click(await findButton(link('issue')));
+    expect((await findInput(link('panelLink'))).value).toBe(URL_1);
+    fireEvent.click(screen.getByRole('button', { name: link('close') }));
+
+    fireEvent.click(await findButton(link('reissue')));
+    await findDialog(link('reissueConfirmTitle'));
+    fireEvent.click(screen.getByRole('button', { name: link('reissueConfirm') }));
+
+    expect((await findInput(link('panelLink'))).value).toBe(URL_2);
+    expectNotInMarkup(TOKEN_1);
+    fireEvent.click(screen.getByRole('button', { name: link('close') }));
+
+    await waitFor(() => {
+      expect(linkField()).toBeNull();
+    });
+    await waitFor(() => {
+      expectNotCached(TOKEN_1, queryClient);
+      expectNotCached(TOKEN_2, queryClient);
+    });
+  });
+
+  it('F5 T046 FR-021: подтверждение отзыва — один DELETE L-15 без тела; затем link.none и «Выпустить ссылку»', async () => {
+    const { fetchMock } = renderLinkBlock({ active: true });
+
+    fireEvent.click(await findButton(link('revoke')));
+    await findDialog(link('revokeConfirmTitle'));
+    fireEvent.click(screen.getByRole('button', { name: link('revokeConfirm') }));
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'DELETE', LINK_PATH)).toHaveLength(1);
+    });
+    expectNoBody(requestsTo(fetchMock, 'DELETE', LINK_PATH)[0]);
+    expect(writeRequests(fetchMock)).toEqual([`DELETE ${LINK_PATH}`]);
+    expect(await screen.findByText(link('none'))).toBeDefined();
+    expect(await findButton(link('issue'))).toBeDefined();
+    expect(linkField()).toBeNull();
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T046 ✅ S-8, R-13: 429 L-14 — errors.rateLimited в блоке «Доступ», панели ссылки нет, «Ссылка активна» не меняется (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderLinkBlock({
+        active: true,
+        issue: () => errorResponse(429, 'RATE_LIMITED'),
+      });
+
+      fireEvent.click(await findButton(text(language, 'wishlists.access.link.reissue')));
+      await findDialog(text(language, 'wishlists.access.link.reissueConfirmTitle'));
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: text(language, 'wishlists.access.link.reissueConfirm'),
+        }),
+      );
+
+      const message = await screen.findByText(text(language, 'errors.rateLimited'));
+      expect(message.closest('[role="alert"]')).not.toBeNull();
+      expect(accessSection(language).contains(message)).toBe(true);
+      expect(requestsTo(fetchMock, 'POST', LINK_PATH)).toHaveLength(1);
+      expect(screen.queryByLabelText(text(language, 'wishlists.access.link.panelLink'))).toBeNull();
+      expect(screen.getByText(text(language, 'wishlists.access.link.active'))).toBeDefined();
+      expect(
+        screen.getByRole('button', { name: text(language, 'wishlists.access.link.reissue') }),
+      ).toBeDefined();
+    },
+  );
+
+  it('F5 T046 ✅ S-8: 429 при первом выпуске — errors.rateLimited, панели нет, link.none остаётся', async () => {
+    renderLinkBlock({ issue: () => errorResponse(429, 'RATE_LIMITED') });
+
+    fireEvent.click(await findButton(link('issue')));
+
+    const message = await screen.findByText(text('ru', 'errors.rateLimited'));
+    expect(accessSection('ru').contains(message)).toBe(true);
+    expect(linkField()).toBeNull();
+    expect(screen.getByText(link('none'))).toBeDefined();
+  });
+
+  it("F5 T046 R-17: после L-14 инвалидируются ['wishlists'] и ['wishlists', id, 'access']", async () => {
+    const { fetchMock, queryClient } = renderLinkBlock();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    fireEvent.click(await findButton(link('issue')));
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'POST', LINK_PATH)).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(invalidates(invalidate, WISHLISTS_KEY)).toBe(true);
+      expect(invalidates(invalidate, ACCESS_KEY)).toBe(true);
+    });
+  });
+
+  it("F5 T046 R-17: после L-15 инвалидируются ['wishlists'] и ['wishlists', id, 'access']", async () => {
+    const { fetchMock, queryClient } = renderLinkBlock({ active: true });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    fireEvent.click(await findButton(link('revoke')));
+    await findDialog(link('revokeConfirmTitle'));
+    fireEvent.click(screen.getByRole('button', { name: link('revokeConfirm') }));
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'DELETE', LINK_PATH)).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(invalidates(invalidate, WISHLISTS_KEY)).toBe(true);
+      expect(invalidates(invalidate, ACCESS_KEY)).toBe(true);
+    });
   });
 });

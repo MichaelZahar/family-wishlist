@@ -6,10 +6,17 @@ import { OwnerName } from './OwnerName';
 import { SharedWishRow } from './SharedWishRow';
 
 // Событие открытого вишлиста: название и дата (FR-010, ✅ Q-59). Название — в `<bdi>` (S-10).
-export function SharedEventLine({ event }: { event: SharedEvent }) {
+export function SharedEventLine({
+  event,
+  locale,
+}: {
+  event: SharedEvent;
+  locale?: string | undefined;
+}) {
   return (
     <p className="item-line">
-      <bdi>{event.title}</bdi> · <EventDate date={event.date} yearly={event.yearly} />
+      <bdi>{event.title}</bdi> ·{' '}
+      <EventDate date={event.date} yearly={event.yearly} locale={locale} />
     </p>
   );
 }
@@ -20,6 +27,8 @@ interface SharedWishlistViewProps {
   hasNextPage: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+  // Локаль дат и цен гостевой страницы `/s` (R-17, FR-031); без неё — язык интерфейса.
+  locale?: string | undefined;
 }
 
 // Открытый вишлист для получателя (`/shared/:wishlistId`) и гостя (`/s`): название, имя владельца,
@@ -31,6 +40,7 @@ export function SharedWishlistView({
   hasNextPage,
   loadingMore,
   onLoadMore,
+  locale,
 }: SharedWishlistViewProps) {
   const { t } = useTranslation();
 
@@ -40,13 +50,13 @@ export function SharedWishlistView({
         <bdi>{wishlist.title}</bdi>
       </h1>
       <OwnerName name={wishlist.ownerDisplayName} />
-      {wishlist.event && <SharedEventLine event={wishlist.event} />}
+      {wishlist.event && <SharedEventLine event={wishlist.event} locale={locale} />}
       {wishes.length === 0 ? (
         <p>{t('shared.view.empty')}</p>
       ) : (
         <ul className="item-list">
           {wishes.map((wish) => (
-            <SharedWishRow key={wish.id} wish={wish} />
+            <SharedWishRow key={wish.id} wish={wish} locale={locale} />
           ))}
         </ul>
       )}
