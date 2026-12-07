@@ -53,16 +53,16 @@
 
 ## Роуты
 
-| #    | Метод и путь                                      | `assertCan`           | Тело или query       | Успех                         | Ошибки                     | Требования                    |
-| ---- | ------------------------------------------------- | --------------------- | -------------------- | ----------------------------- | -------------------------- | ----------------------------- |
-| L-11 | `GET /wishlists/:wishlistId/access`               | `wishlistAccess.view` | —                    | `200 WishlistAccess`          | `400`, `401`, `403`, `404` | FR-002, FR-017, FR-037        |
-| L-12 | `POST /wishlists/:wishlistId/shares`              | `wishlistShare.edit`  | `ShareWishlistInput` | `204`                         | `400`, `401`, `403`, `404` | FR-001, FR-003…FR-005, FR-037 |
-| L-13 | `DELETE /wishlists/:wishlistId/shares/:profileId` | `wishlistShare.edit`  | —                    | `204`                         | `400`, `401`, `403`, `404` | FR-006, FR-035, FR-037        |
-| L-14 | `POST /wishlists/:wishlistId/link`                | `shareLink.edit`      | —                    | `201 ShareLinkCreated`        | `400`, `401`, `403`, `404` | FR-016…FR-020, FR-037         |
-| L-15 | `DELETE /wishlists/:wishlistId/link`              | `shareLink.edit`      | —                    | `204`                         | `400`, `401`, `403`, `404` | FR-021, FR-035, FR-037        |
-| SH-1 | `GET /shared-wishlists`                           | `wishlist.view`       | query `{ cursor? }`  | `200 SharedWishlistsResponse` | `400`, `401`, `403`        | FR-008, FR-009, FR-036        |
-| SH-2 | `GET /shared-wishlists/:wishlistId`               | `wishlist.view`       | query `{ cursor? }`  | `200 SharedWishlistPage`      | `400`, `401`, `403`, `404` | FR-010…FR-015, FR-032, FR-036 |
-| G-1  | `GET /public/wishlist`                            | `wishlist.view`       | query `{ cursor? }`  | `200 SharedWishlistPage`      | `400`, `403`, `404`, `429` | FR-018, FR-023…FR-029, FR-036 |
+| #    | Метод и путь                                      | `assertCan`           | Тело или query       | Успех                         | Ошибки                            | Требования                    |
+| ---- | ------------------------------------------------- | --------------------- | -------------------- | ----------------------------- | --------------------------------- | ----------------------------- |
+| L-11 | `GET /wishlists/:wishlistId/access`               | `wishlistAccess.view` | —                    | `200 WishlistAccess`          | `400`, `401`, `403`, `404`        | FR-002, FR-017, FR-037        |
+| L-12 | `POST /wishlists/:wishlistId/shares`              | `wishlistShare.edit`  | `ShareWishlistInput` | `204`                         | `400`, `401`, `403`, `404`        | FR-001, FR-003…FR-005, FR-037 |
+| L-13 | `DELETE /wishlists/:wishlistId/shares/:profileId` | `wishlistShare.edit`  | —                    | `204`                         | `400`, `401`, `403`, `404`        | FR-006, FR-035, FR-037        |
+| L-14 | `POST /wishlists/:wishlistId/link`                | `shareLink.edit`      | —                    | `201 ShareLinkCreated`        | `400`, `401`, `403`, `404`, `429` | FR-016…FR-020, FR-037         |
+| L-15 | `DELETE /wishlists/:wishlistId/link`              | `shareLink.edit`      | —                    | `204`                         | `400`, `401`, `403`, `404`        | FR-021, FR-035, FR-037        |
+| SH-1 | `GET /shared-wishlists`                           | `wishlist.view`       | query `{ cursor? }`  | `200 SharedWishlistsResponse` | `400`, `401`, `403`               | FR-008, FR-009, FR-036        |
+| SH-2 | `GET /shared-wishlists/:wishlistId`               | `wishlist.view`       | query `{ cursor? }`  | `200 SharedWishlistPage`      | `400`, `401`, `403`, `404`        | FR-010…FR-015, FR-032, FR-036 |
+| G-1  | `GET /public/wishlist`                            | `wishlist.view`       | query `{ cursor? }`  | `200 SharedWishlistPage`      | `400`, `403`, `404`, `429`        | FR-018, FR-023…FR-029, FR-036 |
 
 Изменения роутов F4: L-1…L-4 отдают `Wishlist` с `isOpen` (FR-007). L-5 удаляет доступы и ссылки вишлиста каскадом (FR-033).
 
@@ -71,6 +71,7 @@
 - L-11: только владелец; получатель, член семьи, admin без владения — `404` (✅ Q-64).
 - L-12: каждый `profileId` ДОЛЖЕН быть взрослым профилем семьи актора, не владельцем; иначе `404`, ни один доступ не создан (FR-005, AC-9; R-8). Уже открытым профилям доступ не меняется (FR-004).
 - L-13: профиль не получатель этого вишлиста, профиль другой семьи или не-UUID — `404`. Подтверждения нет (Clarifications).
+- L-14: лимит — 30 запросов в час на пользователя (`docs/nfr.md`, раздел 2; `research.md`, R-13); 31-й — `429 RATE_LIMITED` с `Retry-After`, ссылка не выпускается и не отзывается. Порядок: `403 ORIGIN_NOT_ALLOWED` → `400` → `401` → `429` → `403 FORBIDDEN` → `404`.
 - L-14: активная ссылка отзывается, выпускается новая; ответ показывается один раз и не повторяется (FR-017, FR-020). Одновременные L-14 — одна активная ссылка, последней транзакции (D-21; R-9).
 - L-15: активной ссылки нет — `204`, состояние не меняется (Edge Cases).
 - SH-1: вишлисты, открытые профилю актора в его активной семье. Пусто — `{ wishlists: [], nextCursor: null }` (FR-009).
