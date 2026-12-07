@@ -13,6 +13,7 @@
 | [briefs/F2-wish-pool.md](briefs/F2-wish-pool.md) | Brief F2: пул желаний, R-WSH-01, AC-1…8 | Утверждён |
 | [briefs/F3-link-parsing.md](briefs/F3-link-parsing.md) | Brief F3: разбор ссылок, R-WSH-02…03, AC-1…16 | Утверждён |
 | [briefs/F4-wishlists.md](briefs/F4-wishlists.md) | Brief F4: вишлисты, R-LST-01…02, AC-1…17 | Утверждён |
+| [briefs/F5-wishlist-access.md](briefs/F5-wishlist-access.md) | Brief F5: доступ к вишлисту, R-LST-03…05, AC-1…19 | Утверждён |
 | [style-guide.md](style-guide.md) | Правила написания документации | Действует |
 | [process-log.md](process-log.md) | Журнал процесса: запись на фичу, предложения к конституции | F1: запись завершена, ретро проведено 2026-12-04; F2: implement, ревью, `/verify-spec` и финальная проверка завершены 2026-12-05; спека `Implemented`, PR #8; ретро проведено 2026-12-05; F3: implement, ревью, `/verify-spec` и финальная проверка завершены 2026-12-06; спека `Implemented`; запись T081 сделана; merge `main` с F4 — 2026-12-06; смержена, PR #12; ретро проведено 2026-12-07; F4: спека, план и задачи утверждены 2026-12-06; implement, ревью, `/verify-spec` и финальная проверка завершены 2026-12-06; спека `Implemented`, PR #10; ретро проведено 2026-12-06 |
 

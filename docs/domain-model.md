@@ -14,8 +14,8 @@
 | **Wish** | Желание | `id`, `family_id`, `owner_profile_id`, `title`, `description?`, `url?`, `price?`, `currency?`, `created_at`, `deleted_at?`; с F3: `image_url?`, `store?`, `parse_status` (not_parsed/success/partial/failed) (Q-25; `specs/004-link-parsing/data-model.md`) |
 | **Wishlist** | Подборка | `id`, `family_id`, `owner_profile_id`, `title`, `event_id?`, `created_at`; с F9: `status` (active/archived); описания нет (Q-39) |
 | **WishlistItem** | Желание в вишлисте | `wishlist_id`, `wish_id`, `family_id`, `position` — порядок добавления (Q-37) |
-| **WishlistShare** | Доступ пользователю | `wishlist_id`, `recipient_profile_id`, `created_at` |
-| **ShareLink** | Доступ по ссылке | `id`, `wishlist_id`, `token_hash`, `created_at`, `revoked_at?` |
+| **WishlistShare** | Доступ пользователю | `wishlist_id`, `recipient_profile_id`, `family_id`, `created_at` |
+| **ShareLink** | Доступ по ссылке | `id`, `wishlist_id`, `family_id`, `token_hash`, `created_at`, `revoked_at?`; срока нет (Q-65) |
 | **Reservation** | Бронь | `id`, `family_id`, `wish_id`, `reserver_profile_id?`, `guest_name?`, `guest_token_hash?`, `share_link_id?`, `status` (active/cancelled/gifted), `created_at` |
 | **Event** | Повод профиля | `id`, `family_id`, `profile_id`, `type` (birthday/anniversary/custom; holiday — с Holiday, Q-31), `title`, `date`, `yearly`, `created_at`; с F15: `holiday_id?` |
 | **Holiday** | Системный каталог праздников (без `family_id`, исключение из D-01); не в F4 (Q-31) | `id`, `title`, `date_rule`, `region?` |
@@ -34,7 +34,7 @@
 | Profile → Wishlist | 1 : N |
 | Wishlist ↔ Wish | N : M через WishlistItem (R-LST-02) |
 | Wishlist → WishlistShare | 1 : N |
-| Wishlist → ShareLink | 1 : N, активна ≤ 1 |
+| Wishlist → ShareLink | 1 : N, активна ≤ 1 (D-21) |
 | Wish → Reservation | 1 : N, активна ≤ 1 (R-RES-06) |
 | Profile → Event | 1 : N |
 | Holiday → Event | 1 : N (профиль добавляет праздник из каталога себе) |
@@ -60,6 +60,8 @@
 - **D-16.** Разовое событие (`yearly = false`) не получает дату раньше сегодняшней даты в UTC−12; у ежегодного дата любая (Q-33, Q-45).
 - **D-17.** У профиля ≤ 50 событий (Q-43).
 - **D-18.** Новая привязка вишлиста к разовому событию с датой раньше сегодняшней (по D-16) отклоняется; привязка, сделанная раньше, сохраняется (Q-44).
+- **D-21.** У вишлиста ≤ 1 ShareLink с пустым `revoked_at` (ADR-005).
+- **D-22.** WishlistShare и ShareLink удаляются физически вместе с вишлистом (D-14); WishlistShare — вместе с профилем получателя (`briefs/F5-wishlist-access.md`).
 
 ## 4. Жизненный цикл
 
@@ -107,3 +109,7 @@
 - ✅ Q-44 → новая привязка к прошедшему разовому событию отклоняется, прежняя сохраняется (D-18).
 - ✅ Q-45 → «сегодня» для проверки даты — дата в UTC−12 (D-16).
 - ✅ Q-46 → признак `yearly` задаёт пользователь; форма предлагает его по типу, сервер из типа не выводит.
+- ✅ Q-56 → А: ссылка показывается владельцу один раз при выпуске; в БД только хеш (D-08, `briefs/F5-wishlist-access.md`).
+- ✅ Q-57 → А: WishlistShare — только явно выбранным взрослым; новый участник доступа не получает.
+- ✅ Q-65 → А: у ShareLink нет срока; действует до отзыва, удаления вишлиста или архива (ADR-005).
+- ✅ Q-66 → А: получатель не скрывает и не отклоняет WishlistShare; поля для этого нет.
