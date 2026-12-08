@@ -198,7 +198,7 @@
       "recipients": "Shared with",
       "noRecipients": "This wishlist is not shared with anyone yet.",
       "candidates": "Share with family members",
-      "noCandidates": "No one to share with: the wishlist is already shared with every family member.",
+      "noCandidates": "No one to share with: there are no other members, or everyone already has access.",
       "open": "Share",
       "revoke": "Revoke access",
       "link": {

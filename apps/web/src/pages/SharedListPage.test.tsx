@@ -11,6 +11,7 @@ import {
   deferredResponse,
   eventDateText,
   expectBidiIsolated,
+  findAlert,
   findButton,
   requestsTo,
   respondInOrder,
@@ -19,7 +20,7 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
-import { jsonResponse, renderWithProviders } from '../test/render';
+import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
 import { SharedListPage } from './SharedListPage';
 
 // F5 T023 · User Story 1 (сценарии 2, 5, 6), страница «Открытые мне» `/shared`: SH-1
@@ -306,4 +307,42 @@ describe('SharedListPage F5 T065: следующие страницы (FR-036)',
     });
     expect(screen.getAllByRole('link', { name: BETA.title })).toHaveLength(1);
   });
+
+  // RV-7 (финальное ревью T076): ошибка следующей страницы SH-1 показывается текстом
+  // `errorMessageKey` в `role="alert"`; загруженные вишлисты остаются на месте.
+  const NEXT_PAGE_FAILURES: readonly (readonly [
+    string,
+    string,
+    () => Response | Promise<Response>,
+  ])[] = [
+    ['500 INTERNAL_ERROR', 'errors.generic', () => errorResponse(500, 'INTERNAL_ERROR')],
+    [
+      'сетевая ошибка',
+      'errors.generic',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ];
+
+  for (const language of ['ru', 'en'] as const) {
+    it.each(NEXT_PAGE_FAILURES)(
+      `F5 T076 RV-7, FR-036: «Показать ещё» — %s: текст %s в role="alert", загруженные вишлисты остаются (${language})`,
+      async (_case, key, failure) => {
+        await i18n.changeLanguage(language);
+        const { fetchMock } = renderPaged(
+          () => jsonResponse(200, page([ALPHA, BETA], CURSOR_1)),
+          failure,
+        );
+        await screen.findByRole('link', { name: ALPHA.title });
+
+        fireEvent.click(await findButton(text(language, 'shared.list.loadMore')));
+
+        await findAlert(text(language, key));
+        expect(requestsTo(fetchMock, 'GET', LIST_PATH)).toHaveLength(2);
+        expect(listTitles()).toEqual([ALPHA.title, BETA.title]);
+        expect(writeRequests(fetchMock)).toEqual([]);
+      },
+    );
+  }
 });

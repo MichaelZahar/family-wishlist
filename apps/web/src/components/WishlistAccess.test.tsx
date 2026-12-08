@@ -9,6 +9,8 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
+import { familyMembersQueryKey } from '../api/query-keys';
+import { meQueryKey } from '../auth/use-me';
 import i18n from '../i18n';
 import {
   expectBidiIsolated,
@@ -255,6 +257,31 @@ describe('WishlistAccess: получатели', () => {
 
     await screen.findByText(spoofed);
     expectBidiIsolated(spoofed);
+  });
+
+  // RV-6 (финальное ревью T076): владелец — текущий пользователь из E-2. E-2 упал — владелец
+  // неизвестен и не должен попасть в кандидаты (FR-002, «Страницы web»: «без владельца»).
+  it('F5 T076 RV-6, FR-002: E-2 GET /api/me отвечает 500 — флажка владельца среди кандидатов нет', async () => {
+    const { queryClient } = renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} />, {
+      me: ME,
+      handlers: {
+        'GET /api/me': () => errorResponse(500, 'INTERNAL_ERROR'),
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, { recipients: [], link: { active: false } }),
+        'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+      },
+    });
+
+    // Все три запроса завершены: E-2 — ошибкой, L-11 и E-4 — успешно.
+    await waitFor(() => {
+      expect(queryClient.getQueryState(meQueryKey)?.status).toBe('error');
+      expect(queryClient.getQueryState(familyMembersQueryKey)?.status).toBe('success');
+      expect(queryClient.getQueryState([...ACCESS_KEY])?.status).toBe('success');
+    });
+    await screen.findByText(text('ru', 'wishlists.access.noRecipients'));
+
+    expect(screen.queryByRole('checkbox', { name: ME.profile.displayName })).toBeNull();
+    expect(screen.queryByText(ME.profile.displayName)).toBeNull();
   });
 });
 

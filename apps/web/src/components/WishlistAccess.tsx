@@ -203,7 +203,8 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
   const candidates = (members.data?.members ?? []).filter(
     (member) => member.profileId !== ownerId && !recipientIds.has(member.profileId),
   );
-  const candidatesReady = access.isSuccess && members.isSuccess && !me.isPending;
+  // Владелец известен только после успешного E-2: иначе он попал бы в кандидаты (FR-002).
+  const candidatesReady = access.isSuccess && members.isSuccess && me.isSuccess;
   const chosen = candidates
     .map((member) => member.profileId)
     .filter((profileId) => selected.has(profileId));
@@ -291,6 +292,11 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
       {members.status === 'error' && (
         <p role="alert" className="form-error">
           {t(errorMessageKey(members.error))}
+        </p>
+      )}
+      {me.status === 'error' && members.status !== 'error' && (
+        <p role="alert" className="form-error">
+          {t(errorMessageKey(me.error))}
         </p>
       )}
       {candidatesReady && candidates.length === 0 && <p>{t('wishlists.access.noCandidates')}</p>}
