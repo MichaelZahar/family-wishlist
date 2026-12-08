@@ -3,25 +3,13 @@ import { and, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
 import { type Action, type Actor, assertCan } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
-import {
-  familyInvitation,
-  member,
-  organization,
-  profile,
-  user,
-  verification,
-} from '../../db/schema/index.js';
+import { familyInvitation, member, profile, user, verification } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
+import { lockFamily, type Tx } from './lock-limits.js';
 
 // E-11 (смена роли) и E-12 (удаление участника): прямая запись Drizzle в одной транзакции под
 // блокировкой строки семьи (specs/005-admin-panel/research.md, R-1, R-2, R-4). Better Auth здесь
 // не вызывается: права — только `assertCan` (C12), инвариант «в семье ≥ 1 admin» (D-19) — здесь.
-
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
-
-// Предел ожидания блокировки семьи (R-4, S-6). Истечение — `55P03`, ответ `500 INTERNAL_ERROR`
-// штатного обработчика; транзакция откатывается, ничего не изменено.
-export const LOCK_TIMEOUT = '5s';
 
 const ADMIN: Role = 'admin';
 
@@ -39,35 +27,6 @@ const memberOfProfile = and(
   eq(member.userId, profile.userId),
   eq(member.organizationId, profile.familyId),
 );
-
-// `lock_timeout` действует на каждую попытку взять блокировку отдельно. Второй ожидающий сначала
-// ждёт блокировку кортежа у первого ожидающего, а получив её после его `55P03`, заново ждёт
-// удерживающую транзакцию: без предела на сам запрос блокировки ожидание доходит до 2 × 5 с.
-// Предел запроса чуть больше `lock_timeout`, чтобы одиночное ожидание кончалось `55P03`; после
-// блокировки он снимается — долгий каскад E-12 не обрывается (R-4, «Alternatives»).
-const LOCK_STATEMENT_TIMEOUT = '5500ms';
-
-// Первые запросы транзакции (R-4): предел ожидания, затем блокировка строки семьи. `FOR NO KEY
-// UPDATE`, а не `FOR UPDATE`: вставки с FK на `organization` (`FOR KEY SHARE`) её не ждут.
-// Значения — константы модуля: `SET` не принимает параметров запроса.
-async function lockFamily(tx: Tx, familyId: string): Promise<boolean> {
-  await tx.execute(
-    sql.raw(
-      `SELECT set_config('lock_timeout', '${LOCK_TIMEOUT}', true), ` +
-        `set_config('statement_timeout', '${LOCK_STATEMENT_TIMEOUT}', true)`,
-    ),
-  );
-
-  const [family] = await tx
-    .select({ id: organization.id })
-    .from(organization)
-    .where(eq(organization.id, familyId))
-    .for('no key update');
-
-  await tx.execute(sql.raw('SET LOCAL statement_timeout = DEFAULT'));
-
-  return family !== undefined;
-}
 
 // R-4, шаг 1: актор под блокировкой. Удалён или вне семьи — `401`; роль изменилась — права
 // по актуальной роли (`403`).

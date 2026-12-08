@@ -72,6 +72,14 @@
       "confirmText": "The member’s account, wishes, wishlists and events will be deleted. This cannot be undone.",
       "confirm": "Delete",
       "cancel": "Cancel"
+    },
+    "rename": {
+      "label": "Family name",
+      "save": "Save name",
+      "saved": "Family name saved.",
+      "errors": {
+        "nameRequired": "Enter a family name."
+      }
     }
   },
   "invitations": {
@@ -82,16 +90,30 @@
     "copy": "Copy link",
     "copied": "Link copied.",
     "close": "Hide link",
-    "listTitle": "Active invitations",
-    "empty": "There are no active invitations.",
-    "createdAt": "Created:",
-    "expiresAt": "Valid until:",
     "revoke": "Revoke",
     "revokeConfirm": {
       "title": "Revoke this invitation?",
       "description": "The link will stop working. This cannot be undone.",
       "confirm": "Revoke invitation",
       "cancel": "Cancel"
+    },
+    "history": {
+      "title": "Invitation history",
+      "empty": "No invitations yet.",
+      "status": {
+        "active": "Active",
+        "used": "Used",
+        "revoked": "Revoked",
+        "expired": "Expired"
+      },
+      "createdBy": "Issued by:",
+      "usedBy": "Joined:",
+      "createdAt": "Created:",
+      "expiresAt": "Valid until:",
+      "usedAt": "Used:",
+      "revokedAt": "Revoked:",
+      "deletedMember": "Deleted member",
+      "loadMore": "Show more"
     }
   },
   "settings": {
@@ -103,7 +125,11 @@
       "en": "English"
     },
     "save": "Save",
-    "saved": "Name saved."
+    "saved": "Name saved.",
+    "deleteAccount": {
+      "title": "Account deletion",
+      "text": "To delete your account, ask a family administrator. Your wishes, wishlists and events are deleted together with the account and cannot be restored."
+    }
   },
   "wishes": {
     "pool": {

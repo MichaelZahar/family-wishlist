@@ -1,45 +1,100 @@
-import {
-  invitationCreatedSchema,
-  invitationsResponseSchema,
-  type Invitation,
-  type InvitationsResponse,
-} from '@family-wishlist/shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { invitationCreatedSchema, type InvitationHistoryItem } from '@family-wishlist/shared';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { apiFetch } from '../api/client';
-import { invitationsQueryKey } from '../api/query-keys';
+import {
+  mergeHistoryPages,
+  useInvitationHistory,
+  useRefreshInvitations,
+  useRevokeInvitation,
+} from '../api/invitations';
 import { useMe } from '../auth/use-me';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DateTime } from '../components/DateTime';
 import { SecretLinkPanel } from '../components/SecretLinkPanel';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 
-// User Story 3: E-6 `GET /api/invitations`, E-7 `POST /api/invitations`,
-// E-8 `DELETE /api/invitations/:id` (contracts/api.md). Доступ — admin (`docs/permissions.md`).
+// User Story 3 F1: E-7 `POST /api/invitations`, E-8 `DELETE /api/invitations/:id`
+// (specs/001-auth-family/contracts/api.md). F7: E-6 — история приглашений вместо списка
+// действующих (specs/005-admin-panel/contracts/api.md, «Страницы web»; research.md, R-10, R-11).
+// Доступ — admin (`docs/permissions.md`).
 
-async function fetchInvitations(): Promise<InvitationsResponse> {
-  return invitationsResponseSchema.parse(await apiFetch<unknown>('/api/invitations'));
+function HistoryEntry({
+  invitation,
+  onRevoke,
+}: {
+  invitation: InvitationHistoryItem;
+  onRevoke: (invitation: InvitationHistoryItem) => void;
+}) {
+  const { t } = useTranslation();
+  const deleted = t('invitations.history.deletedMember');
+
+  return (
+    <li className="item-row">
+      <div>
+        <p className="item-line invitation-status">
+          {t(`invitations.history.status.${invitation.status}`)}
+        </p>
+        <p className="item-line">
+          {t('invitations.history.createdBy')} {invitation.createdByName ?? deleted}
+        </p>
+        {invitation.status === 'used' && (
+          <p className="item-line">
+            {t('invitations.history.usedBy')} {invitation.usedByName ?? deleted}
+          </p>
+        )}
+        <p className="item-line">
+          {t('invitations.history.createdAt')} <DateTime value={invitation.createdAt} />
+        </p>
+        <p className="item-line">
+          {t('invitations.history.expiresAt')} <DateTime value={invitation.expiresAt} />
+        </p>
+        {invitation.usedAt !== null && (
+          <p className="item-line">
+            {t('invitations.history.usedAt')} <DateTime value={invitation.usedAt} />
+          </p>
+        )}
+        {invitation.revokedAt !== null && (
+          <p className="item-line">
+            {t('invitations.history.revokedAt')} <DateTime value={invitation.revokedAt} />
+          </p>
+        )}
+      </div>
+      {/* FR-025, FR-026: отозвать можно только действующее. */}
+      {invitation.status === 'active' && (
+        <button
+          type="button"
+          onClick={() => {
+            onRevoke(invitation);
+          }}
+        >
+          {t('invitations.revoke')}
+        </button>
+      )}
+    </li>
+  );
 }
 
 function InvitationsManager() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const list = useQuery({ queryKey: invitationsQueryKey, queryFn: fetchInvitations });
+  const history = useInvitationHistory();
+  const refresh = useRefreshInvitations();
+  const revoke = useRevokeInvitation();
 
   // FR-038: ссылка с токеном — только в состоянии страницы, не в кэше запросов.
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [revokeTarget, setRevokeTarget] = useState<Invitation | null>(null);
-  const [revoking, setRevoking] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState<InvitationHistoryItem | null>(null);
   const [actionError, setActionError] = useState<ErrorMessageKey | null>(null);
   // Защита от повторного запроса до перерисовки кнопки.
   const createInFlight = useRef(false);
   const revokeInFlight = useRef(false);
   const createButton = useRef<HTMLButtonElement>(null);
-  // Куда вернуть фокус после диалога, если строка приглашения исчезла.
+  // Куда вернуть фокус после диалога, если кнопка «Отозвать» исчезла.
   const focusAfterDialog = useRef<HTMLElement | null>(null);
+
+  const invitations = mergeHistoryPages(history.data?.pages);
 
   async function handleCreate() {
     if (createInFlight.current) return;
@@ -47,22 +102,12 @@ function InvitationsManager() {
     setCreating(true);
     setActionError(null);
     try {
-      const { url, ...invitation } = invitationCreatedSchema.parse(
+      const { url } = invitationCreatedSchema.parse(
         await apiFetch<unknown>('/api/invitations', { method: 'POST' }),
       );
       setCreatedUrl(url);
-      // Новое приглашение — первая строка; в кэш попадает без ссылки.
-      queryClient.setQueryData<InvitationsResponse>(
-        invitationsQueryKey,
-        (current) =>
-          current && {
-            invitations: [
-              invitation,
-              ...current.invitations.filter((item) => item.id !== invitation.id),
-            ],
-          },
-      );
-      void queryClient.invalidateQueries({ queryKey: invitationsQueryKey });
+      // Запись нового приглашения — из ответа E-6, без ссылки (FR-024, FR-038).
+      void refresh();
     } catch (error) {
       setActionError(errorMessageKey(error));
     } finally {
@@ -71,35 +116,28 @@ function InvitationsManager() {
     }
   }
 
-  function openRevokeDialog(invitation: Invitation) {
+  function openRevokeDialog(invitation: InvitationHistoryItem) {
     focusAfterDialog.current = null;
     setRevokeTarget(invitation);
   }
 
-  async function handleRevoke(invitation: Invitation) {
+  function handleRevoke(invitation: InvitationHistoryItem) {
     if (revokeInFlight.current) return;
     revokeInFlight.current = true;
-    setRevoking(true);
     setActionError(null);
-    try {
-      await apiFetch<unknown>(`/api/invitations/${invitation.id}`, { method: 'DELETE' });
-      queryClient.setQueryData<InvitationsResponse>(
-        invitationsQueryKey,
-        (current) =>
-          current && {
-            invitations: current.invitations.filter((item) => item.id !== invitation.id),
-          },
-      );
-      focusAfterDialog.current = createButton.current;
-    } catch (error) {
-      setActionError(errorMessageKey(error));
-    } finally {
-      revokeInFlight.current = false;
-      setRevoking(false);
-      setRevokeTarget(null);
-      // И после отказа: приглашение могло стать недействующим (`409`, `404`).
-      void queryClient.invalidateQueries({ queryKey: invitationsQueryKey });
-    }
+    revoke.mutate(invitation.id, {
+      onSuccess: () => {
+        // Запись остаётся в состоянии `revoked`, её «Отозвать» исчезает.
+        focusAfterDialog.current = createButton.current;
+      },
+      onError: (error) => {
+        setActionError(errorMessageKey(error));
+      },
+      onSettled: () => {
+        revokeInFlight.current = false;
+        setRevokeTarget(null);
+      },
+    });
   }
 
   return (
@@ -136,49 +174,48 @@ function InvitationsManager() {
           }}
         />
       )}
-      <h2>{t('invitations.listTitle')}</h2>
-      {list.status === 'pending' && <p role="status">{t('app.loading')}</p>}
-      {list.status === 'error' && (
+      <h2>{t('invitations.history.title')}</h2>
+      {history.status === 'pending' && <p role="status">{t('app.loading')}</p>}
+      {history.status === 'error' && (
         <p role="alert" className="form-error">
-          {t(errorMessageKey(list.error))}
+          {t(errorMessageKey(history.error))}
         </p>
       )}
-      {list.status === 'success' &&
-        (list.data.invitations.length === 0 ? (
-          <p>{t('invitations.empty')}</p>
+      {history.status === 'success' &&
+        (invitations.length === 0 ? (
+          // FR-027: пустая история — текст; «Создать приглашение» — кнопка выше.
+          <p>{t('invitations.history.empty')}</p>
         ) : (
           <ul className="item-list">
-            {list.data.invitations.map((invitation) => (
-              <li key={invitation.id} className="item-row">
-                <div>
-                  <p className="item-line">
-                    {t('invitations.createdAt')} <DateTime value={invitation.createdAt} />
-                  </p>
-                  <p className="item-line">
-                    {t('invitations.expiresAt')} <DateTime value={invitation.expiresAt} />
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    openRevokeDialog(invitation);
-                  }}
-                >
-                  {t('invitations.revoke')}
-                </button>
-              </li>
+            {invitations.map((invitation) => (
+              <HistoryEntry
+                key={invitation.id}
+                invitation={invitation}
+                onRevoke={openRevokeDialog}
+              />
             ))}
           </ul>
         ))}
+      {history.hasNextPage && (
+        <button
+          type="button"
+          disabled={history.isFetchingNextPage}
+          onClick={() => {
+            void history.fetchNextPage();
+          }}
+        >
+          {t('invitations.history.loadMore')}
+        </button>
+      )}
       {revokeTarget && (
         <ConfirmDialog
           title={t('invitations.revokeConfirm.title')}
           confirmLabel={t('invitations.revokeConfirm.confirm')}
           cancelLabel={t('invitations.revokeConfirm.cancel')}
-          busy={revoking}
+          busy={revoke.isPending}
           restoreFocusTo={focusAfterDialog}
           onConfirm={() => {
-            void handleRevoke(revokeTarget);
+            handleRevoke(revokeTarget);
           }}
           onCancel={() => {
             setRevokeTarget(null);

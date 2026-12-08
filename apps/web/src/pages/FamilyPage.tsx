@@ -19,6 +19,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DateTime } from '../components/DateTime';
 import { SecretLinkPanel } from '../components/SecretLinkPanel';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+import { FamilyRenameForm } from './FamilyRenameForm';
 
 // FR-030, E-4 `GET /api/family/members`; User Story 4, E-5
 // `POST /api/family/members/:profileId/password-reset` (contracts/api.md).
@@ -146,6 +147,8 @@ export function FamilyPage() {
     <main className="page">
       <h1>{t('family.title')}</h1>
       {me && <p className="family-name">{me.family.name}</p>}
+      {/* F7 US6: переименование — только admin (FR-034). */}
+      {me && isAdmin && <FamilyRenameForm currentName={me.family.name} />}
       <h2 ref={membersHeading} tabIndex={-1}>
         {t('family.membersTitle')}
       </h2>

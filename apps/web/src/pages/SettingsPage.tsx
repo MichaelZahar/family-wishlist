@@ -6,7 +6,7 @@ import {
   type UpdateMeBody,
 } from '@family-wishlist/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type SubmitEvent } from 'react';
+import { useId, useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApiError, apiFetch } from '../api/client';
@@ -177,11 +177,18 @@ function SettingsForm({ me }: SettingsFormProps) {
 export function SettingsPage() {
   const { t } = useTranslation();
   const { data: me } = useMe();
+  const deleteAccountTitleId = useId();
 
   return (
     <main className="page">
       <h1>{t('settings.title')}</h1>
       {me && <SettingsForm me={me} />}
+      {/* F7 US7 (FR-031; specs/005-admin-panel/research.md, R-11): процедура удаления аккаунта
+          через admin семьи; действия самоудаления нет. Одинаков для member и admin. */}
+      <section className="settings-section" aria-labelledby={deleteAccountTitleId}>
+        <h2 id={deleteAccountTitleId}>{t('settings.deleteAccount.title')}</h2>
+        <p>{t('settings.deleteAccount.text')}</p>
+      </section>
     </main>
   );
 }

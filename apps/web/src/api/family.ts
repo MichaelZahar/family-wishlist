@@ -1,4 +1,12 @@
-import { memberSchema, type Me, type Member, type RoleInput } from '@family-wishlist/shared';
+import {
+  familySchema,
+  memberSchema,
+  type Family,
+  type FamilyRenameInput,
+  type Me,
+  type Member,
+  type RoleInput,
+} from '@family-wishlist/shared';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { meQueryKey } from '../auth/use-me';
@@ -60,6 +68,28 @@ export function useChangeRole() {
     },
     onError: (error) => {
       refreshAfterError(queryClient, error);
+    },
+  });
+}
+
+// E-13: тело — ровно `FamilyRenameInput` после обрезки; проверку схемой делает вызывающий.
+async function renameFamily(body: FamilyRenameInput): Promise<Family> {
+  return familySchema.parse(await apiFetch<unknown>('/api/family', { method: 'PATCH', body }));
+}
+
+// E-13: после `200` — перезапрос E-2, новое название из `Me.family.name` (FR-030). `403` —
+// актор снят с роли: перезапрос E-2 скрывает форму.
+export function useRenameFamily() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: renameFamily,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: meQueryKey });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'FORBIDDEN') {
+        void queryClient.invalidateQueries({ queryKey: meQueryKey });
+      }
     },
   });
 }

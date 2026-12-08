@@ -22,6 +22,8 @@ export function createQueryClient(): QueryClient {
     if (!queryClient.getQueryData<Me | null>(meQueryKey)) return;
     queryClient.setQueryData(meQueryKey, null);
     removePreviousSessionCache(queryClient);
+    // I-2 (ревью безопасности T035): переменные и ошибки мутаций прежней сессии — тоже её данные.
+    queryClient.getMutationCache().clear();
   };
   const queryClient = new QueryClient({
     queryCache: new QueryCache({ onError }),

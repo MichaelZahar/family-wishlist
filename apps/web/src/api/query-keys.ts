@@ -1,6 +1,8 @@
 // Ключи кэша запросов, общие для нескольких страниц.
 export const familyMembersQueryKey = ['family', 'members'] as const;
 export const invitationsQueryKey = ['invitations'] as const;
+// История приглашений F7 (E-6, specs/005-admin-panel/research.md, R-10): под `invitationsQueryKey`.
+export const invitationHistoryQueryKey = [...invitationsQueryKey, 'history'] as const;
 // Пул желаний и одно желание (F2, R-15).
 export const wishesQueryKey = ['wishes'] as const;
 export const wishQueryKey = (wishId: string) => ['wishes', wishId] as const;

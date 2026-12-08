@@ -120,6 +120,8 @@ apps/api/
     ├── modules/family/
     │   ├── routes.ts            # + E-11, E-12, E-13
     │   ├── membership.ts        # транзакция с блокировкой: смена роли, удаление (R-4, R-2)
+    │   ├── lock-limits.ts       # applyLockLimits, restoreStatementTimeout: пределы ожидания блокировки E-11…E-13 (R-4, R-7)
+    │   ├── rename.ts            # E-13: транзакция с блокировкой семьи (R-7)
     │   ├── role.test.ts         # E-11, expectIsolated
     │   ├── remove.test.ts       # E-12, каскад, expectIsolated
     │   ├── last-admin.test.ts   # D-19: гонки E-11 × E-12

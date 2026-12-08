@@ -1,4 +1,8 @@
-import { invitationCreatedSchema, invitationsResponseSchema } from '@family-wishlist/shared';
+import {
+  invitationCreatedSchema,
+  invitationHistoryQuerySchema,
+  invitationHistoryResponseSchema,
+} from '@family-wishlist/shared';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
@@ -9,7 +13,8 @@ import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitByUser } from '../../plugins/rate-limit.js';
-import { create, exists, listActive, revoke, type InvitationRow } from './repository.js';
+import { decodeCursor } from '../wishes/cursor.js';
+import { create, exists, listHistory, revoke, type InvitationRow } from './repository.js';
 import { generateToken, hashToken } from './token.js';
 
 // E-6, E-7, E-8: приглашения глазами admin (contracts/api.md; docs/permissions.md, «Семья»).
@@ -21,6 +26,23 @@ const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Формат параметра проверяет обработчик после прав: member получает `403` на любой id.
 const paramsSchema = z.object({ id: z.string() });
+
+// E-6: курсор проверяет схема query до обработчика, как W-1 F2: невалидный — `400` и без сессии
+// (contracts/api.md, E-6 «Уточнения»). Длину проверяет схема контракта; `invalid_format` к ошибке
+// длины не добавляется. Значение курсора в issue не попадает.
+const HISTORY_CURSOR_MAX = 128;
+
+const historyQuerySchema = invitationHistoryQuerySchema.superRefine(({ cursor }, ctx) => {
+  if (cursor === undefined || cursor.length === 0 || cursor.length > HISTORY_CURSOR_MAX) return;
+  if (decodeCursor(cursor) === null) {
+    ctx.addIssue({
+      code: 'invalid_format',
+      format: 'cursor',
+      path: ['cursor'],
+      message: 'Invalid cursor',
+    });
+  }
+});
 
 function toInvitation(row: InvitationRow) {
   return {
@@ -35,17 +57,25 @@ export const invitationAdminRoutes: FastifyPluginCallbackZod<{ db: Db; config: C
   { db, config },
   done,
 ) => {
-  // E-6. Только действующие, новые первыми; без токена и ссылки (FR-036, FR-038).
+  // E-6. История всех приглашений семьи страницами, новые первыми; без токена и ссылки
+  // (F7 FR-020…FR-024, FR-041; research.md R-8). Заменяет список действующих F1 (R-10).
   app.get(
     '/api/invitations',
-    { schema: { response: { 200: invitationsResponseSchema } } },
+    {
+      schema: {
+        querystring: historyQuerySchema,
+        response: { 200: invitationHistoryResponseSchema },
+      },
+    },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'invitation.list');
 
-      const rows = await listActive(db, actor.familyId);
+      const { cursor } = request.query;
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
 
-      return { invitations: rows.map(toInvitation) };
+      return listHistory(db, actor.familyId, after);
     },
   );
 

@@ -1,4 +1,6 @@
 import {
+  familyRenameInputSchema,
+  familySchema,
   memberSchema,
   membersResponseSchema,
   roleInputSchema,
@@ -15,6 +17,7 @@ import { member, profile } from '../../db/schema/index.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { changeRole, removeMember } from './membership.js';
+import { renameFamily } from './rename.js';
 
 // Формат параметра проверяет обработчик после прав (C19): member получает `403` на любой id.
 const memberParamsSchema = z.object({ profileId: z.string() });
@@ -85,6 +88,19 @@ export const familyRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
       await removeMember(db, actor, profileId);
 
       return reply.code(204).send();
+    },
+  );
+
+  // E-13 (R-7). Семья — только из актора: `familyId` и прочие поля тела вне схемы отбрасываются
+  // (I-6, AC-19). Тело проверяет схема до обработчика: невалидное — `400` и без сессии.
+  app.patch(
+    '/api/family',
+    { schema: { body: familyRenameInputSchema, response: { 200: familySchema } } },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'family.rename');
+
+      return renameFamily(db, actor.familyId, request.body.name);
     },
   );
 
