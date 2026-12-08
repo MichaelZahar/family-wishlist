@@ -61,7 +61,7 @@ function HistoryEntry({
           </p>
         )}
       </div>
-      {/* FR-025, FR-026: отозвать можно только действующее. */}
+      {/* FR-025: отозвать можно только действующее. */}
       {invitation.status === 'active' && (
         <button
           type="button"
@@ -181,21 +181,19 @@ function InvitationsManager() {
           {t(errorMessageKey(history.error))}
         </p>
       )}
-      {history.status === 'success' &&
-        (invitations.length === 0 ? (
-          // FR-027: пустая история — текст; «Создать приглашение» — кнопка выше.
-          <p>{t('invitations.history.empty')}</p>
-        ) : (
-          <ul className="item-list">
-            {invitations.map((invitation) => (
-              <HistoryEntry
-                key={invitation.id}
-                invitation={invitation}
-                onRevoke={openRevokeDialog}
-              />
-            ))}
-          </ul>
-        ))}
+      {/* FR-027: пустая история — текст; «Создать приглашение» — кнопка выше. */}
+      {history.status === 'success' && invitations.length === 0 && (
+        <p>{t('invitations.history.empty')}</p>
+      )}
+      {/* Ревью T045, R-1: ошибка следующей страницы или перезапроса не скрывает загруженные
+          записи — TanStack Query сохраняет `data` при `status === 'error'`. */}
+      {invitations.length > 0 && (
+        <ul className="item-list">
+          {invitations.map((invitation) => (
+            <HistoryEntry key={invitation.id} invitation={invitation} onRevoke={openRevokeDialog} />
+          ))}
+        </ul>
+      )}
       {history.hasNextPage && (
         <button
           type="button"

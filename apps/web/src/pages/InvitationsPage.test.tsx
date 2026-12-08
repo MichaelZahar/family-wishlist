@@ -377,7 +377,7 @@ function expectHistoryRow(
   ]) {
     if (iso !== null) expect(content).not.toContain(iso);
   }
-  // FR-026: «Отозвать» — только у действующего.
+  // FR-025: «Отозвать» — только у действующего.
   expect(revokeButtonIn(row, language) !== null, 'кнопка «Отозвать»').toBe(
     invitation.status === 'active',
   );
@@ -489,7 +489,7 @@ describe('InvitationsPage', () => {
 
   describe('история (E-6)', () => {
     it.each(['ru', 'en'] as const)(
-      'T039 AC-13, US5 сценарий 1, FR-020, FR-023, FR-026, N-UX-05: записи всех состояний в порядке ответа — заголовок invitations.history.title, состояние, автор, вступивший, даты; «Отозвать» только у active; без ссылок (%s)',
+      'T039 AC-13, US5 сценарий 1, FR-020, FR-023, FR-025, FR-026, N-UX-05: записи всех состояний в порядке ответа — заголовок invitations.history.title, состояние, автор, вступивший, даты; «Отозвать» только у active; без ссылок (%s)',
       async (language) => {
         await i18n.changeLanguage(language);
         const { fetchMock } = renderInvitations();
@@ -648,6 +648,59 @@ describe('InvitationsPage', () => {
         screen.queryByRole('button', { name: text('ru', 'invitations.history.loadMore') }),
       ).toBeNull();
     });
+
+    // Ревью T045, R-1: ошибка следующей страницы не скрывает загруженные записи; повтор — той же
+    // кнопкой (contracts/api.md, «Страницы web»; N-UX-05).
+    it.each([
+      ['500 INTERNAL_ERROR', () => errorResponse(500, 'INTERNAL_ERROR')],
+      [
+        'сетевая ошибка',
+        (): Response => {
+          throw new TypeError('Failed to fetch');
+        },
+      ],
+    ] satisfies [string, FetchHandler][])(
+      'T045 R-1, AC-14, FR-022: ошибка второй страницы (%s) — записи первой страницы остаются, errors.generic в role="alert", invitations.history.loadMore доступна и повтор догружает записи',
+      async (_name, failure) => {
+        let failNext = true;
+        const flaky: FetchHandler = (init, url) => {
+          if (url?.searchParams.get('cursor') === CURSOR && failNext) {
+            failNext = false;
+            return failure();
+          }
+          return pages(init, url);
+        };
+        const { fetchMock } = renderInvitations({ handlers: { [LIST_ROUTE]: flaky } });
+
+        await findRows(FIRST_PAGE.length);
+        fireEvent.click(await findButton(text('ru', 'invitations.history.loadMore')));
+
+        await findAlert(text('ru', 'errors.generic'));
+        await settle();
+        expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(2);
+        // Загруженные записи на месте, в прежнем порядке.
+        const kept = rows();
+        expect(kept).toHaveLength(FIRST_PAGE.length);
+        FIRST_PAGE.forEach((invitation, index) => {
+          const row = kept[index];
+          expect(row && hasTime(row, invitation.createdAt), invitation.id).toBe(true);
+        });
+        expect(screen.queryByText(text('ru', 'invitations.history.empty'))).toBeNull();
+        const retry = await findButton(text('ru', 'invitations.history.loadMore'));
+        expect(retry.disabled).toBe(false);
+
+        fireEvent.click(retry);
+
+        await findRows(5);
+        const requests = requestsTo(fetchMock, 'GET', INVITATIONS_PATH);
+        expect(requests).toHaveLength(3);
+        expect(requests[2]?.url.searchParams.get('cursor')).toBe(CURSOR);
+        await waitFor(() => {
+          expect(screen.queryByRole('alert')).toBeNull();
+        });
+        expect(writeRequests(fetchMock)).toEqual([]);
+      },
+    );
   });
 
   describe('создание (E-7)', () => {
@@ -817,7 +870,7 @@ describe('InvitationsPage', () => {
   });
 
   describe('отзыв из истории (E-8, FR-025)', () => {
-    it('T039 FR-025, FR-026: «Отозвать» есть только у записей active — у used, revoked, expired его нет', async () => {
+    it('T039 FR-025: «Отозвать» есть только у записей active — у used, revoked, expired его нет', async () => {
       renderInvitations();
 
       await findRows(DEFAULT_HISTORY.length);
@@ -931,6 +984,55 @@ describe('InvitationsPage', () => {
         expect(requestsTo(fetchMock, 'DELETE', deletePath(OLDER))).toHaveLength(1);
         // Другая запись не затронута.
         expect(rowOf(NEWER)).toBeDefined();
+      },
+    );
+
+    // Ревью T045, R-1: перезапрос истории после отзыва не удался — записи не пропадают.
+    it.each([
+      ['500 INTERNAL_ERROR', () => errorResponse(500, 'INTERNAL_ERROR')],
+      [
+        'сетевая ошибка',
+        (): Response => {
+          throw new TypeError('Failed to fetch');
+        },
+      ],
+    ] satisfies [string, FetchHandler][])(
+      'T045 R-1, FR-025: перезапрос истории после отзыва завершился ошибкой (%s) — загруженные записи остаются, errors.generic в role="alert"',
+      async (_name, failure) => {
+        let listCalls = 0;
+        const server = makeServer(DEFAULT_HISTORY);
+        const listOk = server.handlers[LIST_ROUTE];
+        if (!listOk) throw new Error('Нет обработчика E-6');
+        const { fetchMock } = renderInvitations({
+          handlers: {
+            [LIST_ROUTE]: (init, url) => {
+              listCalls += 1;
+              return listCalls === 1 ? listOk(init, url) : failure();
+            },
+          },
+        });
+
+        const dialog = await openRevokeDialog(OLDER);
+        confirmRevoke(dialog);
+
+        await waitFor(() => {
+          expect(requestsTo(fetchMock, 'DELETE', deletePath(OLDER))).toHaveLength(1);
+        });
+        await waitFor(() => {
+          expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(2);
+        });
+        await findAlert(text('ru', 'errors.generic'));
+        await settle();
+        const kept = rows();
+        expect(kept).toHaveLength(DEFAULT_HISTORY.length);
+        DEFAULT_HISTORY.forEach((invitation, index) => {
+          const row = kept[index];
+          expect(row && hasTime(row, invitation.createdAt), invitation.id).toBe(true);
+        });
+        expect(screen.queryByText(text('ru', 'invitations.history.empty'))).toBeNull();
+        await waitFor(() => {
+          expect(queryDialog()).toBeNull();
+        });
       },
     );
 

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import {
   createInvitation,
@@ -8,10 +8,12 @@ import {
   membersList,
   openSecretLink,
   readSecretLink,
+  routeProfileLanguage,
   t,
   test,
   uniqueSuffix,
 } from './support/app.ts';
+import { translate } from './support/i18n.ts';
 import {
   readSharedFamily,
   SHARED_ADMIN_STATE,
@@ -180,6 +182,258 @@ test.describe('admin общей семьи', () => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { level: 1, name: t('settings.title') })).toBeVisible();
     await expect(page.getByLabel(t('settings.language'), { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+// F7 T058 · N-UX-01, SC-010, P-18 (specs/005-admin-panel): страницы T057 при 360 px. Длинные имена
+// (80 символов — предел `DisplayName`) в общую семью не добавить без E-10 и смены имён общих
+// профилей (P-12), поэтому ответы E-4 и E-6 дополняются записями с длинными именами через
+// `page.route` по схемам контракта (`Member`, `InvitationHistoryItem`). Действия над этими
+// записями не отправляются: диалог удаления только открывается и закрывается.
+const LONG_MEMBER_ID = '00000000-0000-4000-8000-0000000e2e58';
+const LONG_NAME = `Константин ${'Длинноеимябезпробелов'.repeat(4)}`.slice(0, 80);
+const LONG_AUTHOR = `Александра ${'Авторприглашения'.repeat(5)}`.slice(0, 80);
+const LONG_JOINER = `Максимилиан ${'Вступившийучастник'.repeat(5)}`.slice(0, 80);
+const LONG_HISTORY = [
+  {
+    id: '00000000-0000-4000-8000-0000000e2e59',
+    status: 'active',
+    createdAt: '2099-01-02T10:00:00.000Z',
+    expiresAt: '2099-01-09T10:00:00.000Z',
+    createdByName: LONG_AUTHOR,
+    usedAt: null,
+    revokedAt: null,
+    usedByName: null,
+  },
+  {
+    id: '00000000-0000-4000-8000-0000000e2e5a',
+    status: 'used',
+    createdAt: '2099-01-01T10:00:00.000Z',
+    expiresAt: '2099-01-08T10:00:00.000Z',
+    createdByName: LONG_AUTHOR,
+    usedAt: '2099-01-01T12:00:00.000Z',
+    revokedAt: null,
+    usedByName: LONG_JOINER,
+  },
+] as const;
+
+interface ButtonGeometry {
+  lines: number;
+  width: number;
+  contentWidth: number;
+  scrollWidth: number;
+  clientWidth: number;
+  left: number;
+  right: number;
+}
+
+// Геометрия кнопки: строки подписи, ширина кнопки и ширина по содержимому (подпись в одну
+// строку + отступы и рамки).
+async function buttonGeometry(button: Locator): Promise<ButtonGeometry> {
+  return button.evaluate((element) => {
+    type Rect = { top: number; left: number; right: number; width: number; height: number };
+    type Range = { selectNodeContents(node: unknown): void; getClientRects(): ArrayLike<Rect> };
+    type Style = Record<
+      'paddingLeft' | 'paddingRight' | 'borderLeftWidth' | 'borderRightWidth',
+      string
+    >;
+    const scope = globalThis as unknown as {
+      document: { createRange(): Range };
+      getComputedStyle(node: unknown): Style;
+    };
+    const box = element as unknown as {
+      scrollWidth: number;
+      clientWidth: number;
+      getBoundingClientRect(): Rect;
+    };
+    const range = scope.document.createRange();
+    range.selectNodeContents(element);
+    const rects = Array.from(range.getClientRects()).filter(
+      (rect) => rect.width > 0 && rect.height > 0,
+    );
+    const style = scope.getComputedStyle(element);
+    const chrome = [
+      style.paddingLeft,
+      style.paddingRight,
+      style.borderLeftWidth,
+      style.borderRightWidth,
+    ].reduce((sum, value) => sum + Number.parseFloat(value), 0);
+    const rect = box.getBoundingClientRect();
+    return {
+      lines: new Set(rects.map((item) => Math.round(item.top))).size,
+      width: rect.width,
+      contentWidth: rects.reduce((sum, item) => sum + item.width, 0) + chrome,
+      scrollWidth: box.scrollWidth,
+      clientWidth: box.clientWidth,
+      left: rect.left,
+      right: rect.right,
+    };
+  });
+}
+
+// N-UX-01, P-18: подпись в одну строку, кнопка не уже содержимого и не выходит за строку.
+async function expectButtonFits(row: Locator, label: string) {
+  const button = row.getByRole('button', { name: label, exact: true });
+  await expect(button).toBeVisible();
+  await expect(button).toHaveText(label);
+  const geometry = await buttonGeometry(button);
+  const rowBox = await row.boundingBox();
+  expect(rowBox, 'строка на странице').not.toBeNull();
+  const { x, width } = rowBox ?? { x: 0, width: 0 };
+
+  expect(geometry.lines, `подпись «${label}» — одна строка`).toBe(1);
+  expect(
+    geometry.width,
+    `ширина кнопки «${label}» (${String(geometry.width)}) не меньше ширины по содержимому (${String(geometry.contentWidth)})`,
+  ).toBeGreaterThanOrEqual(geometry.contentWidth - 0.5);
+  expect(
+    geometry.scrollWidth,
+    `подпись «${label}» не обрезана: scrollWidth ≤ clientWidth`,
+  ).toBeLessThanOrEqual(geometry.clientWidth);
+  expect(geometry.left, `кнопка «${label}» не выходит за левый край строки`).toBeGreaterThanOrEqual(
+    x - 0.5,
+  );
+  expect(geometry.right, `кнопка «${label}» не выходит за правый край строки`).toBeLessThanOrEqual(
+    x + width + 0.5,
+  );
+}
+
+// E-4: к ответу добавляется участник с длинным именем.
+async function routeLongMember(page: Page) {
+  await page.route('**/api/family/members', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    const body = (await response.json()) as { members: unknown[] };
+    await route.fulfill({
+      response,
+      json: {
+        members: [
+          ...body.members,
+          { profileId: LONG_MEMBER_ID, displayName: LONG_NAME, role: 'member' },
+        ],
+      },
+    });
+  });
+}
+
+// E-6: к первой странице истории добавляются записи с длинными именами автора и вступившего.
+async function routeLongHistory(page: Page) {
+  await page.route('**/api/invitations*', async (route) => {
+    const url = new URL(route.request().url());
+    if (
+      route.request().method() !== 'GET' ||
+      url.pathname !== '/api/invitations' ||
+      url.searchParams.has('cursor')
+    ) {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    const body = (await response.json()) as { invitations: unknown[]; nextCursor: string | null };
+    // Не больше 50 записей на странице: последние записи ответа уступают место.
+    const invitations = [...LONG_HISTORY, ...body.invitations].slice(0, 50);
+    await route.fulfill({ response, json: { ...body, invitations } });
+  });
+}
+
+// Запросы E-11, E-12, E-13: сценарий их не отправляет (P-12).
+function trackFamilyWrites(page: Page): string[] {
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (
+      request.method() !== 'GET' &&
+      (pathname === '/api/family' || pathname.startsWith('/api/family/members/')) &&
+      !pathname.endsWith('/password-reset')
+    ) {
+      writes.push(`${request.method()} ${pathname}`);
+    }
+  });
+  return writes;
+}
+
+test.describe('F7: admin общей семьи', () => {
+  // T058. Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  for (const language of ['ru', 'en'] as const) {
+    test(`F7 T058 N-UX-01, SC-010, P-18 (${language}): «/» при 360 px — строка участника с длинным именем: «Назначить администратором», «Ссылка сброса пароля», «Удалить» в одну строку и не уже содержимого; форма переименования; диалог удаления открыт и закрыт — без горизонтальной прокрутки`, async ({
+      page,
+    }) => {
+      const tr = (key: string) => translate(language, key);
+      const { admin, member } = readSharedFamily();
+      const writes = trackFamilyWrites(page);
+      await routeProfileLanguage(page, language);
+      await routeLongMember(page);
+      await page.goto('/');
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      await expect(page.getByRole('heading', { level: 1, name: tr('family.title') })).toBeVisible();
+      await expect(page.getByLabel(tr('family.rename.label'), { exact: true })).toHaveValue(
+        admin.familyName,
+      );
+
+      const longRow = membersList(page).filter({ hasText: LONG_NAME });
+      const memberRow = membersList(page).filter({ hasText: member.displayName });
+      await expect(longRow).toHaveCount(1);
+      await expect(memberRow).toHaveCount(1);
+      for (const row of [longRow, memberRow]) {
+        for (const key of [
+          'family.actions.makeAdmin',
+          'family.reset.action',
+          'family.actions.remove',
+        ]) {
+          await expectButtonFits(row, tr(key));
+        }
+      }
+      await expect(
+        page.getByRole('button', { name: tr('family.rename.save'), exact: true }),
+      ).toBeVisible();
+      await expectNoHorizontalScroll(page);
+
+      await longRow.getByRole('button', { name: tr('family.actions.remove'), exact: true }).click();
+      const dialog = page.getByRole('alertdialog', {
+        name: tr('family.remove.confirmTitle').replace('{{name}}', LONG_NAME),
+      });
+      await expect(dialog).toBeVisible();
+      await expectNoHorizontalScroll(page);
+      await dialog.getByRole('button', { name: tr('family.remove.cancel'), exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(writes).toEqual([]);
+    });
+  }
+
+  test('F7 T058 N-UX-01, SC-010: «/invitations» при 360 px — записи истории с длинными именами автора и вступившего, «Отозвать» в одну строку — без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    await routeLongHistory(page);
+    await page.goto('/invitations');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('invitations.title') }),
+    ).toBeVisible();
+    const rows = page.getByRole('main').getByRole('listitem');
+    const usedRow = rows.filter({ hasText: `${t('invitations.history.usedBy')} ${LONG_JOINER}` });
+    const activeRow = rows
+      .filter({ hasText: `${t('invitations.history.createdBy')} ${LONG_AUTHOR}` })
+      // «Действует» — подпись состояния целиком: «Действует до:» есть в каждой записи.
+      .filter({ has: page.getByText(t('invitations.history.status.active'), { exact: true }) });
+    await expect(usedRow).toHaveCount(1);
+    await expect(usedRow).toContainText(`${t('invitations.history.createdBy')} ${LONG_AUTHOR}`);
+    await expect(activeRow).toHaveCount(1);
+    await expectButtonFits(activeRow, t('invitations.revoke'));
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('F7 T058 N-UX-01, SC-010: «/settings» при 360 px — блок удаления аккаунта без горизонтальной прокрутки', async ({
+    page,
+  }) => {
+    await page.goto('/settings');
+    const block = page.getByRole('region', { name: t('settings.deleteAccount.title') });
+    await expect(block).toBeVisible();
+    await expect(block.getByText(t('settings.deleteAccount.text'), { exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page);
   });
 });

@@ -5,7 +5,8 @@ import {
   type InvitationHistoryItem,
   type InvitationHistoryResponse,
 } from '@family-wishlist/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
@@ -39,6 +40,7 @@ import { encodeCursor } from '../wishes/cursor.js';
 // Данные вымышленные (C14).
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 // Ключи элемента истории — одинаковы у всех вариантов `status` (contracts/api.md, «Типы»).
 const ITEM_KEYS = [
   'createdAt',
@@ -63,6 +65,15 @@ const FORBIDDEN_KEYS = [
   'usedByProfileId',
   'email',
 ];
+
+// Часы БД (`now()`), по которым E-6 вычисляет состояние (FR-021).
+async function databaseNow(ctx: TestApp): Promise<number> {
+  const result = await ctx.db.execute<{ now: Date | string }>(sql`SELECT now() AS now`);
+  const value = result.rows[0]?.now;
+
+  if (value === undefined) throw new Error('SELECT now() без строки');
+  return new Date(value).getTime();
+}
 
 function history(ctx: TestApp, cookie: string | undefined, cursor?: string) {
   const params = new URLSearchParams();
@@ -165,6 +176,10 @@ describe('T036 E-6 GET /api/invitations — история приглашени�
     await resetDb(ctx.db);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   afterAll(async () => {
     await resetDb(ctx.db);
     await ctx.close();
@@ -228,25 +243,36 @@ describe('T036 E-6 GET /api/invitations — история приглашени�
       ]);
     });
 
-    it('T036 FR-021: состояние — по часам БД: срок истёк секунду назад без used_at и revoked_at → expired; истекает через минуту → active', async () => {
+    // Ревью T045, R-3: часы процесса API сдвинуты на час вперёд и назад — состояние не меняется.
+    // Вычисление по `new Date()` процесса дало бы `expired` у первой записи при сдвиге вперёд
+    // и `active` у второй при сдвиге назад. Сессия (30 дней) от сдвига на час не истекает.
+    it('T036, T045 R-3, FR-021: состояние — по часам БД, не процесса: срок истёк секунду назад без used_at и revoked_at → expired; истекает через минуту → active; сдвиг часов процесса на ±1 ч состояние не меняет', async () => {
       const { family, admin } = await createFamily(ctx);
-      const now = Date.now();
+      const dbNow = await databaseNow(ctx);
       const alive = await createInvitation(ctx, family, admin, {
-        createdAt: new Date(now - INVITATION_TTL_MS + MINUTE_MS),
+        createdAt: new Date(dbNow - INVITATION_TTL_MS + MINUTE_MS),
       });
       const justExpired = await createInvitation(ctx, family, admin, {
-        createdAt: new Date(now - INVITATION_TTL_MS - 1000),
+        createdAt: new Date(dbNow - INVITATION_TTL_MS - 1000),
       });
+      const cookie = await sessionCookie(ctx, admin);
 
-      const body = expectHistory(await history(ctx, await sessionCookie(ctx, admin)));
+      for (const shiftMs of [0, HOUR_MS, -HOUR_MS]) {
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + shiftMs });
+        try {
+          const body = expectHistory(await history(ctx, cookie));
 
-      expect(itemOf(body, alive.id).status).toBe('active');
-      expect(itemOf(body, justExpired.id)).toMatchObject({
-        status: 'expired',
-        usedAt: null,
-        revokedAt: null,
-        usedByName: null,
-      });
+          expect(itemOf(body, alive.id).status, `сдвиг ${shiftMs} мс`).toBe('active');
+          expect(itemOf(body, justExpired.id), `сдвиг ${shiftMs} мс`).toMatchObject({
+            status: 'expired',
+            usedAt: null,
+            revokedAt: null,
+            usedByName: null,
+          });
+        } finally {
+          vi.useRealTimers();
+        }
+      }
     });
 
     it('T036 FR-021, research.md R-8: отозванное после истечения срока → revoked; использованное с истёкшим сроком → used', async () => {

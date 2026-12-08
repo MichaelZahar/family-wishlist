@@ -2,6 +2,8 @@ import { inspect } from 'node:util';
 
 import {
   EVENT_LIMIT,
+  INVITATION_HISTORY_PAGE_SIZE,
+  type InvitationHistoryResponse,
   WISH_POOL_PAGE_SIZE,
   WISHLIST_WISHES_PAGE_SIZE,
   type Event,
@@ -33,6 +35,7 @@ import {
   addMember,
   createEvent,
   createFamily,
+  createInvitation,
   createWish,
   createWishlist,
   resetDb,
@@ -1411,6 +1414,282 @@ describe('F4 T076 вишлисты L-1…L-10 и события EV-1…EV-5: в 
       'cookie сессии': [adminCookie, memberCookie, strangerCookie].flatMap(cookieForms),
       'поддельная cookie': [LIST_BOGUS_SESSION_TOKEN],
       'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+});
+
+// F7 T055 (specs/005-admin-panel/tasks.md T055; spec.md FR-039; research.md R-13; N-PRV-03, C14).
+// Роуты панели администратора: E-6 с курсором, E-11, E-12 (в том числе самоудаление), E-13 и
+// отказы 400, 401, 403, 404, 409 LAST_ADMIN. Уникальные фиктивные значения ищутся в выводе.
+const PANEL_PASSWORD = 'leak-t055-password-01';
+const PANEL_USERS = {
+  admin: { email: 'leak-t055-admin@example.test', displayName: 'leak-t055-admin-name' },
+  second: { email: 'leak-t055-second@example.test', displayName: 'leak-t055-second-name' },
+  member: { email: 'leak-t055-member@example.test', displayName: 'leak-t055-member-name' },
+  removed: { email: 'leak-t055-removed@example.test', displayName: 'leak-t055-removed-name' },
+  stranger: { email: 'leak-t055-stranger@example.test', displayName: 'leak-t055-stranger-name' },
+} as const;
+const PANEL_FAMILY = 'leak-t055-family-name';
+const PANEL_RENAMED = 'leak-t055-renamed-family';
+const PANEL_REJECTED = 'leak-t055-rejected-family-';
+const PANEL_STRANGER_FAMILY = 'leak-t055-stranger-family';
+const PANEL_BOGUS_SESSION = 'leak-t055-bogus-session-token-000000';
+const PANEL_BOGUS_CURSOR = 'leak-t055-bogus-cursor';
+const PANEL_UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+
+describe('F7 T055 панель администратора E-6, E-11…E-13: в логах нет email, паролей, имён, названия семьи, токенов и cookie (FR-039, N-PRV-03, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    url: string,
+    options: { cookie?: string; payload?: object } = {},
+  ) {
+    const headers: Record<string, string> = {};
+
+    if (method !== 'GET') headers.origin = ctx.config.appUrl;
+    if (options.cookie) headers.cookie = options.cookie;
+
+    return ctx.app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it('T055 FR-039, N-PRV-03, C14: E-6 (две страницы), E-11, E-12 (участник и самоудаление), E-13 и отказы 400, 401, 403, 404, 409 LAST_ADMIN — в логах нет email, паролей, имён участников, названия семьи, токенов приглашений и ссылок сброса, cookie', async () => {
+    const users = PANEL_USERS;
+    const password = PANEL_PASSWORD;
+    const { family, admin } = await createFamily(ctx, {
+      familyName: PANEL_FAMILY,
+      admin: { ...users.admin, password },
+    });
+    const second = await addMember(ctx, family, { ...users.second, password, role: 'admin' });
+    const member = await addMember(ctx, family, { ...users.member, password });
+    const removed = await addMember(ctx, family, { ...users.removed, password });
+    const stranger = await createFamily(ctx, {
+      familyName: PANEL_STRANGER_FAMILY,
+      admin: { ...users.stranger, password },
+    });
+
+    // Данные удаляемого: желание, событие, вишлист, действующее приглашение (FR-011, FR-017).
+    const removedOwner = { family, profileId: removed.profileId };
+    await createWish(ctx, removedOwner);
+    await createEvent(ctx, removedOwner);
+    await createWishlist(ctx, removedOwner);
+    const invitations = [await createInvitation(ctx, family, removed)];
+    // Истории больше страницы: E-6 отдаёт курсор.
+    for (let index = 0; index < INVITATION_HISTORY_PAGE_SIZE; index += 1) {
+      invitations.push(await createInvitation(ctx, family, admin));
+    }
+
+    const adminCookie = await sessionCookie(ctx, admin);
+    const secondCookie = await sessionCookie(ctx, second);
+    const memberCookie = await sessionCookie(ctx, member);
+    const removedCookie = await sessionCookie(ctx, removed);
+    const strangerCookie = await sessionCookie(ctx, stranger.admin);
+    const cookieName = adminCookie.slice(0, adminCookie.indexOf('='));
+    const bogusCookie = `${cookieName}=${PANEL_BOGUS_SESSION}.leak-t055-bogus-signature`;
+    // Токены сессий — до удаления: E-12 удаляет сессии удаляемого.
+    const sessionTokens = (await ctx.db.select({ token: session.token }).from(session)).map(
+      (row) => row.token,
+    );
+
+    expect(sessionTokens.length).toBeGreaterThanOrEqual(5);
+
+    let requests = 0;
+    const step = async (response: Promise<TestResponse>, status: number) => {
+      requests += 1;
+      const result = await response;
+
+      expect(result.statusCode, `${result.statusCode} вместо ${status}`).toBe(status);
+
+      return result;
+    };
+    const rolePath = (profileId: string) => `/api/family/members/${profileId}/role`;
+    const memberPath = (profileId: string) => `/api/family/members/${profileId}`;
+    const rename = (name: string, cookie?: string) =>
+      send('PATCH', '/api/family', { payload: { name }, ...(cookie ? { cookie } : {}) });
+
+    // E-5: ссылка сброса участника; её отменяет E-12 admin (FR-042).
+    const resetLink = (
+      await step(
+        send('POST', `/api/family/members/${member.profileId}/password-reset`, {
+          cookie: adminCookie,
+        }),
+        201,
+      )
+    ).json<PasswordResetLink>();
+    const resetToken = tokenOf(resetLink.url);
+
+    // E-6: первая и вторая страница; невалидный курсор; member; без сессии; поддельная cookie.
+    const firstPage = (
+      await step(send('GET', '/api/invitations', { cookie: adminCookie }), 200)
+    ).json<InvitationHistoryResponse>();
+    expect(firstPage.nextCursor).not.toBeNull();
+    const cursorUrl = `/api/invitations?cursor=${encodeURIComponent(firstPage.nextCursor ?? '')}`;
+    await step(send('GET', cursorUrl, { cookie: adminCookie }), 200);
+    await step(
+      send('GET', `/api/invitations?cursor=${PANEL_BOGUS_CURSOR}`, { cookie: adminCookie }),
+      400,
+    );
+    await step(send('GET', '/api/invitations', { cookie: memberCookie }), 403);
+    await step(send('GET', '/api/invitations'), 401);
+    await step(send('GET', '/api/invitations', { cookie: bogusCookie }), 401);
+
+    // E-11: назначение; повтор; снятие; невалидное тело; member; чужая семья; не-UUID;
+    // неизвестный UUID; без сессии; единственный admin снимает роль с себя.
+    const setRole = (profileId: string, role: string, cookie?: string) =>
+      send('PUT', rolePath(profileId), { payload: { role }, ...(cookie ? { cookie } : {}) });
+    await step(setRole(member.profileId, 'admin', adminCookie), 200);
+    await step(setRole(member.profileId, 'admin', adminCookie), 200);
+    await step(setRole(member.profileId, 'member', adminCookie), 200);
+    await step(setRole(member.profileId, 'owner', adminCookie), 400);
+    await step(setRole(removed.profileId, 'admin', memberCookie), 403);
+    await step(setRole(stranger.admin.profileId, 'member', adminCookie), 404);
+    await step(setRole('not-a-uuid', 'member', adminCookie), 404);
+    await step(setRole(PANEL_UNKNOWN_ID, 'admin', adminCookie), 404);
+    await step(setRole(member.profileId, 'admin'), 401);
+    expectEnvelope(
+      await step(setRole(stranger.admin.profileId, 'member', strangerCookie), 409),
+      409,
+      'LAST_ADMIN',
+    );
+
+    // E-13: переименование; повтор; невалидные тела (пустое, управляющий символ, длиннее 80);
+    // member; без сессии.
+    await step(rename(PANEL_RENAMED, adminCookie), 200);
+    await step(rename(PANEL_RENAMED, adminCookie), 200);
+    await step(rename('   ', adminCookie), 400);
+    await step(rename(`${PANEL_REJECTED}\u0000`, adminCookie), 400);
+    await step(rename(PANEL_REJECTED.repeat(4), adminCookie), 400);
+    await step(rename(PANEL_REJECTED, memberCookie), 403);
+    await step(rename(PANEL_REJECTED), 401);
+
+    // E-12: member; чужая семья; не-UUID; без сессии; единственный admin удаляет себя;
+    // удаление участника с данными; повтор; самоудаление второго admin; их cookie не действуют.
+    await step(send('DELETE', memberPath(removed.profileId), { cookie: memberCookie }), 403);
+    await step(send('DELETE', memberPath(stranger.admin.profileId), { cookie: adminCookie }), 404);
+    await step(send('DELETE', memberPath('not-a-uuid'), { cookie: adminCookie }), 404);
+    await step(send('DELETE', memberPath(removed.profileId)), 401);
+    expectEnvelope(
+      await step(
+        send('DELETE', memberPath(stranger.admin.profileId), { cookie: strangerCookie }),
+        409,
+      ),
+      409,
+      'LAST_ADMIN',
+    );
+    await step(send('DELETE', memberPath(removed.profileId), { cookie: adminCookie }), 204);
+    await step(send('DELETE', memberPath(removed.profileId), { cookie: adminCookie }), 404);
+    await step(send('GET', '/api/me', { cookie: removedCookie }), 401);
+    await step(send('DELETE', memberPath(second.profileId), { cookie: secondCookie }), 204);
+    await step(send('GET', '/api/me', { cookie: secondCookie }), 401);
+    await step(send('GET', '/api/family/members', { cookie: adminCookie }), 200);
+
+    // Каждый запрос дошёл до логгера: без этого отсутствие секретов ничего не доказывает.
+    const lines = loggedLines();
+    const incoming = lines.filter((line) => line.req !== undefined);
+    const routes = new Set(incoming.map((line) => `${line.req?.method} ${line.req?.url}`));
+
+    expect(incoming.length).toBe(requests);
+    expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+    for (const route of [
+      'GET /api/invitations',
+      `GET ${cursorUrl}`,
+      `PUT ${rolePath(member.profileId)}`,
+      `PUT ${rolePath(stranger.admin.profileId)}`,
+      'PATCH /api/family',
+      `DELETE ${memberPath(removed.profileId)}`,
+      `DELETE ${memberPath(second.profileId)}`,
+      `DELETE ${memberPath(stranger.admin.profileId)}`,
+    ]) {
+      expect(routes.has(route), `запрос ${route} в логе`).toBe(true);
+    }
+
+    expectNoSecrets({
+      email: Object.values(users).map((user) => user.email),
+      пароль: [password],
+      'отображаемое имя': Object.values(users).map((user) => user.displayName),
+      'название семьи': [PANEL_FAMILY, PANEL_RENAMED, PANEL_REJECTED, PANEL_STRANGER_FAMILY],
+      'токен приглашения': invitations.flatMap((invitation) => [
+        invitation.token,
+        invitation.tokenHash,
+      ]),
+      'ссылка сброса': [resetLink.url, resetToken],
+      'cookie сессии': [
+        adminCookie,
+        secondCookie,
+        memberCookie,
+        removedCookie,
+        strangerCookie,
+      ].flatMap(cookieForms),
+      'поддельная cookie': [PANEL_BOGUS_SESSION],
+      'токен сессии из БД': sessionTokens,
     });
   });
 });

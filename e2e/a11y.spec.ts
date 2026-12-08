@@ -70,6 +70,21 @@ async function expectNoBlockingViolations(page: Page) {
   expect(blocking).toEqual([]);
 }
 
+// F7: «Показать ещё» истории приглашений нажимается, пока кнопка есть.
+async function loadAllPages(page: Page) {
+  const loadMore = page
+    .getByRole('main')
+    .getByRole('button', { name: t('invitations.history.loadMore'), exact: true });
+  const rows = page.getByRole('main').getByRole('listitem');
+  while ((await loadMore.count()) > 0) {
+    const before = await rows.count();
+    await loadMore.click();
+    await expect(async () => {
+      expect(await rows.count()).toBeGreaterThan(before);
+    }).toPass();
+  }
+}
+
 test('N-UX-02: «/register» — без нарушений serious и critical, в том числе с ошибками полей', async ({
   page,
 }) => {
@@ -184,6 +199,103 @@ test.describe('admin общей семьи', () => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { level: 1, name: t('settings.title') })).toBeVisible();
     await expect(page.getByLabel(t('settings.language'), { exact: true })).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+});
+
+test.describe('F7: admin общей семьи', () => {
+  // T057 · N-UX-02, SC-010 (specs/005-admin-panel): `/` с действиями admin в строках участников
+  // и формой переименования; открытый диалог удаления участника — затем «Отмена»; `/invitations`
+  // с историей; `/settings` с блоком удаления аккаунта. Состояние общей семьи не меняется (P-12):
+  // роли, участники и название остаются прежними, E-11, E-12, E-13 не отправляются.
+  // Расход лимитов: 0 × E-1, 0 × E-10.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  // Запросы E-11, E-12, E-13 страницы: сценарий их не отправляет (P-12).
+  function trackFamilyWrites(page: Page): string[] {
+    const writes: string[] = [];
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (
+        request.method() !== 'GET' &&
+        (pathname === '/api/family' || pathname.startsWith('/api/family/members/')) &&
+        !pathname.endsWith('/password-reset')
+      ) {
+        writes.push(`${request.method()} ${pathname}`);
+      }
+    });
+    return writes;
+  }
+
+  test('F7 T057 N-UX-02, SC-010: «/» с действиями admin в строках и формой переименования; диалог удаления участника открыт и отменён — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const { admin, member } = readSharedFamily();
+    const writes = trackFamilyWrites(page);
+    await page.goto('/');
+    await expectFamilyPage(page, admin.familyName);
+
+    const memberRow = membersList(page).filter({ hasText: member.displayName });
+    await expect(
+      memberRow.getByRole('button', { name: t('family.actions.makeAdmin'), exact: true }),
+    ).toBeVisible();
+    await expect(
+      memberRow.getByRole('button', { name: t('family.actions.remove'), exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel(t('family.rename.label'), { exact: true })).toHaveValue(
+      admin.familyName,
+    );
+    await expect(
+      page.getByRole('button', { name: t('family.rename.save'), exact: true }),
+    ).toBeVisible();
+    await expectNoBlockingViolations(page);
+
+    await memberRow.getByRole('button', { name: t('family.actions.remove'), exact: true }).click();
+    const dialog = page.getByRole('alertdialog', {
+      name: t('family.remove.confirmTitle').replace('{{name}}', member.displayName),
+    });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(t('family.remove.confirmText'))).toBeVisible();
+    await expectNoBlockingViolations(page);
+    await dialog.getByRole('button', { name: t('family.remove.cancel'), exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(memberRow).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+
+  test('F7 T057 N-UX-02, SC-010: «/invitations» с историей — запись «использовано» участника общей семьи, все страницы загружены — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const { member } = readSharedFamily();
+    await page.goto('/invitations');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('invitations.title') }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 2, name: t('invitations.history.title') }),
+    ).toBeVisible();
+    // Приглашение, по которому участник общей семьи вступил в `setup`, — запись «использовано».
+    // Сценарии прогона выпускают приглашения в общей семье: запись может быть не на первой
+    // странице — страницы догружаются до конца.
+    const rows = page.getByRole('main').getByRole('listitem');
+    await expect(rows.first()).toBeVisible();
+    await loadAllPages(page);
+    await expect(
+      rows
+        .filter({ hasText: `${t('invitations.history.usedBy')} ${member.displayName}` })
+        .getByText(t('invitations.history.status.used'), { exact: true }),
+    ).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+
+  test('F7 T057 N-UX-02, SC-010: «/settings» с блоком удаления аккаунта — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    await page.goto('/settings');
+    await expect(page.getByRole('heading', { level: 1, name: t('settings.title') })).toBeVisible();
+    const block = page.getByRole('region', { name: t('settings.deleteAccount.title') });
+    await expect(block).toBeVisible();
+    await expect(block.getByText(t('settings.deleteAccount.text'), { exact: true })).toBeVisible();
     await expectNoBlockingViolations(page);
   });
 });
