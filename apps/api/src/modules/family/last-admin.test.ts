@@ -21,6 +21,7 @@ import {
 } from '../../test/family-requests.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import { waitUntilBlockedBy } from '../../test/lock-wait.js';
 import { sessionSettings, withSettingsProbe } from '../../test/settings-probe.js';
 
 // T027 · D-19 «в семье ≥ 1 admin» для E-11 и E-12. Источник: specs/005-admin-panel/spec.md US3
@@ -253,9 +254,6 @@ describe('T027 D-19: последний admin (E-11, E-12)', () => {
 
 // R-4, S-3: изменение семьи, зафиксированное во время ожидания блокировки, определяет ответ.
 // Второе соединение — отдельный клиент `pg` вне пула приложения.
-const LOCK_WAIT_LIMIT_MS = 2000;
-const LOCK_POLL_MS = 20;
-
 type HolderChange = (holder: pg.Client, pair: Pair) => Promise<unknown>;
 
 const demote =
@@ -270,32 +268,6 @@ const deleteUser =
   (who: Who): HolderChange =>
   (holder, pair) =>
     holder.query('DELETE FROM "user" WHERE id = $1', [pair[who].userId]);
-
-// Запрос приложения ждёт блокировку, которую держит `holder`: `pg_blocking_pids` ожидающего
-// содержит процесс `holder`. Опрос — через пул приложения, не через `holder`: внутри транзакции
-// `pg_stat_activity` читается из снимка, взятого первым обращением. Предел — 2 с.
-async function waitUntilBlockedBy(ctx: TestApp, holder: pg.Client): Promise<void> {
-  const { rows: pids } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-  const holderPid = pids[0]?.pid;
-  const started = performance.now();
-
-  for (;;) {
-    const { rows } = await ctx.db.$client.query<{ waiting: number }>(
-      `SELECT count(*)::int AS waiting FROM pg_stat_activity
-        WHERE datname = current_database()
-          AND state = 'active'
-          AND wait_event_type = 'Lock'
-          AND $1::int = ANY (pg_blocking_pids(pid))`,
-      [holderPid],
-    );
-
-    if ((rows[0]?.waiting ?? 0) > 0) return;
-    if (performance.now() - started > LOCK_WAIT_LIMIT_MS) {
-      throw new Error(`Запрос не ждёт блокировку семьи ${LOCK_WAIT_LIMIT_MS} мс`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
-  }
-}
 
 const LOCK_CASES: {
   name: string;

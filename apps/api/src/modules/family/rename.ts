@@ -26,6 +26,7 @@ export async function renameFamily(db: Db, actor: Actor, name: string): Promise<
       .where(eq(organization.id, familyId))
       .returning({ id: organization.id, name: organization.name });
 
+    // Строка семьи уже под блокировкой: проверка — защита и сужение типа.
     if (!family) throw new AppError('UNAUTHENTICATED');
 
     return family;

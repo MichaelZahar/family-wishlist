@@ -18,6 +18,7 @@ import {
 import { getMe, lookupInvitation, send, type SendOptions } from '../../test/family-requests.js';
 import { expectEnvelope, rowCounts, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import { waitUntilBlockedBy } from '../../test/lock-wait.js';
 import { sessionSettings, withSettingsProbe } from '../../test/settings-probe.js';
 
 // T046 · E-13 `PATCH /api/family` — переименование семьи. Источник: specs/005-admin-panel/spec.md
@@ -358,34 +359,6 @@ describe('T046 R-7, S-6: lock_timeout E-13', () => {
 // (data-model.md I-2, расширение на E-13 по решению оркестратора). Детерминированно, как T027 R-4,
 // S-3 в `last-admin.test.ts`: второе соединение держит `FOR NO KEY UPDATE` семьи, E-13 admin В
 // ждёт блокировку, удерживающая транзакция снимает роль с В или удаляет В и фиксируется.
-const LOCK_WAIT_LIMIT_MS = 2000;
-const LOCK_POLL_MS = 20;
-
-// Запрос приложения ждёт блокировку, которую держит `holder`. Опрос — через пул приложения:
-// внутри транзакции `holder` `pg_stat_activity` читается из снимка.
-async function waitUntilBlockedBy(ctx: TestApp, holder: pg.Client): Promise<void> {
-  const { rows: pids } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-  const holderPid = pids[0]?.pid;
-  const started = performance.now();
-
-  for (;;) {
-    const { rows } = await ctx.db.$client.query<{ waiting: number }>(
-      `SELECT count(*)::int AS waiting FROM pg_stat_activity
-        WHERE datname = current_database()
-          AND state = 'active'
-          AND wait_event_type = 'Lock'
-          AND $1::int = ANY (pg_blocking_pids(pid))`,
-      [holderPid],
-    );
-
-    if ((rows[0]?.waiting ?? 0) > 0) return;
-    if (performance.now() - started > LOCK_WAIT_LIMIT_MS) {
-      throw new Error(`Запрос не ждёт блокировку семьи ${LOCK_WAIT_LIMIT_MS} мс`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
-  }
-}
-
 type HolderChange = (holder: pg.Client, userId: string, familyId: string) => Promise<unknown>;
 
 const S1_CASES: {

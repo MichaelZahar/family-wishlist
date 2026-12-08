@@ -13,17 +13,17 @@ import { AppError } from '../../plugins/errors.js';
 
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
-export const LOCK_TIMEOUT = '5s';
+const LOCK_TIMEOUT = '5s';
 
 // `lock_timeout` действует на каждую попытку взять блокировку отдельно. Второй ожидающий сначала
 // ждёт блокировку кортежа у первого ожидающего, а получив её после его `55P03`, заново ждёт
 // удерживающую транзакцию: без предела на сам запрос блокировки ожидание доходит до 2 × 5 с.
 // Предел запроса чуть больше `lock_timeout`, чтобы одиночное ожидание кончалось `55P03`; после
 // блокировки он снимается — долгий каскад E-12 не обрывается (R-4, «Alternatives»).
-export const LOCK_STATEMENT_TIMEOUT = '5500ms';
+const LOCK_STATEMENT_TIMEOUT = '5500ms';
 
 // Первый запрос транзакции. Значения — константы модуля: `SET` не принимает параметров запроса.
-export async function applyLockLimits(tx: Tx): Promise<void> {
+async function applyLockLimits(tx: Tx): Promise<void> {
   await tx.execute(
     sql.raw(
       `SELECT set_config('lock_timeout', '${LOCK_TIMEOUT}', true), ` +
@@ -34,7 +34,7 @@ export async function applyLockLimits(tx: Tx): Promise<void> {
 
 // Сразу после запроса, взявшего блокировку семьи: `statement_timeout` — значение соединения,
 // `lock_timeout` остаётся до конца транзакции.
-export async function restoreStatementTimeout(tx: Tx): Promise<void> {
+async function restoreStatementTimeout(tx: Tx): Promise<void> {
   await tx.execute(sql.raw('SET LOCAL statement_timeout = DEFAULT'));
 }
 

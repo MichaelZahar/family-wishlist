@@ -31,6 +31,13 @@ export function FamilyRenameForm({ currentName }: FamilyRenameFormProps) {
   const { t } = useTranslation();
   const rename = useRenameFamily();
   const [name, setName] = useState(currentName);
+  // Ревью T062, R-6: новое название из E-2 (переименование в другой вкладке или другим admin)
+  // попадает в поле. Без перемонтирования: сообщение `family.rename.saved` после `200` остаётся.
+  const [shownName, setShownName] = useState(currentName);
+  if (currentName !== shownName) {
+    setShownName(currentName);
+    setName(currentName);
+  }
   const [nameError, setNameError] = useState<NameErrorKey | null>(null);
   const [formError, setFormError] = useState<ErrorMessageKey | null>(null);
   const [saved, setSaved] = useState(false);
