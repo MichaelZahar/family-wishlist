@@ -153,18 +153,20 @@ export async function createFamily(
   };
 }
 
+// F7 T008: `role: 'admin'` — второй admin семьи; по умолчанию — member.
 export async function addMember(
   ctx: TestContext,
   family: TestFamily,
-  opts?: UserOptions,
+  opts?: UserOptions & { role?: TestUser['role'] },
 ): Promise<TestUser> {
   const input = userDefaults(opts, 'Member');
+  const role = opts?.role ?? 'member';
 
   const user = await signUp(ctx, input);
 
   await runWithProfileInput({ displayName: input.displayName, language: input.language }, () =>
     ctx.auth.api.addMember({
-      body: { userId: user.id, organizationId: family.id, role: 'member' },
+      body: { userId: user.id, organizationId: family.id, role },
     }),
   );
 
@@ -172,8 +174,33 @@ export async function addMember(
     ...input,
     userId: user.id,
     profileId: await findProfileId(ctx, user.id),
-    role: 'member',
+    role,
   };
+}
+
+export type TestChildProfile = { profileId: string; displayName: string };
+
+// F7 T008: детский профиль — без аккаунта и участия, с управляющим профилем (D-06, FR-033).
+// Прямая вставка: детских профилей через API нет до F8.
+export async function createChildProfile(
+  ctx: TestContext,
+  family: TestFamily,
+  managedBy: TestUser,
+  displayName?: string,
+): Promise<TestChildProfile> {
+  sequence += 1;
+  const name = displayName ?? `Child ${sequence}`;
+
+  const [row] = await ctx.db
+    .insert(profile)
+    .values({ familyId: family.id, managedByProfileId: managedBy.profileId, displayName: name })
+    .returning({ id: profile.id });
+
+  if (!row) {
+    throw new Error('Фабрика: детский профиль не создан');
+  }
+
+  return { profileId: row.id, displayName: name };
 }
 
 // Новая сессия пользователя. Активную семью выставляет хук `databaseHooks.session.create.before`
@@ -226,6 +253,9 @@ type InvitationOptions = {
   expiresAt?: Date;
   // Для состояния `used`: кто вступил. Без него `used_by_profile_id` остаётся NULL.
   usedBy?: TestUser;
+  // F7 T008: даты поверх дат состояния; по умолчанию `used` и `revoked` — сейчас, прочие — NULL.
+  usedAt?: Date;
+  revokedAt?: Date;
 };
 
 // Формат токена и хеша — research.md R-2: 32 случайных байта в base64url, в БД — SHA-256 в hex.
@@ -237,10 +267,11 @@ export function invitationTokenHash(token: string): string {
 
 // Приглашение в заданном состоянии. Прямая вставка: таблица своя, сервиса `auth.api.*` для неё
 // нет, а состояния «истекло» и «использовано без участника» через API не получить.
+// F7 T008: `createdBy = null` — автор удалён, `created_by_profile_id = NULL` (FR-015).
 export async function createInvitation(
   ctx: TestContext,
   family: TestFamily,
-  createdBy: TestUser,
+  createdBy: TestUser | null,
   opts: InvitationOptions = {},
 ): Promise<TestInvitation> {
   const state = opts.state ?? 'active';
@@ -256,12 +287,12 @@ export async function createInvitation(
     .values({
       familyId: family.id,
       tokenHash,
-      createdByProfileId: createdBy.profileId,
+      createdByProfileId: createdBy?.profileId ?? null,
       createdAt,
       expiresAt,
-      usedAt: state === 'used' ? new Date(now) : null,
+      usedAt: opts.usedAt ?? (state === 'used' ? new Date(now) : null),
       usedByProfileId: state === 'used' ? (opts.usedBy?.profileId ?? null) : null,
-      revokedAt: state === 'revoked' ? new Date(now) : null,
+      revokedAt: opts.revokedAt ?? (state === 'revoked' ? new Date(now) : null),
     })
     .returning({ id: familyInvitation.id });
 

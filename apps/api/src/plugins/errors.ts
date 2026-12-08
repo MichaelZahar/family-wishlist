@@ -31,6 +31,8 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   // specs/003-wishlists/research.md, R-3: отказы по состоянию — 409.
   WISHLIST_LIMIT_REACHED: 409,
   EVENT_LIMIT_REACHED: 409,
+  // specs/005-admin-panel/research.md, R-5: последний admin семьи (D-19).
+  LAST_ADMIN: 409,
 };
 
 export class AppError extends Error {

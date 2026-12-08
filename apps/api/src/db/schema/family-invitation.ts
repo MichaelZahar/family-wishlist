@@ -14,13 +14,18 @@ export const familyInvitation = pgTable(
       .references(() => organization.id, { onDelete: 'cascade' }),
     // D-08: хранится только SHA-256 токена.
     tokenHash: text('token_hash').notNull(),
-    createdByProfileId: uuid('created_by_profile_id')
-      .notNull()
-      .references(() => profile.id),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    // F7: NULL — автор удалён; удаление профиля обнуляет ссылку, приглашение остаётся
+    // (specs/005-admin-panel/data-model.md, R-9; FR-015, D-20). E-7 пишет автора всегда.
+    createdByProfileId: uuid('created_by_profile_id').references(() => profile.id, {
+      onDelete: 'set null',
+    }),
+    // F7: миллисекунды — курсор истории приглашений (specs/005-admin-panel/research.md, R-8, R-9).
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow().notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     usedAt: timestamp('used_at', { withTimezone: true }),
-    usedByProfileId: uuid('used_by_profile_id').references(() => profile.id),
+    usedByProfileId: uuid('used_by_profile_id').references(() => profile.id, {
+      onDelete: 'set null',
+    }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
   },
   (table) => [

@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
 
 import { ERROR_CODES, errorCodeSchema, errorEnvelopeSchema } from './errors.js';
 import {
   displayNameSchema,
   emailSchema,
   familyNameSchema,
+  familyRenameInputSchema,
+  familySchema,
+  INVITATION_HISTORY_PAGE_SIZE,
+  INVITATION_STATUSES,
   invitationAcceptBodySchema,
   invitationCreatedSchema,
+  invitationHistoryItemSchema,
+  invitationHistoryQuerySchema,
+  invitationHistoryResponseSchema,
   invitationLookupBodySchema,
   invitationLookupResponseSchema,
   invitationSchema,
@@ -18,6 +26,7 @@ import {
   passwordResetLinkSchema,
   passwordSchema,
   registerBodySchema,
+  roleInputSchema,
   roleSchema,
   updateMeBodySchema,
 } from './schemas.js';
@@ -438,10 +447,13 @@ describe('T004 коды и конверт ошибки', () => {
     'INTERNAL_ERROR',
     'WISHLIST_LIMIT_REACHED',
     'EVENT_LIMIT_REACHED',
+    // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок» (R-5).
+    'LAST_ADMIN',
   ];
 
-  it('T004 F4: ERROR_CODES содержит ровно 15 кодов контракта, без повторов (R-3)', () => {
-    expect(ERROR_CODES).toHaveLength(15);
+  it('T003 F7: ERROR_CODES содержит ровно 16 кодов контракта — прежние 15 и LAST_ADMIN, без повторов (R-5)', () => {
+    expect(ERROR_CODES).toHaveLength(16);
+    expect(new Set(ERROR_CODES).size).toBe(16);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 
@@ -509,5 +521,351 @@ describe('T004 коды и конверт ошибки', () => {
 
   it('T004: формат Better Auth { code, message } без error — не конверт', () => {
     expect(errorEnvelopeSchema.safeParse({ code: 'NOT_FOUND', message: 'x' }).success).toBe(false);
+  });
+});
+
+// T003 F7: specs/005-admin-panel/contracts/api.md, «Типы», «Схемы `packages/shared`»,
+// «Примеры ошибок валидации»; research.md R-8, R-17 (FR-002, FR-020…FR-024, FR-028, FR-037).
+
+type Field = { path: string; code: string };
+
+/** `fields` конверта: путь через точку и код каждого нарушения. */
+function fieldsOf(result: z.ZodSafeParseResult<unknown>): Field[] {
+  if (result.success) return [];
+  return result.error.issues.map((issue) => ({
+    path: issue.path.map(String).join('.'),
+    code: issue.code,
+  }));
+}
+
+const NAME_80 = 'с'.repeat(80);
+const NAME_81 = 'с'.repeat(81);
+
+describe('T003 F7 RoleInput (E-11, FR-002)', () => {
+  it.each(['admin', 'member'] as const)('T003, FR-002: { role: "%s" } принимается', (role) => {
+    expect(roleInputSchema.parse({ role })).toEqual({ role });
+  });
+
+  it('T003, FR-002: E-11 { role: "owner" } → [{ path: "role", code: "invalid_value" }]', () => {
+    expect(fieldsOf(roleInputSchema.safeParse({ role: 'owner' }))).toEqual([
+      { path: 'role', code: 'invalid_value' },
+    ]);
+  });
+
+  it('T003, FR-002: E-11 {} → [{ path: "role", code: "invalid_type" }]', () => {
+    expect(fieldsOf(roleInputSchema.safeParse({}))).toEqual([
+      { path: 'role', code: 'invalid_type' },
+    ]);
+  });
+
+  it('T003, I-6: поля вне схемы (familyId, profileId) отбрасываются', () => {
+    expect(
+      roleInputSchema.parse({ role: 'member', familyId: FAMILY_ID, profileId: PROFILE_ID }),
+    ).toEqual({ role: 'member' });
+  });
+});
+
+describe('T003 F7 FamilyRenameInput (E-13, FR-028)', () => {
+  it('T003, FR-028: E-13 "   " → [{ path: "name", code: "too_small" }]', () => {
+    expect(fieldsOf(familyRenameInputSchema.safeParse({ name: '   ' }))).toEqual([
+      { path: 'name', code: 'too_small' },
+    ]);
+  });
+
+  it('T003, FR-028: E-13 81 символ → [{ path: "name", code: "too_big" }]', () => {
+    expect(fieldsOf(familyRenameInputSchema.safeParse({ name: NAME_81 }))).toEqual([
+      { path: 'name', code: 'too_big' },
+    ]);
+  });
+
+  it('T003, FR-028: 80 символов принимается', () => {
+    expect(familyRenameInputSchema.parse({ name: NAME_80 })).toEqual({ name: NAME_80 });
+  });
+
+  it('T003, FR-028: "  Семья  " обрезается до "Семья"', () => {
+    expect(familyRenameInputSchema.parse({ name: '  Семья  ' })).toEqual({ name: 'Семья' });
+  });
+
+  it('T003, FR-028: 80 символов с пробелами по краям принимается — длина после обрезки', () => {
+    expect(familyRenameInputSchema.parse({ name: `  ${NAME_80}  ` })).toEqual({ name: NAME_80 });
+  });
+
+  it('T003, I-6: familyId в теле отбрасывается', () => {
+    expect(familyRenameInputSchema.parse({ name: 'Семья', familyId: FAMILY_ID })).toEqual({
+      name: 'Семья',
+    });
+  });
+
+  it.each([
+    ['U+0000', 'a\u0000b'],
+    ['табуляция', 'a\tb'],
+    ['U+007F', 'a\u007Fb'],
+  ])(
+    'T003, R-17: E-13 управляющий символ %s внутри → [{ path: "name", code: "invalid_format" }]',
+    (_, name) => {
+      expect(fieldsOf(familyRenameInputSchema.safeParse({ name }))).toEqual([
+        { path: 'name', code: 'invalid_format' },
+      ]);
+    },
+  );
+
+  it('T003, R-17: "  Семья\\n" → "Семья" — обрезка раньше проверки управляющих символов', () => {
+    expect(familyRenameInputSchema.parse({ name: '  Семья\n' })).toEqual({ name: 'Семья' });
+  });
+
+  it('T003, R-17: E-1 registerBodySchema с familyName "a\\u0000b" → [{ path: "familyName", code: "invalid_format" }]', () => {
+    expect(
+      fieldsOf(registerBodySchema.safeParse({ ...registerBody, familyName: 'a\u0000b' })),
+    ).toEqual([{ path: 'familyName', code: 'invalid_format' }]);
+  });
+
+  it('T003, R-17: схемы ответов не меняются — familyNameSchema и meSchema.family.name принимают "a\\u0000b"', () => {
+    expect(familyNameSchema.parse('a\u0000b')).toBe('a\u0000b');
+    expect(meSchema.parse({ ...me, family: { ...me.family, name: 'a\u0000b' } }).family.name).toBe(
+      'a\u0000b',
+    );
+  });
+});
+
+describe('T003 F7 Family (E-13)', () => {
+  const family = { id: FAMILY_ID, name: 'Тестовая семья' };
+
+  it('T003: Family { id, name } принимается; ключи ровно id, name', () => {
+    expect(familySchema.parse(family)).toEqual(family);
+    expect(Object.keys(familySchema.shape).sort()).toEqual(['id', 'name']);
+  });
+
+  it('T003: Family с лишними полями — только id, name', () => {
+    expect(familySchema.parse({ ...family, slug: 'x', createdAt: CREATED_AT })).toEqual(family);
+  });
+
+  it.each(['id', 'name'] as const)('T003: Family без "%s" отклоняется', (key) => {
+    expect(familySchema.safeParse(without(family, key)).success).toBe(false);
+  });
+
+  it('T003: meSchema.family — та же форма, что familySchema', () => {
+    expect(Object.keys(meSchema.shape.family.shape).sort()).toEqual(
+      Object.keys(familySchema.shape).sort(),
+    );
+    expect(meSchema.shape.family.parse(family)).toEqual(familySchema.parse(family));
+  });
+});
+
+describe('T003 F7 InvitationStatus, INVITATION_HISTORY_PAGE_SIZE (R-8)', () => {
+  it('T003, FR-021: INVITATION_STATUSES — ровно active, used, revoked, expired', () => {
+    expect(INVITATION_STATUSES).toHaveLength(4);
+    expect([...INVITATION_STATUSES].sort()).toEqual(['active', 'expired', 'revoked', 'used']);
+  });
+
+  it('T003, FR-022: INVITATION_HISTORY_PAGE_SIZE — 50', () => {
+    expect(INVITATION_HISTORY_PAGE_SIZE).toBe(50);
+  });
+});
+
+describe('T003 F7 InvitationHistoryItem (E-6, FR-020…FR-024)', () => {
+  const USED_AT = '2026-01-02T10:00:00.000Z';
+  const REVOKED_AT = '2026-01-03T10:00:00.000Z';
+  const base = {
+    id: INVITATION_ID,
+    createdAt: CREATED_AT,
+    expiresAt: EXPIRES_AT,
+    createdByName: 'Анна',
+  };
+  const active = { ...base, status: 'active', usedAt: null, revokedAt: null, usedByName: null };
+  const used = { ...base, status: 'used', usedAt: USED_AT, revokedAt: null, usedByName: 'Борис' };
+  const revoked = {
+    ...base,
+    status: 'revoked',
+    usedAt: null,
+    revokedAt: REVOKED_AT,
+    usedByName: null,
+  };
+  const expired = { ...base, status: 'expired', usedAt: null, revokedAt: null, usedByName: null };
+
+  it('T003, R-8: схема — z.discriminatedUnion по status', () => {
+    expect(invitationHistoryItemSchema.def.type).toBe('union');
+    expect((invitationHistoryItemSchema.def as { discriminator?: unknown }).discriminator).toBe(
+      'status',
+    );
+  });
+
+  it.each([
+    ['active', active],
+    ['used', used],
+    ['revoked', revoked],
+    ['expired', expired],
+  ])('T003, FR-021: состояние %s по таблице InvitationHistoryItem принимается', (_, item) => {
+    expect(invitationHistoryItemSchema.parse(item)).toEqual(item);
+  });
+
+  it('T003, FR-023: used с usedByName: null (вступивший удалён) принимается', () => {
+    const item = { ...used, usedByName: null };
+
+    expect(invitationHistoryItemSchema.parse(item)).toEqual(item);
+  });
+
+  it('T003, FR-019, FR-023: createdByName: null (автор удалён) принимается в любом состоянии', () => {
+    for (const item of [active, used, revoked, expired]) {
+      const value = { ...item, createdByName: null };
+
+      expect(invitationHistoryItemSchema.parse(value)).toEqual(value);
+    }
+  });
+
+  it.each([
+    ['active с usedAt', { ...active, usedAt: USED_AT }],
+    ['active с revokedAt', { ...active, revokedAt: REVOKED_AT }],
+    ['active с usedByName', { ...active, usedByName: 'Борис' }],
+    ['used без usedAt', { ...used, usedAt: null }],
+    ['used с revokedAt', { ...used, revokedAt: REVOKED_AT }],
+    ['revoked без revokedAt', { ...revoked, revokedAt: null }],
+    ['revoked с usedAt', { ...revoked, usedAt: USED_AT }],
+    ['revoked с usedByName', { ...revoked, usedByName: 'Борис' }],
+    ['expired с usedAt', { ...expired, usedAt: USED_AT }],
+    ['expired с revokedAt', { ...expired, revokedAt: REVOKED_AT }],
+    ['expired с usedByName', { ...expired, usedByName: 'Борис' }],
+    ['неизвестный status', { ...active, status: 'pending' }],
+  ])('T003, FR-021: нарушение таблицы — %s → ошибка разбора', (_, item) => {
+    expect(invitationHistoryItemSchema.safeParse(item).success).toBe(false);
+  });
+
+  it.each([
+    'id',
+    'createdAt',
+    'expiresAt',
+    'createdByName',
+    'usedAt',
+    'revokedAt',
+    'usedByName',
+  ] as const)('T003: элемент без "%s" отклоняется', (key) => {
+    expect(invitationHistoryItemSchema.safeParse(without(active, key)).success).toBe(false);
+  });
+
+  it('T003: id не UUID отклоняется', () => {
+    expect(invitationHistoryItemSchema.safeParse({ ...active, id: 'not-a-uuid' }).success).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    ['без миллисекунд', '2026-01-01T10:00:00Z'],
+    ['со смещением', '2026-01-01T13:00:00.000+03:00'],
+    ['не ISO 8601', '01.01.2026'],
+  ])('T003: дата %s отклоняется — ISO 8601, UTC, с миллисекундами и Z', (_, date) => {
+    expect(invitationHistoryItemSchema.safeParse({ ...active, createdAt: date }).success).toBe(
+      false,
+    );
+    expect(invitationHistoryItemSchema.safeParse({ ...active, expiresAt: date }).success).toBe(
+      false,
+    );
+    expect(invitationHistoryItemSchema.safeParse({ ...used, usedAt: date }).success).toBe(false);
+    expect(invitationHistoryItemSchema.safeParse({ ...revoked, revokedAt: date }).success).toBe(
+      false,
+    );
+  });
+
+  it('T003, FR-024, C13: .encode отбрасывает token, tokenHash, url, familyId, createdByProfileId, usedByProfileId, email и поле брони', () => {
+    const encoded = invitationHistoryItemSchema.encode({
+      ...used,
+      token: 'fake-invitation-token',
+      tokenHash: 'fake-hash',
+      url: 'https://app.example.test/invite#fake-invitation-token',
+      familyId: FAMILY_ID,
+      createdByProfileId: PROFILE_ID,
+      usedByProfileId: PROFILE_ID,
+      email: FAKE_EMAIL,
+      reservedByProfileId: PROFILE_ID,
+    } as z.input<typeof invitationHistoryItemSchema>);
+
+    expect(encoded).toEqual(used);
+    expect(Object.keys(encoded).sort()).toEqual(Object.keys(used).sort());
+  });
+});
+
+describe('T003 F7 InvitationHistoryQuery (E-6)', () => {
+  it('T003: cursor отсутствует — принимается', () => {
+    expect(invitationHistoryQuerySchema.parse({})).toEqual({});
+  });
+
+  it('T003: содержимое курсора не проверяется — 1 и 128 символов принимаются', () => {
+    for (const cursor of ['%', 'c'.repeat(128)]) {
+      expect(invitationHistoryQuerySchema.parse({ cursor })).toEqual({ cursor });
+    }
+  });
+
+  it('T003: cursor "" → [{ path: "cursor", code: "too_small" }]', () => {
+    expect(fieldsOf(invitationHistoryQuerySchema.safeParse({ cursor: '' }))).toEqual([
+      { path: 'cursor', code: 'too_small' },
+    ]);
+  });
+
+  it('T003: cursor 129 символов → [{ path: "cursor", code: "too_big" }]', () => {
+    expect(fieldsOf(invitationHistoryQuerySchema.safeParse({ cursor: 'c'.repeat(129) }))).toEqual([
+      { path: 'cursor', code: 'too_big' },
+    ]);
+  });
+});
+
+describe('T003 F7 InvitationHistoryResponse (E-6, FR-022)', () => {
+  const item = {
+    id: INVITATION_ID,
+    createdAt: CREATED_AT,
+    expiresAt: EXPIRES_AT,
+    createdByName: 'Анна',
+    status: 'active',
+    usedAt: null,
+    revokedAt: null,
+    usedByName: null,
+  };
+
+  it('T003: { invitations, nextCursor: null } принимается, в том числе пустой', () => {
+    expect(
+      invitationHistoryResponseSchema.parse({ invitations: [item], nextCursor: null }),
+    ).toEqual({ invitations: [item], nextCursor: null });
+    expect(
+      invitationHistoryResponseSchema.safeParse({ invitations: [], nextCursor: null }).success,
+    ).toBe(true);
+  });
+
+  it('T003: nextCursor — строка до 128 символов', () => {
+    const value = { invitations: [item], nextCursor: 'c'.repeat(128) };
+
+    expect(invitationHistoryResponseSchema.parse(value)).toEqual(value);
+  });
+
+  it('T003: nextCursor 129 символов → [{ path: "nextCursor", code: "too_big" }]', () => {
+    expect(
+      fieldsOf(
+        invitationHistoryResponseSchema.safeParse({
+          invitations: [item],
+          nextCursor: 'c'.repeat(129),
+        }),
+      ),
+    ).toEqual([{ path: 'nextCursor', code: 'too_big' }]);
+  });
+
+  it('T003, FR-022: 50 приглашений принимаются, 51 → [{ path: "invitations", code: "too_big" }]', () => {
+    expect(
+      invitationHistoryResponseSchema.safeParse({
+        invitations: Array.from({ length: 50 }, () => item),
+        nextCursor: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      fieldsOf(
+        invitationHistoryResponseSchema.safeParse({
+          invitations: Array.from({ length: 51 }, () => item),
+          nextCursor: null,
+        }),
+      ),
+    ).toEqual([{ path: 'invitations', code: 'too_big' }]);
+  });
+
+  it.each(['invitations', 'nextCursor'] as const)('T003: ответ без "%s" отклоняется', (key) => {
+    expect(
+      invitationHistoryResponseSchema.safeParse(
+        without({ invitations: [item], nextCursor: null }, key),
+      ).success,
+    ).toBe(false);
   });
 });

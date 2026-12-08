@@ -13,6 +13,8 @@ import {
 } from './policy.js';
 
 // Источник: docs/permissions.md, блок «Семья». Каждая ячейка — отдельный случай (N-SEC-01).
+// F7 T009: строки «Изменить роль / удалить участника…» и «Переименовать семью»
+// (specs/005-admin-panel/research.md, R-6, FR-032); строки F1 переименованы по docs/permissions.md.
 
 type Role = Actor['role'];
 
@@ -22,6 +24,8 @@ interface Cell {
   role: Role;
   allowed: boolean;
 }
+
+const CHANGE_ROW = 'Изменить роль / удалить участника, в том числе admin и себя (R-FAM-01…03)';
 
 const CELLS: Cell[] = [
   {
@@ -39,19 +43,29 @@ const CELLS: Cell[] = [
   { row: 'Пригласить участника', action: 'invitation.create', role: 'member', allowed: false },
   { row: 'Пригласить участника', action: 'invitation.create', role: 'admin', allowed: true },
   {
-    row: 'Видеть список действующих приглашений',
+    row: 'Видеть историю приглашений (R-FAM-05)',
     action: 'invitation.list',
     role: 'member',
     allowed: false,
   },
   {
-    row: 'Видеть список действующих приглашений',
+    row: 'Видеть историю приглашений (R-FAM-05)',
     action: 'invitation.list',
     role: 'admin',
     allowed: true,
   },
-  { row: 'Отозвать приглашение', action: 'invitation.revoke', role: 'member', allowed: false },
-  { row: 'Отозвать приглашение', action: 'invitation.revoke', role: 'admin', allowed: true },
+  {
+    row: 'Отозвать приглашение из истории',
+    action: 'invitation.revoke',
+    role: 'member',
+    allowed: false,
+  },
+  {
+    row: 'Отозвать приглашение из истории',
+    action: 'invitation.revoke',
+    role: 'admin',
+    allowed: true,
+  },
   {
     row: 'Выпустить ссылку сброса пароля участнику',
     action: 'passwordReset.issue',
@@ -64,6 +78,18 @@ const CELLS: Cell[] = [
     role: 'admin',
     allowed: true,
   },
+  // «Кроме последнего admin» — инвариант D-19 сервиса membership.ts, не ячейка authz (R-4, R-6).
+  { row: CHANGE_ROW, action: 'member.changeRole', role: 'member', allowed: false },
+  { row: CHANGE_ROW, action: 'member.changeRole', role: 'admin', allowed: true },
+  { row: CHANGE_ROW, action: 'member.remove', role: 'member', allowed: false },
+  { row: CHANGE_ROW, action: 'member.remove', role: 'admin', allowed: true },
+  {
+    row: 'Переименовать семью (R-FAM-06)',
+    action: 'family.rename',
+    role: 'member',
+    allowed: false,
+  },
+  { row: 'Переименовать семью (R-FAM-06)', action: 'family.rename', role: 'admin', allowed: true },
 ];
 
 function actorWith(role: Role): Actor {
@@ -110,11 +136,11 @@ describe('T014 N-SEC-01 матрица прав «Семья»: assertCan', () =
 });
 
 describe('T014 полнота матрицы', () => {
-  it('T014 N-SEC-01 покрыты все 10 ячеек: 5 действий × 2 роли', () => {
+  it('T009 F7 N-SEC-01 покрыты все 16 ячеек: 8 действий × 2 роли', () => {
     const keys = new Set(CELLS.map((cell) => `${cell.action}:${cell.role}`));
 
-    expect(CELLS).toHaveLength(10);
-    expect(keys.size).toBe(10);
+    expect(CELLS).toHaveLength(16);
+    expect(keys.size).toBe(16);
   });
 });
 

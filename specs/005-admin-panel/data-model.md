@@ -92,11 +92,12 @@ user
 
 `apps/api/drizzle/0005_*.sql` — генерирует `backend-dev` (`pnpm db:generate`) после rebase на `main` и сверки номера (P-17). Ожидаемый состав:
 
-| Оператор                                                                             | Обратная совместимость (N-BAK-03)             |
-| ------------------------------------------------------------------------------------ | --------------------------------------------- |
-| `ALTER COLUMN created_by_profile_id DROP NOT NULL`                                   | Код F4 пишет автора всегда, столбец не читает |
-| `DROP CONSTRAINT` + `ADD CONSTRAINT … REFERENCES profile(id) ON DELETE SET NULL` × 2 | Код F4 профили с приглашениями не удаляет     |
-| `ALTER COLUMN created_at SET DATA TYPE timestamp (3) with time zone`                 | E-7 F1 пишет `Date` с миллисекундами          |
+| Оператор                                                                             | Обратная совместимость (N-BAK-03)                                                     |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `ALTER COLUMN created_by_profile_id DROP NOT NULL`                                   | Код F4 пишет автора всегда, столбец не читает                                         |
+| `DROP CONSTRAINT` + `ADD CONSTRAINT … REFERENCES profile(id) ON DELETE SET NULL` × 2 | Код F4 профили с приглашениями не удаляет                                             |
+| `ALTER COLUMN created_at SET DATA TYPE timestamp (3) with time zone`                 | E-7 F1 пишет `Date` с миллисекундами                                                  |
+| `ALTER COLUMN created_at SET DEFAULT now()`                                          | Drizzle повторяет прежнее значение по умолчанию при смене типа; поведение не меняется |
 
 - Миграция не удаляет данных и столбцов; откат кода на F4 без отката миграции работает.
 - Проверка: тест схемы `apps/api/src/db/schema/family-invitation.test.ts` — удаление профиля автора и вступившего обнуляет ссылки, строка приглашения остаётся.

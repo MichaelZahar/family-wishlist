@@ -3,10 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { member, profile, session, user, verification } from '../db/schema/index.js';
+import { createTestApp, type TestApp } from '../test/app.js';
 import {
   addMember,
   cookieHeader,
@@ -16,6 +17,8 @@ import {
   resetDb,
   sessionCookie,
   type TestContext,
+  type TestFamily,
+  type TestUser,
 } from '../test/factories.js';
 import { runWithProfileInput } from './profile-context.js';
 
@@ -766,5 +769,204 @@ describe('T012 контракт Better Auth 1.7.23', () => {
 
       expect(current).toBeNull();
     });
+  });
+});
+
+// T002 F7: поведение Better Auth 1.7.23 после прямой записи Drizzle (specs/005-admin-panel/research.md,
+// R-3, NV-7…NV-12; P-1). Удаление, смена роли и отзыв ссылок сброса идут мимо auth.api.* (R-1):
+// тест закрепляет, что Better Auth читает эти строки на каждом запросе и ничего не кеширует.
+// Красный тест — расхождение с R-3, возврат на plan.
+describe('T002 F7 контракт Better Auth 1.7.23: прямая запись', () => {
+  let ctx: TestApp;
+  let ipSequence = 0;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Лимит входа — 5 / мин на IP + email (F1 R-7): каждый запрос идёт с нового адреса.
+  function nextIp(): string {
+    ipSequence += 1;
+
+    return `203.0.${Math.floor(ipSequence / 250)}.${(ipSequence % 250) + 1}`;
+  }
+
+  function post(url: string, payload: unknown, cookie?: string) {
+    const headers: Record<string, string> = { origin: ctx.config.appUrl };
+
+    if (cookie) headers.cookie = cookie;
+
+    return ctx.app.inject({
+      method: 'POST',
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(payload === undefined ? {} : { payload: payload as object }),
+    });
+  }
+
+  function signIn(email: string, password: string) {
+    return post('/api/auth/sign-in/email', { email, password });
+  }
+
+  function resetPassword(token: string) {
+    return post('/api/auth/reset-password', { token, newPassword: NEW_PASSWORD });
+  }
+
+  // Ссылка сброса E-5 F1; токен — фрагмент ссылки (F1 R-3).
+  async function issueResetLink(actor: TestUser, target: TestUser): Promise<string> {
+    const cookie = await sessionCookie(ctx, actor);
+    const response = await post(
+      `/api/family/members/${target.profileId}/password-reset`,
+      undefined,
+      cookie,
+    );
+
+    expect(response.statusCode).toBe(201);
+
+    return new URL(response.json<{ url: string }>().url).hash.slice(1);
+  }
+
+  function getSession(cookie: string) {
+    return ctx.auth.api.getSession({ headers: new Headers({ cookie }) });
+  }
+
+  async function deleteUser(target: TestUser): Promise<void> {
+    await ctx.db.delete(user).where(eq(user.id, target.userId));
+  }
+
+  // Шаг 1 R-2 для цели-admin: все ссылки сброса семьи.
+  async function deleteFamilyResetLinks(family: TestFamily): Promise<void> {
+    await ctx.db.execute(
+      sql`DELETE FROM verification WHERE value IN (SELECT user_id::text FROM member WHERE organization_id = ${family.id})`,
+    );
+  }
+
+  async function setRole(target: TestUser, role: 'admin' | 'member'): Promise<void> {
+    await ctx.db.update(member).set({ role }).where(eq(member.userId, target.userId));
+  }
+
+  function listInvitations(cookie: string) {
+    return ctx.app.inject({ method: 'GET', url: '/api/invitations', headers: { cookie } });
+  }
+
+  it('T002 [NV-7] FR-012: строка user удалена прямым DELETE — getSession с прежней cookie возвращает null', async () => {
+    const { family } = await createFamily(ctx);
+    const target = await addMember(ctx, family);
+    const cookie = await sessionCookie(ctx, target);
+
+    expect((await getSession(cookie))?.user.id).toBe(target.userId);
+
+    await deleteUser(target);
+
+    expect(await getSession(cookie)).toBeNull();
+    expect(await ctx.db.select().from(session).where(eq(session.userId, target.userId))).toEqual(
+      [],
+    );
+  });
+
+  it('T002 [NV-8] FR-013, AC-10: после удаления POST /api/auth/sign-in/email с прежними email и паролем — 401 INVALID_EMAIL_OR_PASSWORD, тело как у неизвестного email', async () => {
+    const { family } = await createFamily(ctx);
+    const target = await addMember(ctx, family);
+
+    await deleteUser(target);
+
+    const deleted = await signIn(target.email, target.password);
+    const unknown = await signIn('nobody@example.test', target.password);
+
+    expect(deleted.statusCode).toBe(401);
+    expect(deleted.json<{ code?: unknown }>().code).toBe('INVALID_EMAIL_OR_PASSWORD');
+    expect(unknown.statusCode).toBe(401);
+    expect(deleted.json<unknown>()).toEqual(unknown.json<unknown>());
+  });
+
+  it('T002 [NV-9] FR-014, AC-11: после удаления auth.api.signUpEmail с тем же email создаёт аккаунт с новым user.id', async () => {
+    const { family } = await createFamily(ctx);
+    const target = await addMember(ctx, family);
+
+    await deleteUser(target);
+
+    const created = await ctx.auth.api.signUpEmail({
+      body: { email: target.email, password: PASSWORD, name: 'Повтор' },
+    });
+    const rows = await ctx.db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.email, target.email));
+
+    expect(created.user.id).not.toBe(target.userId);
+    expect(rows).toEqual([{ id: created.user.id }]);
+  });
+
+  it('T002 [NV-10] FR-003: member.role изменён прямым UPDATE — сессия действует, роль не кешируется: GET /api/invitations 200 после повышения, 403 после понижения без повторного входа', async () => {
+    const { family } = await createFamily(ctx);
+    const target = await addMember(ctx, family);
+    const cookie = await sessionCookie(ctx, target);
+
+    expect((await listInvitations(cookie)).statusCode).toBe(403);
+
+    await setRole(target, 'admin');
+
+    expect((await getSession(cookie))?.user.id).toBe(target.userId);
+    expect((await listInvitations(cookie)).statusCode).toBe(200);
+
+    await setRole(target, 'member');
+
+    expect((await getSession(cookie))?.user.id).toBe(target.userId);
+    expect((await listInvitations(cookie)).statusCode).toBe(403);
+  });
+
+  it('T002 [NV-11] Edge Cases: ссылка сброса E-5 хранится с value = user.id; после удаления строк verification и user — POST /api/auth/reset-password → 400 INVALID_TOKEN', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const target = await addMember(ctx, family);
+    const token = await issueResetLink(admin, target);
+
+    const rows = await ctx.db
+      .select({ value: verification.value })
+      .from(verification)
+      .where(eq(verification.value, target.userId));
+
+    expect(rows).toEqual([{ value: target.userId }]);
+
+    await ctx.db.delete(verification).where(eq(verification.value, target.userId));
+    await deleteUser(target);
+
+    const response = await resetPassword(token);
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json<{ code?: unknown }>().code).toBe('INVALID_TOKEN');
+  });
+
+  it('T002 [NV-12] FR-042, R-2: value ссылки живого участника равен member.user_id::text; удаление ссылок семьи по подзапросу — 400 INVALID_TOKEN, прежний пароль действует; ссылка другой семьи действует', async () => {
+    const { a, b } = await createTwoFamilies(ctx);
+    const token = await issueResetLink(a.admin, a.member);
+    const foreignToken = await issueResetLink(b.admin, b.member);
+
+    const { rows } = await ctx.db.execute<{ matches: boolean }>(
+      sql`SELECT EXISTS (SELECT 1 FROM verification v JOIN member m ON v.value = m.user_id::text WHERE m.organization_id = ${a.family.id} AND m.user_id = ${a.member.userId}) AS matches`,
+    );
+
+    expect(rows).toEqual([{ matches: true }]);
+
+    await deleteFamilyResetLinks(a.family);
+
+    const revoked = await resetPassword(token);
+    const signedIn = await signIn(a.member.email, a.member.password);
+    const foreign = await resetPassword(foreignToken);
+
+    expect(revoked.statusCode).toBe(400);
+    expect(revoked.json<{ code?: unknown }>().code).toBe('INVALID_TOKEN');
+    expect(signedIn.statusCode).toBe(200);
+    expect(await ctx.db.select().from(user).where(eq(user.id, a.member.userId))).toHaveLength(1);
+    expect(foreign.statusCode).toBe(200);
   });
 });

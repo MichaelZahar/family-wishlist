@@ -18,6 +18,9 @@ export type Action =
   | 'invitation.list'
   | 'invitation.revoke'
   | 'passwordReset.issue'
+  | 'member.changeRole'
+  | 'member.remove'
+  | 'family.rename'
   | 'wishPool.view'
   | 'wishPool.edit'
   | 'wishlist.view'
@@ -32,6 +35,12 @@ const PERMISSIONS: Record<Action, readonly Role[]> = {
   'invitation.list': ['admin'],
   'invitation.revoke': ['admin'],
   'passwordReset.issue': ['admin'],
+  // docs/permissions.md, «Семья»: «Изменить роль / удалить участника…», «Переименовать семью»
+  // (specs/005-admin-panel/research.md, R-6). «Кроме последнего admin» — инвариант D-19
+  // в modules/family/membership.ts (R-4), не право.
+  'member.changeRole': ['admin'],
+  'member.remove': ['admin'],
+  'family.rename': ['admin'],
   // Пул желаний: столбец «Владелец». Чужой пул вне области ownPool — 404 (specs/002-wish-pool/research.md, R-1).
   'wishPool.view': ['member', 'admin'],
   'wishPool.edit': ['member', 'admin'],
