@@ -9,7 +9,7 @@ Worktree `006-wishlist-access` (ADR-006, C4): БД `wishlist_006_wishlist_access
 ```sh
 pnpm install
 pnpm db:up
-pnpm db:migrate              # применяет миграцию F5: wishlist_share, share_link (номер — research.md, R-21)
+pnpm db:migrate              # применяет миграции F5: UNIQUE на profile, wishlist_share, share_link (номера — research.md, R-21)
 pnpm db:seed                 # семья с admin и member, если БД пуста
 pnpm dev
 ```

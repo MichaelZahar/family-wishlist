@@ -32,7 +32,8 @@ export const SHARED_PARSE_MEMBER_2_STATE = `${DIRECTORY}parse-member-2.json`;
 // F5, T029: сессия владельца вишлистов сценариев доступа (`access.spec.ts`; specs/006-wishlist-access/
 // research.md, R-20). Пул и вишлисты admin и `member` проверяют `first()` сценарии F2 и F4 —
 // владелец F5 отдельный. Сценарии НЕ ДОЛЖНЫ выходить из этой сессии, менять её язык и имя;
-// каждый сценарий удаляет свои вишлисты (L-5).
+// каждый сценарий удаляет свои вишлисты (L-5). Исключение — `access.spec.ts` US6 (T063): имя
+// меняется и восстанавливается в `finally`; остальные сценарии имя владельца F5 не проверяют.
 export const SHARED_ACCESS_OWNER_STATE = `${DIRECTORY}access-owner.json`;
 
 export interface SharedFamily {

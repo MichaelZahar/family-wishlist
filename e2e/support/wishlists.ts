@@ -421,3 +421,31 @@ export async function expectLongLinkRemoveButtonFits(page: Page, language: Langu
     await deleteWishesViaApi(page, wishIds);
   }
 }
+
+// F5 (T070, T071; specs/006-wishlist-access/research.md, R-24): описание желания из 2000 символов
+// (максимум F2) — слова и участок без мест переноса.
+export const LONG_DESCRIPTION_LENGTH = 2000;
+
+export function longDescription(suffix: string): string {
+  const head = `Описание ${suffix}. ${'Подробное описание подарка. '.repeat(60)}`;
+  return `${head}${'ж'.repeat(LONG_DESCRIPTION_LENGTH - head.length)}`;
+}
+
+// F5: вишлист владельца с событием и желанием со всеми полями (W-2, EV-2, L-2, L-7), открытый
+// получателю `recipientName` (E-4, L-12). Удаляется `deleteWishlistFixture` в `finally`.
+export async function createSharedWishlistFixture(
+  page: Page,
+  titles: { wish: WishRequest; event: string; wishlist: string },
+  recipientName: string,
+): Promise<WishlistFixture> {
+  const fixture = await createWishlistFixture(page, titles);
+  try {
+    await shareWishlistViaApi(page, fixture.wishlist.id, [
+      await familyProfileIdViaApi(page, recipientName),
+    ]);
+  } catch (error) {
+    await deleteWishlistFixture(page, fixture);
+    throw error;
+  }
+  return fixture;
+}

@@ -297,7 +297,9 @@
 - Схемы ответа не содержат `.overwrite()`: проверки zod выполняются и при сериализации (`direction: 'backward'`), и строка до F5 из одних символов FR-043 дала бы `500`.
   - `meSchema.profile.displayName` и `memberSchema.displayName` сейчас — `displayNameSchema`. F5 вводит `displayNameValueSchema = z.string().min(1).max(80)` для ответов E-2, E-3, E-4, E-10 и `meSchema.parse` в web. Входные схемы E-1, E-3, E-10 используют `displayNameSchema`.
   - `wishSchema`, `wishlistSchema`, `eventSchema` ответов используют `z.string()` без `wishTitleSchema`: правка не нужна.
-  - `linkParseFoundSchema` (ответ W-6) использует `wishTitleSchema` и `wishStoreSchema`: значения уже очищены разбором; повтор удаления на сериализации значение не меняет. Это единственное исключение из правила «схемы ответа без `.overwrite()`» (контракт, «Схемы `packages/shared`»; I3).
+  - `linkParseFoundSchema.title` (ответ W-6) — `wishTitleSchema`: значение уже очищено разбором; повтор удаления на сериализации его не меняет. Это единственное исключение из правила «схемы ответа без `.overwrite()`» (контракт, «Схемы `packages/shared`»; I3).
+  - `linkParseFoundSchema.store` — `wishStoreSchema` без `.overwrite()`: T007 `wishStoreSchema` не меняет. Символы FR-043 из имени сайта удаляет `toPlainText` в `apps/api/src/modules/link-parse/sanitize.ts` (T062); без имени сайта магазин — домен из `URL.hostname` (`domainOf`).
+  - Правка 2026-12-08 (T073): прежний текст называл `store` полем с `.overwrite()` на сериализации; `packages/shared/src/wishes/link-parse.ts` этого не делает, текст приведён к коду.
 - Описание желания и название семьи правило не меняет (✅ Q-63). Строки до F5 в БД не меняются: правило — на входе (✅ Q-63).
 - Разбор F3 (FR-046): шаг 3 `toPlainText` (F3 R-15) — удаление управляющих символов C0 и C1, затем `stripInvisible` вместо `\p{Cf}`. Прочие символы класса `Cf` вне набора FR-043 (U+0600…U+0605, U+180E, U+FFF9…U+FFFB и др.) разбор больше не удаляет — тот же результат, что при ручном вводе в W-2. Спека F3 не правится: изменение поведения — здесь (C16, спека, Assumptions).
 - Web проверяет формы теми же схемами: значение из одних символов FR-043 — ошибка поля до запроса (FR-045).
@@ -395,9 +397,16 @@
 
 ## R-21. Миграция и номер
 
-- **Decision**: одна expand-миграция: `CREATE TABLE wishlist_share`, `share_link`, индексы, ограничения; `ALTER TABLE profile ADD CONSTRAINT profile_id_family_uidx UNIQUE (id, family_id)`.
-- Номер — после rebase на `main` с F7: `pnpm db:generate` на свежем `main` (P-17; бриф, «Зависимости»). Сейчас F7 (`005-admin-panel`) не смержена; последняя миграция `main` — `0004_mushy_havok`.
-- Если F5 сливается раньше F7, миграцию пересоздаёт F7 по тому же правилу.
+- **Decision**: две expand-миграции:
+
+| Миграция              | Содержание                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------- |
+| `0005_next_amazoness` | `ALTER TABLE profile ADD CONSTRAINT profile_id_family_uidx UNIQUE (id, family_id)`                 |
+| `0006_fine_scourge`   | `CREATE TABLE wishlist_share`, `share_link`, индексы, ограничения; FK на `profile (id, family_id)` |
+
+- Правка 2026-12-08 (T073): план задавал одну миграцию. В одной миграции `drizzle-kit` ставил `ALTER … UNIQUE` на `profile` после FK `wishlist_share_recipient_family_fk`, которому это ограничение нужно; ограничение вынесено в отдельную миграцию.
+- Номера — после rebase на `main` с F7: `pnpm db:generate` на свежем `main` (P-17; бриф, «Зависимости»). Сейчас F7 (`005-admin-panel`) не смержена; последняя миграция `main` — `0004_mushy_havok`.
+- Если F7 смержена раньше, F5 удаляет и пересоздаёт обе миграции (T074). Если F5 сливается раньше F7, миграцию F7 пересоздаёт F7 по тому же правилу.
 - **Rationale**: N-BAK-03, P-17; `docs/process-log.md`, F3, сбой 6.
 
 ## R-22. Тесты

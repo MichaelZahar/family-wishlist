@@ -4,6 +4,7 @@ import {
   describeSecretLink,
   expect,
   expectLoginPage,
+  expectRowButtonFits,
   LOCALE,
   openSecretLink,
   readSecretLink,
@@ -680,54 +681,6 @@ test.describe('US3: ссылка для гостя', () => {
   });
 });
 
-// Строка с кнопкой (N-UX-01, P-18): подпись кнопки в одну строку и не обрезана, кнопка внутри
-// строки и не перекрывает соседний элемент `neighbour`. Отсутствия горизонтальной прокрутки
-// для этого недостаточно.
-async function expectRowButtonFits(row: Locator, neighbour: Locator, label: string) {
-  const button = row.getByRole('button', { name: label, exact: true });
-  await expect(button).toBeVisible();
-  await expect(button).toHaveText(label);
-  const measure = await button.evaluate((element) => {
-    type Rect = { top: number; width: number; height: number };
-    type Range = { selectNodeContents(node: unknown): void; getClientRects(): ArrayLike<Rect> };
-    const { document } = globalThis as unknown as { document: { createRange(): Range } };
-    const box = element as unknown as { scrollWidth: number; clientWidth: number };
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const tops = new Set(
-      Array.from(range.getClientRects())
-        .filter((rect) => rect.width > 0 && rect.height > 0)
-        .map((rect) => Math.round(rect.top)),
-    );
-    return { lines: tops.size, scrollWidth: box.scrollWidth, clientWidth: box.clientWidth };
-  });
-  expect(measure.lines, `подпись «${label}» — одна строка`).toBe(1);
-  expect(
-    measure.scrollWidth,
-    `подпись «${label}» не обрезана: scrollWidth ≤ clientWidth`,
-  ).toBeLessThanOrEqual(measure.clientWidth);
-
-  const [rowBox, buttonBox, neighbourBox] = await Promise.all([
-    row.boundingBox(),
-    button.boundingBox(),
-    neighbour.boundingBox(),
-  ]);
-  if (!rowBox || !buttonBox || !neighbourBox) throw new Error('строка, кнопка или сосед скрыты');
-  expect(buttonBox.x, 'кнопка не выходит за левый край строки').toBeGreaterThanOrEqual(
-    rowBox.x - 0.5,
-  );
-  expect(
-    buttonBox.x + buttonBox.width,
-    'кнопка не выходит за правый край строки',
-  ).toBeLessThanOrEqual(rowBox.x + rowBox.width + 0.5);
-  const overlaps =
-    buttonBox.x < neighbourBox.x + neighbourBox.width - 0.5 &&
-    neighbourBox.x < buttonBox.x + buttonBox.width - 0.5 &&
-    buttonBox.y < neighbourBox.y + neighbourBox.height - 0.5 &&
-    neighbourBox.y < buttonBox.y + buttonBox.height - 0.5;
-  expect(overlaps, `кнопка «${label}» не перекрывает соседний элемент строки`).toBe(false);
-}
-
 // Вид «Ссылка недействительна» гостевой страницы (FR-024): данных вишлиста и навигации нет.
 async function expectInvalidLink(target: Page, hidden: readonly string[]) {
   const main = target.getByRole('main');
@@ -1176,6 +1129,185 @@ test.describe('US5: изменения вишлиста видны получа�
     } finally {
       await deleteWishlistsViaApi(page, wishlistIds);
       await deleteWishesViaApi(page, wishIds);
+    }
+  });
+});
+
+// Символы FR-043, которые подставляет сценарий US6: U+202E, U+200B, U+FEFF.
+const INVISIBLE_SAMPLE = ['\u202E', '\u200B', '\uFEFF'] as const;
+
+// Текст элемента как есть: `toHaveText` и `toContainText` Playwright удаляют U+200B и обрезают
+// U+FEFF по краям, поэтому для FR-043 сравнивается `textContent`.
+async function rawText(locator: Locator): Promise<string> {
+  return locator.evaluate(
+    (element) => (element as unknown as { textContent: string | null }).textContent ?? '',
+  );
+}
+
+function expectNoInvisible(text: string, label: string) {
+  for (const char of INVISIBLE_SAMPLE) {
+    expect(
+      text.includes(char),
+      `${label}: U+${char.codePointAt(0)?.toString(16).toUpperCase() ?? ''}`,
+    ).toBe(false);
+  }
+}
+
+test.describe('US6: невидимые символы в названиях и именах', () => {
+  // T063 · User Story 6 · quickstart.md, шаги 17 и 18 (AC-18; FR-043, FR-044). Желания
+  // `accessOwner` — через W-2 (сервер удаляет символы FR-043 схемой контракта), вишлист — L-2, L-7,
+  // открытие `parseMember1` — L-12 (`shareWishlistViaApi`); имя — через UI `/settings` (E-3).
+  // Имя `accessOwner` меняет только этот сценарий: файл идёт в одном воркере, a11y и mobile имя
+  // владельца не проверяют. Исходное имя восстанавливается в `finally` через E-3; данные
+  // удаляются там же (L-5, W-5).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × G-1, 0 × L-14.
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  test('AC-18, FR-043, FR-044: название и магазин желания без U+202E, U+200B, U+FEFF, эмодзи 👨‍👩‍👧 без изменений; имя «U+202E Анна» — «Анна» на «Открытые мне» получателя', async ({
+    page,
+    openContext,
+  }) => {
+    const { accessOwner, parseMember1 } = readSharedFamily();
+    const run = uniqueSuffix();
+    const wishlistTitle = `Невидимые символы ${run}`;
+    // Символы — внутри строки: обрезка пробелов по краям их не убирает (U+FEFF — пробел для `trim`).
+    const dirty = {
+      title: `А\u202EБ\u200BВ ${run}`,
+      store: `Мага\uFEFFзин ${run}`,
+    };
+    const clean = { title: `АБВ ${run}`, store: `Магазин ${run}` };
+    // U+200D внутри эмодзи — не из набора FR-043 (FR-044).
+    const emojiTitle = `Семья 👨‍👩‍👧 ${run}`;
+    const dirtyName = '\u202EАнна';
+    const cleanName = 'Анна';
+
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    let cleanWishId = '';
+    let emojiWishId = '';
+    let wishlistId = '';
+    let renamed = false;
+
+    try {
+      await test.step('quickstart, шаг 17 (AC-18, FR-043, FR-044): желание «А U+202E Б U+200B В» с магазином с U+FEFF и желание с 👨‍👩‍👧 (W-2)', async () => {
+        await page.goto('/');
+        const [first, second] = await createWishesViaApi(page, [
+          {
+            title: dirty.title,
+            url: `https://shop.example.test/invisible?run=${run}`,
+            store: dirty.store,
+            parseStatus: 'success',
+          },
+          { title: emojiTitle },
+        ]);
+        if (!first || !second) throw new Error('W-2 не вернул желания');
+        wishIds.push(first.id, second.id);
+        cleanWishId = first.id;
+        emojiWishId = second.id;
+        // Ответ W-2 — уже очищенное название.
+        expect(first.title === clean.title, 'название в ответе W-2 — `АБВ …`').toBe(true);
+        expect(second.title === emojiTitle, 'эмодзи в ответе W-2 без изменений').toBe(true);
+      });
+
+      await test.step('quickstart, шаг 17 (AC-18, FR-043): страница желания — название `АБВ`, магазин без U+FEFF', async () => {
+        await page.goto(`/wishes/${cleanWishId}`);
+        const heading = page.getByRole('main').getByRole('heading', { level: 1 });
+        await expect(heading).toBeVisible();
+        await expect.poll(() => rawText(heading), 'название на странице желания').toBe(clean.title);
+        await expect(page.getByRole('main')).toContainText(t('wishes.view.store'));
+        const mainText = await rawText(page.getByRole('main'));
+        expect(mainText.includes(clean.store), 'магазин `Магазин …` на странице').toBe(true);
+        expectNoInvisible(mainText, 'страница желания');
+      });
+
+      await test.step('quickstart, шаг 17 (FR-044): страница желания с 👨‍👩‍👧 — название без изменений', async () => {
+        await page.goto(`/wishes/${emojiWishId}`);
+        const heading = page.getByRole('main').getByRole('heading', { level: 1 });
+        await expect(heading).toBeVisible();
+        await expect
+          .poll(() => rawText(heading), 'эмодзи с U+200D на странице желания')
+          .toBe(emojiTitle);
+      });
+
+      await test.step('подготовка: вишлист с обоими желаниями открыт `parseMember1` (L-2, L-7, L-12)', async () => {
+        const wishlist = await createWishlistViaApi(page, wishlistTitle);
+        wishlistIds.push(wishlist.id);
+        wishlistId = wishlist.id;
+        await addWishesViaApi(page, wishlist.id, wishIds);
+        await shareWishlistViaApi(page, wishlist.id, [
+          await familyProfileIdViaApi(page, parseMember1.displayName),
+        ]);
+      });
+
+      await test.step('quickstart, шаг 18 (FR-043): `accessOwner` в `/settings` меняет имя на «U+202E Анна» — сохраняется `Анна`', async () => {
+        await page.goto('/settings');
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('settings.title') }),
+        ).toBeVisible();
+        const field = page.getByLabel(t('settings.displayName'), { exact: true });
+        await expect(field).toHaveValue(accessOwner.displayName);
+        await field.fill(dirtyName);
+        const saved = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === '/api/me' &&
+            response.request().method() === 'PATCH',
+        );
+        await page.getByRole('button', { name: t('settings.save'), exact: true }).click();
+        renamed = true;
+        const response = await saved;
+        expect(response.status()).toBe(200);
+        const body = (await response.json()) as { profile: { displayName: string } };
+        expect(body.profile.displayName === cleanName, 'имя в ответе E-3 — `Анна`').toBe(true);
+        await expect(page.getByText(t('settings.saved'), { exact: true })).toBeVisible();
+        await expect.poll(() => field.inputValue(), 'имя в поле после сохранения').toBe(cleanName);
+      });
+
+      await test.step('quickstart, шаг 18 (FR-043): «Открытые мне» `parseMember1` — имя владельца `Анна`; вишлист — названия без символов FR-043, эмодзи без изменений', async () => {
+        const recipientPage = await (
+          await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE })
+        ).newPage();
+        await recipientPage.goto('/shared');
+        await expect(
+          recipientPage.getByRole('heading', { level: 1, name: t('shared.list.title') }),
+        ).toBeVisible();
+        const row = rowOf(recipientPage, wishlistTitle);
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(ownerText(cleanName));
+        const rowText = await rawText(row);
+        expect(rowText.includes(ownerText(cleanName)), 'подпись «Владелец: Анна»').toBe(true);
+        expectNoInvisible(rowText, 'строка «Открытые мне»');
+
+        await row.getByRole('link', { name: wishlistTitle, exact: true }).click();
+        await expect(recipientPage).toHaveURL(`/shared/${wishlistId}`);
+        const main = recipientPage.getByRole('main');
+        await expect(listItems(recipientPage)).toHaveCount(2);
+        await expect(main).toContainText(ownerText(cleanName));
+        const mainText = await rawText(main);
+        expect(mainText.includes(ownerText(cleanName)), 'подпись «Владелец: Анна»').toBe(true);
+        expect(mainText.includes(clean.title), 'название `АБВ …`').toBe(true);
+        expect(mainText.includes(clean.store), 'магазин `Магазин …`').toBe(true);
+        expect(mainText.includes(emojiTitle), 'эмодзи без изменений').toBe(true);
+        expectNoInvisible(mainText, 'открытый вишлист');
+      });
+    } finally {
+      try {
+        // Исходное имя — E-3 из контекста страницы (cookie сессии и `Origin` приложения).
+        if (renamed) {
+          const status = await page.evaluate(async (displayName) => {
+            const response = await fetch('/api/me', {
+              method: 'PATCH',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ displayName }),
+            });
+            return response.status;
+          }, accessOwner.displayName);
+          expect(status, 'ответ E-3 `PATCH /api/me`: исходное имя `accessOwner`').toBe(200);
+        }
+      } finally {
+        await deleteWishlistsViaApi(page, wishlistIds);
+        await deleteWishesViaApi(page, wishIds);
+      }
     }
   });
 });

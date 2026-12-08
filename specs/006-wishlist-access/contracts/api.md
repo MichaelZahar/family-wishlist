@@ -107,6 +107,7 @@
 | Название и магазин разбора | W-6                               | Удаление класса `\p{Cf}` (F3 R-15)    | Удаление символов FR-043; U+200C, U+200D, U+00AD сохраняются (FR-046) |
 
 - Символы FR-043: U+061C, U+200B, U+200E, U+200F, U+202A…U+202E, U+2060…U+2064, U+2066…U+2069, U+FEFF, U+E0000…U+E007F.
+- W-6 — не схема входа: название и магазин разбора очищает API (`sanitize.ts`, T062); см. «Схемы `packages/shared`».
 - `description` желания и название семьи — без изменений (✅ Q-63).
 - Ответы отдают сохранённое значение как есть: строки до F5 не меняются (✅ Q-63).
 
@@ -150,7 +151,8 @@
 | `sharedWishlistSummarySchema`, `sharedWishlistsResponseSchema`, `SharedWishlistsResponse` | `wishlists/shared.ts`  | Ответ SH-1                                                            |
 | `sharedWishlistsQuerySchema`                                                              | `wishlists/shared.ts`  | Query SH-1: `{ cursor?: string 1…128 }`                               |
 
-- Схемы ответа без `.transform()` и `.overwrite()` (F2 R-13, R-16). Исключение — `linkParseFoundSchema` (ответ W-6): поля `title` и `store` строятся из `wishTitleSchema` и получают `.overwrite(stripInvisible)`; значения уже очищены разбором, повтор удаления их не меняет (`research.md`, R-16).
+- Схемы ответа без `.transform()` и `.overwrite()` (F2 R-13, R-16). Исключение — поле `title` `linkParseFoundSchema` (ответ W-6): строится из `wishTitleSchema` и получает `.overwrite(stripInvisible)`; значение уже очищено разбором, повтор удаления его не меняет (`research.md`, R-16).
+- Поле `store` `linkParseFoundSchema` строится из `wishStoreSchema` без `.overwrite()`: `wishStoreSchema` в F5 не меняется (T007). Символы FR-043 из имени сайта удаляет разбор API — `toPlainText` в `apps/api/src/modules/link-parse/sanitize.ts` (T062, FR-046); без имени сайта магазин — домен из `URL.hostname` (`domainOf`).
 - `sharedWishSchema` строится из `wishSchema` F2 через `.pick()`: правила полей — одни.
 
 Проверки входа в API, а не в `packages/shared` (практика F1–F4):

@@ -11,11 +11,14 @@ import {
   t,
   test,
   uniqueSuffix,
+  type SecretLink,
 } from './support/app.ts';
 import {
   readSharedFamily,
+  SHARED_ACCESS_OWNER_STATE,
   SHARED_ADMIN_STATE,
   SHARED_EMPTY_POOL_STATE,
+  SHARED_PARSE_MEMBER_2_STATE,
 } from './support/shared-family.ts';
 import {
   LINK_PAGE_IMAGE_ORIGIN,
@@ -32,11 +35,13 @@ import {
 } from './support/wishes.ts';
 import {
   addWishesViaApi,
+  createSharedWishlistFixture,
   createWishlistFixture,
   createWishlistViaApi,
   deleteWishlistFixture,
   deleteWishlistsViaApi,
   listItems,
+  longDescription,
   type WishlistFixture,
 } from './support/wishlists.ts';
 
@@ -48,8 +53,11 @@ import {
 // F4 T078 · R-20, SC-011: `/wishlists` пустой и с вишлистами, `/wishlists/new` с ошибкой поля и
 // раскрытым «Новое событие», `/wishlists/:id`, `/wishlists/:id/add`, `/wishes/:wishId` с блоком
 // «Вишлисты», `/events` пустой и с событиями, `/events/new`, диалоги удаления вишлиста и события.
+// F5 T070 · R-24, SC-014: «Открытые мне» пустая и с вишлистом, блок «Доступ» с получателем
+// и панелью ссылки, диалоги «Новая ссылка» и «Отозвать ссылку», открытый вишлист с раскрытым
+// описанием, `/s` по ссылке и `/s#abc` («ссылка недействительна»).
 // Расход лимитов: 0 × E-1, 0 × E-10 (приглашения создаёт admin общей семьи, их не принимают;
-// участник с пустым пулом создан в `setup`, его E-10 учтён там).
+// участник с пустым пулом создан в `setup`, его E-10 учтён там); F5 — 1 × G-1, 1 × L-14.
 
 const WCAG_21_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const BLOCKING = new Set(['serious', 'critical']);
@@ -613,3 +621,170 @@ test.describe('F4: admin общей семьи', () => {
     await expectNoBlockingViolations(page);
   });
 });
+
+// F5 (specs/006-wishlist-access): G-1 гостевой страницы `/s` — токен только в заголовке.
+const PUBLIC_WISHLIST_PATH = '/api/public/wishlist';
+
+test.describe('F5: участник общей семьи с пустым «Открытые мне»', () => {
+  // T070 · R-24, SC-014. Профиль из `setup`: сценарии F5 ему вишлисты не открывают (R-20).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × G-1, 0 × L-14.
+  test.use({ storageState: SHARED_EMPTY_POOL_STATE });
+
+  test('SC-014, N-UX-02: «/shared» пустая — без нарушений serious и critical', async ({ page }) => {
+    await page.goto('/shared');
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('shared.list.title') }),
+    ).toBeVisible();
+    await expect(page.getByText(t('shared.list.empty'), { exact: true })).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+});
+
+test.describe('F5: владелец вишлистов, получатель и гость', () => {
+  // T070 · R-24, SC-014, N-UX-02. Вишлист `accessOwner` с событием и желанием со всеми полями
+  // и описанием из 2000 символов — W-2, EV-2, L-2, L-7; открыт `parseMember2` через L-12.
+  // Получатель — `parseMember2`, а не `parseMember1`: `access.spec.ts` US4 проверяет место
+  // вишлиста первым на «Открытые мне» `parseMember1`, а этот файл идёт в другом воркере
+  // параллельно (R-20). Ссылка — через UI блока «Доступ» (L-14); диалоги «Новая ссылка»
+  // и «Отозвать ссылку» закрываются отменой. Гость — `openContext` без `storageState`.
+  // Данные удаляются в `finally` (L-5).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 1 × G-1 (гость по ссылке; `/s#abc` G-1 не запрашивает — U2),
+  // 1 × L-14 у `accessOwner`.
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  test('SC-014, N-UX-02: блок «Доступ» с получателем и панелью ссылки, диалоги «Новая ссылка» и «Отозвать ссылку», «Открытые мне» с вишлистом, открытый вишлист с раскрытым описанием, «/s» и «ссылка недействительна» — без нарушений serious и critical', async ({
+    page,
+    openContext,
+  }) => {
+    const { parseMember2 } = readSharedFamily();
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    await page.goto('/');
+    let fixture: Partial<WishlistFixture> = {};
+    let publicRequests = 0;
+
+    try {
+      fixture = await createSharedWishlistFixture(
+        page,
+        {
+          wish: {
+            title: `a11y открытое желание ${run}`,
+            description: longDescription(run),
+            url: `https://shop.example.test/a11y-shared?run=${run}`,
+            price: '1500.50',
+            currency: 'EUR',
+            imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}/a11y-shared-${run}.png`,
+            store: 'Shop',
+            parseStatus: 'success',
+          },
+          event: `a11y событие F5 ${run}`,
+          wishlist: `a11y открытый вишлист ${run}`,
+        },
+        parseMember2.displayName,
+      );
+      const { wish, wishlist } = fixture as WishlistFixture;
+      const access = page.getByRole('region', { name: t('wishlists.access.title') });
+      const linkButton = (key: string) =>
+        access.getByRole('button', { name: t(`wishlists.access.link.${key}`), exact: true });
+      let link: SecretLink = { url: '' };
+
+      await test.step('блок «Доступ» с получателем и панелью ссылки', async () => {
+        await page.goto(`/wishlists/${wishlist.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+        await expect(
+          access.getByRole('listitem').filter({
+            has: page.getByRole('button', { name: t('wishlists.access.revoke'), exact: true }),
+            hasText: parseMember2.displayName,
+          }),
+        ).toHaveCount(1);
+        await linkButton('issue').click();
+        link = await readSecretLink(page, t('wishlists.access.link.panelLink'));
+        await expect(linkButton('reissue')).toBeVisible();
+        await expectNoBlockingViolations(page);
+        await linkButton('close').click();
+        await expect(
+          page.getByLabel(t('wishlists.access.link.panelLink'), { exact: true }),
+        ).toHaveCount(0);
+      });
+
+      await test.step('диалоги «Новая ссылка» и «Отозвать ссылку» — закрываются отменой', async () => {
+        for (const [open, title, cancel] of [
+          ['reissue', 'reissueConfirmTitle', 'reissueCancel'],
+          ['revoke', 'revokeConfirmTitle', 'revokeCancel'],
+        ] as const) {
+          await linkButton(open).click();
+          const dialog = page.getByRole('alertdialog', {
+            name: t(`wishlists.access.link.${title}`),
+          });
+          await expect(dialog).toBeVisible();
+          await expectNoBlockingViolations(page);
+          await dialog
+            .getByRole('button', { name: t(`wishlists.access.link.${cancel}`), exact: true })
+            .click();
+          await expect(dialog).toHaveCount(0);
+        }
+        await expect(
+          access.getByText(t('wishlists.access.link.active'), { exact: true }),
+        ).toBeVisible();
+      });
+
+      await test.step('«Открытые мне» с вишлистом; открытый вишлист с раскрытым описанием', async () => {
+        const recipientContext = await openContext({ storageState: SHARED_PARSE_MEMBER_2_STATE });
+        await routeLinkImages(recipientContext);
+        const recipientPage = await recipientContext.newPage();
+        await recipientPage.goto('/shared');
+        await expect(
+          recipientPage.getByRole('heading', { level: 1, name: t('shared.list.title') }),
+        ).toBeVisible();
+        await expect(
+          listItems(recipientPage).getByRole('link', { name: wishlist.title, exact: true }),
+        ).toBeVisible();
+        await expectNoBlockingViolations(recipientPage);
+
+        await recipientPage.goto(`/shared/${wishlist.id}`);
+        await expect(
+          recipientPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
+        await expandDescription(recipientPage, wish.title);
+        await expectNoBlockingViolations(recipientPage);
+      });
+
+      await test.step('«/s» по ссылке с раскрытым описанием; «/s#abc» — «ссылка недействительна»', async () => {
+        const guestContext = await openContext();
+        await routeLinkImages(guestContext);
+        const guestPage = await guestContext.newPage();
+        guestPage.on('request', (request) => {
+          if (new URL(request.url()).pathname === PUBLIC_WISHLIST_PATH) publicRequests += 1;
+        });
+        await openSecretLink(guestPage, link);
+        await expect(
+          guestPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
+        await expandDescription(guestPage, wish.title);
+        await expectNoBlockingViolations(guestPage);
+
+        await openSecretLink(guestPage, { url: `${new URL(link.url).origin}/s#abc` });
+        await expect(
+          guestPage.getByRole('heading', { level: 1, name: t('guest.invalid.title') }),
+        ).toBeVisible();
+        await expect(guestPage.getByRole('main')).toContainText(t('guest.invalid.text'));
+        await expectNoBlockingViolations(guestPage);
+        await guestPage.waitForLoadState('networkidle');
+      });
+
+      expect(publicRequests, 'R-20: запросов G-1 за сценарий T070').toBeLessThanOrEqual(1);
+    } finally {
+      await deleteWishlistFixture(page, fixture);
+    }
+  });
+});
+
+// Раскрывает описание желания `title` на открытом вишлисте получателя или гостя (FR-011).
+async function expandDescription(page: Page, title: string) {
+  const row = listItems(page).filter({ hasText: title });
+  await expect(row).toHaveCount(1);
+  await row.getByRole('button', { name: t('shared.wish.showDescription'), exact: true }).click();
+  await expect(
+    row.getByRole('button', { name: t('shared.wish.hideDescription'), exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true');
+}

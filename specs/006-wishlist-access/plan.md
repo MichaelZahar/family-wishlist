@@ -37,7 +37,7 @@
 
 **Primary Dependencies**: без новых. Fastify 5 + `fastify-type-provider-zod` 7, zod 4.6.7, `@fastify/rate-limit` 11.2.2, `drizzle-orm` 0.45.4 + drizzle-kit; React 19, React Router, TanStack Query 5, i18next; e2e — Playwright + `@axe-core/playwright`. Поведение `@fastify/rate-limit` (хранилище на роут) и zod (порядок `overwrite`, проверки при сериализации) сверено по исходникам установленных версий
 
-**Storage**: PostgreSQL 17; новые таблицы `wishlist_share`, `share_link`; `UNIQUE (id, family_id)` на `profile`; одна миграция, номер — после rebase на `main` с F7 (`data-model.md`; `research.md`, R-21)
+**Storage**: PostgreSQL 17; новые таблицы `wishlist_share`, `share_link`; `UNIQUE (id, family_id)` на `profile`; две миграции — `UNIQUE` на `profile` и таблицы, номера — после rebase на `main` с F7 (`data-model.md`; `research.md`, R-21)
 
 **Testing**: Vitest — `shared` (схемы F5, `stripInvisible`), `api` (`app.inject()`, `expectIsolated`, одновременные L-14, журнал и Sentry с токеном, лимит), `web` (Testing Library + jsdom, очистка Sentry web); e2e — Playwright, `e2e/access.spec.ts`; производительность — `RUN_PERF=1`
 

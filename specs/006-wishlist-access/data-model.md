@@ -1,6 +1,6 @@
 # Data Model: F5 · Доступ к вишлисту
 
-Основа: `docs/domain-model.md` (WishlistShare, ShareLink; D-01, D-07, D-08, D-21, D-22), `research.md`, R-7…R-10. Источник истины — Drizzle-схема `apps/api/src/db/schema/wishlist-access.ts` и миграция F5 (номер — R-21).
+Основа: `docs/domain-model.md` (WishlistShare, ShareLink; D-01, D-07, D-08, D-21, D-22), `research.md`, R-7…R-10. Источник истины — Drizzle-схема `apps/api/src/db/schema/wishlist-access.ts` и миграции F5 (номера — R-21).
 Идентификаторы — `uuid`. Время — `timestamptz(3)`.
 
 ## `wishlist_share`
