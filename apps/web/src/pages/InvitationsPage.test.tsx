@@ -533,6 +533,46 @@ describe('InvitationsPage', () => {
       },
     );
 
+    // Находка `/verify-spec` F7: формат даты по языку интерфейса. Эталон — опции `DateTime`
+    // (`components/DateTime.tsx`): `dateStyle: 'medium'`, `timeStyle: 'short'`.
+    it.each([
+      ['ru', 'en'],
+      ['en', 'ru'],
+    ] as const)(
+      'T039 FR-026, US5 сценарий 1, AC-13, SC-010, N-UX-05: даты записей (создано, действует до, использовано, отозвано) — текстом по языку %s, не по %s',
+      async (language, other) => {
+        const format = (lng: Language, iso: string) =>
+          new Intl.DateTimeFormat(lng, { dateStyle: 'medium', timeStyle: 'short' }).format(
+            new Date(iso),
+          );
+        await i18n.changeLanguage(language);
+        renderInvitations({ initial: [NEWER, USED, REVOKED] });
+        await findRows(3);
+
+        for (const invitation of [NEWER, USED, REVOKED]) {
+          const row = await findRow(invitation);
+          const isos = [
+            invitation.createdAt,
+            invitation.expiresAt,
+            invitation.usedAt,
+            invitation.revokedAt,
+          ].filter((iso) => iso !== null);
+
+          for (const iso of isos) {
+            const time = [...row.querySelectorAll('time')].find(
+              (element) => element.getAttribute('datetime') === iso,
+            );
+            const expected = format(language, iso);
+
+            expect(expected, `формат ${iso} различается между ru и en`).not.toBe(
+              format(other, iso),
+            );
+            expect(time?.textContent, `${invitation.status} ${iso}`).toBe(expected);
+          }
+        }
+      },
+    );
+
     it('T039 AC-12, FR-023: автор удалён (createdByName: null) — «удалённый участник» в записи revoked', async () => {
       renderInvitations({ initial: [REVOKED] });
 
