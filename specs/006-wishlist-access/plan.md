@@ -168,7 +168,7 @@ apps/api/
     │   ├── wishlist-access.ts   # таблицы wishlist_share, share_link
     │   ├── profile.ts           # + profile_id_family_uidx
     │   └── index.ts             # + export
-    ├── plugins/static.ts        # spaFallback: /s — no-store, X-Robots-Tag (R-14)
+    ├── plugins/static.ts        # setHeaders: /s — без keepCacheControl (no-store), X-Robots-Tag (R-14)
     ├── modules/wishlists/
     │   └── repository.ts        # + isOpen в L-1…L-4 (R-10)
     ├── modules/wishlist-access/
@@ -223,7 +223,7 @@ e2e/
 
 Тесты лежат рядом с кодом: `*.test.ts`, `*.test.tsx`.
 
-**Structure Decision**: существующее монорепо из ADR-001. Новые каталоги — `packages/shared/src/text`, `apps/api/src/modules/wishlist-access`, `apps/api/src/modules/shared-wishlists`, `apps/api/src/modules/public`. Модуль `public` импортирует `page.ts` из `shared-wishlists` — импорт в одну сторону, как F4 R-24. Переиспользуются без изменений: `registerOriginCheck`, `registerSession` с `session: 'skip'`, `limitByIp`, `registerNoStore`, `requireActor`, `isUuid`, курсоры F2 и F4, `generateToken`/`hashToken`, `expectIsolated`, `SecretLinkPanel`, `ConfirmDialog`, `WishImage`, `WishUrl`. Меняются: `wishlistSchema` (`isOpen`), схемы входа FR-043, `meSchema`, `memberSchema`, `spaFallback`, шаг 3 `toPlainText` F3, `Price`, `EventDate` (проп `locale`).
+**Structure Decision**: существующее монорепо из ADR-001. Новые каталоги — `packages/shared/src/text`, `apps/api/src/modules/wishlist-access`, `apps/api/src/modules/shared-wishlists`, `apps/api/src/modules/public`. Модуль `public` импортирует `page.ts` из `shared-wishlists` — импорт в одну сторону, как F4 R-24. Переиспользуются без изменений: `registerOriginCheck`, `registerSession` с `session: 'skip'`, `limitByIp`, `registerNoStore`, `requireActor`, `isUuid`, курсоры F2 и F4, `generateToken`/`hashToken`, `expectIsolated`, `SecretLinkPanel`, `ConfirmDialog`, `WishImage`, `WishUrl`. Меняются: `wishlistSchema` (`isOpen`), схемы входа FR-043, `meSchema`, `memberSchema`, `setHeaders` статики, шаг 3 `toPlainText` F3, `Price`, `EventDate` (проп `locale`).
 
 ## Порядок реализации
 
