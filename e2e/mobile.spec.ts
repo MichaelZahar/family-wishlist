@@ -163,9 +163,11 @@ test.describe('admin общей семьи', () => {
     await expectNoHorizontalScroll(page);
 
     // Диалог только открывается: в общей семье есть приглашения других сценариев.
+    // F7 T043 (P-15): `rows` — история; первая запись может быть чужой и уже использованной
+    // (приглашения сценариев, идущих параллельно), поэтому берётся первая кнопка «Отозвать».
     await rows
-      .first()
       .getByRole('button', { name: t('invitations.revoke'), exact: true })
+      .first()
       .click();
     const dialog = page.getByRole('alertdialog', { name: t('invitations.revokeConfirm.title') });
     await expect(dialog).toBeVisible();

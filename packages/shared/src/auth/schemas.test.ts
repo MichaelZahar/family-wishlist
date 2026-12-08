@@ -18,7 +18,6 @@ import {
   invitationLookupBodySchema,
   invitationLookupResponseSchema,
   invitationSchema,
-  invitationsResponseSchema,
   languageSchema,
   memberSchema,
   membersResponseSchema,
@@ -257,17 +256,6 @@ describe('T004 Invitation, InvitationCreated, PasswordResetLink', () => {
 
   it('T004, E-7: InvitationCreated без url отклоняется', () => {
     expect(invitationCreatedSchema.safeParse(invitation).success).toBe(false);
-  });
-
-  it('T004, E-6: ответ { invitations } принимается, в том числе пустой', () => {
-    expect(invitationsResponseSchema.parse({ invitations: [invitation] })).toEqual({
-      invitations: [invitation],
-    });
-    expect(invitationsResponseSchema.safeParse({ invitations: [] }).success).toBe(true);
-  });
-
-  it('T004, E-6: ответ без invitations отклоняется', () => {
-    expect(invitationsResponseSchema.safeParse({}).success).toBe(false);
   });
 
   it('T004, E-5: PasswordResetLink { url, expiresAt } принимается', () => {

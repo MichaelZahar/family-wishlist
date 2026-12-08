@@ -184,7 +184,14 @@ export function watchTokenInRequestUrls(page: Page, link: SecretLink): () => num
 
 // admin на `/invitations`: создаёт приглашение и возвращает ссылку (E-7).
 export async function createInvitation(page: Page): Promise<SecretLink> {
+  // Панель прежней ссылки может быть ещё открыта: новая ссылка читается только после того, как
+  // значение поля сменилось. Сравнение — `boolean`: токен в сообщение проверки не попадает (C14).
+  const field = page.getByLabel(t('invitations.linkLabel'), { exact: true });
+  const previous = (await field.count()) > 0 ? await field.inputValue() : null;
   await page.getByRole('button', { name: t('invitations.create') }).click();
+  if (previous !== null) {
+    await expect.poll(async () => (await field.inputValue()) !== previous).toBe(true);
+  }
   return readSecretLink(page, t('invitations.linkLabel'));
 }
 
@@ -221,6 +228,21 @@ export async function expectNoHorizontalScroll(page: Page) {
     'document.documentElement.scrollWidth <= document.documentElement.clientWidth',
   );
   expect(fits, `горизонтальная прокрутка на ${new URL(page.url()).pathname}`).toBe(true);
+}
+
+// F7 AC-20, FR-031: на открытой `/settings` — блок процедуры удаления аккаунта (запрос к admin
+// семьи); действия самоудаления нет (N-PRV-07): ни кнопки или ссылки в блоке, ни кнопки на
+// странице, кроме «Сохранить» формы имени.
+export async function expectAccountDeletionProcedure(page: Page) {
+  await expect(page).toHaveURL('/settings');
+  const block = page.getByRole('region', { name: t('settings.deleteAccount.title') });
+  await expect(block).toBeVisible();
+  await expect(block.getByText(t('settings.deleteAccount.text'), { exact: true })).toBeVisible();
+  await expect(block.getByRole('button')).toHaveCount(0);
+  await expect(block.getByRole('link')).toHaveCount(0);
+  const buttons = page.getByRole('main').getByRole('button');
+  await expect(buttons).toHaveCount(1);
+  await expect(buttons).toHaveAccessibleName(t('settings.save'));
 }
 
 // Язык интерфейса страницы без изменения профиля: ответ E-2 `GET /api/me` подменяется

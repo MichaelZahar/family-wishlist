@@ -193,12 +193,6 @@ export const membersResponseSchema = z.object({
 });
 export type MembersResponse = z.infer<typeof membersResponseSchema>;
 
-// E-6 · GET /invitations — F1; удаляется после перехода API и web на историю (F7 R-10, T042).
-export const invitationsResponseSchema = z.object({
-  invitations: z.array(invitationSchema),
-});
-export type InvitationsResponse = z.infer<typeof invitationsResponseSchema>;
-
 // F7 E-6 · GET /invitations — история; `nextCursor: null` — следующей страницы нет.
 export const invitationHistoryResponseSchema = z.object({
   invitations: z.array(invitationHistoryItemSchema).max(INVITATION_HISTORY_PAGE_SIZE),
