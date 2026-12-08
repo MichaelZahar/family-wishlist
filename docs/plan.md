@@ -119,7 +119,7 @@ ID и приоритеты — `docs/prd.md`, раздел 8.
 | F8 делается до F6 | F8 — волна 2 |
 | F10 — после F7, F14, F15 | F10 — волна 4 |
 
-Перенесено в F5: единое правило `\p{Cf}` для `title` и `store` на входе W-2 и W-4 (`docs/process-log.md`, F3, T054, S-3).
+Перенесено в F5: единое правило `\p{Cf}` для `title` и `store` на входе W-2 и W-4 (`docs/process-log.md`, F3, T054, S-3) и для названия семьи на входе E-1 и E-13 (`specs/005-admin-panel/research.md`, R-17; ревью плана F7, S-4).
 
 Будущая работа, фича не выбрана: видимый хост ссылки желания совпадает с реальным — `wishUrlSchema` отклоняет `%` и не-ASCII в authority, или `WishUrl` показывает хост в punycode (`specs/004-link-parsing/research.md`, R-28; ревью T091, S-1).
 

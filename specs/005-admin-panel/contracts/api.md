@@ -13,21 +13,23 @@
 - `404 NOT_FOUND` — один ответ для участника другой семьи, детского профиля, несуществующего и удалённого участника и `:profileId` не в формате UUID (FR-033). Тело — только конверт.
 - Порядок отказов E-11, E-12: `403 ORIGIN_NOT_ALLOWED` → `400` по телу → `401` → `403 FORBIDDEN` → `404` (формат) → `401` или `403` (актор перечитан под блокировкой) → `404` (участник) → `409 LAST_ADMIN` (R-4, R-5). Источник порядка — этот пункт; `research.md`, `plan.md` и `tasks.md` на него ссылаются.
 - Семья — только из актора. `familyId`, `profileId`, `userId` и прочие поля вне схемы в теле игнорируются.
+- E-11, E-12, E-13 ждут блокировку строки семьи не дольше 5 с (`lock_timeout`, `research.md`, R-4). Истечение — `500 INTERNAL_ERROR`, ничего не изменено; отдельного кода нет.
 - Ответы не содержат email, токенов, ссылок приглашений и данных о бронях (FR-024, FR-037, FR-039).
 
 ## Типы
 
 Типы F1 `Role`, `DisplayName`, `FamilyName`, `Member` не меняются.
 
-| Тип                         | Поля и правила                                                                                |
-| --------------------------- | --------------------------------------------------------------------------------------------- |
-| `RoleInput`                 | `{ role: Role }` — `admin` \| `member`; иное, в том числе `owner`, — `invalid_value` (FR-002) |
-| `FamilyRenameInput`         | `{ name: FamilyName }` — обрезка, 1…80 (FR-028)                                               |
-| `Family`                    | `{ id, name }` — как `Me.family`                                                              |
-| `InvitationStatus`          | `active` \| `used` \| `revoked` \| `expired`                                                  |
-| `InvitationHistoryItem`     | Объединение по `status`, общие поля `{ id, createdAt, expiresAt, createdByName }`; см. ниже   |
-| `InvitationHistoryResponse` | `{ invitations: InvitationHistoryItem[], nextCursor }`                                        |
-| `InvitationHistoryQuery`    | `{ cursor?: string 1…128 }`                                                                   |
+| Тип                         | Поля и правила                                                                                                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RoleInput`                 | `{ role: Role }` — `admin` \| `member`; иное, в том числе `owner`, — `invalid_value` (FR-002)                                                         |
+| `FamilyNameInput`           | `FamilyName` на входе E-1 F1 и E-13: + управляющие символы ASCII U+0000…U+001F, U+007F после обрезки — `invalid_format` (FR-028; `research.md`, R-17) |
+| `FamilyRenameInput`         | `{ name: FamilyNameInput }` — обрезка, 1…80, без управляющих символов (FR-028)                                                                        |
+| `Family`                    | `{ id, name }` — как `Me.family`                                                                                                                      |
+| `InvitationStatus`          | `active` \| `used` \| `revoked` \| `expired`                                                                                                          |
+| `InvitationHistoryItem`     | Объединение по `status`, общие поля `{ id, createdAt, expiresAt, createdByName }`; см. ниже                                                           |
+| `InvitationHistoryResponse` | `{ invitations: InvitationHistoryItem[], nextCursor }`                                                                                                |
+| `InvitationHistoryQuery`    | `{ cursor?: string 1…128 }`                                                                                                                           |
 
 `InvitationHistoryItem`:
 
@@ -64,7 +66,10 @@ E-6 заменяет одноимённый роут F1: прежний отве
 - E-11: повтор роли — `200 Member` без записи и без проверки последнего admin (Edge Cases).
 - E-11: снятие роли с единственного admin семьи, в том числе с себя, — `409 LAST_ADMIN`; роль не меняется (FR-006).
 - E-11: новая роль действует со следующего запроса участника без повторного входа (FR-003).
+- E-11 admin → member: в той же транзакции перестают действовать все ссылки сброса пароля участников семьи (FR-042; `research.md`, R-4, шаг 5). member → admin и повтор роли ссылки не затрагивают.
 - E-12: удаляются аккаунт, сессии, участие, профиль, желания, вишлисты, события и ссылки сброса пароля участника; приглашения остаются с `createdByName`/`usedByName` = `null` (FR-011, FR-015; `research.md`, R-2).
+- E-12 admin: в той же транзакции перестают действовать все ссылки сброса пароля участников семьи, в том числе выпущенные оставшимися admin (FR-042). E-12 member — только ссылки удаляемого.
+- E-12: действующие приглашения удаляемого отзываются в той же транзакции: в E-6 — `revoked` с `revokedAt` и `createdByName: null`; E-9, E-10 по их токенам — `410 INVITATION_INVALID` (FR-017; пересмотр ✅ Q-51). Использованные, отозванные и истёкшие не меняются.
 - E-12: удаление единственного admin, в том числе себя, — `409 LAST_ADMIN`; ничего не удалено (FR-006).
 - E-12: удаление себя при другом admin — `204`; cookie ответом не очищается, следующий запрос с ней — `401` (FR-012; R-15, RK-4).
 - E-12: ответ одинаков при наличии и отсутствии данных участника (FR-037, N-PRV-02).
@@ -72,6 +77,7 @@ E-6 заменяет одноимённый роут F1: прежний отве
 - E-11, E-12: актор, удалённый или снятый с роли до получения блокировки, — `401 UNAUTHENTICATED` или `403 FORBIDDEN`; ничего не изменено (R-4).
 - E-11, E-12: второй запрос гонки двух admin получает `409 LAST_ADMIN`, если его актор остался admin, `403 FORBIDDEN`, если актор снят с роли, `401 UNAUTHENTICATED`, если актор удалён (AC-6, FR-007).
 - E-13: тот же `name` — `200`, название не меняется. Одновременные запросы — действует последний (Edge Cases).
+- E-13: `UPDATE organization` ждёт E-11 и E-12 той же семьи и задерживает их (`research.md`, R-7); ожидание — по общему правилу `lock_timeout`.
 - E-13: `familyId` в теле игнорируется; переименовывается только семья актора (R-7; ✅ Q-F7-1).
 - E-13: новое название возвращают E-2 (`Me.family.name`) и E-9 (`familyName`) со следующего запроса (FR-030).
 - Роуты с параметром пути: параметр длиннее 100 символов — `400 VALIDATION_ERROR`, `fields: []` (ошибка маршрутизатора F1); не UUID — `404` после `assertCan`.
@@ -85,6 +91,7 @@ E-6 заменяет одноимённый роут F1: прежний отве
 | E-11 `{}`                        | `400`, `[{ "path": "role", "code": "invalid_type" }]`     |
 | E-13 `{ "name": "   " }`         | `400`, `[{ "path": "name", "code": "too_small" }]`        |
 | E-13 `{ "name": "<81 символ>" }` | `400`, `[{ "path": "name", "code": "too_big" }]`          |
+| E-13 `{ "name": "a\u0000b" }`    | `400`, `[{ "path": "name", "code": "invalid_format" }]`   |
 | E-6 `?cursor=%%%`                | `400`, `[{ "path": "cursor", "code": "invalid_format" }]` |
 
 ## Коды ошибок
@@ -110,18 +117,19 @@ E-6 заменяет одноимённый роут F1: прежний отве
 
 Появятся в `packages/shared/src/auth/`; реэкспорт — `packages/shared/src/index.ts`. Вносит `architect` первой задачей implement.
 
-| Экспорт                                                             | Назначение                                                              |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `ERROR_CODES` (`auth/errors.ts`)                                    | + `LAST_ADMIN`                                                          |
-| `roleInputSchema`, `RoleInput`                                      | Тело E-11 (`schemas.ts`)                                                |
-| `familyRenameInputSchema`, `FamilyRenameInput`                      | Тело E-13                                                               |
-| `familySchema`, `Family`                                            | Ответ E-13; `meSchema.family` использует его без изменения формы        |
-| `INVITATION_STATUSES`, `invitationStatusSchema`, `InvitationStatus` | Состояния истории                                                       |
-| `INVITATION_HISTORY_PAGE_SIZE`                                      | `50`                                                                    |
-| `invitationHistoryItemSchema`, `InvitationHistoryItem`              | `z.discriminatedUnion('status', …)`; без `.transform()`                 |
-| `invitationHistoryQuerySchema`, `InvitationHistoryQuery`            | Query E-6: `{ cursor?: string 1…128 }`; содержимое курсора не проверяет |
-| `invitationHistoryResponseSchema`, `InvitationHistoryResponse`      | Ответ E-6                                                               |
-| `invitationsResponseSchema`, `InvitationsResponse`                  | Удаляются отдельной задачей после перехода API и web на историю (R-10)  |
+| Экспорт                                                             | Назначение                                                                                                                                                         |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ERROR_CODES` (`auth/errors.ts`)                                    | + `LAST_ADMIN`                                                                                                                                                     |
+| `roleInputSchema`, `RoleInput`                                      | Тело E-11 (`schemas.ts`)                                                                                                                                           |
+| `familyNameInputSchema`, `FamilyNameInput`                          | `familyNameSchema` + `rejectPattern(CONTROL_CHAR_PATTERN)`; также поле `familyName` в `registerBodySchema` (E-1 F1). `familyNameSchema` ответов не меняется (R-17) |
+| `familyRenameInputSchema`, `FamilyRenameInput`                      | Тело E-13 на `familyNameInputSchema`                                                                                                                               |
+| `familySchema`, `Family`                                            | Ответ E-13; `meSchema.family` использует его без изменения формы                                                                                                   |
+| `INVITATION_STATUSES`, `invitationStatusSchema`, `InvitationStatus` | Состояния истории                                                                                                                                                  |
+| `INVITATION_HISTORY_PAGE_SIZE`                                      | `50`                                                                                                                                                               |
+| `invitationHistoryItemSchema`, `InvitationHistoryItem`              | `z.discriminatedUnion('status', …)`; без `.transform()`                                                                                                            |
+| `invitationHistoryQuerySchema`, `InvitationHistoryQuery`            | Query E-6: `{ cursor?: string 1…128 }`; содержимое курсора не проверяет                                                                                            |
+| `invitationHistoryResponseSchema`, `InvitationHistoryResponse`      | Ответ E-6                                                                                                                                                          |
+| `invitationsResponseSchema`, `InvitationsResponse`                  | Удаляются отдельной задачей после перехода API и web на историю (R-10)                                                                                             |
 
 Проверки входа в API, а не в `packages/shared` (практика F1, F2):
 

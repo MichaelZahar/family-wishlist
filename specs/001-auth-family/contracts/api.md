@@ -31,19 +31,19 @@
 
 ## Типы
 
-| Тип                 | Поля                                                                                          |
-| ------------------- | --------------------------------------------------------------------------------------------- |
-| `Language`          | `"ru"` \| `"en"`                                                                              |
-| `Role`              | `"admin"` \| `"member"`                                                                       |
-| `Email`             | строка, формат email, ≤ 254 символа                                                           |
-| `Password`          | строка, 10…128 символов (FR-004)                                                              |
-| `DisplayName`       | строка, 1…80 символов после обрезки пробелов                                                  |
-| `FamilyName`        | строка, 1…80 символов после обрезки пробелов                                                  |
-| `Me`                | `{ user: { id, email }, profile: { id, displayName, language }, family: { id, name }, role }` |
-| `Member`            | `{ profileId, displayName, role }`                                                            |
-| `Invitation`        | `{ id, createdAt, expiresAt }` — без токена и ссылки (FR-038)                                 |
-| `InvitationCreated` | `Invitation` + `{ url }`; `url` = `<APP_URL>/invite#<token>`                                  |
-| `PasswordResetLink` | `{ url, expiresAt }`; `url` = `<APP_URL>/reset-password#<token>`                              |
+| Тип                 | Поля                                                                                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Language`          | `"ru"` \| `"en"`                                                                                                                                                                                       |
+| `Role`              | `"admin"` \| `"member"`                                                                                                                                                                                |
+| `Email`             | строка, формат email, ≤ 254 символа                                                                                                                                                                    |
+| `Password`          | строка, 10…128 символов (FR-004)                                                                                                                                                                       |
+| `DisplayName`       | строка, 1…80 символов после обрезки пробелов                                                                                                                                                           |
+| `FamilyName`        | строка, 1…80 символов после обрезки пробелов. На входе E-1 — также без управляющих символов ASCII U+0000…U+001F, U+007F (`invalid_format`): F7, `specs/005-admin-panel/research.md`, R-17 (2026-12-08) |
+| `Me`                | `{ user: { id, email }, profile: { id, displayName, language }, family: { id, name }, role }`                                                                                                          |
+| `Member`            | `{ profileId, displayName, role }`                                                                                                                                                                     |
+| `Invitation`        | `{ id, createdAt, expiresAt }` — без токена и ссылки (FR-038)                                                                                                                                          |
+| `InvitationCreated` | `Invitation` + `{ url }`; `url` = `<APP_URL>/invite#<token>`                                                                                                                                           |
+| `PasswordResetLink` | `{ url, expiresAt }`; `url` = `<APP_URL>/reset-password#<token>`                                                                                                                                       |
 
 - Идентификаторы (`id`, `profileId`) — UUID.
 - Даты — ISO 8601, UTC, с суффиксом `Z`.
