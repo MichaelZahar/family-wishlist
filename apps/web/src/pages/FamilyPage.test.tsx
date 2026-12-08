@@ -1,4 +1,5 @@
 import {
+  familyRenameInputSchema,
   membersResponseSchema,
   passwordResetLinkSchema,
   type Me,
@@ -14,14 +15,17 @@ import { familyMembersQueryKey } from '../api/query-keys';
 import { RequireAuth } from '../auth/RequireAuth';
 import { meQueryKey } from '../auth/use-me';
 import i18n from '../i18n';
+import { fieldErrorKey } from '../i18n/error-message';
 import {
   deferredResponse,
   expectNoBody,
   expectNotInMarkup,
   expectNotPersisted,
+  fieldErrorText,
   findAlert,
   findButton,
   findDialog,
+  findInput,
   findStatus,
   jsonBody,
   queryDialog,
@@ -1074,6 +1078,160 @@ describe('FamilyPage: права member (F7 US4)', () => {
       expect(queryDialog()).toBeNull();
       expect(screen.queryByRole('alert')).toBeNull();
       expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+});
+
+// T048 · F7 US6: переименование семьи (specs/005-admin-panel: FR-028…FR-030, FR-034; contracts/api.md,
+// «Страницы web», «Ошибки полей формы», «Ключи i18n»; research.md, R-7, R-11, R-17). Форма — на `/`
+// только для admin; проверка `familyRenameInputSchema` до запроса; после `200` — перезапрос E-2.
+// Сервер-заглушка E-13 применяет схему контракта и меняет `me.family.name`. Данные вымышленные (C14).
+
+const RENAME_PATH = '/api/family';
+const RENAME_ROUTE = `PATCH ${RENAME_PATH}`;
+const RENAME_KEYS = [
+  'family.rename.label',
+  'family.rename.save',
+  'family.rename.saved',
+  'family.rename.errors.nameRequired',
+] as const;
+
+interface RenameState {
+  me: Me;
+}
+
+function renderRename(me: Me = ME, rename?: (state: RenameState, init?: RequestInit) => Response) {
+  const state: RenameState = { me };
+  const applyRename = (current: RenameState, init?: RequestInit): Response => {
+    const { name } = familyRenameInputSchema.parse(JSON.parse(init?.body as string));
+    current.me = { ...current.me, family: { ...current.me.family, name } };
+    return jsonResponse(200, current.me.family);
+  };
+  const handlers: FetchHandlers = {
+    'GET /api/me': () => jsonResponse(200, state.me),
+    [MEMBERS_ROUTE]: () => jsonResponse(200, { members: TWO_ADMINS }),
+    [RENAME_ROUTE]: (init) => (rename ?? applyRename)(state, init),
+  };
+  return { ...renderWithProviders(<TestRoutes />, { route: '/', handlers }), state };
+}
+
+async function findRenameInput(language: Language = 'ru'): Promise<HTMLInputElement> {
+  return findInput(text(language, 'family.rename.label'));
+}
+
+async function submitRename(value: string): Promise<HTMLInputElement> {
+  const input = await findRenameInput();
+  fireEvent.change(input, { target: { value } });
+  fireEvent.click(await findButton(text('ru', 'family.rename.save')));
+  return input;
+}
+
+describe('FamilyPage: переименование семьи (F7 US6)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T048 FR-040, C15, N-UX-04: ключи family.rename.* есть в ru и en и различаются', () => {
+    for (const key of RENAME_KEYS) {
+      expect(text('ru', key), key).not.toBe(text('en', key));
+    }
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T048 FR-028, R-11: me — admin: поле с подписью family.rename.label заполнено me.family.name, кнопка family.rename.save; открытие страницы ничего не отправляет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRename();
+
+      const input = await findRenameInput(language);
+      expect(input.value).toBe(ME.family.name);
+      expect(input.getAttribute('aria-invalid')).not.toBe('true');
+      expect((await findButton(text(language, 'family.rename.save'))).disabled).toBe(false);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(screen.queryByText(text(language, 'family.rename.saved'))).toBeNull();
+    },
+  );
+
+  it('T048 AC-16, FR-028, FR-030: пробелы по краям обрезаются до запроса — один PATCH /api/family с телом { name }; после 200 — family.rename.saved, перезапрос E-2, новое название на странице', async () => {
+    const { fetchMock } = renderRename();
+    await findRenameInput();
+    await screen.findAllByRole('listitem');
+    const meBefore = requestsTo(fetchMock, 'GET', '/api/me').length;
+
+    await submitRename('  Семья Новая  ');
+
+    await findStatus(text('ru', 'family.rename.saved'));
+    const sent = requestsTo(fetchMock, 'PATCH', RENAME_PATH);
+    expect(sent).toHaveLength(1);
+    expect(jsonBody(sent[0])).toEqual({ name: 'Семья Новая' });
+    expect(writeRequests(fetchMock)).toEqual([RENAME_ROUTE]);
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/me').length).toBeGreaterThan(meBefore);
+    });
+    expect(await screen.findByText('Семья Новая')).toBeDefined();
+    expect(screen.queryByText(ME.family.name)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['только пробелы', 'family.rename.errors.nameRequired', '   '],
+    ['пустое', 'family.rename.errors.nameRequired', ''],
+    ['81 символ', 'errors.validation.too_big', 'Я'.repeat(81)],
+    ['управляющий символ U+0000', fieldErrorKey('invalid_format'), 'a\u0000b'],
+  ])(
+    'T048 AC-17, FR-029, R-17, «Ошибки полей формы»: %s → %s под полем, запроса нет',
+    async (_title, key, value) => {
+      const { fetchMock } = renderRename();
+
+      const input = await submitRename(value);
+
+      await waitFor(() => {
+        expect(fieldErrorText(input)).toBe(text('ru', key));
+      });
+      expect(requestsTo(fetchMock, 'PATCH', RENAME_PATH)).toHaveLength(0);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(screen.queryByText(text('ru', 'family.rename.saved'))).toBeNull();
+    },
+  );
+
+  it.each([
+    ['too_small', 'family.rename.errors.nameRequired'],
+    ['too_big', 'errors.validation.too_big'],
+    ['invalid_format', fieldErrorKey('invalid_format')],
+    ['invalid_type', fieldErrorKey('invalid_type')],
+  ])(
+    'T048 contracts/api.md «Ошибки полей формы»: ответ 400 с fields [{ name, %s }] → %s под полем',
+    async (code, key) => {
+      const { fetchMock } = renderRename(ME, () =>
+        errorResponse(400, 'VALIDATION_ERROR', [{ path: 'name', code }]),
+      );
+
+      const input = await submitRename('Семья Новая');
+
+      await waitFor(() => {
+        expect(fieldErrorText(input)).toBe(text('ru', key));
+      });
+      expect(requestsTo(fetchMock, 'PATCH', RENAME_PATH)).toHaveLength(1);
+      expect(screen.queryByText(text('ru', 'family.rename.saved'))).toBeNull();
+    },
+  );
+
+  it.each(['ru', 'en'] as const)(
+    'T048 FR-034: me — member: формы переименования нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRename(MEMBER_ME);
+
+      await findPageTitle(language);
+      await screen.findAllByRole('listitem');
+      expect(screen.queryByLabelText(text(language, 'family.rename.label'))).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: text(language, 'family.rename.save') }),
+      ).toBeNull();
+      expect(screen.queryAllByRole('textbox')).toHaveLength(0);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      // Название семьи member видит.
+      expect(screen.getByText(MEMBER_ME.family.name)).toBeDefined();
     },
   );
 });

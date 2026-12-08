@@ -45,7 +45,11 @@ export function errorResponse(
   return jsonResponse(status, { error: { code, message: code, ...(fields ? { fields } : {}) } });
 }
 
-export type FetchHandler = (init: RequestInit | undefined) => Response | Promise<Response>;
+// `url` — адрес запроса с query-строкой (F7 T039: страницы истории по `cursor`).
+export type FetchHandler = (
+  init: RequestInit | undefined,
+  url?: URL,
+) => Response | Promise<Response>;
 
 // Ключ — `'<МЕТОД> <путь>'`, например `'POST /api/register'`.
 export type FetchHandlers = Record<string, FetchHandler>;
@@ -58,11 +62,15 @@ export interface StubFetchOptions {
 
 export type FetchMock = Mock<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>;
 
+function requestUrl(input: RequestInfo | URL): URL {
+  const isRequest = typeof input === 'object' && 'url' in input;
+  return new URL(isRequest ? input.url : input.toString(), 'http://localhost');
+}
+
 function requestKey(input: RequestInfo | URL, init: RequestInit | undefined): string {
   const isRequest = typeof input === 'object' && 'url' in input;
-  const url = isRequest ? input.url : input.toString();
   const method = init?.method ?? (isRequest ? input.method : 'GET');
-  return `${method.toUpperCase()} ${new URL(url, 'http://localhost').pathname}`;
+  return `${method.toUpperCase()} ${requestUrl(input).pathname}`;
 }
 
 export function stubFetch({ me = null, handlers = {} }: StubFetchOptions = {}): FetchMock {
@@ -74,7 +82,7 @@ export function stubFetch({ me = null, handlers = {} }: StubFetchOptions = {}): 
     const key = requestKey(input, init);
     const handler = routes[key];
     if (!handler) throw new Error(`Нет заглушки для запроса: ${key}`);
-    return handler(init);
+    return handler(init, requestUrl(input));
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;

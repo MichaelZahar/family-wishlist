@@ -2,7 +2,7 @@ import {
   meSchema,
   type ErrorEnvelope,
   type InvitationCreated,
-  type InvitationsResponse,
+  type InvitationHistoryResponse,
   type Me,
   type MembersResponse,
 } from '@family-wishlist/shared';
@@ -679,7 +679,9 @@ describe('T049 E-10 POST /api/invitations/accept', () => {
       }
     });
 
-    it('T049 US3 Independent Test: admin создаёт приглашение через E-7, приглашённый принимает его по токену из ссылки; приглашение исчезает из списка E-6', async () => {
+    // F7 T037 (specs/005-admin-panel/research.md, R-10; FR-041, C11): «исчезает из списка E-6»
+    // заменено записью истории в состоянии `used` с именем вступившего.
+    it('T049 T037 US3 Independent Test: admin создаёт приглашение через E-7, приглашённый принимает его по токену из ссылки; в истории E-6 приглашение used с именем вступившего', async () => {
       const { family, admin } = await createFamily(ctx);
       const cookie = await sessionCookie(ctx, admin);
       const created = await post(ctx, '/api/invitations', undefined, { cookie });
@@ -691,7 +693,11 @@ describe('T049 E-10 POST /api/invitations/accept', () => {
       const listed = await get(ctx, '/api/invitations', cookie);
 
       expect(me).toMatchObject({ family: { id: family.id }, role: 'member' });
-      expect(listed.json<InvitationsResponse>()).toEqual({ invitations: [] });
+      expect(listed.statusCode).toBe(200);
+      expect(listed.json<InvitationHistoryResponse>()).toMatchObject({
+        invitations: [{ id, status: 'used', usedByName: me.profile.displayName, revokedAt: null }],
+        nextCursor: null,
+      });
       expect((await invitationRow(ctx, id))[0]).toMatchObject({
         usedByProfileId: me.profile.id,
       });

@@ -182,3 +182,53 @@ describe('F7 T014 R-11 глобальный 401 при me = null', () => {
     }
   });
 });
+
+// Находка I-2 ревью безопасности T035 (R-11; FR-012): после глобального `UNAUTHENTICATED` в кэше
+// мутаций не остаётся мутаций прежней сессии — их переменные (имена, тела запросов) и ошибки
+// не доступны следующему пользователю вкладки. Данные вымышленные (C14).
+describe('F7 T035 I-2 глобальный 401: кэш мутаций', () => {
+  const PREVIOUS_VARIABLES = { displayName: 'данные прежней сессии' };
+
+  async function seedMutation(queryClient: QueryClient): Promise<void> {
+    const observer = new MutationObserver(queryClient, {
+      mutationFn: (variables: typeof PREVIOUS_VARIABLES) => Promise.resolve(variables),
+    });
+    await observer.mutate(PREVIOUS_VARIABLES);
+    expect(queryClient.getMutationCache().getAll().length).toBeGreaterThan(0);
+  }
+
+  it('F7 T035 I-2, R-11: запрос с ApiError UNAUTHENTICATED → кэш мутаций пуст', async () => {
+    const queryClient = createQueryClient();
+    seed(queryClient);
+    await seedMutation(queryClient);
+
+    await failQuery(queryClient, UNAUTHENTICATED);
+
+    expect(queryClient.getQueryData(meQueryKey)).toBeNull();
+    expect(queryClient.getMutationCache().getAll().length).toBe(0);
+  });
+
+  it('F7 T035 I-2, R-11: мутация с ApiError UNAUTHENTICATED → кэш мутаций пуст, включая её саму', async () => {
+    const queryClient = createQueryClient();
+    seed(queryClient);
+    await seedMutation(queryClient);
+
+    await failMutation(queryClient, UNAUTHENTICATED);
+
+    expect(queryClient.getQueryData(meQueryKey)).toBeNull();
+    expect(queryClient.getMutationCache().getAll().length).toBe(0);
+  });
+
+  it.each(UNCHANGED)(
+    'F7 T035 I-2, R-11: мутация с ошибкой «%s» кэш мутаций не очищает',
+    async (_, error) => {
+      const queryClient = createQueryClient();
+      seed(queryClient);
+      await seedMutation(queryClient);
+
+      await failMutation(queryClient, error);
+
+      expect(queryClient.getMutationCache().getAll().length).toBe(2);
+    },
+  );
+});

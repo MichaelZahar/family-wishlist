@@ -21,6 +21,7 @@ import {
 } from '../../test/family-requests.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import { sessionSettings, withSettingsProbe } from '../../test/settings-probe.js';
 
 // T027 · D-19 «в семье ≥ 1 admin» для E-11 и E-12. Источник: specs/005-admin-panel/spec.md US3
 // (сценарии 1, 2, 4, 5), FR-005…FR-007, Edge Cases; contracts/api.md, «Общие правила» (порядок
@@ -473,4 +474,62 @@ describe('T027 R-4, S-6: lock_timeout E-11, E-12', () => {
 
     expect(retry.statusCode).toBe(200);
   }, 20_000);
+});
+
+// Находка I-1 ревью безопасности T035 (R-4, S-6; уточнение реализации 2026-12-08): после
+// блокировки семьи `SET LOCAL statement_timeout = DEFAULT` возвращает предел запроса к значению
+// соединения — долгий каскад E-12 не обрывается; `lock_timeout` 5 с действует до конца транзакции.
+// Проба — триггер на таблице, которую пишет шаг 5 R-4 (`test/settings-probe.ts`). Реализация есть:
+// падение подтверждается временной поломкой `backend-dev` (P-10) — удалить
+// `SET LOCAL statement_timeout = DEFAULT` в `lockFamily` (`membership.ts`).
+describe('T027 T035 I-1, R-4: настройки транзакции E-11, E-12 после блокировки семьи', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it('T027 T035 I-1, R-4: E-11 — при записи роли statement_timeout равен значению до транзакции, lock_timeout = 5s', async () => {
+    const { b, aCookie } = await twoAdmins(ctx);
+    const outside = await sessionSettings(ctx.db);
+
+    expect(outside.statementTimeout).not.toBe('5500ms');
+
+    const { result, settings } = await withSettingsProbe(ctx.db, 'member', 'UPDATE', () =>
+      changeRole(ctx, b.profileId, { role: 'member' }, { cookie: aCookie }),
+    );
+
+    expect(result.statusCode, result.body).toBe(200);
+    expect(settings.length).toBeGreaterThan(0);
+    for (const row of settings) {
+      expect(row).toEqual({ statementTimeout: outside.statementTimeout, lockTimeout: '5s' });
+    }
+  });
+
+  it('T027 T035 I-1, R-4: E-12 — при удалении аккаунта statement_timeout равен значению до транзакции, lock_timeout = 5s', async () => {
+    const { family, aCookie } = await twoAdmins(ctx);
+    const target = await addMember(ctx, family);
+    const outside = await sessionSettings(ctx.db);
+
+    expect(outside.statementTimeout).not.toBe('5500ms');
+
+    const { result, settings } = await withSettingsProbe(ctx.db, 'user', 'DELETE', () =>
+      removeMember(ctx, target.profileId, { cookie: aCookie }),
+    );
+
+    expect(result.statusCode, result.body).toBe(204);
+    expect(settings.length).toBeGreaterThan(0);
+    for (const row of settings) {
+      expect(row).toEqual({ statementTimeout: outside.statementTimeout, lockTimeout: '5s' });
+    }
+  });
 });
