@@ -27,9 +27,10 @@ import { dbSnapshot } from '../../test/isolation.js';
 // отказов, `lock_timeout`), «Уточнения» (коды второго ответа гонки); research.md R-4 (S-3, S-6);
 // data-model.md I-1, I-2; бриф AC-4, AC-5, AC-6. Данные вымышленные (C14).
 //
-// Детерминированный тест блокировки (R-4, S-3; второе соединение держит `FOR NO KEY UPDATE`,
-// четыре исхода таблицы R-4) по «Правилам выполнения» tasks.md пишется после T029 и
-// подтверждается временной поломкой `backend-dev`: в этом файле его пока нет.
+// Детерминированный тест блокировки (R-4, S-3): второе соединение держит `FOR NO KEY UPDATE`,
+// исходы — таблица R-4. Пишется после T029 и подтверждается временной поломкой `backend-dev`
+// (P-10): без `.for('no key update')` ожидание не наступает; перечитывание актора до блокировки
+// даёт `409` вместо `401`/`403`.
 
 const RACE_REPEATS = 20;
 const RACE_TIMEOUT_MS = 180_000;
@@ -247,6 +248,149 @@ describe('T027 D-19: последний admin (E-11, E-12)', () => {
       RACE_TIMEOUT_MS,
     );
   });
+});
+
+// R-4, S-3: изменение семьи, зафиксированное во время ожидания блокировки, определяет ответ.
+// Второе соединение — отдельный клиент `pg` вне пула приложения.
+const LOCK_WAIT_LIMIT_MS = 2000;
+const LOCK_POLL_MS = 20;
+
+type HolderChange = (holder: pg.Client, pair: Pair) => Promise<unknown>;
+
+const demote =
+  (who: Who): HolderChange =>
+  (holder, pair) =>
+    holder.query(`UPDATE member SET role = 'member' WHERE user_id = $1 AND organization_id = $2`, [
+      pair[who].userId,
+      pair.family.id,
+    ]);
+
+const deleteUser =
+  (who: Who): HolderChange =>
+  (holder, pair) =>
+    holder.query('DELETE FROM "user" WHERE id = $1', [pair[who].userId]);
+
+// Запрос приложения ждёт блокировку, которую держит `holder`: `pg_blocking_pids` ожидающего
+// содержит процесс `holder`. Опрос — через пул приложения, не через `holder`: внутри транзакции
+// `pg_stat_activity` читается из снимка, взятого первым обращением. Предел — 2 с.
+async function waitUntilBlockedBy(ctx: TestApp, holder: pg.Client): Promise<void> {
+  const { rows: pids } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+  const holderPid = pids[0]?.pid;
+  const started = performance.now();
+
+  for (;;) {
+    const { rows } = await ctx.db.$client.query<{ waiting: number }>(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND state = 'active'
+          AND wait_event_type = 'Lock'
+          AND $1::int = ANY (pg_blocking_pids(pid))`,
+      [holderPid],
+    );
+
+    if ((rows[0]?.waiting ?? 0) > 0) return;
+    if (performance.now() - started > LOCK_WAIT_LIMIT_MS) {
+      throw new Error(`Запрос не ждёт блокировку семьи ${LOCK_WAIT_LIMIT_MS} мс`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+  }
+}
+
+const LOCK_CASES: {
+  name: string;
+  action: Action;
+  change: HolderChange;
+  status: LoserCode | 404;
+  code: 'FORBIDDEN' | 'UNAUTHENTICATED' | 'NOT_FOUND' | 'LAST_ADMIN';
+}[] = [
+  {
+    name: 'E-11 А→В { role: member }, удерживающая транзакция снимает роль с А → 403 FORBIDDEN (шаг 1)',
+    action: E11('a', 'b'),
+    change: demote('a'),
+    status: 403,
+    code: 'FORBIDDEN',
+  },
+  {
+    name: 'E-11 А→В { role: member }, удерживающая транзакция удаляет А → 401 UNAUTHENTICATED (шаг 1)',
+    action: E11('a', 'b'),
+    change: deleteUser('a'),
+    status: 401,
+    code: 'UNAUTHENTICATED',
+  },
+  {
+    name: 'E-11 А→В { role: member }, удерживающая транзакция удаляет В → 404 NOT_FOUND (шаг 2)',
+    action: E11('a', 'b'),
+    change: deleteUser('b'),
+    status: 404,
+    code: 'NOT_FOUND',
+  },
+  {
+    name: 'E-11 А→А { role: member }, удерживающая транзакция снимает роль с В → 409 LAST_ADMIN (шаг 4)',
+    action: E11('a', 'a'),
+    change: demote('b'),
+    status: 409,
+    code: 'LAST_ADMIN',
+  },
+  {
+    name: 'E-12 А→В, удерживающая транзакция снимает роль с А → 403 FORBIDDEN (шаг 1)',
+    action: E12('a', 'b'),
+    change: demote('a'),
+    status: 403,
+    code: 'FORBIDDEN',
+  },
+];
+
+describe('T027 R-4, S-3: изменение во время ожидания блокировки семьи', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it.each(LOCK_CASES)(
+    'T027 R-4, S-3, FR-007: $name; БД равна снимку после COMMIT',
+    async ({ action, change, status, code }) => {
+      const pair = await twoAdmins(ctx);
+      const holder = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
+
+      await holder.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM organization WHERE id = $1 FOR NO KEY UPDATE', [
+          pair.family.id,
+        ]);
+
+        // Без `await`: запрос ждёт блокировку, которую держит `holder`.
+        const pending = sendAction(ctx, pair, action);
+        // Отказ до ожидания не должен остаться необработанным, пока идёт опрос.
+        pending.catch(() => undefined);
+
+        await waitUntilBlockedBy(ctx, holder);
+        await change(holder, pair);
+        await holder.query('COMMIT');
+
+        const committed = await dbSnapshot(ctx.db);
+        const response = await pending;
+
+        expectEnvelope(response, status, code);
+        // R-4, шаг 1: ожидавший запрос ничего не изменил.
+        expect(await dbSnapshot(ctx.db)).toEqual(committed);
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        await holder.end();
+      }
+    },
+    15_000,
+  );
 });
 
 // R-4, S-6: `SET LOCAL lock_timeout = '5s'` — ожидание блокировки семьи дольше 5 с → 500

@@ -276,6 +276,30 @@ describe('InvitationsPage', () => {
       },
     );
 
+    // T033 · F7 US4 (specs/005-admin-panel: FR-034, FR-035; AC-18): история приглашений F7 — только
+    // admin; member на `/invitations` — как F1. Сервер вернул бы записи: страница их не запрашивает.
+    it.each(['ru', 'en'] as const)(
+      'T033 FR-034, FR-035, AC-18: member на /invitations — отказ errors.forbidden, истории нет, E-6 не запрашивается, действий с приглашениями нет (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const { fetchMock } = renderInvitations({ me: MEMBER, initial: [NEWER, OLDER] });
+
+        await findAlert(text(language, 'errors.forbidden'));
+        await settle();
+        expect(rows()).toHaveLength(0);
+        for (const invitation of [NEWER, OLDER]) {
+          expect(rowOf(invitation)).toBeUndefined();
+        }
+        expect(document.querySelectorAll('main time')).toHaveLength(0);
+        for (const key of ['invitations.create', 'invitations.revoke'] as const) {
+          expect(screen.queryByRole('button', { name: text(language, key) }), key).toBeNull();
+        }
+        expect(screen.queryByRole('link', { name: text(language, 'nav.invitations') })).toBeNull();
+        expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(0);
+        expect(writeRequests(fetchMock)).toEqual([]);
+      },
+    );
+
     it('T050, FR-037: 403 FORBIDDEN от E-6 показывает errors.forbidden в role="alert" без списка', async () => {
       renderInvitations({ handlers: { [LIST_ROUTE]: () => errorResponse(403, 'FORBIDDEN') } });
 

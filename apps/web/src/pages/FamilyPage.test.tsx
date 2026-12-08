@@ -1042,3 +1042,38 @@ describe('FamilyPage: последний admin (F7 US3)', () => {
     },
   );
 });
+
+// T033 · US4: member не видит действий admin (FR-034, FR-035; AC-18; docs/permissions.md,
+// «Семья»). Семья — два admin и member, `me` — этот member: его строка входит в список.
+describe('FamilyPage: права member (F7 US4)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T033 FR-034, FR-035, AC-18: me — member — ни в одной строке, включая свою, нет «Назначить администратором», «Снять роль администратора», «Удалить» и ссылки сброса пароля (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderPanel({ me: MEMBER_ME });
+
+      const items = await screen.findAllByRole('listitem');
+      expect(items).toHaveLength(TWO_ADMINS.length);
+      // Своя строка member в списке есть: проверка охватывает и её.
+      expect(MEMBER_ME.profile.id).toBe(BORIS_MEMBER.profileId);
+      expect(await findMemberItem(BORIS_MEMBER)).toBeDefined();
+
+      for (const item of items) {
+        for (const key of [...Object.values(ACTION_KEYS), 'family.reset.action']) {
+          expect(
+            within(item).queryByRole('button', { name: text(language, key) }),
+            `${key} в строке ${item.textContent}`,
+          ).toBeNull();
+        }
+        expect(within(item).queryAllByRole('button'), item.textContent).toHaveLength(0);
+      }
+      expect(queryDialog()).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+});
