@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-07
 
-**Status**: Approved
+**Status**: Implemented
 
 **Input**: User description: "docs/briefs/F7-admin-panel.md"
 
