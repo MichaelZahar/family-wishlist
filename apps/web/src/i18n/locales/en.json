@@ -60,6 +60,18 @@
       "copy": "Copy link",
       "copied": "Link copied.",
       "close": "Hide link"
+    },
+    "actions": {
+      "makeAdmin": "Make administrator",
+      "removeAdmin": "Remove administrator role",
+      "remove": "Remove"
+    },
+    "remove": {
+      "confirmTitle": "Remove member {{name}}?",
+      "confirmSelfTitle": "Delete your account?",
+      "confirmText": "The member’s account, wishes, wishlists and events will be deleted. This cannot be undone.",
+      "confirm": "Delete",
+      "cancel": "Cancel"
     }
   },
   "invitations": {

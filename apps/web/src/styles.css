@@ -166,6 +166,11 @@ body {
   gap: 0.5rem;
 }
 
+/* F7: действия admin в строке участника; подписи — в одну строку, кнопки переносятся (P-18). */
+.member-actions button {
+  white-space: nowrap;
+}
+
 .button-danger {
   color: #fff;
   background: #b00020;
