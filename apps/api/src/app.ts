@@ -20,11 +20,11 @@ import { linkParseRoutes } from './modules/link-parse/routes.js';
 import { meRoutes } from './modules/me/routes.js';
 import { publicRoutes } from './modules/public/routes.js';
 import { registrationRoutes } from './modules/registration/routes.js';
-import { wishRoutes } from './modules/wishes/routes.js';
-import { createResolveHost, type ResolveHost } from './outbound/safe-fetch.js';
 import { sharedWishlistRoutes } from './modules/shared-wishlists/routes.js';
+import { wishRoutes } from './modules/wishes/routes.js';
 import { wishlistAccessRoutes } from './modules/wishlist-access/routes.js';
 import { wishlistRoutes } from './modules/wishlists/routes.js';
+import { createResolveHost, type ResolveHost } from './outbound/safe-fetch.js';
 import {
   buildLoggerOptions,
   createFrameworkErrors,

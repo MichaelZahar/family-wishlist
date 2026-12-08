@@ -143,7 +143,8 @@ function domainOf(pageUrl: URL): string {
     return truncate(hostname.slice(1, -1), WISH_STORE_MAX_LENGTH);
   }
   const ascii = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
-  // При ошибке `domainToUnicode` отдаёт пустую строку: имя остаётся в punycode.
+  // Метку с символами FR-043 `domainToUnicode` по UTS #46 оставляет в punycode без изменений;
+  // `|| ascii` — страховка на случай пустой строки: имя остаётся в punycode.
   const unicode = domainToUnicode(ascii) || ascii;
   const name = unicode.startsWith('www.') ? unicode.slice('www.'.length) : unicode;
   return truncate(name, WISH_STORE_MAX_LENGTH);
