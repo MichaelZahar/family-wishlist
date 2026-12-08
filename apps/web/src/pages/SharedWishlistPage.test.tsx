@@ -4,16 +4,19 @@ import {
   type SharedWishlistsResponse,
 } from '@family-wishlist/shared';
 import type { QueryClient } from '@tanstack/react-query';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { sharedWishlistQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import {
+  deferredResponse,
   eventDateText,
   expectBidiIsolated,
+  findButton,
   requestsTo,
+  respondInOrder,
   text,
   visibleText,
   writeRequests,
@@ -265,4 +268,167 @@ describe('SharedWishlistPage', () => {
     expectBidiIsolated(title);
     expectBidiIsolated(owner);
   });
+});
+
+// F5 T065 · User Story 7, «Показать ещё» на странице открытого вишлиста (FR-036; contracts/api.md,
+// «Страницы web» → `/shared/:wishlistId`: «Показать ещё», склейка страниц без повторов по `id`,
+// последнее вхождение; `404` следующей страницы — как `404` SH-2, загруженные желания скрыты;
+// F4 R-5; R-17). Следующая страница SH-2 — `?cursor=<nextCursor>`. Данные вымышленные (C14).
+describe('SharedWishlistPage F5 T065: следующие страницы (FR-036)', () => {
+  const CURSOR_1 = 'sh2-cursor-1';
+  const CURSOR_2 = 'sh2-cursor-2';
+  const HEADER = { title: 'Большой вишлист', ownerDisplayName: 'Анна', event: null };
+
+  function wish(n: number, title: string) {
+    return {
+      id: `00000000-0000-4000-8000-0000000009${String(n).padStart(2, '0')}`,
+      title,
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: null,
+    };
+  }
+
+  const HEADPHONES = wish(71, 'Наушники');
+  const BOOK = wish(72, 'Книга');
+  const KETTLE = wish(73, 'Чайник');
+  const LAMP = wish(74, 'Лампа');
+  const ALL = [HEADPHONES, BOOK, KETTLE, LAMP];
+
+  function page(wishes: ReturnType<typeof wish>[], nextCursor: string | null): PageData {
+    return sharedWishlistPageSchema.parse({ wishlist: HEADER, wishes, nextCursor });
+  }
+
+  function renderPaged(...responses: (() => Response | Promise<Response>)[]) {
+    return renderWithProviders(<TestRoutes />, {
+      route: `/shared/${WISHLIST_ID}`,
+      handlers: { [`GET ${PAGE_PATH}`]: respondInOrder(...responses) },
+    });
+  }
+
+  function titles(): string[] {
+    return screen
+      .getAllByRole('listitem')
+      .map((item) => ALL.find((one) => item.textContent.includes(one.title))?.title ?? '');
+  }
+
+  function queryLoadMore(language: Language = 'ru'): HTMLElement | null {
+    return screen.queryByRole('button', { name: text(language, 'shared.view.loadMore') });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T065 FR-036: при nextCursor — кнопка shared.view.loadMore; нажатие — SH-2 с cursor, желания добавлены под загруженными; при nextCursor: null кнопки нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderPaged(
+        () => jsonResponse(200, page([HEADPHONES, BOOK], CURSOR_1)),
+        () => jsonResponse(200, page([KETTLE, LAMP], null)),
+      );
+      await screen.findByText(HEADPHONES.title);
+
+      fireEvent.click(await findButton(text(language, 'shared.view.loadMore')));
+
+      await screen.findByText(LAMP.title);
+      expect(titles()).toEqual([HEADPHONES.title, BOOK.title, KETTLE.title, LAMP.title]);
+      expect(screen.getAllByRole('heading', { level: 1, name: HEADER.title })).toHaveLength(1);
+      const requests = requestsTo(fetchMock, 'GET', PAGE_PATH);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.url.search).toBe('');
+      expect([...(requests[1]?.url.searchParams.entries() ?? [])]).toEqual([['cursor', CURSOR_1]]);
+      await waitFor(() => {
+        expect(queryLoadMore(language)).toBeNull();
+      });
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F5 T065 FR-036: во время загрузки кнопка shared.view.loadMore недоступна, повторного запроса нет; после ответа с nextCursor — доступна и запрашивает его', async () => {
+    const second = deferredResponse();
+    const { fetchMock } = renderPaged(
+      () => jsonResponse(200, page([HEADPHONES], CURSOR_1)),
+      () => second.promise,
+      () => jsonResponse(200, page([KETTLE], null)),
+    );
+    await screen.findByText(HEADPHONES.title);
+
+    const button = await findButton(text('ru', 'shared.view.loadMore'));
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(button.disabled).toBe(true);
+    });
+    fireEvent.click(button);
+    expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(2);
+
+    second.resolve(jsonResponse(200, page([BOOK], CURSOR_2)));
+    await screen.findByText(BOOK.title);
+    await waitFor(() => {
+      expect(button.disabled).toBe(false);
+    });
+
+    fireEvent.click(button);
+    await screen.findByText(KETTLE.title);
+    const requests = requestsTo(fetchMock, 'GET', PAGE_PATH);
+    expect(requests).toHaveLength(3);
+    expect([...(requests[2]?.url.searchParams.entries() ?? [])]).toEqual([['cursor', CURSOR_2]]);
+    expect(titles()).toEqual([HEADPHONES.title, BOOK.title, KETTLE.title]);
+  });
+
+  it('F5 T065 FR-036, F4 R-5: желание, пришедшее повторно на следующей странице, показано один раз — на последнем месте', async () => {
+    renderPaged(
+      () => jsonResponse(200, page([HEADPHONES, BOOK, KETTLE], CURSOR_1)),
+      () => jsonResponse(200, page([LAMP, BOOK], null)),
+    );
+    await screen.findByText(HEADPHONES.title);
+
+    fireEvent.click(await findButton(text('ru', 'shared.view.loadMore')));
+
+    await screen.findByText(LAMP.title);
+    await waitFor(() => {
+      expect(titles()).toEqual([HEADPHONES.title, KETTLE.title, LAMP.title, BOOK.title]);
+    });
+    expect(screen.getAllByText(BOOK.title)).toHaveLength(1);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    "F5 T065 FR-036, «Страницы web», R-17: 404 следующей страницы SH-2 — shared.view.unavailable и ссылка на /shared; загруженные желания и данные вишлиста скрыты; ['shared'] инвалидирован (%s)",
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock, queryClient } = renderPaged(
+        () => jsonResponse(200, page([HEADPHONES, BOOK], CURSOR_1)),
+        () => errorResponse(404, 'NOT_FOUND'),
+      );
+      await screen.findByText(HEADPHONES.title);
+      queryClient.setQueryData(sharedWishlistsQueryKey, {
+        pages: [{ wishlists: [], nextCursor: null }],
+        pageParams: [undefined],
+      });
+
+      fireEvent.click(await findButton(text(language, 'shared.view.loadMore')));
+
+      expect(await screen.findByText(text(language, 'shared.view.unavailable'))).toBeDefined();
+      const back = screen.getByRole('link', { name: text(language, 'shared.view.backToList') });
+      expect(back.getAttribute('href')).toBe('/shared');
+      const body = visibleText(document.body.textContent);
+      expect(body).not.toContain(HEADER.title);
+      expect(body).not.toContain(ownerText(language, 'Анна'));
+      expect(body).not.toContain(HEADPHONES.title);
+      expect(body).not.toContain(BOOK.title);
+      expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+      expect(queryLoadMore(language)).toBeNull();
+      const requests = requestsTo(fetchMock, 'GET', PAGE_PATH);
+      expect(requests).toHaveLength(2);
+      expect([...(requests[1]?.url.searchParams.entries() ?? [])]).toEqual([['cursor', CURSOR_1]]);
+      await waitFor(() => {
+        expect(queryClient.getQueryState(sharedWishlistsQueryKey)?.isInvalidated).toBe(true);
+      });
+    },
+  );
 });

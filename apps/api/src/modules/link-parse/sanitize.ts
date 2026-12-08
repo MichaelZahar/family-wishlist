@@ -4,6 +4,7 @@ import {
   CURRENCY_CODES,
   type CurrencyCode,
   isAllowedImageUrl,
+  stripInvisible,
   WISH_STORE_MAX_LENGTH,
   wishPriceSchema,
   wishStoreSchema,
@@ -21,10 +22,13 @@ const TITLE_MAX_LENGTH = 200;
 // Текст этих элементов отбрасывается (R-15, шаг 2).
 const SKIPPED_ELEMENTS = new Set(['script', 'style', 'noscript', 'template']);
 
-// R-15, шаг 3: управляющие символы C0 и C1 и общий класс `Cf` (L-5). Пробельные управляющие
-// символы `\t`, `\n`, `\v`, `\f`, `\r` не склеивают слова: шаг 4 сводит их к пробелу.
+// R-15, шаг 3: управляющие символы C0 и C1 (L-5). Пробельные управляющие символы `\t`, `\n`,
+// `\v`, `\f`, `\r` не склеивают слова: шаг 4 сводит их к пробелу. Невидимые символы — затем
+// `stripInvisible`, набор FR-043 вместо класса `\p{Cf}` F3: U+200C, U+200D, U+00AD и прочие `Cf`
+// вне набора сохраняются, как при ручном вводе (specs/006-wishlist-access/spec.md, FR-046;
+// research.md, R-16).
 // eslint-disable-next-line no-control-regex -- удаляются именно управляющие символы
-const INVISIBLE = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F]|\p{Cf}/gu;
+const CONTROL = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F]/g;
 const WHITESPACE = /\s+/g;
 
 const CURRENCIES: ReadonlySet<string> = new Set(CURRENCY_CODES);
@@ -76,7 +80,7 @@ function truncate(value: string, maxLength: number): string {
 /** Текст без разметки и невидимых символов, не длиннее `maxLength`; пусто → `null` (R-15). */
 export function toPlainText(value: string, maxLength: number): string | null {
   const text = truncate(
-    textOf(value).replace(INVISIBLE, '').replace(WHITESPACE, ' ').trim(),
+    stripInvisible(textOf(value).replace(CONTROL, '')).replace(WHITESPACE, ' ').trim(),
     maxLength,
   ).trim();
 

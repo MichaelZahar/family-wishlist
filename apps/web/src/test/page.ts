@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { expect, vi, type Mock } from 'vitest';
 
 import { familyMembersQueryKey, invitationsQueryKey } from '../api/query-keys';
-import { translation, type FetchMock } from './render';
+import { translation, type FetchHandler, type FetchMock } from './render';
 
 // Общие помощники тестов страниц (T050, T059, T066). Данные вымышленные (C14).
 
@@ -263,4 +263,39 @@ export function expectBidiIsolated(value: string, container: ParentNode = docume
       getComputedStyle(element).unicodeBidi === 'isolate',
   );
   expect(isolated, `строка «${value}» не в <bdi> и без unicode-bidi: isolate`).toBe(true);
+}
+
+// F5 T061 · FR-043…FR-045, R-16: значения с символами FR-043 для тестов форм. Удаление — в схемах
+// входа `packages/shared` (`.overwrite(stripInvisible)`), форма отправляет результат схемы.
+// Пример AC-18: U+202E и U+200B внутри названия удаляются.
+export const INVISIBLE_MIXED = 'А\u202EБ\u200BВ';
+export const INVISIBLE_MIXED_CLEAN = 'АБВ';
+
+// Значения только из символов FR-043 и пробелов. В каждом есть символ, который `String.trim` не
+// удаляет (U+FEFF удаляется и обрезкой): без удаления FR-043 значение прошло бы проверку `min(1)`.
+export const INVISIBLE_ONLY: readonly (readonly [string, string])[] = [
+  ['U+200B', '\u200B'],
+  ['U+202E, U+2066, U+2069, U+FEFF с пробелами', ' \u202E\u2066 \u2069\uFEFF '],
+  [
+    'U+061C, U+200E, U+200F, U+2060, U+2064, теги U+E0001, U+E007F',
+    '\u061C\u200E\u200F\u2060\u2064\u{E0001}\u{E007F}',
+  ],
+];
+
+// FR-044: U+200D (ZWJ эмодзи), U+200C, U+00AD не входят в набор FR-043 и сохраняются.
+export const INVISIBLE_KEPT = '👨\u200D👩\u200D👧 пере\u00ADнос\u200Cа';
+
+// F5 T065: ответы одного роута по порядку вызовов — первая, вторая, … страница. Адрес запроса
+// тест проверяет отдельно (`requestsTo`): обработчик заглушки адреса не получает. Вызов сверх
+// списка — ошибка запроса.
+export function respondInOrder(
+  ...responses: readonly (() => Response | Promise<Response>)[]
+): FetchHandler {
+  let index = 0;
+  return () => {
+    const next = responses[index];
+    index += 1;
+    if (!next) throw new Error(`Лишний запрос: ожидалось ${String(responses.length)}`);
+    return next();
+  };
 }

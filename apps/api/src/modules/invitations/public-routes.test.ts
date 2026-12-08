@@ -40,6 +40,7 @@ import {
   type TestResponse,
 } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import { MIXED_TITLE, MIXED_TITLE_CLEAN, ONLY_INVISIBLE } from '../../test/invisible.js';
 
 // T049. Источник: specs/001-auth-family/tasks.md T049, T054; spec.md US3 (сценарии 2, 3, 6, 7,
 // 11), FR-007…FR-010, FR-013, FR-020, FR-026, FR-032, FR-033, FR-035, Edge Cases;
@@ -1563,4 +1564,55 @@ describe('T049 E-9, E-10 логи (FR-032, N-PRV-03, I-4, C14)', () => {
     expect(output).not.toContain('log-gone@example.test');
     expect(output).not.toContain('log-failed@example.test');
   });
+});
+
+// F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 3, 5),
+// Clarifications («при регистрации, вступлении по приглашению и изменении профиля»), FR-043…FR-045,
+// AC-18; contracts/api.md, «Невидимые символы» (`displayName`, E-10); research.md R-16.
+describe('F5 T059 E-10: невидимые символы в отображаемом имени (FR-043…FR-045, AC-18)', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it('F5 T059 AC-18, US6 сценарий 3, FR-043: displayName "А U+202E Б U+200B В" → "АБВ" в Me, profile.display_name и user.name', async () => {
+    const { invitation } = await setup(ctx);
+
+    const me = expectAccepted(
+      await accept(ctx, acceptBody(invitation.token, { displayName: MIXED_TITLE })),
+    );
+
+    expect(me.profile.displayName).toBe(MIXED_TITLE_CLEAN);
+    const [profileRow] = await ctx.db.select().from(profile).where(eq(profile.id, me.profile.id));
+    const [userRow] = await ctx.db.select().from(user).where(eq(user.id, me.user.id));
+    expect(profileRow?.displayName).toBe(MIXED_TITLE_CLEAN);
+    expect(userRow?.name).toBe(MIXED_TITLE_CLEAN);
+  });
+
+  it.each(ONLY_INVISIBLE)(
+    'F5 T059 US6 сценарий 5, FR-045: displayName — %s → 400 [{ displayName, too_small }]; ничего не создано, приглашение действует',
+    async (_title, displayName) => {
+      const { invitation } = await setup(ctx);
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await accept(ctx, acceptBody(invitation.token, { displayName }));
+
+      expectEnvelope(response, 400, 'VALIDATION_ERROR');
+      expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+        { path: 'displayName', code: 'too_small' },
+      ]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+      expect((await lookup(ctx, { token: invitation.token })).statusCode).toBe(200);
+    },
+  );
 });

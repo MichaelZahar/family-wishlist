@@ -4,7 +4,17 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { ApiError } from '../api/client';
 import i18n from '../i18n';
-import { fieldErrorText, findAlert, localDay, requestsTo, text, type Language } from '../test/page';
+import {
+  fieldErrorText,
+  findAlert,
+  INVISIBLE_MIXED,
+  INVISIBLE_MIXED_CLEAN,
+  INVISIBLE_ONLY,
+  localDay,
+  requestsTo,
+  text,
+  type Language,
+} from '../test/page';
 import { jsonResponse, renderWithProviders } from '../test/render';
 import { WishlistForm, type WishlistFormInitial } from './WishlistForm';
 
@@ -449,6 +459,71 @@ describe('WishlistForm: событие (F4 T065)', () => {
       await submit(language);
 
       await findAlert(text(language, 'errors.eventLimitReached'));
+    },
+  );
+});
+
+// F5 T061 · User Story 6, невидимые символы (specs/006-wishlist-access/spec.md FR-043…FR-045;
+// contracts/api.md, «Невидимые символы»; research.md R-16; AC-18): название вишлиста и
+// `newEvent.title` — `wishTitleSchema`; форма отправляет результат `wishlistInputSchema`.
+describe('WishlistForm F5 T061: невидимые символы (FR-043…FR-045)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(INVISIBLE_ONLY)(
+    'F5 T061 FR-045: название вишлиста только из символов FR-043 (%s) — wishlists.form.errors.titleRequired под полем, запроса нет',
+    async (_name, value) => {
+      const { onSubmit, fetchMock } = renderForm();
+      await fillTitle(value);
+      await submit();
+
+      await expectTitleError('wishlists.form.errors.titleRequired');
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(writeCalls(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F5 T061 AC-18, FR-043, US6 сценарий 3: название вишлиста «А{U+202E}Б{U+200B}В» уходит как «АБВ»', async () => {
+    const { onSubmit } = renderForm();
+    await fillTitle(INVISIBLE_MIXED);
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit.mock.calls[0]?.[0].title).toBe(INVISIBLE_MIXED_CLEAN);
+    expect(fieldErrorText(await findTitle())).toBeUndefined();
+  });
+
+  it('F5 T061 AC-18, FR-043: newEvent.title «А{U+202E}Б{U+200B}В» уходит как «АБВ»', async () => {
+    const { onSubmit } = renderWithEvents([]);
+    await chooseNewEvent();
+    fillNewEvent({ title: INVISIBLE_MIXED, date: '2099-06-25' });
+    await submitWishlist('На выпускной');
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit.mock.calls[0]?.[0].newEvent?.title).toBe(INVISIBLE_MIXED_CLEAN);
+  });
+
+  it.each(INVISIBLE_ONLY)(
+    'F5 T061 FR-045: newEvent.title только из символов FR-043 (%s) — events.form.errors.titleRequired под полем события, запроса нет',
+    async (_name, value) => {
+      const { onSubmit, fetchMock } = renderWithEvents([]);
+      await chooseNewEvent();
+      fillNewEvent({ title: value, date: '2099-06-25' });
+      await submitWishlist('На выпускной');
+
+      await waitFor(() => {
+        expect(fieldErrorText(eventField('events.form.title'))).toBe(
+          text('ru', 'events.form.errors.titleRequired'),
+        );
+      });
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(writeCalls(fetchMock)).toEqual([]);
+      expect(fieldErrorText(wishlistTitleField())).toBeUndefined();
     },
   );
 });

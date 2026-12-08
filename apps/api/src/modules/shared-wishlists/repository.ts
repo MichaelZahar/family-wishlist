@@ -1,10 +1,10 @@
 import { SHARED_WISHLISTS_PAGE_SIZE, type SharedWishlistsResponse } from '@family-wishlist/shared';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, lt, ne, or, type SQL } from 'drizzle-orm';
 
 import type { RecipientScope } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { event, profile, wishlist, wishlistShare } from '../../db/schema/index.js';
-import { encodeCursor } from '../wishes/cursor.js';
+import { encodeCursor, type WishCursor } from '../wishes/cursor.js';
 
 // «Открытые мне» (specs/006-wishlist-access/research.md, R-2, R-11, R-12). Метод принимает
 // RecipientScope первым аргументом: строки wishlist_share профиля актора в его семье; вишлист —
@@ -14,7 +14,24 @@ import { encodeCursor } from '../wishes/cursor.js';
 // по убыванию, при равенстве wishlist_id по убыванию; ≤ 50. Имя владельца — текущее (FR-032).
 // Событие — только событие владельца вишлиста той же семьи (D-13). На одну строку больше
 // страницы — признак следующей.
-async function listShared(db: Db, scope: RecipientScope): Promise<SharedWishlistsResponse> {
+//
+// Курсор — формат W-1 F2 (R-11): `(created_at, wishlist_id)` последней строки страницы.
+// Следующая страница — `(created_at, wishlist_id) < (курсор)`; значения — параметры запроса.
+// Условие — из сравнений построителя, без sql-шаблона: `created_at` есть и в wishlist, profile,
+// event, построитель квалифицирует столбец таблицей. Открытие после курсора получает created_at
+// больше курсора и на следующих страницах не появляется; отзыв удаляет строку (FR-036).
+function afterCursor(cursor: WishCursor): SQL | undefined {
+  return or(
+    lt(wishlistShare.createdAt, cursor.createdAt),
+    and(eq(wishlistShare.createdAt, cursor.createdAt), lt(wishlistShare.wishlistId, cursor.id)),
+  );
+}
+
+async function listShared(
+  db: Db,
+  scope: RecipientScope,
+  after: WishCursor | undefined,
+): Promise<SharedWishlistsResponse> {
   const rows = await db
     .select({
       id: wishlist.id,
@@ -46,6 +63,7 @@ async function listShared(db: Db, scope: RecipientScope): Promise<SharedWishlist
         eq(wishlistShare.recipientProfileId, scope.profileId),
         // Свой вишлист — на L-3, не в «Открытые мне» (D-07).
         ne(wishlist.ownerProfileId, scope.profileId),
+        after === undefined ? undefined : afterCursor(after),
       ),
     )
     .orderBy(desc(wishlistShare.createdAt), desc(wishlistShare.wishlistId))
@@ -70,12 +88,12 @@ async function listShared(db: Db, scope: RecipientScope): Promise<SharedWishlist
 }
 
 export interface SharedWishlistRepository {
-  listShared(scope: RecipientScope): Promise<SharedWishlistsResponse>;
+  listShared(scope: RecipientScope, after?: WishCursor): Promise<SharedWishlistsResponse>;
 }
 
 // Методы принимают RecipientScope первым аргументом; соединение с БД связано заранее.
 export function createSharedWishlistRepository(db: Db): SharedWishlistRepository {
   return {
-    listShared: (scope) => listShared(db, scope),
+    listShared: (scope, after) => listShared(db, scope, after),
   };
 }

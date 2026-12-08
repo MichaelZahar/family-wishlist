@@ -20,6 +20,7 @@ import {
 } from '../../test/factories.js';
 import { cookieOf, expectEnvelope, setCookies, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import { BOM, MIXED_TITLE, MIXED_TITLE_CLEAN, ONLY_INVISIBLE, ZWSP } from '../../test/invisible.js';
 
 // T065. Источник: specs/001-auth-family/tasks.md T065, T067; spec.md US5 (сценарии 1, 2, 5),
 // FR-017, FR-027, FR-028, FR-031, FR-033; contracts/api.md E-3, типы `Me`, `DisplayName`,
@@ -653,5 +654,63 @@ describe('T065 E-3 PATCH /api/me', () => {
       expect(setCookies(response)).toEqual([]);
       expect((await getMe(cookie)).statusCode).toBe(200);
     });
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 3, 5),
+  // Clarifications, FR-043…FR-045, AC-18; contracts/api.md, «Невидимые символы» (`displayName`,
+  // E-3), «Примеры ошибок валидации» (E-3 `{ "displayName": "U+FEFF " }`); research.md R-16.
+  describe('F5 T059: невидимые символы в отображаемом имени (FR-043…FR-045, AC-18)', () => {
+    it('F5 T059 AC-18, US6 сценарий 3, FR-043: displayName "А U+202E Б U+200B В" → "АБВ" в Me, profile.display_name и user.name', async () => {
+      const { family, admin, cookie } = await anna();
+
+      const response = await patchMe({ displayName: MIXED_TITLE }, { cookie });
+
+      expectMe(response, expectedMe(admin, family, { displayName: MIXED_TITLE_CLEAN }));
+      expect(await namesOf(admin)).toMatchObject({
+        displayName: MIXED_TITLE_CLEAN,
+        userName: MIXED_TITLE_CLEAN,
+      });
+    });
+
+    it('F5 T059 FR-045: длина — после удаления: 80 видимых символов с U+200B внутри → 200', async () => {
+      const { family, admin, cookie } = await anna();
+
+      const response = await patchMe(
+        { displayName: `${'я'.repeat(40)}${ZWSP}${'я'.repeat(40)}` },
+        { cookie },
+      );
+
+      expectMe(response, expectedMe(admin, family, { displayName: 'я'.repeat(80) }));
+    });
+
+    it('F5 T059 contracts «Примеры ошибок валидации»: E-3 { displayName: "U+FEFF " } → 400 [{ displayName, too_small }]', async () => {
+      const { cookie } = await anna();
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await patchMe({ displayName: `${BOM} ` }, { cookie });
+
+      expectEnvelope(response, 400, 'VALIDATION_ERROR');
+      expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+        { path: 'displayName', code: 'too_small' },
+      ]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 US6 сценарий 5, FR-045: displayName — %s → 400 [{ displayName, too_small }]; имя не изменено',
+      async (_title, displayName) => {
+        const { admin, cookie } = await anna();
+        const before = await dbSnapshot(ctx.db);
+
+        const response = await patchMe({ displayName }, { cookie });
+
+        expectEnvelope(response, 400, 'VALIDATION_ERROR');
+        expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+          { path: 'displayName', code: 'too_small' },
+        ]);
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
+        expect(await namesOf(admin)).toMatchObject({ displayName: 'Анна', userName: 'Анна' });
+      },
+    );
   });
 });

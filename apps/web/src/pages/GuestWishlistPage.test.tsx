@@ -18,6 +18,7 @@ import {
   expectNotPersisted,
   requestsTo,
   resetWindowLocation,
+  respondInOrder,
   setWindowLocation,
   text,
   visibleText,
@@ -539,5 +540,154 @@ describe('GuestWishlistPage /s', () => {
     // `EventDate` по de-DE.
     expect(body).toContain('1. März 2027');
     expect(body).not.toContain('March 1, 2027');
+  });
+});
+
+// F5 T065 · User Story 7, «Показать ещё» на гостевой странице `/s` (FR-036; contracts/api.md,
+// «Страницы web» → `/s`: как `/shared/:wishlistId`; склейка страниц без повторов по `id`,
+// последнее вхождение; F4 R-5; R-5, R-17). Следующая страница G-1 — `?cursor=<nextCursor>`, токен —
+// только в заголовке. `404` следующей страницы — тест T045 выше. Токен и данные фиктивные (C14).
+describe('GuestWishlistPage /s F5 T065: следующие страницы (FR-036)', () => {
+  const CURSOR_1 = 'g1-cursor-1';
+  const CURSOR_2 = 'g1-cursor-2';
+  const HEADER = { title: 'Большой вишлист', ownerDisplayName: 'Анна', event: null };
+
+  function wish(n: number, title: string) {
+    return {
+      id: `00000000-0000-4000-8000-000000000b${String(n).padStart(2, '0')}`,
+      title,
+      description: null,
+      url: null,
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: null,
+    };
+  }
+
+  const HEADPHONES = wish(11, 'Наушники');
+  const BOOK = wish(12, 'Книга');
+  const KETTLE = wish(13, 'Чайник');
+  const LAMP = wish(14, 'Лампа');
+  const ALL = [HEADPHONES, BOOK, KETTLE, LAMP];
+
+  function page(wishes: ReturnType<typeof wish>[], nextCursor: string | null): SharedWishlistPage {
+    return sharedWishlistPageSchema.parse({ wishlist: HEADER, wishes, nextCursor });
+  }
+
+  function titles(): string[] {
+    return screen
+      .getAllByRole('listitem')
+      .map((item) => ALL.find((one) => item.textContent.includes(one.title))?.title ?? '');
+  }
+
+  function queryLoadMore(language: Language = 'ru'): HTMLElement | null {
+    return screen.queryByRole('button', { name: text(language, 'shared.view.loadMore') });
+  }
+
+  function cursorRequest(request: SentRequest | undefined, cursor: string): void {
+    expect([...(request?.url.searchParams.entries() ?? [])]).toEqual([['cursor', cursor]]);
+    expect(request?.url.href).not.toContain(TOKEN);
+    expect(new Headers(request?.init.headers).get('Authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(request?.init.credentials).toBe('omit');
+  }
+
+  beforeEach(async () => {
+    stubBrowserLanguages(['ru-RU', 'ru']);
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    resetWindowLocation();
+    vi.restoreAllMocks();
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F5 T065 FR-036: при nextCursor — кнопка shared.view.loadMore; нажатие — G-1 с cursor и токеном в заголовке, желания добавлены под загруженными; при nextCursor: null кнопки нет (%s)',
+    async (language) => {
+      stubBrowserLanguages(language === 'ru' ? ['ru-RU'] : ['en-US']);
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderGuest(`/s#${TOKEN}`, {
+        g1: respondInOrder(
+          () => jsonResponse(200, page([HEADPHONES, BOOK], CURSOR_1)),
+          () => jsonResponse(200, page([KETTLE, LAMP], null)),
+        ),
+      });
+      await screen.findByText(HEADPHONES.title);
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: text(language, 'shared.view.loadMore') }),
+      );
+
+      await screen.findByText(LAMP.title);
+      expect(titles()).toEqual([HEADPHONES.title, BOOK.title, KETTLE.title, LAMP.title]);
+      const requests = g1Requests(fetchMock);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.url.search).toBe('');
+      cursorRequest(requests[1], CURSOR_1);
+      await waitFor(() => {
+        expect(queryLoadMore(language)).toBeNull();
+      });
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expectNotInMarkup(TOKEN);
+    },
+  );
+
+  it('F5 T065 FR-036: во время загрузки кнопка shared.view.loadMore недоступна, повторного G-1 нет; после ответа с nextCursor — доступна и запрашивает его', async () => {
+    const second = deferredResponse();
+    const { fetchMock } = renderGuest(`/s#${TOKEN}`, {
+      g1: respondInOrder(
+        () => jsonResponse(200, page([HEADPHONES], CURSOR_1)),
+        () => second.promise,
+        () => jsonResponse(200, page([KETTLE], null)),
+      ),
+    });
+    await screen.findByText(HEADPHONES.title);
+
+    const button = await screen.findByRole('button', {
+      name: text('ru', 'shared.view.loadMore'),
+    });
+    expect(button).toBeInstanceOf(HTMLButtonElement);
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    });
+    fireEvent.click(button);
+    await settle();
+    expect(g1Requests(fetchMock)).toHaveLength(2);
+
+    second.resolve(jsonResponse(200, page([BOOK], CURSOR_2)));
+    await screen.findByText(BOOK.title);
+    await waitFor(() => {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    fireEvent.click(button);
+    await screen.findByText(KETTLE.title);
+    const requests = g1Requests(fetchMock);
+    expect(requests).toHaveLength(3);
+    cursorRequest(requests[2], CURSOR_2);
+    expect(titles()).toEqual([HEADPHONES.title, BOOK.title, KETTLE.title]);
+  });
+
+  it('F5 T065 FR-036, F4 R-5: желание, пришедшее повторно на следующей странице, показано один раз — на последнем месте', async () => {
+    renderGuest(`/s#${TOKEN}`, {
+      g1: respondInOrder(
+        () => jsonResponse(200, page([HEADPHONES, BOOK, KETTLE], CURSOR_1)),
+        () => jsonResponse(200, page([LAMP, BOOK], null)),
+      ),
+    });
+    await screen.findByText(HEADPHONES.title);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: text('ru', 'shared.view.loadMore') }),
+    );
+
+    await screen.findByText(LAMP.title);
+    await waitFor(() => {
+      expect(titles()).toEqual([HEADPHONES.title, KETTLE.title, LAMP.title, BOOK.title]);
+    });
+    expect(screen.getAllByText(BOOK.title)).toHaveLength(1);
   });
 });

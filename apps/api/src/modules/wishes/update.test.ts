@@ -24,6 +24,15 @@ import {
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
+import {
+  BOM,
+  DESCRIPTION_WITH_INVISIBLE,
+  KEPT_TITLE,
+  MIXED_TITLE,
+  MIXED_TITLE_CLEAN,
+  ONLY_INVISIBLE,
+  ZWSP,
+} from '../../test/invisible.js';
 
 // F2 T036. Источник: specs/002-wish-pool/tasks.md T036; spec.md US3 (сценарии 1–3), Edge Cases
 // («две вкладки», «цена без валюты»), FR-006…FR-012, FR-020, FR-021, FR-024, FR-027…FR-030,
@@ -713,5 +722,75 @@ describe('F2 T036 W-4 PUT /api/wishes/:wishId', () => {
         expect(before).toMatchObject({ imageUrl: OLD_IMAGE_URL, store: 'Old Shop' });
       },
     );
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 1, 2, 5, 6),
+  // FR-043…FR-045, AC-18, ✅ Q-63; contracts/api.md, «Невидимые символы»; research.md R-16.
+  describe('F5 T059: невидимые символы в названии и магазине (FR-043…FR-045, AC-18)', () => {
+    it('F5 T059 AC-18, US6 сценарий 1, FR-043: W-4 с названием "А U+202E Б U+200B В" → "АБВ", магазин без U+FEFF; в БД так же', async () => {
+      const { target, cookie } = await ownFullWish();
+
+      const body = expectWish(
+        await putWish(
+          target.id,
+          { title: MIXED_TITLE, url: 'https://shop.test/1', store: `Sh${BOM}op${BOM}` },
+          { cookie },
+        ),
+      );
+
+      expect(body.title).toBe(MIXED_TITLE_CLEAN);
+      expect(body.store).toBe('Shop');
+      expect(await row(target.id)).toMatchObject({ title: MIXED_TITLE_CLEAN, store: 'Shop' });
+    });
+
+    it('F5 T059 AC-18, US6 сценарий 2, FR-044: W-4 — эмодзи «семья» (U+200D внутри), U+200C, U+00AD в названии сохраняются без изменений', async () => {
+      const { target, cookie } = await ownFullWish();
+
+      const body = expectWish(await putWish(target.id, { title: KEPT_TITLE }, { cookie }));
+
+      expect(body.title).toBe(KEPT_TITLE);
+      expect((await row(target.id))?.title).toBe(KEPT_TITLE);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 US6 сценарий 5, FR-045: W-4 с названием — %s → 400 [{ title, too_small }]; строка не изменилась',
+      async (_title, title) => {
+        const { target, cookie } = await ownFullWish();
+        const before = await row(target.id);
+
+        const response = await putWish(target.id, { title }, { cookie });
+
+        expectFields(response, [{ path: 'title', code: 'too_small' }]);
+        expect(await row(target.id)).toEqual(before);
+      },
+    );
+
+    it('F5 T059 US6 сценарий 6, ✅ Q-63: W-4 — описание с символами FR-043 сохранено без изменений', async () => {
+      const { target, cookie } = await ownFullWish();
+
+      const body = expectWish(
+        await putWish(
+          target.id,
+          { title: `${ZWSP}A`, description: DESCRIPTION_WITH_INVISIBLE },
+          { cookie },
+        ),
+      );
+
+      expect(body).toMatchObject({ title: 'A', description: DESCRIPTION_WITH_INVISIBLE });
+      expect(await row(target.id)).toMatchObject({
+        title: 'A',
+        description: DESCRIPTION_WITH_INVISIBLE,
+      });
+    });
+
+    it('F5 T059 Edge Cases, F2 R-20: W-4 — U+0000 в названии с символами FR-043 по-прежнему invalid_format; строка не изменилась', async () => {
+      const { target, cookie } = await ownFullWish();
+      const before = await row(target.id);
+
+      const response = await putWish(target.id, { title: `${ZWSP}A\u0000` }, { cookie });
+
+      expectFields(response, [{ path: 'title', code: 'invalid_format' }]);
+      expect(await row(target.id)).toEqual(before);
+    });
   });
 });

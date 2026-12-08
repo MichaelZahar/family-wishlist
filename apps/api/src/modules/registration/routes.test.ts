@@ -25,6 +25,13 @@ import {
   setCookies,
   type TestResponse,
 } from '../../test/http.js';
+import {
+  FAMILY_EMOJI,
+  MIXED_TITLE,
+  MIXED_TITLE_CLEAN,
+  ONLY_INVISIBLE,
+  ZWSP,
+} from '../../test/invisible.js';
 
 // T027. Источник: specs/001-auth-family/spec.md, User Story 1 (AS-1…AS-5), FR-001…005, FR-020,
 // FR-026, FR-033, FR-035, Edge Cases; contracts/api.md, E-1 и «Общие правила»;
@@ -997,4 +1004,63 @@ describe('T027 E-1 логи (FR-032, N-PRV-03, C14)', () => {
     expect(output).not.toContain('log-taken@example.test');
     expect(output).not.toContain('log-failed@example.test');
   });
+});
+
+// F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 3, 5),
+// Clarifications («при регистрации, вступлении по приглашению и изменении профиля»), FR-043…FR-045,
+// AC-18; contracts/api.md, «Невидимые символы» (`displayName`, E-1); research.md R-16.
+describe('F5 T059 E-1: невидимые символы в отображаемом имени (FR-043…FR-045, AC-18)', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it('F5 T059 AC-18, US6 сценарий 3, FR-043: displayName "А U+202E Б U+200B В" → "АБВ" в Me, profile.display_name и user.name', async () => {
+    const me = expectCreated(await register(ctx, validBody({ displayName: MIXED_TITLE })));
+
+    expect(me.profile.displayName).toBe(MIXED_TITLE_CLEAN);
+    const [profileRow] = await ctx.db.select().from(profile);
+    const [userRow] = await ctx.db.select().from(user);
+    expect(profileRow?.displayName).toBe(MIXED_TITLE_CLEAN);
+    expect(userRow?.name).toBe(MIXED_TITLE_CLEAN);
+  });
+
+  it('F5 T059 FR-044: displayName с эмодзи «семья» (U+200D внутри) сохраняется без изменений', async () => {
+    const displayName = `Анна ${FAMILY_EMOJI}`;
+
+    const me = expectCreated(await register(ctx, validBody({ displayName })));
+
+    expect(me.profile.displayName).toBe(displayName);
+  });
+
+  it('F5 T059 FR-045: длина — после удаления: 80 видимых символов с U+200B внутри → 201', async () => {
+    const me = expectCreated(
+      await register(ctx, validBody({ displayName: `${'я'.repeat(40)}${ZWSP}${'я'.repeat(40)}` })),
+    );
+
+    expect(me.profile.displayName).toBe('я'.repeat(80));
+  });
+
+  it.each(ONLY_INVISIBLE)(
+    'F5 T059 US6 сценарий 5, FR-045: displayName — %s → 400 [{ displayName, too_small }], ничего не создано',
+    async (_title, displayName) => {
+      const response = await register(ctx, validBody({ displayName }));
+
+      expectEnvelope(response, 400, 'VALIDATION_ERROR');
+      expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+        { path: 'displayName', code: 'too_small' },
+      ]);
+      expect(await rowCounts(ctx.db)).toEqual(EMPTY_DB);
+    },
+  );
 });
