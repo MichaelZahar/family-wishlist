@@ -481,7 +481,7 @@ describe('T027 R-4, S-6: lock_timeout E-11, E-12', () => {
 // соединения — долгий каскад E-12 не обрывается; `lock_timeout` 5 с действует до конца транзакции.
 // Проба — триггер на таблице, которую пишет шаг 5 R-4 (`test/settings-probe.ts`). Реализация есть:
 // падение подтверждается временной поломкой `backend-dev` (P-10) — удалить
-// `SET LOCAL statement_timeout = DEFAULT` в `lockFamily` (`membership.ts`).
+// `SET LOCAL statement_timeout = DEFAULT` в `lockFamily` (`lock-limits.ts`).
 describe('T027 T035 I-1, R-4: настройки транзакции E-11, E-12 после блокировки семьи', () => {
   let ctx: TestApp;
 

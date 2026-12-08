@@ -1,7 +1,11 @@
-import { eq, sql } from 'drizzle-orm';
+import { roleSchema } from '@family-wishlist/shared';
+import { and, eq, sql } from 'drizzle-orm';
+
+import { type Action, type Actor, assertCan } from '../../authz/policy.js';
 
 import type { Db } from '../../db/client.js';
-import { organization } from '../../db/schema/index.js';
+import { member, organization, profile } from '../../db/schema/index.js';
+import { AppError } from '../../plugins/errors.js';
 
 // Пределы ожидания блокировки строки семьи для E-11, E-12, E-13 (specs/005-admin-panel/research.md,
 // R-4, R-7; ревью плана S-6, ревью T035 I-1). Истечение — `55P03` или `57014`, ответ
@@ -50,4 +54,27 @@ export async function lockFamily(tx: Tx, familyId: string): Promise<boolean> {
   await restoreStatementTimeout(tx);
 
   return family !== undefined;
+}
+
+// Шаг после `lockFamily` у E-11, E-12, E-13 (R-4, шаг 1; R-7, шаг 4): актор перечитывается из
+// `member` ⋈ `profile` семьи. Удалён или вне семьи — `401`; роль изменилась — права по актуальной
+// роли (`403`).
+export async function reloadActor(tx: Tx, actor: Actor, action: Action): Promise<Actor> {
+  const [row] = await tx
+    .select({ profileId: profile.id, role: member.role })
+    .from(member)
+    .innerJoin(
+      profile,
+      and(eq(profile.userId, member.userId), eq(profile.familyId, member.organizationId)),
+    )
+    .where(and(eq(member.userId, actor.userId), eq(member.organizationId, actor.familyId)))
+    .limit(1);
+
+  const role = roleSchema.safeParse(row?.role);
+  if (!row || !role.success) throw new AppError('UNAUTHENTICATED');
+
+  const current: Actor = { ...actor, profileId: row.profileId, role: role.data };
+  assertCan(current, action);
+
+  return current;
 }

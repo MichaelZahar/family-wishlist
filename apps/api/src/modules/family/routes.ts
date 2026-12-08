@@ -100,7 +100,7 @@ export const familyRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
       const actor = requireActor(request);
       assertCan(actor, 'family.rename');
 
-      return renameFamily(db, actor.familyId, request.body.name);
+      return renameFamily(db, actor, request.body.name);
     },
   );
 

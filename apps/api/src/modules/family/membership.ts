@@ -1,11 +1,11 @@
-import { roleSchema, type Member, type Role } from '@family-wishlist/shared';
+import { type Member, type Role } from '@family-wishlist/shared';
 import { and, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
-import { type Action, type Actor, assertCan } from '../../authz/policy.js';
+import type { Action, Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { familyInvitation, member, profile, user, verification } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
-import { lockFamily, type Tx } from './lock-limits.js';
+import { lockFamily, reloadActor, type Tx } from './lock-limits.js';
 
 // E-11 (смена роли) и E-12 (удаление участника): прямая запись Drizzle в одной транзакции под
 // блокировкой строки семьи (specs/005-admin-panel/research.md, R-1, R-2, R-4). Better Auth здесь
@@ -27,25 +27,6 @@ const memberOfProfile = and(
   eq(member.userId, profile.userId),
   eq(member.organizationId, profile.familyId),
 );
-
-// R-4, шаг 1: актор под блокировкой. Удалён или вне семьи — `401`; роль изменилась — права
-// по актуальной роли (`403`).
-async function reloadActor(tx: Tx, actor: Actor, action: Action): Promise<Actor> {
-  const [row] = await tx
-    .select({ profileId: profile.id, role: member.role })
-    .from(member)
-    .innerJoin(profile, memberOfProfile)
-    .where(and(eq(member.userId, actor.userId), eq(member.organizationId, actor.familyId)))
-    .limit(1);
-
-  const role = roleSchema.safeParse(row?.role);
-  if (!row || !role.success) throw new AppError('UNAUTHENTICATED');
-
-  const current: Actor = { ...actor, profileId: row.profileId, role: role.data };
-  assertCan(current, action);
-
-  return current;
-}
 
 // R-4, шаг 2: цель — участник семьи актора. Чужой, детский, несуществующий и удалённый — `404`.
 async function findTarget(tx: Tx, familyId: string, profileId: string): Promise<Target> {

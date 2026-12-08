@@ -352,3 +352,117 @@ describe('T046 R-7, S-6: lock_timeout E-13', () => {
     expect((await familyRow(ctx, family)).name).toBe('Семья Новая');
   }, 20_000);
 });
+
+// Находка S-1 финального ревью безопасности T062: роль актора читается на каждом запросе
+// (FR-003, FR-012), и для E-13, как для E-11 и E-12, актор перечитывается под блокировкой семьи
+// (data-model.md I-2, расширение на E-13 по решению оркестратора). Детерминированно, как T027 R-4,
+// S-3 в `last-admin.test.ts`: второе соединение держит `FOR NO KEY UPDATE` семьи, E-13 admin В
+// ждёт блокировку, удерживающая транзакция снимает роль с В или удаляет В и фиксируется.
+const LOCK_WAIT_LIMIT_MS = 2000;
+const LOCK_POLL_MS = 20;
+
+// Запрос приложения ждёт блокировку, которую держит `holder`. Опрос — через пул приложения:
+// внутри транзакции `holder` `pg_stat_activity` читается из снимка.
+async function waitUntilBlockedBy(ctx: TestApp, holder: pg.Client): Promise<void> {
+  const { rows: pids } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+  const holderPid = pids[0]?.pid;
+  const started = performance.now();
+
+  for (;;) {
+    const { rows } = await ctx.db.$client.query<{ waiting: number }>(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND state = 'active'
+          AND wait_event_type = 'Lock'
+          AND $1::int = ANY (pg_blocking_pids(pid))`,
+      [holderPid],
+    );
+
+    if ((rows[0]?.waiting ?? 0) > 0) return;
+    if (performance.now() - started > LOCK_WAIT_LIMIT_MS) {
+      throw new Error(`Запрос не ждёт блокировку семьи ${LOCK_WAIT_LIMIT_MS} мс`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+  }
+}
+
+type HolderChange = (holder: pg.Client, userId: string, familyId: string) => Promise<unknown>;
+
+const S1_CASES: {
+  name: string;
+  change: HolderChange;
+  status: 401 | 403;
+  code: 'UNAUTHENTICATED' | 'FORBIDDEN';
+}[] = [
+  {
+    name: 'удерживающая транзакция снимает роль admin с В → 403 FORBIDDEN',
+    change: (holder, userId, familyId) =>
+      holder.query(
+        `UPDATE member SET role = 'member' WHERE user_id = $1 AND organization_id = $2`,
+        [userId, familyId],
+      ),
+    status: 403,
+    code: 'FORBIDDEN',
+  },
+  {
+    name: 'удерживающая транзакция удаляет В → 401 UNAUTHENTICATED',
+    change: (holder, userId) => holder.query('DELETE FROM "user" WHERE id = $1', [userId]),
+    status: 401,
+    code: 'UNAUTHENTICATED',
+  },
+];
+
+describe('T062 S-1, FR-003, FR-012, I-2: E-13 перечитывает актора под блокировкой семьи', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it.each(S1_CASES)(
+    'T062 S-1, FR-003, FR-012, I-2: E-13 admin В ждёт блокировку семьи, $name; название не изменено, БД равна снимку после COMMIT',
+    async ({ change, status, code }) => {
+      const { family } = await createFamily(ctx, { familyName: 'Семья Прежняя' });
+      const b = await addMember(ctx, family, { role: 'admin' });
+      const bCookie = await sessionCookie(ctx, b);
+      const holder = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
+
+      await holder.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM organization WHERE id = $1 FOR NO KEY UPDATE', [
+          family.id,
+        ]);
+
+        // Без `await`: запрос ждёт блокировку, которую держит `holder`.
+        const pending = rename(ctx, { name: 'Семья Бывшего' }, { cookie: bCookie });
+        // Отказ до ожидания не должен остаться необработанным, пока идёт опрос.
+        pending.catch(() => undefined);
+
+        await waitUntilBlockedBy(ctx, holder);
+        await change(holder, b.userId, family.id);
+        await holder.query('COMMIT');
+
+        const committed = await dbSnapshot(ctx.db);
+        const response = await pending;
+
+        expectEnvelope(response, status, code);
+        expect(await dbSnapshot(ctx.db)).toEqual(committed);
+        expect((await familyRow(ctx, family)).name).toBe('Семья Прежняя');
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        await holder.end();
+      }
+    },
+    15_000,
+  );
+});
