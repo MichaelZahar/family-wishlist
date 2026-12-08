@@ -4,7 +4,7 @@ import type {
   Wishlist,
   WishlistsResponse,
 } from '@family-wishlist/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { shareLink, wishlistShare } from '../../db/schema/index.js';
@@ -308,6 +308,35 @@ describe('F5 T053 US4: отзыв доступа и ссылки', () => {
       const afterRevoke = await guest(link.token, ip);
       expectNotFound(afterRevoke);
       expect(fingerprint(afterRevoke)).toEqual(fingerprint(await guest(UNKNOWN_TOKEN, ip)));
+    });
+  });
+
+  // F5 T077, /verify-spec. Источник: spec.md FR-022 — ссылка действует до отзыва, срока нет.
+  // Возраст ссылки задаётся прямым UPDATE: через L-14 ссылку пятилетней давности не получить.
+  describe('без срока действия (FR-022)', () => {
+    it('F5 T077 FR-022: ссылка L-14, created_at сдвинут на 5 лет назад — G-1 с тем же токеном → 200 с тем же вишлистом; L-11 link.active: true', async () => {
+      const s = await setup();
+      const token = tokenOf(await issueLink(s.wishlistId, s.ownerCookie));
+      const ip = nextIp();
+
+      const aged = await ctx.db
+        .update(shareLink)
+        .set({ createdAt: sql`now() - interval '5 years'` })
+        .where(eq(shareLink.wishlistId, s.wishlistId))
+        .returning({ createdAt: shareLink.createdAt, revokedAt: shareLink.revokedAt });
+      expect(aged).toHaveLength(1);
+      expect(aged[0]?.revokedAt).toBeNull();
+      const fourYearsAgo = Date.now() - 4 * 365 * 24 * HOUR_MS;
+      expect(aged[0]?.createdAt.getTime()).toBeLessThan(fourYearsAgo);
+
+      const page = expectPage(await guest(token, ip));
+      expect(page.wishlist.title).toBe('Вишлист Анны');
+      expect(page.wishes.map((wish) => wish.title).sort()).toEqual(['Желание 1', 'Желание 2']);
+
+      const access = await get(`/api/wishlists/${s.wishlistId}/access`, s.ownerCookie);
+      expect(access.statusCode).toBe(200);
+      expect(access.json<{ link: { active: boolean } }>().link).toEqual({ active: true });
+      expect(await activeLinks(s.wishlistId)).toHaveLength(1);
     });
   });
 
