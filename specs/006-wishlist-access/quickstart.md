@@ -28,7 +28,7 @@ RUN_PERF=1 pnpm vitest run --project api performance
 
 Правила e2e — F1…F4, плюс (`research.md`, R-20):
 
-- Владелец — `accessOwner` общей семьи (`SHARED_ACCESS_OWNER_STATE`), получатель — `parseMember1`, член семьи без доступа — `parseMember2`, пустое «Открытые мне» — `emptyPoolMember`. Вишлисты admin и `member` сценарии F5 не создают.
+- Владелец — `accessOwner` общей семьи (`SHARED_ACCESS_OWNER_STATE`), получатель — `parseMember1`, член семьи без доступа — `parseMember2`, пустое «Открытые мне» — `emptyPoolMember`. В `e2e/a11y.spec.ts` и `e2e/mobile.spec.ts` (T070, T071) получатель — `parseMember2`: файлы идут в другом воркере и не гоняются с US4 шаг 14 у `parseMember1`. «Открытые мне» `parseMember1` и `parseMember2` проверяются только по названию вишлиста, не по пустоте списка (R-20). Вишлисты admin и `member` сценарии F5 не создают.
 - Расход за прогон: 0 × E-1, 1 × E-10 (`shared-family.setup.ts`); G-1 — ≤ 15 запросов: `/s`, `/s#`, `/s#abc` запроса G-1 не делают.
 - Сценарии — в `e2e/access.spec.ts`, последовательно; каждый удаляет свои вишлисты (L-5).
 - 31-й за час L-14 одного пользователя — `429` только тестом API; локально при повторном использовании `pnpm dev` прогоны e2e суммируют счётчик L-14 (≤ 6 за прогон): после `429` перезапустить `pnpm dev` (`research.md`, R-20).

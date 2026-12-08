@@ -125,7 +125,8 @@
 - e2e: лимит W-6 — 30 в минуту на пользователя (R-3). Сценарии разбора ссылок идут от `parseMember1` и `parseMember2` общей семьи: `SHARED_PARSE_MEMBER_1_STATE`, `SHARED_PARSE_MEMBER_2_STATE`.
 - e2e: сценарий, который создаёт больше 50 желаний или иначе меняет первую страницу пула, ДОЛЖЕН работать на отдельной семье: `registerFamily`, 1 × E-1.
 - e2e: полный `pnpm e2e` расходует 8 из 10 E-1 и 9 из 10 E-10 в час; расход — в комментарии «Расход лимитов» каждого сценария.
-- e2e: вишлисты F5 открывает участник `accessOwner` общей семьи (`SHARED_ACCESS_OWNER_STATE`), получатель — `parseMember1`. `admin` и `member` не подходят: `wishlists.spec.ts` и `wishes.spec.ts` проверяют `first()` их списка вишлистов и пула (F5 R-20).
+- e2e: вишлисты F5 открывает участник `accessOwner` общей семьи (`SHARED_ACCESS_OWNER_STATE`), получатель — `parseMember1`; в `a11y.spec.ts` и `mobile.spec.ts` (T070, T071) получатель — `parseMember2`, чтобы не гоняться с US4 шаг 14 у `parseMember1`. `admin` и `member` не подходят: `wishlists.spec.ts` и `wishes.spec.ts` проверяют `first()` их списка вишлистов и пула (F5 R-20).
+- e2e: «Открытые мне» `parseMember1` и `parseMember2` проверяются только по названию вишлиста, не по пустоте списка. Пустое «Открытые мне» — только у `emptyPoolMember` (F5 R-20).
 - e2e: лимит G-1 — 60 в минуту на IP; бюджет — ≤ 15 запросов G-1 за прогон (F5 R-20). Лимит L-14 — 30 в час на пользователя; счётчик — в памяти процесса API, локальные прогоны на одном `pnpm dev` суммируются.
 - e2e: новые контексты браузера открываются фикстурой `openContext` из `e2e/support/app.ts`; `browser.newContext()` наследует `storageState` файла.
 - Тестам API нужен запущенный Postgres (`pnpm db:up`); миграции к тестовой БД применяет `apps/api/src/test/global-setup.ts`.
