@@ -5,10 +5,13 @@ import {
   type InvitationHistoryResponse,
   type Me,
   type MembersResponse,
+  type SharedWishlistPage,
+  type SharedWishlistsResponse,
+  type WishlistAccess,
 } from '@family-wishlist/shared';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { organization, user } from '../../db/schema/index.js';
 import { buildLoggerOptions } from '../../plugins/errors.js';
@@ -17,9 +20,12 @@ import {
   addMember,
   createFamily,
   createInvitation,
+  createShareLink,
   createTwoFamilies,
+  createWishlist,
   resetDb,
   sessionCookie,
+  shareWishlist,
   type TestFamily,
 } from '../../test/factories.js';
 import {
@@ -458,13 +464,16 @@ describe('T062 S-1, FR-003, FR-012, I-2: E-13 перечитывает акто�
 // Cases; contracts/api.md, «Имена на входе», «Примеры ошибок валидации» (E-13); research.md R-19.
 describe('T067 E-13: невидимые и управляющие символы в названии семьи (FR-043, R-19)', () => {
   let ctx: TestApp;
+  // SC-012: отказ валидации — 400, а не сбой; reportError не вызывается.
+  const reportError = vi.fn<(error: unknown) => void>();
 
   beforeAll(async () => {
-    ctx = await createTestApp();
+    ctx = await createTestApp({}, { reportError });
   });
 
   beforeEach(async () => {
     await resetDb(ctx.db);
+    reportError.mockClear();
   });
 
   afterAll(async () => {
@@ -489,7 +498,7 @@ describe('T067 E-13: невидимые и управляющие символы
     ['US6 сценарий 4, FR-043: только U+200B U+2060 и пробел', 'too_small', '\u200B\u2060 '],
     ['R-19, Edge Cases: U+200B U+0000 — нулевой символ остаётся', 'invalid_format', '\u200B\u0000'],
   ] as const)(
-    'T067 %s → 400 VALIDATION_ERROR, fields [{ name, %s }]; название не изменено',
+    'T067 %s → 400 VALIDATION_ERROR, fields [{ name, %s }], не 500; название не изменено, reportError не вызван (SC-012)',
     async (_title, code, name) => {
       const { family, cookie } = await adminFamily();
       const before = await dbSnapshot(ctx.db);
@@ -500,12 +509,14 @@ describe('T067 E-13: невидимые и управляющие символы
       expect(fieldsOf(response)).toEqual([{ path: 'name', code }]);
       expect(await dbSnapshot(ctx.db)).toEqual(before);
       expect((await familyRow(ctx, family)).name).toBe('Семья Прежняя');
+      expect(reportError).not.toHaveBeenCalled();
     },
   );
 });
 
 // T067, страховка ответов (R-18, R-19): правило действует только на входе. Название и имена,
-// записанные фабрикой в обход схем входа, E-2, E-4, E-6, E-9 отдают как есть. Проходит и до T069.
+// записанные фабрикой в обход схем входа, E-2, E-4, E-6, E-9 и роуты F5 (L-11, SH-1, SH-2, G-1)
+// отдают как есть. Проходит и до T069.
 describe('T067 R-19, Edge Cases: сохранённые название и имена отдаются как есть', () => {
   // Символы задаются кодами: U+200B — FR-043 F5, U+001B — управляющий (FR-044).
   const STORED_FAMILY = 'Сем\u200Bья\u001B[0m';
@@ -574,5 +585,66 @@ describe('T067 R-19, Edge Cases: сохранённые название и им
 
     expect(lookup.statusCode, lookup.body).toBe(200);
     expect(lookup.json<{ familyName: string }>().familyName).toBe(STORED_FAMILY);
+  });
+
+  // Имена владельца и получателя видят получатель (SH-1, SH-2), гость (G-1) и владелец (L-11):
+  // схемы ответов F5 — displayNameValueSchema, без правил входа (R-19, F5 R-16).
+  it('T067 FR-043, FR-044: L-11, SH-1, SH-2, G-1 → 200 с прежними именами U+200B и U+001B', async () => {
+    // Владелец и получатель — member семьи; значения те же, что у admin и участника выше.
+    const ownerName = STORED_ADMIN;
+    const recipientName = STORED_MEMBER;
+    const { family } = await createFamily(ctx, { familyName: STORED_FAMILY });
+    const owner = await addMember(ctx, family, { displayName: ownerName });
+    const recipient = await addMember(ctx, family, { displayName: recipientName });
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: owner.profileId,
+      title: 'Вишлист с именами',
+    });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const ownerCookie = await sessionCookie(ctx, owner);
+    const recipientCookie = await sessionCookie(ctx, recipient);
+
+    const access = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/wishlists/${list.id}/access`,
+      headers: { cookie: ownerCookie },
+    });
+
+    expect(access.statusCode, access.body).toBe(200);
+    expect(access.json<WishlistAccess>().recipients).toEqual([
+      { profileId: recipient.profileId, displayName: recipientName },
+    ]);
+
+    const sharedList = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/shared-wishlists',
+      headers: { cookie: recipientCookie },
+    });
+
+    expect(sharedList.statusCode, sharedList.body).toBe(200);
+    expect(
+      sharedList.json<SharedWishlistsResponse>().wishlists.map((item) => item.ownerDisplayName),
+    ).toEqual([ownerName]);
+
+    const sharedPage = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/shared-wishlists/${list.id}`,
+      headers: { cookie: recipientCookie },
+    });
+
+    expect(sharedPage.statusCode, sharedPage.body).toBe(200);
+    expect(sharedPage.json<SharedWishlistPage>().wishlist.ownerDisplayName).toBe(ownerName);
+
+    const guestPage = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/public/wishlist',
+      headers: { authorization: `Bearer ${link.token}` },
+      remoteAddress: '198.51.100.201',
+    });
+
+    expect(guestPage.statusCode, guestPage.body).toBe(200);
+    expect(guestPage.json<SharedWishlistPage>().wishlist.ownerDisplayName).toBe(ownerName);
   });
 });
