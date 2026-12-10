@@ -137,7 +137,9 @@ export async function changeRole(
 
 // E-12 (R-2): ссылки сброса → отзыв действующих приглашений цели → `DELETE "user"`. Остальное
 // (сессии, участие, профиль, желания, вишлисты, события) удаляет каскад БД; ссылки приглашений на
-// профиль обнуляет `ON DELETE SET NULL`.
+// профиль обнуляет `ON DELETE SET NULL`. F5 (D-22): `wishlist_share` — доступы к вишлистам цели и
+// доступы, где цель — получатель (составной FK на `profile(id, family_id)`), `share_link` — ссылки
+// вишлистов цели, в том числе отозванные, — тоже удаляет каскад.
 export async function removeMember(db: Db, actor: Actor, profileId: string): Promise<void> {
   await underFamilyLock(db, actor, 'member.remove', profileId, async (tx, target) => {
     await assertOtherAdmin(tx, actor.familyId, target);

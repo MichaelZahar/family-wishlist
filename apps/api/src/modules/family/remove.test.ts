@@ -1,5 +1,9 @@
-import { membersResponseSchema, type MembersResponse } from '@family-wishlist/shared';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import {
+  membersResponseSchema,
+  wishlistAccessSchema,
+  type MembersResponse,
+} from '@family-wishlist/shared';
+import { and, eq, inArray, notExists, or } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -10,11 +14,13 @@ import {
   organization,
   profile,
   session,
+  shareLink,
   user,
   verification,
   wish,
   wishlist,
   wishlistItem,
+  wishlistShare,
 } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
@@ -24,10 +30,12 @@ import {
   createEvent,
   createFamily,
   createInvitation,
+  createShareLink,
   createWish,
   createWishlist,
   resetDb,
   sessionCookie,
+  shareWishlist,
   type TestFamily,
   type TestUser,
 } from '../../test/factories.js';
@@ -53,6 +61,8 @@ import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 // contracts/api.md, «Общие правила», E-12 «Уточнения», «Изоляция»; research.md R-2, R-5;
 // data-model.md I-3, I-4; бриф AC-7…AC-11; ревью плана S-1, S-2, S-8. Удаление единственного
 // admin (`409 LAST_ADMIN`) — `last-admin.test.ts` (T027). Данные вымышленные (C14).
+// F5 AC-12, FR-034, D-22 (specs/006-wishlist-access/spec.md, US1 сценарий 4, «Допущения»): доступы
+// и ссылки вишлистов удалённого участника — проверка на уровне E-12 после мержа F7.
 
 const FOREIGN_ORIGIN = 'https://evil.example.com';
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -99,6 +109,41 @@ async function countRows(ctx: TestApp, target: TestUser): Promise<Record<string,
     wishlist: wishlists.length,
     wishlistItem: items.length,
     event: (await ctx.db.select().from(event).where(eq(event.profileId, target.profileId))).length,
+    // F5 D-22: доступы к вишлистам участника и доступы, где участник — получатель. Строка без
+    // вишлиста — тоже его: после удаления вишлистов участника по ним уже не найти.
+    wishlistShare: (
+      await ctx.db
+        .select({ wishlistId: wishlistShare.wishlistId })
+        .from(wishlistShare)
+        .where(
+          or(
+            eq(wishlistShare.recipientProfileId, target.profileId),
+            inArray(wishlistShare.wishlistId, [UNKNOWN_ID, ...wishlists.map((row) => row.id)]),
+            notExists(
+              ctx.db
+                .select({ id: wishlist.id })
+                .from(wishlist)
+                .where(eq(wishlist.id, wishlistShare.wishlistId)),
+            ),
+          ),
+        )
+    ).length,
+    shareLink: (
+      await ctx.db
+        .select({ id: shareLink.id })
+        .from(shareLink)
+        .where(
+          or(
+            inArray(shareLink.wishlistId, [UNKNOWN_ID, ...wishlists.map((row) => row.id)]),
+            notExists(
+              ctx.db
+                .select({ id: wishlist.id })
+                .from(wishlist)
+                .where(eq(wishlist.id, shareLink.wishlistId)),
+            ),
+          ),
+        )
+    ).length,
     verification: (
       await ctx.db.select().from(verification).where(eq(verification.value, target.userId))
     ).length,
@@ -115,6 +160,8 @@ const NO_ROWS = {
   wishlist: 0,
   wishlistItem: 0,
   event: 0,
+  wishlistShare: 0,
+  shareLink: 0,
   verification: 0,
 };
 
@@ -159,6 +206,11 @@ async function fixture(ctx: TestApp): Promise<Fixture> {
     familyId: family.id,
   });
   const adminWish = await createWish(ctx, { family, profileId: admin.profileId });
+  // F5: вишлист участника открыт admin и по ссылке; участник — получатель вишлиста admin.
+  await shareWishlist(ctx, { family, wishlistId: targetWishlist.id, profileId: admin.profileId });
+  await createShareLink(ctx, { family, wishlistId: targetWishlist.id });
+  const adminWishlist = await createWishlist(ctx, { family, profileId: admin.profileId });
+  await shareWishlist(ctx, { family, wishlistId: adminWishlist.id, profileId: target.profileId });
 
   const targetCookie = await sessionCookie(ctx, target);
   const resetToken = await issueResetToken(ctx, admin, target);
@@ -200,7 +252,7 @@ describe('T017 E-12 DELETE /api/family/members/:profileId', () => {
   });
 
   describe('удаление участника (US1 сценарий 1, AC-7)', () => {
-    it('T017 AC-7, FR-011, I-3, SC-003: 204 без тела; строк участника нет в user, session, account, member, profile, wish, wishlist, wishlist_item, event, verification', async () => {
+    it('T017 AC-7, FR-011, I-3, SC-003, F5 FR-034: 204 без тела; строк участника нет в user, session, account, member, profile, wish, wishlist, wishlist_item, event, wishlist_share, share_link, verification', async () => {
       const f = await fixture(ctx);
 
       expect(await countRows(ctx, f.target)).toEqual({
@@ -213,6 +265,8 @@ describe('T017 E-12 DELETE /api/family/members/:profileId', () => {
         wishlist: 1,
         wishlistItem: 1,
         event: 1,
+        wishlistShare: 2,
+        shareLink: 1,
         verification: 1,
       });
 
@@ -510,6 +564,90 @@ describe('T017 E-12 DELETE /api/family/members/:profileId', () => {
       expect(ownRow.revokedAt).toBeNull();
       expect(ownRow.createdByProfileId).toBe(admin.profileId);
       expect((await lookupInvitation(ctx, own.token)).statusCode).toBe(200);
+    });
+  });
+
+  describe('доступы и ссылки вишлистов удалённого (F5 AC-12, FR-034, D-22)', () => {
+    // G-1 без сессии: токен в `Authorization`, лимит 60 / мин на IP — свой адрес (F5 R-13).
+    function guestView(token: string) {
+      return ctx.app.inject({
+        method: 'GET',
+        url: '/api/public/wishlist',
+        headers: { authorization: `Bearer ${token}` },
+        remoteAddress: '203.0.113.212',
+      });
+    }
+
+    function getAccess(wishlistId: string, cookie: string) {
+      return ctx.app.inject({
+        method: 'GET',
+        url: `/api/wishlists/${wishlistId}/access`,
+        headers: { cookie },
+      });
+    }
+
+    it('F5 AC-12, FR-034, D-22: вишлист удалённого с получателем и ссылкой — после E-12 строк wishlist_share и share_link нет, G-1 с токеном → 404 NOT_FOUND', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const target = await addMember(ctx, family);
+      const recipient = await addMember(ctx, family);
+      const list = await createWishlist(ctx, { family, profileId: target.profileId });
+      await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
+      const link = await createShareLink(ctx, { family, wishlistId: list.id });
+
+      expect((await guestView(link.token)).statusCode).toBe(200);
+
+      expectRemoved(
+        await removeMember(ctx, target.profileId, { cookie: await sessionCookie(ctx, admin) }),
+      );
+
+      expect(
+        await ctx.db.select().from(wishlistShare).where(eq(wishlistShare.wishlistId, list.id)),
+      ).toEqual([]);
+      expect(
+        await ctx.db
+          .select()
+          .from(wishlistShare)
+          .where(eq(wishlistShare.recipientProfileId, recipient.profileId)),
+      ).toEqual([]);
+      expect(await ctx.db.select().from(shareLink).where(eq(shareLink.id, link.id))).toEqual([]);
+      expectEnvelope(await guestView(link.token), 404, 'NOT_FOUND');
+    });
+
+    it('F5 AC-12, FR-034, US1 сценарий 4: удалённый — получатель вишлиста другого участника; после E-12 его строки wishlist_share нет, L-11 владельца его не показывает, прочий доступ на месте', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const owner = await addMember(ctx, family);
+      const target = await addMember(ctx, family);
+      const other = await addMember(ctx, family);
+      const list = await createWishlist(ctx, { family, profileId: owner.profileId });
+      await shareWishlist(ctx, { family, wishlistId: list.id, profileId: target.profileId });
+      await shareWishlist(ctx, { family, wishlistId: list.id, profileId: other.profileId });
+      const ownerCookie = await sessionCookie(ctx, owner);
+
+      const before = await getAccess(list.id, ownerCookie);
+
+      expect(before.statusCode).toBe(200);
+      expect(
+        wishlistAccessSchema.parse(before.json<unknown>()).recipients.map((row) => row.profileId),
+      ).toContain(target.profileId);
+
+      expectRemoved(
+        await removeMember(ctx, target.profileId, { cookie: await sessionCookie(ctx, admin) }),
+      );
+
+      expect(
+        await ctx.db
+          .select()
+          .from(wishlistShare)
+          .where(eq(wishlistShare.recipientProfileId, target.profileId)),
+      ).toEqual([]);
+
+      const after = await getAccess(list.id, ownerCookie);
+
+      expect(after.statusCode).toBe(200);
+      expect(wishlistAccessSchema.parse(after.json<unknown>())).toEqual({
+        recipients: [{ profileId: other.profileId, displayName: other.displayName }],
+        link: { active: false },
+      });
     });
   });
 

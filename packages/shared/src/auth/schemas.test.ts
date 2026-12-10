@@ -29,6 +29,7 @@ import {
   roleInputSchema,
   roleSchema,
   updateMeBodySchema,
+  type InvitationHistoryItem,
 } from './schemas.js';
 
 // Все значения фиктивные (C14): домен example.test, пароли и токены — заглушки.
@@ -769,6 +770,28 @@ describe('T003 F7 InvitationHistoryItem (E-6, FR-020…FR-024)', () => {
     expect(encoded).toEqual(used);
     expect(Object.keys(encoded).sort()).toEqual(Object.keys(used).sort());
   });
+
+  // Имя, принятое до F5, — с пробелами по краям или из одних символов FR-043. Ответ отдаёт его как
+  // хранится: обрезка и удаление невидимых — только на входе (F5 R-16, F7 research R-18).
+  it.each([
+    ['пробелы по краям', ' Анна '],
+    ['только U+200B', '​'],
+  ])(
+    'T003, F5 R-16, F7 R-18: E-6 не меняет имя на выходе — %s в createdByName и usedByName',
+    (_, name) => {
+      const item: InvitationHistoryItem = {
+        ...used,
+        status: 'used',
+        createdByName: name,
+        usedByName: name,
+      };
+
+      expect(invitationHistoryItemSchema.encode(item)).toEqual(item);
+      expect(
+        invitationHistoryResponseSchema.encode({ invitations: [item], nextCursor: null }),
+      ).toEqual({ invitations: [item], nextCursor: null });
+    },
+  );
 });
 
 describe('T003 F7 InvitationHistoryQuery (E-6)', () => {
