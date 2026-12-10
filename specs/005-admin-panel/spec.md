@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-07
 
-**Status**: Implemented; правка 2026-12-10 (FR-043, FR-044) — задачи T067…T071 открыты
+**Status**: Implemented
 
 **Input**: User description: "docs/briefs/F7-admin-panel.md"
 
