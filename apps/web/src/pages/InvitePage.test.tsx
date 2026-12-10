@@ -21,6 +21,9 @@ import {
   findAlert,
   findButton,
   findInput,
+  INVISIBLE_MIXED,
+  INVISIBLE_MIXED_CLEAN,
+  INVISIBLE_ONLY,
   jsonBody,
   requestsTo,
   resetWindowLocation,
@@ -553,5 +556,51 @@ describe('InvitePage', () => {
         expect(submit.disabled).toBe(false);
       });
     });
+  });
+});
+
+// F5 T061 · User Story 6, невидимые символы в отображаемом имени (specs/006-wishlist-access/spec.md
+// FR-043…FR-045, Clarifications: имя — при вступлении по приглашению; contracts/api.md,
+// «Невидимые символы»; research.md R-16). E-10: `invitationAcceptBodySchema.displayName` —
+// `displayNameSchema`.
+describe('InvitePage F5 T061: невидимые символы в имени (FR-043…FR-045)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    resetWindowLocation();
+  });
+
+  it.each(INVISIBLE_ONLY)(
+    'F5 T061 FR-045: имя только из символов FR-043 (%s) — errors.validation.too_small под полем, запроса E-10 нет',
+    async (_name, value) => {
+      const { fetchMock } = renderInvite({ accept: () => jsonResponse(201, NEW_MEMBER) });
+
+      const inputs = await fillForm('ru', { displayName: value });
+      fireEvent.click(await findSubmit('ru'));
+
+      await waitFor(() => {
+        expect(fieldErrorText(inputs.displayName)).toBe(text('ru', 'errors.validation.too_small'));
+      });
+      for (const other of FIELD_NAMES.filter((name) => name !== 'displayName')) {
+        expect(inputs[other].getAttribute('aria-invalid')).not.toBe('true');
+      }
+      expect(requestsTo(fetchMock, 'POST', ACCEPT_PATH)).toHaveLength(0);
+    },
+  );
+
+  it('F5 T061 AC-18, FR-043: имя «А{U+202E}Б{U+200B}В» уходит в E-10 как «АБВ»', async () => {
+    const { fetchMock } = renderInvite({ accept: () => errorResponse(500, 'INTERNAL_ERROR') });
+
+    await fillForm('ru', { displayName: INVISIBLE_MIXED });
+    fireEvent.click(await findSubmit('ru'));
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'POST', ACCEPT_PATH)).toHaveLength(1);
+    });
+    const body = jsonBody(requestsTo(fetchMock, 'POST', ACCEPT_PATH)[0]);
+    expect(body.displayName).toBe(INVISIBLE_MIXED_CLEAN);
+    expect(body.token).toBe(FAKE_TOKEN);
   });
 });

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ERROR_CODES, errorCodeSchema, errorEnvelopeSchema } from './errors.js';
 import {
   displayNameSchema,
+  displayNameValueSchema,
   emailSchema,
   familyNameSchema,
   invitationAcceptBodySchema,
@@ -509,5 +510,117 @@ describe('T004 коды и конверт ошибки', () => {
 
   it('T004: формат Better Auth { code, message } без error — не конверт', () => {
     expect(errorEnvelopeSchema.safeParse({ code: 'NOT_FOUND', message: 'x' }).success).toBe(false);
+  });
+});
+
+// F5 T004: specs/006-wishlist-access/contracts/api.md, «Невидимые символы», «Схемы
+// `packages/shared`», «Примеры ошибок валидации»; research.md F5, R-16; FR-043…FR-045.
+
+describe('F5 T004 DisplayName: невидимые символы (FR-043…FR-045)', () => {
+  it('F5 T004, AC-18: "А\\u202EБ\\u200BВ" → "АБВ"', () => {
+    expect(displayNameSchema.parse('А\u202EБ\u200BВ')).toBe('АБВ');
+  });
+
+  it('F5 T004, R-16: "\\u200B a" → "a"', () => {
+    expect(displayNameSchema.parse('\u200B a')).toBe('a');
+  });
+
+  it('F5 T004, FR-045: 80 видимых символов с U+200B принимаются, 81 → too_big', () => {
+    const name = 'а'.repeat(80);
+
+    expect(displayNameSchema.parse(`${name.slice(0, 40)}\u200B${name.slice(40)}`)).toBe(name);
+    expect(displayNameSchema.safeParse(`а${name}\u200B`).error?.issues.map((i) => i.code)).toEqual([
+      'too_big',
+    ]);
+  });
+
+  it.each(['\u200B\u202E', '\uFEFF '])('F5 T004, FR-045: %j → too_small', (value) => {
+    expect(displayNameSchema.safeParse(value).error?.issues.map((i) => i.code)).toEqual([
+      'too_small',
+    ]);
+  });
+
+  it.each(['a\u200Cb', 'a\u200Db', 'a\u00ADb', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'])(
+    'F5 T004, FR-044: %j сохраняется',
+    (value) => {
+      expect(displayNameSchema.parse(value)).toBe(value);
+    },
+  );
+
+  it('F5 T004, E-1: displayName очищается в registerBodySchema', () => {
+    expect(
+      registerBodySchema.parse({ ...registerBody, displayName: '\u200BАн\u202Eна ' }).displayName,
+    ).toBe('Анна');
+  });
+
+  it('F5 T004, E-1: displayName из одних символов FR-043 отклоняется', () => {
+    expect(
+      registerBodySchema
+        .safeParse({ ...registerBody, displayName: '\u200B\u2060' })
+        .error?.issues.map((i) => ({ path: i.path.join('.'), code: i.code })),
+    ).toEqual([{ path: 'displayName', code: 'too_small' }]);
+  });
+
+  it('F5 T004, E-3: displayName очищается в updateMeBodySchema', () => {
+    expect(updateMeBodySchema.parse({ displayName: '\uFEFFАнна\u200F' })).toEqual({
+      displayName: 'Анна',
+    });
+  });
+
+  it('F5 T004, «Примеры ошибок валидации» E-3: { displayName: "\\uFEFF " } → too_small', () => {
+    expect(
+      updateMeBodySchema
+        .safeParse({ displayName: '\uFEFF ' })
+        .error?.issues.map((i) => ({ path: i.path.join('.'), code: i.code })),
+    ).toEqual([{ path: 'displayName', code: 'too_small' }]);
+  });
+
+  it('F5 T004, E-10: displayName очищается в invitationAcceptBodySchema', () => {
+    expect(
+      invitationAcceptBodySchema.parse({ ...acceptBody, displayName: 'Бо\u200Bрис' }).displayName,
+    ).toBe('Борис');
+  });
+
+  it('F5 T004, E-10: displayName из одних символов FR-043 отклоняется', () => {
+    expect(
+      invitationAcceptBodySchema
+        .safeParse({ ...acceptBody, displayName: '\u202A\u202C' })
+        .error?.issues.map((i) => ({ path: i.path.join('.'), code: i.code })),
+    ).toEqual([{ path: 'displayName', code: 'too_small' }]);
+  });
+});
+
+describe('F5 T004 DisplayNameValue: поле ответов (R-16)', () => {
+  it('F5 T004, R-16: 1…80 без обрезки и удаления', () => {
+    expect(displayNameValueSchema.parse(' Анна ')).toBe(' Анна ');
+    expect(displayNameValueSchema.parse('\u200B')).toBe('\u200B');
+    expect(displayNameValueSchema.parse('а'.repeat(80))).toBe('а'.repeat(80));
+  });
+
+  it('F5 T004, R-16: пустая строка и 81 символ отклоняются', () => {
+    expect(displayNameValueSchema.safeParse('').error?.issues.map((i) => i.code)).toEqual([
+      'too_small',
+    ]);
+    expect(
+      displayNameValueSchema.safeParse('а'.repeat(81)).error?.issues.map((i) => i.code),
+    ).toEqual(['too_big']);
+  });
+
+  it('F5 T004, R-16: meSchema.encode имени "\\u200B" (строка до F5) не меняет значение', () => {
+    const value = { ...me, profile: { ...me.profile, displayName: '\u200B' } };
+
+    expect(meSchema.encode(value as Parameters<typeof meSchema.encode>[0])).toEqual(value);
+  });
+
+  it('F5 T004, R-16: memberSchema.encode имени "\\u200B" (строка до F5) не меняет значение', () => {
+    const value = { ...member, displayName: '\u200B' };
+
+    expect(memberSchema.encode(value as Parameters<typeof memberSchema.encode>[0])).toEqual(value);
+  });
+
+  it('F5 T004, R-16: meSchema.encode имени с пробелами по краям не меняет значение', () => {
+    const value = { ...me, profile: { ...me.profile, displayName: ' Анна ' } };
+
+    expect(meSchema.encode(value as Parameters<typeof meSchema.encode>[0])).toEqual(value);
   });
 });

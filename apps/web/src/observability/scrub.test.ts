@@ -307,3 +307,111 @@ describe('S-3 web scrubEvent: текст ошибки и сообщение со
     expect(() => scrubEvent({ type: undefined, exception: {} })).not.toThrow();
   });
 });
+
+// F5 T046 · R-15, FR-030, SC-007: токен гостевой ссылки — весь фрагмент `/s#<token>` без `token=`
+// (R-4, ADR-009). `scrubEvent` и `scrubBreadcrumb` удаляют `#…` из адреса страницы, текста
+// ошибки, `from`/`to` breadcrumbs навигации и адреса breadcrumb `fetch`; заголовок
+// `Authorization: Bearer <token>` G-1 не остаётся в событии. Реализация есть (D5, S-3): падение
+// подтверждается временной поломкой `scrub.ts` (P-8). Токен — фиктивный формат R-4 (C14).
+const GUEST_TOKEN = 'fake-guest-token-CCCCCCCCCCCCCCCCCCCCCCCCCC';
+const GUEST_PAGE = `${ORIGIN}/s#${GUEST_TOKEN}`;
+
+function expectNoGuestToken(value: unknown): void {
+  // Предусловие: фиктивный токен — формат R-4, 43 символа base64url.
+  expect(GUEST_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(JSON.stringify(value)).not.toContain(GUEST_TOKEN);
+}
+
+describe('F5 T046 web scrub: токен гостевой ссылки /s#<token>', () => {
+  it('F5 T046 R-15: request.url страницы /s#<token> — без фрагмента', () => {
+    const scrubbed = scrubEvent({ request: { url: GUEST_PAGE } }) as WebEvent;
+
+    expect(scrubbed.request?.url).toBe(`${ORIGIN}/s`);
+    expectNoGuestToken(scrubbed);
+  });
+
+  it('F5 T046 R-15, FR-018: заголовок Authorization: Bearer <token> и Referer со ссылкой удаляются; user-agent остаётся', () => {
+    const scrubbed = scrubEvent({
+      request: {
+        url: `${ORIGIN}/s`,
+        headers: {
+          Authorization: `Bearer ${GUEST_TOKEN}`,
+          authorization: `bearer ${GUEST_TOKEN}`,
+          Referer: GUEST_PAGE,
+          'User-Agent': 'test-agent',
+        },
+      },
+    }) as WebEvent;
+
+    expect(scrubbed.request?.headers).toEqual({ 'User-Agent': 'test-agent' });
+    expectNoGuestToken(scrubbed);
+  });
+
+  it.each([
+    ['абсолютный адрес', `Failed at ${GUEST_PAGE}`, ['Failed at', `${ORIGIN}/s`]],
+    ['путь /s#<token>', `Cannot render /s#${GUEST_TOKEN} now`, ['Cannot render', '/s', 'now']],
+    ['адрес в конце текста', `Navigation to ${GUEST_PAGE}`, ['Navigation to', `${ORIGIN}/s`]],
+  ])('F5 T046 R-15, S-11: текст ошибки — %s', (_title, value, kept) => {
+    const scrubbed = scrubEvent(exceptionEvent(value)) as ErrorEvent;
+    const [exception] = scrubbed.exception?.values ?? [];
+
+    for (const part of kept) expect(exception?.value).toContain(part);
+    expect(exception?.value).not.toContain(GUEST_TOKEN);
+    expect(exception?.value).not.toMatch(/#\S/);
+  });
+
+  it('F5 T046 R-15: event.message и logentry с /s#<token> — без токена', () => {
+    const scrubbed = scrubEvent({
+      type: undefined,
+      message: `open ${GUEST_PAGE}`,
+      logentry: { message: `open /s#${GUEST_TOKEN}`, params: [GUEST_PAGE] },
+    } satisfies ErrorEvent) as ErrorEvent;
+
+    expect(scrubbed.message).toBe(`open ${ORIGIN}/s`);
+    expect(scrubbed.logentry?.message).toBe('open /s');
+    expectNoGuestToken(scrubbed);
+  });
+
+  it('F5 T046 R-15: breadcrumb навигации — from и to без /s#<token>', () => {
+    const result = crumb({
+      category: 'navigation',
+      data: { from: `/s#${GUEST_TOKEN}`, to: GUEST_PAGE },
+    });
+
+    expect(result.data).toEqual({ from: '/s', to: `${ORIGIN}/s` });
+    expectNoGuestToken(result);
+  });
+
+  it.each(['fetch', 'xhr'])(
+    'F5 T046 R-15: breadcrumb %s с адресом /s#<token> — адрес без фрагмента',
+    (category) => {
+      const result = crumb({
+        type: 'http',
+        category,
+        data: { method: 'GET', url: GUEST_PAGE, status_code: 200 },
+      });
+
+      expect(result.data).toEqual({ method: 'GET', url: `${ORIGIN}/s`, status_code: 200 });
+      expectNoGuestToken(result);
+    },
+  );
+
+  it('F5 T046 R-15: breadcrumbs внутри события очищаются так же', () => {
+    const scrubbed = scrubEvent({
+      request: { url: GUEST_PAGE },
+      breadcrumbs: [
+        { category: 'navigation', data: { from: '/shared', to: `/s#${GUEST_TOKEN}` } },
+        {
+          type: 'http',
+          category: 'fetch',
+          data: { method: 'GET', url: `/s#${GUEST_TOKEN}`, status_code: 200 },
+        },
+      ],
+    }) as WebEvent;
+
+    const [navigation, fetchCrumb] = scrubbed.breadcrumbs ?? [];
+    expect(navigation?.data).toEqual({ from: '/shared', to: '/s' });
+    expect(fetchCrumb?.data?.url).toBe('/s');
+    expectNoGuestToken(scrubbed);
+  });
+});

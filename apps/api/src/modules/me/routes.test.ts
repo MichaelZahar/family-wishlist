@@ -14,6 +14,7 @@ import {
   type TestUser,
 } from '../../test/factories.js';
 import { cookieOf, expectEnvelope, setCookies } from '../../test/http.js';
+import { ZWSP } from '../../test/invisible.js';
 
 // T028. Источник: specs/001-auth-family/contracts/api.md, E-2, тип `Me`, «Общие правила»;
 // spec.md FR-017 (без сессии — отказ), FR-031 и N-SEC-02 (граница семьи); research.md R-18.
@@ -309,6 +310,23 @@ describe('T028 E-2 GET /api/me', () => {
       });
 
       expectEnvelope(await getMe(cookie), 401, 'UNAUTHENTICATED');
+    });
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md Edge Cases («Строки,
+  // сохранённые до F5 с символами FR-043, не меняются»), ✅ Q-63; contracts/api.md, «Невидимые
+  // символы» («Ответы отдают сохранённое значение как есть»); research.md R-16
+  // (`displayNameValueSchema`).
+  describe('F5 T059: имя до F5 из одних символов FR-043 (R-16, ✅ Q-63)', () => {
+    it('F5 T059 R-16, ✅ Q-63: имя "U+200B", записанное фабрикой, → E-2 200 с этим значением, не 500', async () => {
+      const { family, admin } = await createFamily(ctx, { admin: { displayName: ZWSP } });
+
+      const response = await getMe(await sessionCookie(ctx, admin));
+
+      expect(response.statusCode).toBe(200);
+      expect(meSchema.safeParse(response.json<unknown>()).success).toBe(true);
+      expect(response.json<unknown>()).toEqual(expectedMe(admin, family));
+      expect(response.json<{ profile: { displayName: string } }>().profile.displayName).toBe(ZWSP);
     });
   });
 });

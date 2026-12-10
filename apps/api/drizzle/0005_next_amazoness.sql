@@ -1,0 +1,1 @@
+ALTER TABLE "profile" ADD CONSTRAINT "profile_id_family_uidx" UNIQUE("id","family_id");

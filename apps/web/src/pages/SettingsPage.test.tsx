@@ -13,6 +13,9 @@ import {
   findButton,
   findInput,
   findStatus,
+  INVISIBLE_MIXED,
+  INVISIBLE_MIXED_CLEAN,
+  INVISIBLE_ONLY,
   jsonBody,
   requestsTo,
   text,
@@ -441,5 +444,51 @@ describe('SettingsPage', () => {
         expect(queryClient.getQueryData(meQueryKey)).toEqual(state.me);
       },
     );
+  });
+});
+
+// F5 T061 · User Story 6, невидимые символы в отображаемом имени (specs/006-wishlist-access/spec.md
+// FR-043…FR-045, Clarifications: имя — при регистрации, вступлении и изменении профиля;
+// contracts/api.md, «Невидимые символы»; research.md R-16; AC-18). E-3: `displayNameSchema`.
+describe('SettingsPage F5 T061: невидимые символы в имени (FR-043…FR-045)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(INVISIBLE_ONLY)(
+    'F5 T061 FR-045: имя только из символов FR-043 (%s) — errors.validation.too_small под полем, запроса нет',
+    async (_name, value) => {
+      const { fetchMock, queryClient, state } = renderSettings();
+
+      const { input } = await saveName(value);
+
+      await waitFor(() => {
+        expect(fieldErrorText(input)).toBe(text('ru', 'errors.validation.too_small'));
+      });
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(queryClient.getQueryData(meQueryKey)).toEqual(state.me);
+      expect(screen.queryByText(text('ru', 'settings.saved'))).toBeNull();
+    },
+  );
+
+  it('F5 T061 AC-18, FR-043, US6 сценарий 3: имя «А{U+202E}Б{U+200B}В» уходит в PATCH /api/me как «АБВ»', async () => {
+    const { fetchMock } = renderSettings();
+
+    await saveName(INVISIBLE_MIXED);
+
+    await findStatus(text('ru', 'settings.saved'));
+    const requests = requestsTo(fetchMock, 'PATCH', ME_PATH);
+    expect(requests).toHaveLength(1);
+    expect(jsonBody(requests[0]).displayName).toBe(INVISIBLE_MIXED_CLEAN);
+  });
+
+  it('F5 T061 FR-045: длина имени — после удаления: 80 символов и U+200B уходят 80 символами', async () => {
+    const { fetchMock } = renderSettings();
+
+    const { input } = await saveName(`${'я'.repeat(40)}\u200B${'я'.repeat(40)}`);
+
+    await findStatus(text('ru', 'settings.saved'));
+    expect(jsonBody(requestsTo(fetchMock, 'PATCH', ME_PATH)[0]).displayName).toBe('я'.repeat(80));
+    expect(fieldErrorText(input)).toBeUndefined();
   });
 });

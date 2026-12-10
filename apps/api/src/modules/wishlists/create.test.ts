@@ -7,7 +7,7 @@ import {
 import { count, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { wishlist } from '../../db/schema/index.js';
+import { event, wishlist } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   createFamily,
@@ -19,6 +19,13 @@ import {
   type TestUser,
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import {
+  KEPT_TITLE,
+  MIXED_TITLE,
+  MIXED_TITLE_CLEAN,
+  ONLY_INVISIBLE,
+  ZWSP,
+} from '../../test/invisible.js';
 
 // F4 T023, L-2 без события. Источник: specs/003-wishlists/tasks.md T023; spec.md US1, Edge Cases,
 // FR-001, FR-004…FR-006, FR-045; contracts/api.md L-2, «Общие правила», «Примеры ошибок
@@ -113,6 +120,8 @@ describe('F4 T023 L-2 POST /api/wishlists без события', () => {
         title: 'На день рождения',
         event: null,
         createdAt: expect.stringMatching(ISO_MS_PATTERN) as unknown,
+        // F5 T015, R-10: новый вишлист никому не открыт.
+        isOpen: false,
       });
     });
 
@@ -322,6 +331,79 @@ describe('F4 T023 L-2 POST /api/wishlists без события', () => {
         // Контроль: отказ дан проверкой Origin, а не отсутствием роута.
         expectCreated(await postWishlist(payload, { cookie }));
         expect(await wishlistCount()).toBe(1);
+      },
+    );
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 3, 5),
+  // FR-043…FR-045, AC-18; contracts/api.md, «Невидимые символы» (`title` вишлиста, `title` события
+  // в `newEvent`); research.md R-16.
+  describe('F5 T059: невидимые символы в названии вишлиста и newEvent (FR-043…FR-045, AC-18)', () => {
+    const NEW_EVENT = { type: 'birthday', date: '1990-06-15', yearly: true };
+
+    async function eventCount(): Promise<number> {
+      const [row] = await ctx.db.select({ value: count() }).from(event);
+
+      return row?.value ?? -1;
+    }
+
+    it('F5 T059 AC-18, US6 сценарий 3, FR-043: L-2 с названием "А U+202E Б U+200B В" → "АБВ"; в БД так же', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(await postWishlist({ title: MIXED_TITLE }, { cookie }));
+
+      expect(body.title).toBe(MIXED_TITLE_CLEAN);
+      const [row] = await ctx.db.select().from(wishlist).where(eq(wishlist.id, body.id));
+      expect(row?.title).toBe(MIXED_TITLE_CLEAN);
+    });
+
+    it('F5 T059 FR-044: L-2 — эмодзи «семья» (U+200D внутри), U+200C, U+00AD в названии сохраняются без изменений', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(await postWishlist({ title: KEPT_TITLE }, { cookie }));
+
+      expect(body.title).toBe(KEPT_TITLE);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 FR-045: L-2 с названием — %s → 400 [{ title, too_small }]; строк нет',
+      async (_title, title) => {
+        const { cookie } = await actor();
+
+        expectFields(await postWishlist({ title }, { cookie }), [
+          { path: 'title', code: 'too_small' },
+        ]);
+        expect(await wishlistCount()).toBe(0);
+      },
+    );
+
+    it('F5 T059 AC-18, US6 сценарий 3: L-2 с newEvent.title "А U+202E Б U+200B В" → событие "АБВ" в ответе и в БД', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(
+        await postWishlist(
+          { title: `${ZWSP}Праздник`, newEvent: { ...NEW_EVENT, title: MIXED_TITLE } },
+          { cookie },
+        ),
+      );
+
+      expect(body.title).toBe('Праздник');
+      expect(body.event?.title).toBe(MIXED_TITLE_CLEAN);
+      const [row] = await ctx.db.select().from(event);
+      expect(row?.title).toBe(MIXED_TITLE_CLEAN);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 FR-045: L-2 с newEvent.title — %s → 400 [{ newEvent.title, too_small }]; ни вишлиста, ни события',
+      async (_title, title) => {
+        const { cookie } = await actor();
+
+        expectFields(
+          await postWishlist({ title: 'Праздник', newEvent: { ...NEW_EVENT, title } }, { cookie }),
+          [{ path: 'newEvent.title', code: 'too_small' }],
+        );
+        expect(await wishlistCount()).toBe(0);
+        expect(await eventCount()).toBe(0);
       },
     );
   });

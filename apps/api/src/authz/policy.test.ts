@@ -4,11 +4,16 @@ import { AppError } from '../plugins/errors.js';
 import {
   assertCan,
   can,
+  guestWishlist,
+  isGuest,
   ownPool,
   ownProfile,
+  recipientOf,
   type Action,
   type Actor,
+  type Guest,
   type ProfileScope,
+  type Subject,
   type WishScope,
 } from './policy.js';
 
@@ -261,6 +266,233 @@ describe('F4 T012 R-1 область ownProfile', () => {
   it('F4 T012 R-1: объектный литерал не присваивается брендированному ProfileScope', () => {
     // @ts-expect-error ProfileScope создаёт только authz через ownProfile (R-1).
     const forged: ProfileScope = { familyId: 'f', profileId: 'p' };
+
+    expect(forged).toBeDefined();
+  });
+});
+
+// F5 T012: docs/permissions.md, блоки «Вишлисты» и «Пул желаний» (specs/006-wishlist-access/
+// research.md, R-2, R-22; N-SEC-01). Субъект «гость» — третий тип субъекта (ADR-005, ADR-009).
+// Столбцы «Получатель», «Член семьи», «admin» без доступа проверяются в тестах API: роль действие
+// разрешает, вишлист вне области recipientOf / ownProfile — 404.
+
+// Гость создаётся только resolveGuest (S-5); тест строит значение приведением типа.
+function guestSubject(): Guest {
+  return {
+    kind: 'guest',
+    shareLinkId: '00000000-0000-4000-8000-000000000011',
+    wishlistId: '00000000-0000-4000-8000-000000000012',
+    familyId: '00000000-0000-4000-8000-000000000013',
+  } as Guest;
+}
+
+type SubjectKind = Role | 'guest';
+
+function subjectOf(kind: SubjectKind): Subject {
+  return kind === 'guest' ? guestSubject() : actorWith(kind);
+}
+
+interface SubjectCell {
+  row: string;
+  action: Action;
+  subject: SubjectKind;
+  allowed: boolean;
+}
+
+const F5_ROWS: { row: string; action: Action; allowed: Record<SubjectKind, boolean> }[] = [
+  {
+    row: 'Вишлисты: Видеть вишлист; Видеть событие открытого вишлиста; Пул желаний: Видеть желание внутри открытого вишлиста',
+    action: 'wishlist.view',
+    allowed: { member: true, admin: true, guest: true },
+  },
+  {
+    row: 'Вишлисты: Видеть получателей и ссылку вишлиста',
+    action: 'wishlistAccess.view',
+    allowed: { member: true, admin: true, guest: false },
+  },
+  {
+    row: 'Вишлисты: Открыть пользователю / отозвать',
+    action: 'wishlistShare.edit',
+    allowed: { member: true, admin: true, guest: false },
+  },
+  {
+    row: 'Вишлисты: Создать / отозвать ссылку',
+    action: 'shareLink.edit',
+    allowed: { member: true, admin: true, guest: false },
+  },
+];
+
+const F5_CELLS: SubjectCell[] = F5_ROWS.flatMap(({ row, action, allowed }) =>
+  (['member', 'admin', 'guest'] as const).map((subject) => ({
+    row,
+    action,
+    subject,
+    allowed: allowed[subject],
+  })),
+);
+
+// Все ключи Action F1–F5. Record<Action, true> не даёт пропустить действие: новое действие без
+// строки здесь — ошибка tsc.
+const ALL_ACTIONS: Record<Action, true> = {
+  'member.list': true,
+  'invitation.create': true,
+  'invitation.list': true,
+  'invitation.revoke': true,
+  'passwordReset.issue': true,
+  'wishPool.view': true,
+  'wishPool.edit': true,
+  'wishlist.view': true,
+  'wishlist.edit': true,
+  'event.view': true,
+  'event.edit': true,
+  'wishlistAccess.view': true,
+  'wishlistShare.edit': true,
+  'shareLink.edit': true,
+};
+
+function expectForbidden(run: () => void): void {
+  let thrown: unknown;
+  try {
+    run();
+  } catch (error) {
+    thrown = error;
+  }
+
+  expect(thrown).toBeInstanceOf(AppError);
+  expect((thrown as AppError).code).toBe('FORBIDDEN');
+  expect((thrown as AppError).statusCode).toBe(403);
+}
+
+describe('F5 T012 N-SEC-01 матрица прав «Вишлисты», «Пул желаний»: столбцы «Владелец» и «Гость»', () => {
+  it.each(F5_CELLS)(
+    'F5 T012 R-2 «$row» ($action), $subject → can = $allowed',
+    ({ action, subject, allowed }) => {
+      expect(can(subjectOf(subject), action)).toBe(allowed);
+    },
+  );
+
+  it.each(F5_CELLS.filter((cell) => cell.allowed))(
+    'F5 T012 R-2 «$row» ($action), $subject → assertCan не бросает',
+    ({ action, subject }) => {
+      expect(() => assertCan(subjectOf(subject), action)).not.toThrow();
+    },
+  );
+
+  it.each(F5_CELLS.filter((cell) => !cell.allowed))(
+    'F5 T012 R-2 «Гость» ❌ «$row» ($action), $subject → assertCan бросает AppError FORBIDDEN',
+    ({ action, subject }) => {
+      expectForbidden(() => assertCan(subjectOf(subject), action));
+    },
+  );
+
+  it('F5 T012 R-2 S-5: assertCan(guest, shareLink.edit) бросает AppError FORBIDDEN', () => {
+    expectForbidden(() => assertCan(guestSubject(), 'shareLink.edit'));
+  });
+
+  it('F5 T012 N-SEC-01 покрыты 12 ячеек: 4 действия × 3 субъекта', () => {
+    const keys = new Set(F5_CELLS.map((cell) => `${cell.action}:${cell.subject}`));
+
+    expect(keys.size).toBe(12);
+  });
+});
+
+describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5, кроме wishlist.view, запрещено', () => {
+  const actions = Object.keys(ALL_ACTIONS) as Action[];
+
+  it.each(actions.filter((action) => action !== 'wishlist.view'))(
+    'F5 T012 R-2 «Гость» ❌ %s → can = false, assertCan бросает FORBIDDEN',
+    (action) => {
+      expect(can(guestSubject(), action)).toBe(false);
+      expectForbidden(() => assertCan(guestSubject(), action));
+    },
+  );
+
+  it('F5 T012 R-2 «Гость» ✅ только wishlist.view', () => {
+    expect(actions.filter((action) => can(guestSubject(), action))).toEqual(['wishlist.view']);
+  });
+
+  it('F5 T012 N-SEC-01: перебор — 14 действий F1–F5', () => {
+    expect(actions).toHaveLength(14);
+  });
+});
+
+describe('F5 T012 R-2 isGuest', () => {
+  it('F5 T012 R-2: гость → true', () => {
+    expect(isGuest(guestSubject())).toBe(true);
+  });
+
+  it.each(['member', 'admin'] as const)('F5 T012 R-2: Actor (%s) без поля kind → false', (role) => {
+    const actor = actorWith(role);
+
+    expect('kind' in actor).toBe(false);
+    expect(isGuest(actor)).toBe(false);
+  });
+});
+
+describe('F5 T012 R-2 область recipientOf', () => {
+  it.each(['member', 'admin'] as const)(
+    'F5 T012 R-2 «Получатель»: recipientOf(%s) — familyId и profileId актора',
+    (role) => {
+      const actor = actorWith(role);
+
+      expect(recipientOf(actor)).toEqual({
+        familyId: actor.familyId,
+        profileId: actor.profileId,
+      });
+    },
+  );
+
+  it('F5 T012 R-2: область зависит только от актора — другой профиль, другая область', () => {
+    const recipient = actorWith('member');
+    const other: Actor = { ...recipient, profileId: '00000000-0000-4000-8000-000000000004' };
+
+    expect(recipientOf(other)).toEqual({
+      familyId: recipient.familyId,
+      profileId: '00000000-0000-4000-8000-000000000004',
+    });
+    expect(recipientOf(other)).not.toEqual(recipientOf(recipient));
+  });
+
+  it('F5 T012 R-2: объектный литерал не присваивается брендированной области recipientOf', () => {
+    // @ts-expect-error Область получателя создаёт только authz через recipientOf (R-2).
+    const forged: ReturnType<typeof recipientOf> = { familyId: 'f', profileId: 'p' };
+
+    expect(forged).toBeDefined();
+  });
+
+  it('F5 T012 R-2: область ownProfile не присваивается области recipientOf', () => {
+    // @ts-expect-error Области владельца и получателя — разные брендированные типы (R-2).
+    const forged: ReturnType<typeof recipientOf> = ownProfile(actorWith('member'));
+
+    expect(forged).toBeDefined();
+  });
+});
+
+describe('F5 T012 R-2 область guestWishlist', () => {
+  it('F5 T012 R-2 «Гость»: guestWishlist(guest) — familyId, wishlistId, shareLinkId гостя', () => {
+    const guest = guestSubject();
+
+    expect(guestWishlist(guest)).toEqual({
+      familyId: guest.familyId,
+      wishlistId: guest.wishlistId,
+      shareLinkId: guest.shareLinkId,
+    });
+  });
+
+  it('F5 T012 R-2: объектный литерал не присваивается брендированной области guestWishlist', () => {
+    // @ts-expect-error Область гостя создаёт только authz через guestWishlist (R-2).
+    const forged: ReturnType<typeof guestWishlist> = {
+      familyId: 'f',
+      wishlistId: 'w',
+      shareLinkId: 's',
+    };
+
+    expect(forged).toBeDefined();
+  });
+
+  it('F5 T012 S-5: литерал { kind: guest, … } не присваивается брендированному Guest', () => {
+    // @ts-expect-error Guest создаёт только resolveGuest (S-5).
+    const forged: Guest = { kind: 'guest', shareLinkId: 's', wishlistId: 'w', familyId: 'f' };
 
     expect(forged).toBeDefined();
   });

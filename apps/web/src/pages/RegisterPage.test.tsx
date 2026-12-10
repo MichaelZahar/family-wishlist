@@ -7,7 +7,13 @@ import { RequireAuth } from '../auth/RequireAuth';
 import { RequireGuest } from '../auth/RequireGuest';
 import { meQueryKey } from '../auth/use-me';
 import i18n from '../i18n';
-import { expectPreviousSessionCacheRemoved, seedPreviousSessionCache } from '../test/page';
+import {
+  expectPreviousSessionCacheRemoved,
+  INVISIBLE_MIXED,
+  INVISIBLE_MIXED_CLEAN,
+  INVISIBLE_ONLY,
+  seedPreviousSessionCache,
+} from '../test/page';
 import {
   errorResponse,
   jsonResponse,
@@ -483,4 +489,46 @@ describe('RegisterPage', () => {
       });
     },
   );
+});
+
+// F5 T061 · User Story 6, невидимые символы в отображаемом имени (specs/006-wishlist-access/spec.md
+// FR-043…FR-045, Clarifications; contracts/api.md, «Невидимые символы»: название семьи — без
+// изменений; research.md R-16; ✅ Q-63). E-1: `registerBodySchema.displayName` — `displayNameSchema`.
+describe('RegisterPage F5 T061: невидимые символы в имени (FR-043…FR-045)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(INVISIBLE_ONLY)(
+    'F5 T061 FR-045: имя только из символов FR-043 (%s) — errors.validation.too_small под полем, запроса нет',
+    async (_name, value) => {
+      const { fetchMock } = renderRegister(() => jsonResponse(201, makeMe()));
+
+      const inputs = await fillForm('ru', { displayName: value });
+      fireEvent.click(await findSubmit('ru'));
+
+      await waitFor(() => {
+        expect(fieldErrorText(inputs.displayName)).toBe(text('ru', 'errors.validation.too_small'));
+      });
+      for (const other of FIELD_NAMES.filter((name) => name !== 'displayName')) {
+        expect(inputs[other].getAttribute('aria-invalid')).not.toBe('true');
+      }
+      expect(registerCalls(fetchMock)).toHaveLength(0);
+    },
+  );
+
+  it('F5 T061 AC-18, FR-043, ✅ Q-63: имя «А{U+202E}Б{U+200B}В» уходит в E-1 как «АБВ»; название семьи с символами FR-043 — без изменений', async () => {
+    const familyName = `Тест\u200Bовы\u202E`;
+    const { fetchMock } = renderRegister(() => errorResponse(500, 'INTERNAL_ERROR'));
+
+    await fillForm('ru', { displayName: INVISIBLE_MIXED, familyName });
+    fireEvent.click(await findSubmit('ru'));
+
+    await waitFor(() => {
+      expect(registerCalls(fetchMock)).toHaveLength(1);
+    });
+    const body = sentBody(fetchMock);
+    expect(body.displayName).toBe(INVISIBLE_MIXED_CLEAN);
+    expect(body.familyName).toBe(familyName);
+  });
 });

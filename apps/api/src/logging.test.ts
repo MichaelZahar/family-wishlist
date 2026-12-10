@@ -5,7 +5,12 @@ import {
   WISH_POOL_PAGE_SIZE,
   WISHLIST_WISHES_PAGE_SIZE,
   type Event,
+  type ShareLinkCreated,
+  type SharedWishlistPage,
+  type SharedWishlistsResponse,
   type Wishlist,
+  type WishlistAccess,
+  type WishlistsResponse,
   type WishlistWishesResponse,
   type InvitationCreated,
   type Me,
@@ -25,18 +30,22 @@ import {
   type MockInstance,
 } from 'vitest';
 
-import { familyInvitation, session, verification } from './db/schema/index.js';
+import { familyInvitation, session, shareLink, verification } from './db/schema/index.js';
 import type { ResolveHost } from './outbound/safe-fetch.js';
 import { buildLoggerOptions } from './plugins/errors.js';
 import { createTestApp, type TestApp } from './test/app.js';
 import {
   addMember,
+  addToWishlist,
   createEvent,
   createFamily,
+  createShareLink,
   createWish,
   createWishlist,
+  invitationTokenHash,
   resetDb,
   sessionCookie,
+  shareWishlist,
 } from './test/factories.js';
 import { cookieOf, expectEnvelope, type TestResponse } from './test/http.js';
 import { LINK_PAGE_IMAGE_ORIGIN, type LinkPages, startLinkPages } from './test/link-pages.js';
@@ -1413,4 +1422,492 @@ describe('F4 T076 вишлисты L-1…L-10 и события EV-1…EV-5: в 
       'токен сессии из БД': sessionRows.map((row) => row.token),
     });
   });
+});
+
+// F5 T044 (R-15; FR-030, SC-007; C14): G-1 с токеном ссылки в заголовке `Authorization` при 200,
+// 404, 429 и 500 (ошибка БД при поиске ссылки: запрос с хешем токена в параметрах заменяется
+// запросом, текст ошибки которого содержит этот параметр). Токена и его хеша нет в выводе логгера и
+// `console`. Токены — значения фабрики (C14).
+describe('F5 T044 G-1: в логах нет токена ссылки и его хеша (R-15, FR-030, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+  const GUEST_URL = '/api/public/wishlist';
+  const GUEST_LIMIT = 60;
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function guest(token: string, ip: string) {
+    return ctx.app.inject({
+      method: 'GET',
+      url: GUEST_URL,
+      headers: { authorization: `Bearer ${token}` },
+      remoteAddress: ip,
+    });
+  }
+
+  function output(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  // Запрос к БД с хешем токена в параметрах падает: текст ошибки Postgres содержит значение
+  // параметра (`invalid input syntax for type integer: "<хеш>"`).
+  // Возвращает число подменённых запросов и функцию отмены подмены.
+  function failLinkLookup(hash: string) {
+    const pool = ctx.db.$client;
+    const original: unknown = Reflect.get(pool, 'query');
+    const query = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+    const state = { failed: 0 };
+
+    Reflect.set(pool, 'query', (...args: unknown[]) => {
+      const values = (Array.isArray(args[1]) ? args[1] : []) as unknown[];
+      const index = values.indexOf(hash);
+      if (index === -1) return query(...args);
+
+      state.failed += 1;
+      const columns = values.map((_value, at) =>
+        at === index ? `$${at + 1}::text::int` : `$${at + 1}::text`,
+      );
+      return query({ text: `SELECT ${columns.join(', ')}` }, values);
+    });
+
+    return {
+      state,
+      restore: () => {
+        Reflect.set(pool, 'query', original);
+      },
+    };
+  }
+
+  it(
+    'F5 T044 R-15, FR-030, SC-007: G-1 → 200, 404 (отозванный и несуществующий), 429, 500 — в логах и console нет токенов и их хешей',
+    { timeout: 30_000 },
+    async () => {
+      const { family, admin } = await createFamily(ctx);
+      const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+      const wish = await createWish(ctx, { family, profileId: admin.profileId });
+      await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+      const revoked = await createShareLink(ctx, {
+        family,
+        wishlistId: list.id,
+        revokedAt: new Date(Date.now() - 60_000),
+      });
+      const active = await createShareLink(ctx, { family, wishlistId: list.id });
+      const unknown = 'LeAkT044unknownToken0123456789abcdefghijkl';
+      let requests = 0;
+
+      expect((await guest(active.token, '198.51.100.201')).statusCode).toBe(200);
+      expectEnvelope(await guest(revoked.token, '198.51.100.202'), 404, 'NOT_FOUND');
+      expectEnvelope(await guest(unknown, '198.51.100.203'), 404, 'NOT_FOUND');
+      requests += 3;
+
+      for (let attempt = 1; attempt <= GUEST_LIMIT; attempt += 1) {
+        await guest(active.token, '198.51.100.204');
+      }
+      expectEnvelope(await guest(active.token, '198.51.100.204'), 429, 'RATE_LIMITED');
+      requests += GUEST_LIMIT + 1;
+
+      const failing = failLinkLookup(invitationTokenHash(active.token));
+      try {
+        expectEnvelope(await guest(active.token, '198.51.100.205'), 500, 'INTERNAL_ERROR');
+      } finally {
+        failing.restore();
+      }
+      requests += 1;
+      expect(failing.state.failed).toBeGreaterThan(0);
+
+      // Каждый запрос дошёл до логгера; ошибка 500 записана.
+      const lines = chunks
+        .join('')
+        .split('\n')
+        .filter((line) => line !== '')
+        .map((line) => JSON.parse(line) as { msg?: string; req?: unknown });
+      expect(lines.filter((line) => line.req !== undefined).length).toBe(requests);
+      expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+      expect(lines.some((line) => line.msg === 'необработанная ошибка')).toBe(true);
+
+      const secrets = [active.token, revoked.token, unknown].flatMap((token) => [
+        token,
+        invitationTokenHash(token),
+      ]);
+      for (const [name, text] of Object.entries(output())) {
+        for (const [index, value] of secrets.entries()) {
+          // Сообщение без значения: секрет в отчёт о падении не попадает.
+          expect(text.includes(value), `${name}: найден токен или хеш №${index + 1}`).toBe(false);
+        }
+      }
+    },
+  );
+});
+
+// F5 T068. Источник: specs/006-wishlist-access/tasks.md T068; spec.md FR-030, SC-007;
+// docs/nfr.md N-PRV-03; конституция V, C14; research.md R-15. Доступ L-11…L-15, «Открытые мне»
+// SH-1, SH-2 и L-1…L-4 с `isOpen`, включая отказы 400, 401, 404 и 429 L-14: в выводе логгера
+// и `console` нет email, значений cookie и токенов сессии, адреса и токена ссылки из ответа L-14
+// и хеша токена. Отказ 403 получается только подменой `assertCan` — он в `forbidden.test.ts`.
+// Пользователи — фабриками с уникальными фиктивными email (C14).
+const ACCESS_OWNER_EMAIL = 'leak-t068-owner@example.test';
+const ACCESS_RECIPIENT_EMAIL = 'leak-t068-recipient@example.test';
+const ACCESS_CANDIDATE_EMAIL = 'leak-t068-candidate@example.test';
+const ACCESS_STRANGER_EMAIL = 'leak-t068-stranger@example.test';
+const ACCESS_BOGUS_SESSION_TOKEN = 'leak-t068-bogus-session-token-000000';
+const ACCESS_BOGUS_CURSOR = 'leak-t068-bogus-cursor';
+// L-14: 30 выпусков в час на пользователя (R-13).
+const LINK_ISSUE_LIMIT = 30;
+
+describe('F5 T068 L-11…L-15, SH-1, SH-2, L-1…L-4 с isOpen: в логах нет email, cookie, токенов сессии, адреса и токена ссылки (N-PRV-03, FR-030, SC-007, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    options: { cookie?: string; payload?: object } = {},
+  ) {
+    const headers: Record<string, string> = {};
+
+    if (method !== 'GET') headers.origin = ctx.config.appUrl;
+    if (options.cookie) headers.cookie = options.cookie;
+
+    return ctx.app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it(
+    'F5 T068 N-PRV-03, FR-030, SC-007, C14: L-11…L-15, SH-1, SH-2, L-1…L-4 с isOpen и отказы 400, 401, 404, 429 — в логах и console нет email, cookie, токенов сессии, адреса и токена ссылки L-14 и его хеша',
+    { timeout: 60_000 },
+    async () => {
+      const { family, admin: owner } = await createFamily(ctx, {
+        admin: { email: ACCESS_OWNER_EMAIL },
+      });
+      const recipient = await addMember(ctx, family, { email: ACCESS_RECIPIENT_EMAIL });
+      const candidate = await addMember(ctx, family, { email: ACCESS_CANDIDATE_EMAIL });
+      const stranger = await createFamily(ctx, { admin: { email: ACCESS_STRANGER_EMAIL } });
+      const list = await createWishlist(ctx, { family, profileId: owner.profileId });
+      // Второй вишлист открыт получателю фабрикой: SH-1 отдаёт два элемента.
+      const other = await createWishlist(ctx, { family, profileId: owner.profileId });
+      await shareWishlist(ctx, { family, wishlistId: other.id, profileId: recipient.profileId });
+
+      // Желаний больше страницы SH-2: вишлист отдаёт курсор следующей страницы.
+      for (let index = 0; index < WISHLIST_WISHES_PAGE_SIZE + 1; index += 1) {
+        const item = await createWish(ctx, { family, profileId: owner.profileId });
+        await addToWishlist(ctx, { wishlistId: list.id, wishId: item.id, familyId: family.id });
+      }
+
+      const ownerCookie = await sessionCookie(ctx, owner);
+      const recipientCookie = await sessionCookie(ctx, recipient);
+      const candidateCookie = await sessionCookie(ctx, candidate);
+      const strangerCookie = await sessionCookie(ctx, stranger.admin);
+      const cookieName = ownerCookie.slice(0, ownerCookie.indexOf('='));
+      const bogusCookie = `${cookieName}=${ACCESS_BOGUS_SESSION_TOKEN}.leak-t068-bogus-signature`;
+
+      let requests = 0;
+      const step = async (response: Promise<TestResponse>, status: number) => {
+        requests += 1;
+        const result = await response;
+
+        expect(result.statusCode, `${result.statusCode} вместо ${status}`).toBe(status);
+
+        return result;
+      };
+      const base = `/api/wishlists/${list.id}`;
+      const shared = `/api/shared-wishlists/${list.id}`;
+      const linkUrls: string[] = [];
+      const issue = async () => {
+        const created = (
+          await step(send('POST', `${base}/link`, { cookie: ownerCookie }), 201)
+        ).json<ShareLinkCreated>();
+        linkUrls.push(created.url);
+      };
+
+      // L-11: владелец; получатель и член семьи — 404; не-UUID; поддельная cookie.
+      await step(send('GET', `${base}/access`, { cookie: ownerCookie }), 200);
+      await step(send('GET', `${base}/access`, { cookie: candidateCookie }), 404);
+      await step(send('GET', '/api/wishlists/not-a-uuid/access', { cookie: strangerCookie }), 404);
+      await step(send('GET', `${base}/access`, { cookie: bogusCookie }), 401);
+
+      // L-12: открытие; пустой список; профиль другой семьи; чужой вишлист; без сессии.
+      await step(
+        send('POST', `${base}/shares`, {
+          cookie: ownerCookie,
+          payload: { profileIds: [recipient.profileId] },
+        }),
+        204,
+      );
+      await step(
+        send('POST', `${base}/shares`, { cookie: ownerCookie, payload: { profileIds: [] } }),
+        400,
+      );
+      await step(
+        send('POST', `${base}/shares`, {
+          cookie: ownerCookie,
+          payload: { profileIds: [stranger.admin.profileId] },
+        }),
+        404,
+      );
+      await step(
+        send('POST', `${base}/shares`, {
+          cookie: strangerCookie,
+          payload: { profileIds: [recipient.profileId] },
+        }),
+        404,
+      );
+      await step(
+        send('POST', `${base}/shares`, { payload: { profileIds: [recipient.profileId] } }),
+        401,
+      );
+
+      // L-14: выпуск; перевыпуск; чужой вишлист; без сессии; поддельная cookie.
+      await issue();
+      await issue();
+      await step(send('POST', `${base}/link`, { cookie: strangerCookie }), 404);
+      await step(send('POST', `${base}/link`), 401);
+      await step(send('POST', `${base}/link`, { cookie: bogusCookie }), 401);
+
+      // L-1, L-3 с isOpen: вишлист открыт.
+      const listed = (
+        await step(send('GET', '/api/wishlists', { cookie: ownerCookie }), 200)
+      ).json<WishlistsResponse>();
+      expect(listed.wishlists.find((item) => item.id === list.id)?.isOpen).toBe(true);
+      expect(
+        (await step(send('GET', base, { cookie: ownerCookie }), 200)).json<Wishlist>().isOpen,
+      ).toBe(true);
+      const access = (
+        await step(send('GET', `${base}/access`, { cookie: ownerCookie }), 200)
+      ).json<WishlistAccess>();
+      expect(access.recipients.map((item) => item.profileId)).toEqual([recipient.profileId]);
+      expect(access.link.active).toBe(true);
+
+      // SH-1: получатель; член семьи без доступа — пусто; невалидный курсор; поддельная cookie.
+      const sharedList = (
+        await step(send('GET', '/api/shared-wishlists', { cookie: recipientCookie }), 200)
+      ).json<SharedWishlistsResponse>();
+      expect(sharedList.wishlists).toHaveLength(2);
+      await step(send('GET', '/api/shared-wishlists', { cookie: candidateCookie }), 200);
+      await step(
+        send('GET', `/api/shared-wishlists?cursor=${ACCESS_BOGUS_CURSOR}`, {
+          cookie: recipientCookie,
+        }),
+        400,
+      );
+      await step(send('GET', '/api/shared-wishlists', { cookie: bogusCookie }), 401);
+
+      // SH-2: две страницы; невалидный курсор; владелец, член семьи без доступа, чужой — 404.
+      const page = (
+        await step(send('GET', shared, { cookie: recipientCookie }), 200)
+      ).json<SharedWishlistPage>();
+      expect(page.nextCursor).not.toBeNull();
+      await step(
+        send('GET', `${shared}?cursor=${encodeURIComponent(page.nextCursor ?? '')}`, {
+          cookie: recipientCookie,
+        }),
+        200,
+      );
+      await step(
+        send('GET', `${shared}?cursor=${ACCESS_BOGUS_CURSOR}`, { cookie: recipientCookie }),
+        400,
+      );
+      await step(send('GET', shared, { cookie: ownerCookie }), 404);
+      await step(send('GET', shared, { cookie: candidateCookie }), 404);
+      await step(send('GET', '/api/shared-wishlists/not-a-uuid', { cookie: strangerCookie }), 404);
+      await step(send('GET', shared), 401);
+
+      // L-15: отзыв; повторный без активной ссылки; чужой вишлист.
+      await step(send('DELETE', `${base}/link`, { cookie: ownerCookie }), 204);
+      await step(send('DELETE', `${base}/link`, { cookie: ownerCookie }), 204);
+      await step(send('DELETE', `${base}/link`, { cookie: strangerCookie }), 404);
+
+      // L-14 до лимита: оставшиеся выпуски часа и 31-й — 429.
+      while (linkUrls.length < LINK_ISSUE_LIMIT) await issue();
+      await step(send('POST', `${base}/link`, { cookie: ownerCookie }), 429);
+
+      // L-13: отзыв; повторный; профиль не получатель; чужой вишлист.
+      await step(
+        send('DELETE', `${base}/shares/${recipient.profileId}`, { cookie: ownerCookie }),
+        204,
+      );
+      await step(
+        send('DELETE', `${base}/shares/${recipient.profileId}`, { cookie: ownerCookie }),
+        404,
+      );
+      await step(
+        send('DELETE', `${base}/shares/${candidate.profileId}`, { cookie: ownerCookie }),
+        404,
+      );
+      await step(
+        send('DELETE', `/api/wishlists/${other.id}/shares/${recipient.profileId}`, {
+          cookie: strangerCookie,
+        }),
+        404,
+      );
+
+      // L-2 и L-4 с isOpen: новый — личный; после правки открыт по активной ссылке.
+      const created = (
+        await step(
+          send('POST', '/api/wishlists', {
+            cookie: ownerCookie,
+            payload: { title: 'Leak check T068' },
+          }),
+          201,
+        )
+      ).json<Wishlist>();
+      expect(created.isOpen).toBe(false);
+      const updated = (
+        await step(
+          send('PUT', base, { cookie: ownerCookie, payload: { title: 'Leak check T068 edit' } }),
+          200,
+        )
+      ).json<Wishlist>();
+      expect(updated.isOpen).toBe(true);
+
+      const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+      const linkRows = await ctx.db.select({ hash: shareLink.tokenHash }).from(shareLink);
+      const tokens = linkUrls.map(tokenOf);
+
+      expect(sessionRows.length).toBeGreaterThanOrEqual(4);
+      expect(linkRows).toHaveLength(LINK_ISSUE_LIMIT);
+      expect(new Set(tokens).size).toBe(LINK_ISSUE_LIMIT);
+
+      // Каждый запрос дошёл до логгера: без этого отсутствие секретов ничего не доказывает.
+      const lines = loggedLines();
+      const incoming = lines.filter((line) => line.req !== undefined);
+      const routes = new Set(incoming.map((line) => `${line.req?.method} ${line.req?.url}`));
+
+      expect(incoming.length).toBe(requests);
+      expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+      for (const route of [
+        `GET ${base}/access`,
+        `POST ${base}/shares`,
+        `DELETE ${base}/shares/${recipient.profileId}`,
+        `POST ${base}/link`,
+        `DELETE ${base}/link`,
+        'GET /api/shared-wishlists',
+        `GET ${shared}`,
+        'GET /api/wishlists',
+        'POST /api/wishlists',
+        `GET ${base}`,
+        `PUT ${base}`,
+      ]) {
+        expect(routes.has(route), `запрос ${route} в логе`).toBe(true);
+      }
+
+      expectNoSecrets({
+        email: [
+          ACCESS_OWNER_EMAIL,
+          ACCESS_RECIPIENT_EMAIL,
+          ACCESS_CANDIDATE_EMAIL,
+          ACCESS_STRANGER_EMAIL,
+        ],
+        'cookie сессии': [ownerCookie, recipientCookie, candidateCookie, strangerCookie].flatMap(
+          cookieForms,
+        ),
+        'поддельная cookie': [ACCESS_BOGUS_SESSION_TOKEN],
+        'токен сессии из БД': sessionRows.map((row) => row.token),
+        'адрес ссылки L-14': linkUrls,
+        'токен ссылки L-14': tokens,
+        'хеш токена ссылки': [
+          ...tokens.map(invitationTokenHash),
+          ...linkRows.map((row) => row.hash),
+        ],
+      });
+    },
+  );
 });

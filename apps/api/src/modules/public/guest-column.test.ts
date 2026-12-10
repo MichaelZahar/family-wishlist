@@ -1,0 +1,252 @@
+import type { FastifyServerOptions, InjectOptions } from 'fastify';
+import type * as FastifyModule from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTestApp, type TestApp } from '../../test/app.js';
+import {
+  addMember,
+  addToWishlist,
+  createEvent,
+  createFamily,
+  createShareLink,
+  createWish,
+  createWishlist,
+  resetDb,
+  shareWishlist,
+} from '../../test/factories.js';
+import { expectEnvelope } from '../../test/http.js';
+import { dbSnapshot } from '../../test/isolation.js';
+import { listRoutes, routeKey, type ListedRoute } from '../../test/routes.js';
+
+// F5 T043, столбец «Гость» (API). Источник: specs/006-wishlist-access/tasks.md T043; spec.md US2
+// (сценарий 3), AC-8, FR-027; research.md R-2 («Гость» — только G-1; сессионные роуты гостя не
+// видят: без cookie — 401), R-3, R-22, S-1, D1; docs/permissions.md, столбец «Гость».
+// Обход перечня `listRoutes`: каждый роут, кроме `/api/public/*`, E-1, E-9, E-10, `GET /api/health`
+// и `/api/auth/*`, с заголовком `Authorization: Bearer <действующий токен>`, без cookie и с `Origin`
+// своего источника → строго `401 UNAUTHENTICATED`, БД без изменений. `Origin` приложения не даёт
+// ответу остановиться на `403 ORIGIN_NOT_ALLOWED` до проверки сессии (F4). Новый роут попадает в
+// обход без правки теста. Тело запроса: первое из `BODY_CANDIDATES`, которое принимает схема тела
+// роута — иначе ответ `400` наступил бы раньше `401` (R-3). Токен — значение фабрики (C14).
+
+vi.mock('fastify', async (importOriginal) => {
+  const actual = await importOriginal<typeof FastifyModule>();
+  const { recordRoutes } = await import('../../test/routes.js');
+  const create = (options?: FastifyServerOptions) => recordRoutes(actual.fastify(options));
+  const wrapped = Object.assign(create, actual.fastify);
+
+  return { ...actual, default: wrapped, fastify: wrapped };
+});
+
+const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+const GUEST_URL = '/api/public/wishlist';
+// Роуты вне столбца «Гость» (R-22): гостевой API, регистрация и вход по приглашению, health,
+// Better Auth.
+const EXEMPT = new Set([
+  'POST /api/register',
+  'POST /api/invitations/lookup',
+  'POST /api/invitations/accept',
+  'GET /api/health',
+  'HEAD /api/health',
+]);
+// Роуты F5, которые ДОЛЖНЫ попасть в обход (T047).
+const F5_ROUTES = [
+  'POST /api/wishlists/:wishlistId/link',
+  'DELETE /api/wishlists/:wishlistId/link',
+  'GET /api/wishlists/:wishlistId/access',
+  'POST /api/wishlists/:wishlistId/shares',
+  'DELETE /api/wishlists/:wishlistId/shares/:profileId',
+  'GET /api/shared-wishlists',
+  'GET /api/shared-wishlists/:wishlistId',
+];
+// Роуты F1–F4 из находки S-1, D1: обход ДОЛЖЕН их содержать.
+const MUST_COVER = [
+  'GET /api/me',
+  'PATCH /api/me',
+  'GET /api/family/members',
+  'POST /api/family/members/:profileId/password-reset',
+  'GET /api/invitations',
+  'POST /api/invitations',
+  'DELETE /api/invitations/:id',
+  'GET /api/wishes',
+  'POST /api/wishes',
+  'GET /api/wishes/:wishId',
+  'PUT /api/wishes/:wishId',
+  'DELETE /api/wishes/:wishId',
+  'POST /api/wishes/parse',
+  'GET /api/wishlists',
+  'POST /api/wishlists',
+  'POST /api/wishlists/:wishlistId/wishes',
+  'GET /api/events',
+  'POST /api/events',
+  'GET /api/events/:eventId',
+  'PUT /api/events/:eventId',
+  'DELETE /api/events/:eventId',
+];
+
+type Ids = {
+  wishlistId: string;
+  wishId: string;
+  eventId: string;
+  profileId: string;
+};
+
+// Значения тела: каждое — допустимое тело хотя бы одного роута F1–F5. Подбирается по схеме тела
+// роута (`schema.body.safeParse`); новый роут с телом одной из этих форм обходится без правки.
+function bodyCandidates(ids: Ids): unknown[] {
+  return [
+    { title: 'Гостевой заголовок' },
+    { url: 'https://shop.example.test/item/1' },
+    { wishIds: [ids.wishId] },
+    { profileIds: [ids.profileId] },
+    { type: 'birthday', title: 'Гостевое событие', date: '1990-06-15', yearly: true },
+    { displayName: 'Гостевое имя' },
+    {},
+  ];
+}
+
+type SafeParse = { safeParse(value: unknown): { success: boolean } };
+
+function bodySchemaOf(route: ListedRoute): SafeParse | undefined {
+  const body = (route.schema as { body?: unknown } | undefined)?.body;
+  if (body === undefined) return undefined;
+  if (typeof (body as Partial<SafeParse>).safeParse !== 'function') {
+    throw new Error(`${routeKey(route)}: схема тела не zod — тело для обхода не подобрать`);
+  }
+  return body as SafeParse;
+}
+
+function isExempt(route: ListedRoute): boolean {
+  return (
+    route.url.startsWith('/api/public/') ||
+    route.url === '/api/auth' ||
+    route.url.startsWith('/api/auth/') ||
+    EXEMPT.has(routeKey(route))
+  );
+}
+
+function concreteUrl(url: string, ids: Ids): string {
+  return url.replace(/:([A-Za-z0-9_]+)(\([^)]*\))?/g, (_match, name: string) => {
+    const value = (ids as Record<string, string | undefined>)[name];
+    return value ?? UNKNOWN_ID;
+  });
+}
+
+describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сессионные роуты с токеном ссылки без cookie → 401', () => {
+  let ctx: TestApp;
+  let routes: ListedRoute[];
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    routes = await listRoutes(ctx.app);
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Вишлист member по активной ссылке с желанием и событием; получатель — второй member.
+  async function setup() {
+    const { family, admin } = await createFamily(ctx);
+    const owner = await addMember(ctx, family);
+    const recipient = await addMember(ctx, family);
+    const event = await createEvent(ctx, { family, profileId: owner.profileId });
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: owner.profileId,
+      eventId: event.id,
+    });
+    const wish = await createWish(ctx, { family, profileId: owner.profileId });
+    await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const ids: Ids = {
+      wishlistId: list.id,
+      wishId: wish.id,
+      eventId: event.id,
+      profileId: recipient.profileId,
+    };
+
+    return { admin, ids, token: link.token };
+  }
+
+  function covered(): ListedRoute[] {
+    return routes.filter((route) => !isExempt(route));
+  }
+
+  function guestRequest(route: ListedRoute, ids: Ids, token: string): InjectOptions {
+    const schema = bodySchemaOf(route);
+    const request: InjectOptions = {
+      method: route.method,
+      url: concreteUrl(route.url, ids),
+      headers: { authorization: `Bearer ${token}`, origin: ctx.config.appUrl },
+      remoteAddress: '203.0.113.180',
+    };
+    if (schema === undefined) return request;
+
+    const body = bodyCandidates(ids).find((candidate) => schema.safeParse(candidate).success);
+    if (body === undefined) {
+      throw new Error(
+        `${routeKey(route)}: ни одно тело BODY_CANDIDATES не проходит схему — добавьте форму тела`,
+      );
+    }
+    return { ...request, payload: body as object };
+  }
+
+  it('F5 T043 S-1, D1: обход содержит роуты F1–F4 из находки S-1 и не содержит исключений', () => {
+    const keys = covered().map(routeKey);
+
+    for (const key of MUST_COVER) expect(keys, key).toContain(key);
+    for (const key of EXEMPT) expect(keys).not.toContain(key);
+    expect(keys.some((key) => key.includes('/api/auth'))).toBe(false);
+    expect(keys.some((key) => key.includes('/api/public/'))).toBe(false);
+  });
+
+  it('F5 T043 AC-8, FR-027, R-22, permissions.md «Гость»: каждый роут обхода с Authorization: Bearer <действующий токен>, без cookie, с Origin приложения → строго 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    expect(listed.length).toBeGreaterThan(MUST_COVER.length);
+
+    for (const route of listed) {
+      const request = guestRequest(route, ids, token);
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(request);
+
+      expect(response.statusCode, `${routeKey(route)} → ${response.statusCode}`).toBe(401);
+      if (route.method !== 'HEAD') expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it('F5 T043 R-5: GET /api/auth/get-session с тем же заголовком Authorization и без cookie — сессии нет', async () => {
+    const { token } = await setup();
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/auth/get-session',
+      headers: { authorization: `Bearer ${token}` },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json<unknown>()).toBeNull();
+  });
+
+  it('F5 T043 R-22: обход включает роуты F5 L-11…L-15, SH-1, SH-2; токен действующий — G-1 → 200', async () => {
+    const { token } = await setup();
+    const keys = covered().map(routeKey);
+
+    for (const key of F5_ROUTES) expect(keys, key).toContain(key);
+    const page = await ctx.app.inject({
+      method: 'GET',
+      url: GUEST_URL,
+      headers: { authorization: `Bearer ${token}` },
+      remoteAddress: '203.0.113.181',
+    });
+    expect(page.statusCode).toBe(200);
+  });
+});

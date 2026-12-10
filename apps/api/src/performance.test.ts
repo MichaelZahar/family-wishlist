@@ -2,12 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 import {
+  SHARED_WISHLISTS_PAGE_SIZE,
   WISH_POOL_PAGE_SIZE,
   WISHLIST_LIMIT,
   WISHLIST_WISHES_PAGE_SIZE,
   type EventsResponse,
+  type ShareLinkCreated,
+  type SharedWishlistPage,
+  type SharedWishlistsResponse,
   type Wish,
   type Wishlist,
+  type WishlistAccess,
   type WishlistPoolResponse,
   type WishlistsResponse,
   type WishlistWishesResponse,
@@ -17,7 +22,15 @@ import {
 import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { event, wish, wishlist, wishlistItem } from './db/schema/index.js';
+import {
+  event,
+  shareLink,
+  wish,
+  wishlist,
+  wishlistItem,
+  wishlistShare,
+} from './db/schema/index.js';
+import { generateToken, hashToken } from './modules/invitations/token.js';
 import { createTestApp, type TestApp } from './test/app.js';
 import {
   addMember,
@@ -678,6 +691,142 @@ type ListOwner = {
   events: string[];
 };
 
+type ListLayout = Omit<ListOwner, 'cookie' | 'user' | 'family'>;
+
+type ListScale = {
+  families: { family: TestFamily; users: TestUser[] }[];
+  // Профиль с 50 вишлистами; его первый вишлист — 500 желаний.
+  heavyUser: TestUser;
+  layout: Map<string, ListLayout>;
+};
+
+// Заполнение замера F4 R-21 (масштаб — комментарий T077 выше): профили — фабриками, прочее —
+// пачками многострочных INSERT, затем `ANALYZE`. Общее для T077 и F5 T069.
+async function seedListScale(ctx: TestApp, tag: string): Promise<ListScale> {
+  const startedAt = performance.now();
+  const families: { family: TestFamily; users: TestUser[] }[] = [];
+
+  for (let index = 0; index < LIST_FAMILIES; index += 1) {
+    const { family, admin } = await createFamily(ctx, { admin: { password: LIST_PASSWORD } });
+    const users = [admin];
+
+    for (let seat = 1; seat < LIST_PROFILES_PER_FAMILY; seat += 1) {
+      users.push(await addMember(ctx, family, { password: LIST_PASSWORD }));
+    }
+    families.push({ family, users });
+  }
+  const profilesMs = performance.now() - startedAt;
+
+  const heavyUser = families[0]?.users[LIST_PROFILES_PER_FAMILY - 1];
+  if (!heavyUser) throw new Error(`${tag}: нет профиля с 50 вишлистами`);
+
+  const wishRows: (typeof wish.$inferInsert)[] = [];
+  const wishlistRows: (typeof wishlist.$inferInsert)[] = [];
+  const itemRows: (typeof wishlistItem.$inferInsert)[] = [];
+  const eventRows: (typeof event.$inferInsert)[] = [];
+  const layout = new Map<string, ListLayout>();
+
+  for (const { family, users } of families) {
+    for (const user of users) {
+      const isHeavy = user === heavyUser;
+      const wishIds = Array.from({ length: LIST_WISHES_PER_PROFILE }, () => randomUUID());
+      const events = Array.from({ length: EVENTS_PER_PROFILE }, () => randomUUID());
+      const wishlistCount = isHeavy ? WISHLIST_LIMIT : WISHLISTS_PER_PROFILE;
+      const wishlists = Array.from({ length: wishlistCount }, () => randomUUID());
+      // Обычный профиль: вишлист i — желания 50·i…50·i+49. Профиль с 50 вишлистами: все 500
+      // желаний в первом вишлисте, остальные пусты.
+      const items = wishlists.map((_, index) =>
+        isHeavy
+          ? index === 0
+            ? wishIds
+            : []
+          : wishIds.slice(index * ITEMS_PER_WISHLIST, (index + 1) * ITEMS_PER_WISHLIST),
+      );
+
+      wishIds.forEach((id, index) => {
+        wishRows.push({ id, ...wishRow(family, user.profileId, index) });
+      });
+      events.forEach((id, index) => {
+        eventRows.push({
+          id,
+          familyId: family.id,
+          profileId: user.profileId,
+          type: index % 3 === 0 ? 'birthday' : index % 3 === 1 ? 'anniversary' : 'custom',
+          title: `Perf event ${index}`,
+          date: `2099-${String((index % 12) + 1).padStart(2, '0')}-15`,
+          yearly: index % 3 !== 2,
+          createdAt: new Date(LIST_BASE_MS + index * 60_000),
+        });
+      });
+      wishlists.forEach((id, index) => {
+        wishlistRows.push({
+          id,
+          familyId: family.id,
+          ownerProfileId: user.profileId,
+          title: `Perf wishlist ${index}`,
+          // Вишлист i привязан к событию i: L-1 и L-3 читают событие.
+          eventId: events[index % EVENTS_PER_PROFILE] ?? null,
+          createdAt: new Date(LIST_BASE_MS + index * 60_000),
+        });
+        (items[index] ?? []).forEach((wishId, position) => {
+          itemRows.push({ wishlistId: id, wishId, familyId: family.id, position: position + 1 });
+        });
+      });
+      layout.set(user.profileId, { wishlists, items, events });
+    }
+  }
+
+  const insertStartedAt = performance.now();
+  await insertInBatches(wishRows, (batch) => ctx.db.insert(wish).values(batch));
+  await insertInBatches(eventRows, (batch) => ctx.db.insert(event).values(batch));
+  await insertInBatches(wishlistRows, (batch) => ctx.db.insert(wishlist).values(batch));
+  await insertInBatches(itemRows, (batch) => ctx.db.insert(wishlistItem).values(batch));
+  await ctx.db.execute(sql`ANALYZE wish`);
+  await ctx.db.execute(sql`ANALYZE event`);
+  await ctx.db.execute(sql`ANALYZE wishlist`);
+  await ctx.db.execute(sql`ANALYZE wishlist_item`);
+  const insertMs = performance.now() - insertStartedAt;
+
+  const [items] = await ctx.db.select({ value: count() }).from(wishlistItem);
+  const [lists] = await ctx.db.select({ value: count() }).from(wishlist);
+  const [events] = await ctx.db.select({ value: count() }).from(event);
+
+  expect(items?.value).toBe(LIST_FAMILIES * LIST_PROFILES_PER_FAMILY * LIST_WISHES_PER_PROFILE);
+  expect(lists?.value).toBe(
+    (LIST_FAMILIES * LIST_PROFILES_PER_FAMILY - 1) * WISHLISTS_PER_PROFILE + WISHLIST_LIMIT,
+  );
+  expect(events?.value).toBe(LIST_FAMILIES * LIST_PROFILES_PER_FAMILY * EVENTS_PER_PROFILE);
+
+  console.info(
+    `${tag} заполнение: ${LIST_FAMILIES * LIST_PROFILES_PER_FAMILY} профилей за ${Math.round(profilesMs)} мс; ` +
+      `${wishRows.length} желаний, ${wishlistRows.length} вишлистов, ${itemRows.length} строк состава, ` +
+      `${eventRows.length} событий пачками по ${LIST_INSERT_BATCH} и ANALYZE за ${Math.round(insertMs)} мс`,
+  );
+
+  return { families, heavyUser, layout };
+}
+
+async function insertInBatches<T>(
+  rows: T[],
+  insert: (batch: T[]) => Promise<unknown>,
+): Promise<void> {
+  for (let offset = 0; offset < rows.length; offset += LIST_INSERT_BATCH) {
+    await insert(rows.slice(offset, offset + LIST_INSERT_BATCH));
+  }
+}
+
+async function listOwnerOf(
+  ctx: TestApp,
+  scale: ListScale,
+  family: TestFamily,
+  user: TestUser,
+): Promise<ListOwner> {
+  const data = scale.layout.get(user.profileId);
+  if (!data) throw new Error('нет данных профиля');
+
+  return { family, user, cookie: await sessionCookie(ctx, user), ...data };
+}
+
 describe('F4 T077 время ответа вишлистов L-1…L-10 и событий EV-1…EV-5 (R-21, SC-009; N-PERF-01, N-PERF-04)', () => {
   let ctx: TestApp;
   const owners: ListOwner[] = [];
@@ -687,110 +836,9 @@ describe('F4 T077 время ответа вишлистов L-1…L-10 и со�
     ctx = await createTestApp();
     await resetDb(ctx.db);
 
-    const startedAt = performance.now();
-    const families: { family: TestFamily; users: TestUser[] }[] = [];
-
-    for (let index = 0; index < LIST_FAMILIES; index += 1) {
-      const { family, admin } = await createFamily(ctx, { admin: { password: LIST_PASSWORD } });
-      const users = [admin];
-
-      for (let seat = 1; seat < LIST_PROFILES_PER_FAMILY; seat += 1) {
-        users.push(await addMember(ctx, family, { password: LIST_PASSWORD }));
-      }
-      families.push({ family, users });
-    }
-    const profilesMs = performance.now() - startedAt;
-
-    const heavyUser = families[0]?.users[LIST_PROFILES_PER_FAMILY - 1];
-    if (!heavyUser) throw new Error('T077: нет профиля с 50 вишлистами');
-
-    const wishRows: (typeof wish.$inferInsert)[] = [];
-    const wishlistRows: (typeof wishlist.$inferInsert)[] = [];
-    const itemRows: (typeof wishlistItem.$inferInsert)[] = [];
-    const eventRows: (typeof event.$inferInsert)[] = [];
-    const layout = new Map<string, Omit<ListOwner, 'cookie' | 'user' | 'family'>>();
-
-    for (const { family, users } of families) {
-      for (const user of users) {
-        const isHeavy = user === heavyUser;
-        const wishIds = Array.from({ length: LIST_WISHES_PER_PROFILE }, () => randomUUID());
-        const events = Array.from({ length: EVENTS_PER_PROFILE }, () => randomUUID());
-        const wishlistCount = isHeavy ? WISHLIST_LIMIT : WISHLISTS_PER_PROFILE;
-        const wishlists = Array.from({ length: wishlistCount }, () => randomUUID());
-        // Обычный профиль: вишлист i — желания 50·i…50·i+49. Профиль с 50 вишлистами: все 500
-        // желаний в первом вишлисте, остальные пусты.
-        const items = wishlists.map((_, index) =>
-          isHeavy
-            ? index === 0
-              ? wishIds
-              : []
-            : wishIds.slice(index * ITEMS_PER_WISHLIST, (index + 1) * ITEMS_PER_WISHLIST),
-        );
-
-        wishIds.forEach((id, index) => {
-          wishRows.push({ id, ...wishRow(family, user.profileId, index) });
-        });
-        events.forEach((id, index) => {
-          eventRows.push({
-            id,
-            familyId: family.id,
-            profileId: user.profileId,
-            type: index % 3 === 0 ? 'birthday' : index % 3 === 1 ? 'anniversary' : 'custom',
-            title: `Perf event ${index}`,
-            date: `2099-${String((index % 12) + 1).padStart(2, '0')}-15`,
-            yearly: index % 3 !== 2,
-            createdAt: new Date(LIST_BASE_MS + index * 60_000),
-          });
-        });
-        wishlists.forEach((id, index) => {
-          wishlistRows.push({
-            id,
-            familyId: family.id,
-            ownerProfileId: user.profileId,
-            title: `Perf wishlist ${index}`,
-            // Вишлист i привязан к событию i: L-1 и L-3 читают событие.
-            eventId: events[index % EVENTS_PER_PROFILE] ?? null,
-            createdAt: new Date(LIST_BASE_MS + index * 60_000),
-          });
-          (items[index] ?? []).forEach((wishId, position) => {
-            itemRows.push({ wishlistId: id, wishId, familyId: family.id, position: position + 1 });
-          });
-        });
-        layout.set(user.profileId, { wishlists, items, events });
-      }
-    }
-
-    const insertStartedAt = performance.now();
-    const insertAll = async <T>(rows: T[], insert: (batch: T[]) => Promise<unknown>) => {
-      for (let offset = 0; offset < rows.length; offset += LIST_INSERT_BATCH) {
-        await insert(rows.slice(offset, offset + LIST_INSERT_BATCH));
-      }
-    };
-    await insertAll(wishRows, (batch) => ctx.db.insert(wish).values(batch));
-    await insertAll(eventRows, (batch) => ctx.db.insert(event).values(batch));
-    await insertAll(wishlistRows, (batch) => ctx.db.insert(wishlist).values(batch));
-    await insertAll(itemRows, (batch) => ctx.db.insert(wishlistItem).values(batch));
-    await ctx.db.execute(sql`ANALYZE wish`);
-    await ctx.db.execute(sql`ANALYZE event`);
-    await ctx.db.execute(sql`ANALYZE wishlist`);
-    await ctx.db.execute(sql`ANALYZE wishlist_item`);
-    const insertMs = performance.now() - insertStartedAt;
-
-    const [items] = await ctx.db.select({ value: count() }).from(wishlistItem);
-    const [lists] = await ctx.db.select({ value: count() }).from(wishlist);
-    const [events] = await ctx.db.select({ value: count() }).from(event);
-
-    expect(items?.value).toBe(LIST_FAMILIES * LIST_PROFILES_PER_FAMILY * LIST_WISHES_PER_PROFILE);
-    expect(lists?.value).toBe(
-      (LIST_FAMILIES * LIST_PROFILES_PER_FAMILY - 1) * WISHLISTS_PER_PROFILE + WISHLIST_LIMIT,
-    );
-    expect(events?.value).toBe(LIST_FAMILIES * LIST_PROFILES_PER_FAMILY * EVENTS_PER_PROFILE);
-
-    const owner = async (family: TestFamily, user: TestUser): Promise<ListOwner> => {
-      const data = layout.get(user.profileId);
-      if (!data) throw new Error('T077: нет данных профиля');
-      return { family, user, cookie: await sessionCookie(ctx, user), ...data };
-    };
+    const scale = await seedListScale(ctx, 'T077');
+    const { families, heavyUser } = scale;
+    const owner = (family: TestFamily, user: TestUser) => listOwnerOf(ctx, scale, family, user);
     // По CONCURRENT / LIST_FAMILIES профилей из каждой семьи; профиль с 50 вишлистами — отдельно.
     const perFamily = CONCURRENT / LIST_FAMILIES;
 
@@ -800,12 +848,6 @@ describe('F4 T077 время ответа вишлистов L-1…L-10 и со�
     const firstFamily = families[0];
     if (!firstFamily) throw new Error('T077: нет семьи');
     heavy = await owner(firstFamily.family, heavyUser);
-
-    console.info(
-      `T077 заполнение: ${LIST_FAMILIES * LIST_PROFILES_PER_FAMILY} профилей за ${Math.round(profilesMs)} мс; ` +
-        `${wishRows.length} желаний, ${wishlistRows.length} вишлистов, ${itemRows.length} строк состава, ` +
-        `${eventRows.length} событий пачками по ${LIST_INSERT_BATCH} и ANALYZE за ${Math.round(insertMs)} мс`,
-    );
 
     // Прогрев вне замера: соединения пула, кэш сессий и планы запросов — профилем вне замеров.
     const spareUser = firstFamily.users[perFamily];
@@ -1253,6 +1295,583 @@ describe('F4 T077 время ответа вишлистов L-1…L-10 и со�
         204,
         WRITE_P95_LIMIT_MS,
       );
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F5 T069. Источник: specs/006-wishlist-access/tasks.md T069; research.md R-23; spec.md SC-012;
+// docs/nfr.md N-PERF-01 (чтение p95 ≤ 300 мс, запись ≤ 500 мс), N-PERF-04. Данные — заполнение
+// T077 (F4 R-21) плюс:
+// - каждый вишлист открыт 5 участникам своей семьи: 3 040 × 5 = 15 200 строк `wishlist_share`
+//   (R-23 — 15 000 по 3 000 вишлистам; 40 вишлистов профиля с 50 вишлистами сверх);
+// - у каждого вишлиста 1 активная и 2 отозванные ссылки: 9 120 строк `share_link`;
+// - профилю-получателю открыто 120 вишлистов его семьи, среди них вишлист из 500 желаний; у этого
+//   вишлиста активная ссылка с известным тестом токеном (G-1).
+// Заполнение — пачками INSERT вне замера, затем `ANALYZE`. Методика — T077: 50 одновременных
+// запросов через `app.inject`; p95 — метод ближайшего ранга. G-1 — каждый запрос со своего
+// адреса клиента: лимит 60 / мин на адрес (R-13). L-14 — 50 разных владельцев по одному запросу:
+// лимит 30 / час на пользователя. Цели замеров не пересекаются: порядок тестов не важен.
+
+const SHARES_PER_WISHLIST = 5;
+const REVOKED_LINKS_PER_WISHLIST = 2;
+const READER_SHARED = 120;
+const SHARE_BASE_MS = Date.parse('2026-03-01T00:00:00.000Z');
+// Индексы вишлистов профиля: у каждого замера F5 свои цели; 0 — чтение, как T077.
+const SHARE_LIST = 6;
+const UNSHARE_LIST = 7;
+const LINK_ISSUE_LIST = 8;
+const LINK_REVOKE_LIST = 9;
+// Третья страница SH-1: две страницы перед ней.
+const SHARED_PAGES_BEFORE_THIRD = 2;
+
+type ShareOwner = ListOwner & {
+  // Получатели вишлиста по индексу вишлиста.
+  recipients: string[][];
+};
+
+describe('F5 T069 время ответа доступа L-11…L-15, «Открытые мне» SH-1, SH-2, гостевого просмотра G-1 и L-1 с isOpen (R-23, SC-012; N-PERF-01, N-PERF-04)', () => {
+  let ctx: TestApp;
+  const owners: ShareOwner[] = [];
+  let reader: ListOwner;
+  let heavyList: string;
+  let heavyItems: string[];
+  let guestToken: string;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.db);
+
+    const scale = await seedListScale(ctx, 'T069');
+    const { families, heavyUser } = scale;
+    const perFamily = CONCURRENT / LIST_FAMILIES;
+    const firstFamily = families[0];
+    // Профиль-получатель: вне замеряемых владельцев и профиля прогрева.
+    const readerUser = firstFamily?.users[perFamily + 1];
+    const spareUser = firstFamily?.users[perFamily];
+    if (!firstFamily || !readerUser || !spareUser) throw new Error('T069: нет профилей');
+
+    const startedAt = performance.now();
+    const shareRows: (typeof wishlistShare.$inferInsert)[] = [];
+    const linkRows: (typeof shareLink.$inferInsert)[] = [];
+    const recipientsOf = new Map<string, string[]>();
+    let readerShared = 0;
+    let sequence = 0;
+    const nextTime = () => {
+      sequence += 1;
+      return new Date(SHARE_BASE_MS + sequence * 1000);
+    };
+
+    for (const [familyIndex, { family, users }] of families.entries()) {
+      // Вишлист из 500 желаний — первым: он ДОЛЖЕН попасть в 120 вишлистов получателя.
+      const ordered = [...users].sort((left, right) =>
+        left === heavyUser ? -1 : right === heavyUser ? 1 : 0,
+      );
+
+      for (const user of ordered) {
+        const data = scale.layout.get(user.profileId);
+        if (!data) throw new Error('T069: нет данных профиля');
+        const seat = users.indexOf(user);
+        const candidates = users.filter(
+          (other) => other !== user && (familyIndex !== 0 || other !== readerUser),
+        );
+
+        data.wishlists.forEach((wishlistId, index) => {
+          const recipients = Array.from(
+            { length: SHARES_PER_WISHLIST },
+            (_, offset) =>
+              candidates[(seat * 7 + index + offset) % candidates.length]?.profileId ?? '',
+          );
+          // Получателю — первые 120 вишлистов семьи, кроме своих; пятый получатель заменяется.
+          if (familyIndex === 0 && user !== readerUser && readerShared < READER_SHARED) {
+            recipients[SHARES_PER_WISHLIST - 1] = readerUser.profileId;
+            readerShared += 1;
+          }
+          recipientsOf.set(wishlistId, recipients);
+          for (const profileId of recipients) {
+            shareRows.push({
+              wishlistId,
+              recipientProfileId: profileId,
+              familyId: family.id,
+              createdAt: nextTime(),
+            });
+          }
+
+          for (let revoked = 0; revoked < REVOKED_LINKS_PER_WISHLIST; revoked += 1) {
+            const createdAt = nextTime();
+            linkRows.push({
+              wishlistId,
+              familyId: family.id,
+              tokenHash: hashToken(generateToken()),
+              createdAt,
+              revokedAt: new Date(createdAt.getTime() + 60_000),
+            });
+          }
+          const token = generateToken();
+          if (user === heavyUser && index === 0) guestToken = token;
+          linkRows.push({
+            wishlistId,
+            familyId: family.id,
+            tokenHash: hashToken(token),
+            createdAt: nextTime(),
+          });
+        });
+      }
+    }
+
+    await insertInBatches(shareRows, (batch) => ctx.db.insert(wishlistShare).values(batch));
+    await insertInBatches(linkRows, (batch) => ctx.db.insert(shareLink).values(batch));
+    await ctx.db.execute(sql`ANALYZE wishlist_share`);
+    await ctx.db.execute(sql`ANALYZE share_link`);
+    const insertMs = performance.now() - startedAt;
+
+    const [shares] = await ctx.db.select({ value: count() }).from(wishlistShare);
+    const [links] = await ctx.db.select({ value: count() }).from(shareLink);
+    const [readerRows] = await ctx.db
+      .select({ value: count() })
+      .from(wishlistShare)
+      .where(eq(wishlistShare.recipientProfileId, readerUser.profileId));
+    const wishlistTotal =
+      (LIST_FAMILIES * LIST_PROFILES_PER_FAMILY - 1) * WISHLISTS_PER_PROFILE + WISHLIST_LIMIT;
+
+    expect(shares?.value).toBe(wishlistTotal * SHARES_PER_WISHLIST);
+    expect(links?.value).toBe(wishlistTotal * (REVOKED_LINKS_PER_WISHLIST + 1));
+    expect(readerRows?.value).toBe(READER_SHARED);
+
+    console.info(
+      `T069 заполнение F5: ${shareRows.length} строк wishlist_share, ${linkRows.length} строк share_link ` +
+        `(${wishlistTotal} активных), получателю открыто ${READER_SHARED} вишлистов; ` +
+        `пачками по ${LIST_INSERT_BATCH} и ANALYZE за ${Math.round(insertMs)} мс`,
+    );
+
+    const owner = async (family: TestFamily, user: TestUser): Promise<ShareOwner> => {
+      const base = await listOwnerOf(ctx, scale, family, user);
+      return {
+        ...base,
+        recipients: base.wishlists.map((id) => recipientsOf.get(id) ?? []),
+      };
+    };
+    for (const { family, users } of families) {
+      for (const user of users.slice(0, perFamily)) owners.push(await owner(family, user));
+    }
+    reader = await listOwnerOf(ctx, scale, firstFamily.family, readerUser);
+    const heavyData = scale.layout.get(heavyUser.profileId);
+    heavyList = heavyData?.wishlists[0] ?? '';
+    heavyItems = heavyData?.items[0] ?? [];
+    expect(recipientsOf.get(heavyList)).toContain(readerUser.profileId);
+
+    // Прогрев вне замера — профилем вне замеров, получателем и одним запросом G-1.
+    const spare = await owner(firstFamily.family, spareUser);
+    const warm = async (
+      who: ListOwner,
+      method: 'GET' | 'POST' | 'DELETE',
+      url: string,
+      status: number,
+      payload?: object,
+    ) => {
+      expect((await request(who, method, url, payload)).statusCode).toBe(status);
+    };
+    const spareList = (index: number) => `/api/wishlists/${spare.wishlists[index] ?? ''}`;
+    await warm(spare, 'GET', '/api/wishlists', 200);
+    await warm(spare, 'GET', `${spareList(READ_LIST)}/access`, 200);
+    await warm(spare, 'POST', `${spareList(SHARE_LIST)}/shares`, 204, {
+      profileIds: [freeProfiles(firstFamily.users, spare, SHARE_LIST, 1)[0]],
+    });
+    await warm(
+      spare,
+      'DELETE',
+      `${spareList(UNSHARE_LIST)}/shares/${spare.recipients[UNSHARE_LIST]?.[0] ?? ''}`,
+      204,
+    );
+    await warm(spare, 'POST', `${spareList(LINK_ISSUE_LIST)}/link`, 201);
+    await warm(spare, 'DELETE', `${spareList(LINK_REVOKE_LIST)}/link`, 204);
+    await warm(reader, 'GET', '/api/shared-wishlists', 200);
+    await warm(reader, 'GET', `/api/shared-wishlists/${heavyList}`, 200);
+    expect((await guest()).statusCode).toBe(200);
+
+    familyUsers = new Map(families.map(({ family, users }) => [family.id, users]));
+  }, SEED_TIMEOUT_MS);
+
+  let familyUsers: Map<string, TestUser[]>;
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Профили семьи без доступа к вишлисту `index` владельца, кроме самого владельца.
+  function freeProfiles(users: TestUser[], owner: ShareOwner, index: number, total: number) {
+    const taken = new Set([owner.user.profileId, ...(owner.recipients[index] ?? [])]);
+    const free = users.map((user) => user.profileId).filter((id) => !taken.has(id));
+
+    expect(free.length).toBeGreaterThanOrEqual(total);
+
+    return free.slice(0, total);
+  }
+
+  function request(
+    who: ListOwner,
+    method: 'GET' | 'POST' | 'DELETE',
+    url: string,
+    payload?: object,
+  ): Promise<TestResponse> {
+    return ctx.app.inject({
+      method,
+      url,
+      headers: {
+        cookie: who.cookie,
+        ...(method === 'GET' ? {} : { origin: ctx.config.appUrl }),
+      },
+      ...(payload === undefined ? {} : { payload }),
+    });
+  }
+
+  // G-1 без сессии, токен — в `Authorization`; адрес клиента — новый на каждый запрос.
+  function guest(cursor?: string): Promise<TestResponse> {
+    return ctx.app.inject({
+      method: 'GET',
+      url:
+        cursor === undefined
+          ? '/api/public/wishlist'
+          : `/api/public/wishlist?cursor=${encodeURIComponent(cursor)}`,
+      headers: { authorization: `Bearer ${guestToken}` },
+      remoteAddress: nextIp(),
+    });
+  }
+
+  async function measure(
+    title: string,
+    requests: (() => Promise<TestResponse>)[],
+    status: number,
+    limit: number,
+  ): Promise<TestResponse[]> {
+    expect(requests).toHaveLength(CONCURRENT);
+    const results = await Promise.all(
+      requests.map(async (send) => {
+        const startedAt = performance.now();
+        const response = await send();
+
+        return {
+          response,
+          sample: { status: response.statusCode, ms: performance.now() - startedAt },
+        };
+      }),
+    );
+    const samples = results.map((result) => result.sample);
+    const result = summary(samples);
+
+    // Числа замера — в вывод прогона для `docs/process-log.md`. Данных пользователей нет.
+    console.info(`T069 ${title}: ${JSON.stringify(result)} мс (порог p95 ${limit})`);
+    expect(samples.map((sample) => sample.status)).toEqual(Array(CONCURRENT).fill(status));
+    expect(result.p95).toBeLessThanOrEqual(limit);
+
+    return results.map((item) => item.response);
+  }
+
+  // Курсор страницы `pages + 1` — обходом `pages` страниц, вне замера.
+  async function cursorAfter(
+    pages: number,
+    load: (cursor: string | null) => Promise<TestResponse>,
+  ): Promise<string> {
+    let cursor: string | null = null;
+
+    for (let page = 0; page < pages; page += 1) {
+      const response = await load(cursor);
+
+      expect(response.statusCode).toBe(200);
+      cursor = response.json<{ nextCursor: string | null }>().nextCursor;
+      expect(cursor).not.toBeNull();
+    }
+
+    return cursor ?? '';
+  }
+
+  const listPath = (owner: ListOwner, index: number) =>
+    `/api/wishlists/${owner.wishlists[index] ?? ''}`;
+  const sharedPath = () => `/api/shared-wishlists/${heavyList}`;
+  const withCursor = (path: string, cursor: string | null) =>
+    cursor === null ? path : `${path}?cursor=${encodeURIComponent(cursor)}`;
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных SH-1 GET /api/shared-wishlists, первая страница (получатель 120 вишлистов и 49 участников) — все 200, p95 ≤ 300 мс',
+    async () => {
+      const readers: ListOwner[] = [reader, ...owners.slice(1)];
+      const responses = await measure(
+        'SH-1 первая страница',
+        readers.map((who) => () => request(who, 'GET', '/api/shared-wishlists')),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      responses.forEach((response, index) => {
+        const page = response.json<SharedWishlistsResponse>();
+
+        if (readers[index] === reader) {
+          expect(page.wishlists).toHaveLength(SHARED_WISHLISTS_PAGE_SIZE);
+          expect(page.nextCursor).not.toBeNull();
+        } else {
+          expect(page.wishlists.length).toBeGreaterThan(0);
+        }
+      });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-04: 50 одновременных SH-1 ?cursor=, третья страница из 120 вишлистов — все 200 по 20, p95 ≤ 300 мс',
+    async () => {
+      const cursor = await cursorAfter(SHARED_PAGES_BEFORE_THIRD, (after) =>
+        request(reader, 'GET', withCursor('/api/shared-wishlists', after)),
+      );
+      const responses = await measure(
+        'SH-1 третья страница',
+        Array.from(
+          { length: CONCURRENT },
+          () => () => request(reader, 'GET', withCursor('/api/shared-wishlists', cursor)),
+        ),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        const page = response.json<SharedWishlistsResponse>();
+
+        expect(page.wishlists).toHaveLength(
+          READER_SHARED - SHARED_PAGES_BEFORE_THIRD * SHARED_WISHLISTS_PAGE_SIZE,
+        );
+        expect(page.nextCursor).toBeNull();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных SH-2 GET /api/shared-wishlists/:wishlistId, первая страница вишлиста из 500 — все 200 по 50 желаний, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'SH-2 первая страница',
+        Array.from({ length: CONCURRENT }, () => () => request(reader, 'GET', sharedPath())),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        const page = response.json<SharedWishlistPage>();
+
+        expect(page.wishes.map((item) => item.id)).toEqual(
+          heavyItems.slice(0, WISHLIST_WISHES_PAGE_SIZE),
+        );
+        expect(page.nextCursor).not.toBeNull();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-04: 50 одновременных SH-2 ?cursor=, десятая страница — все 200, желания 451…500, p95 ≤ 300 мс',
+    async () => {
+      const cursor = await cursorAfter(LIST_PAGES_BEFORE_TENTH, (after) =>
+        request(reader, 'GET', withCursor(sharedPath(), after)),
+      );
+      const responses = await measure(
+        'SH-2 десятая страница',
+        Array.from(
+          { length: CONCURRENT },
+          () => () => request(reader, 'GET', withCursor(sharedPath(), cursor)),
+        ),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        const page = response.json<SharedWishlistPage>();
+
+        expect(page.wishes.map((item) => item.id)).toEqual(
+          heavyItems.slice(LIST_PAGES_BEFORE_TENTH * WISHLIST_WISHES_PAGE_SIZE),
+        );
+        expect(page.nextCursor).toBeNull();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных G-1 GET /api/public/wishlist, первая страница вишлиста из 500, разные адреса клиента — все 200, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'G-1 первая страница',
+        Array.from({ length: CONCURRENT }, () => () => guest()),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<SharedWishlistPage>().wishes.map((item) => item.id)).toEqual(
+          heavyItems.slice(0, WISHLIST_WISHES_PAGE_SIZE),
+        );
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-04: 50 одновременных G-1 ?cursor=, десятая страница, разные адреса клиента — все 200, желания 451…500, p95 ≤ 300 мс',
+    async () => {
+      const cursor = await cursorAfter(LIST_PAGES_BEFORE_TENTH, (after) =>
+        guest(after ?? undefined),
+      );
+      const responses = await measure(
+        'G-1 десятая страница',
+        Array.from({ length: CONCURRENT }, () => () => guest(cursor)),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        const page = response.json<SharedWishlistPage>();
+
+        expect(page.wishes.map((item) => item.id)).toEqual(
+          heavyItems.slice(LIST_PAGES_BEFORE_TENTH * WISHLIST_WISHES_PAGE_SIZE),
+        );
+        expect(page.nextCursor).toBeNull();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных L-1 GET /api/wishlists с isOpen (все вишлисты открыты) — все 200, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'L-1 с isOpen',
+        owners.map((owner) => () => request(owner, 'GET', '/api/wishlists')),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        const lists = response.json<{ wishlists: Wishlist[] }>().wishlists;
+
+        expect(lists).toHaveLength(WISHLISTS_PER_PROFILE);
+        expect(lists.every((item) => item.isOpen)).toBe(true);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных L-11 GET /api/wishlists/:wishlistId/access — все 200, 5 получателей и активная ссылка, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'L-11 доступ',
+        owners.map((owner) => () => request(owner, 'GET', `${listPath(owner, READ_LIST)}/access`)),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      responses.forEach((response, index) => {
+        const access = response.json<WishlistAccess>();
+
+        expect(access.recipients.map((item) => item.profileId).sort()).toEqual(
+          [...(owners[index]?.recipients[READ_LIST] ?? [])].sort(),
+        );
+        expect(access.link.active).toBe(true);
+      });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных L-12 POST /api/wishlists/:wishlistId/shares на 5 профилей — все 204, p95 ≤ 500 мс',
+    async () => {
+      const targets = owners.map((owner) =>
+        freeProfiles(familyUsers.get(owner.family.id) ?? [], owner, SHARE_LIST, 5),
+      );
+
+      await measure(
+        'L-12 открытие 5 профилям',
+        owners.map(
+          (owner, index) => () =>
+            request(owner, 'POST', `${listPath(owner, SHARE_LIST)}/shares`, {
+              profileIds: targets[index],
+            }),
+        ),
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      const [opened] = await ctx.db
+        .select({ value: count() })
+        .from(wishlistShare)
+        .where(eq(wishlistShare.wishlistId, owners[0]?.wishlists[SHARE_LIST] ?? ''));
+      expect(opened?.value).toBe(SHARES_PER_WISHLIST * 2);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных L-13 DELETE /api/wishlists/:wishlistId/shares/:profileId — все 204, p95 ≤ 500 мс',
+    async () => {
+      await measure(
+        'L-13 отзыв доступа',
+        owners.map(
+          (owner) => () =>
+            request(
+              owner,
+              'DELETE',
+              `${listPath(owner, UNSHARE_LIST)}/shares/${owner.recipients[UNSHARE_LIST]?.[0] ?? ''}`,
+            ),
+        ),
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных L-14 POST /api/wishlists/:wishlistId/link от 50 владельцев (активная и 2 отозванные ссылки) — все 201, p95 ≤ 500 мс',
+    async () => {
+      const responses = await measure(
+        'L-14 выпуск ссылки',
+        owners.map(
+          (owner) => () => request(owner, 'POST', `${listPath(owner, LINK_ISSUE_LIST)}/link`),
+        ),
+        201,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<ShareLinkCreated>().url.startsWith(`${ctx.config.appUrl}/s#`)).toBe(
+          true,
+        );
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F5 T069 SC-012, N-PERF-01: 50 одновременных L-15 DELETE /api/wishlists/:wishlistId/link — все 204, p95 ≤ 500 мс',
+    async () => {
+      await measure(
+        'L-15 отзыв ссылки',
+        owners.map(
+          (owner) => () => request(owner, 'DELETE', `${listPath(owner, LINK_REVOKE_LIST)}/link`),
+        ),
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      const [active] = await ctx.db
+        .select({ value: count() })
+        .from(shareLink)
+        .where(
+          and(
+            eq(shareLink.wishlistId, owners[0]?.wishlists[LINK_REVOKE_LIST] ?? ''),
+            isNull(shareLink.revokedAt),
+          ),
+        );
+      expect(active?.value).toBe(0);
     },
     TEST_TIMEOUT_MS,
   );

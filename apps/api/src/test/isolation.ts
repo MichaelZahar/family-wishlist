@@ -58,6 +58,33 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
   { route: 'PUT /api/events/:eventId', test: 'modules/events/update.test.ts' },
   // F4 EV-5 · specs/003-wishlists/tasks.md T060, T066.
   { route: 'DELETE /api/events/:eventId', test: 'modules/events/delete.test.ts' },
+  // F5 L-11 · specs/006-wishlist-access/tasks.md T017, T025.
+  {
+    route: 'GET /api/wishlists/:wishlistId/access',
+    test: 'modules/wishlist-access/access.test.ts',
+  },
+  // F5 L-12 · specs/006-wishlist-access/tasks.md T018, T025.
+  {
+    route: 'POST /api/wishlists/:wishlistId/shares',
+    test: 'modules/wishlist-access/share.test.ts',
+  },
+  // F5 L-13 · specs/006-wishlist-access/tasks.md T019, T025.
+  {
+    route: 'DELETE /api/wishlists/:wishlistId/shares/:profileId',
+    test: 'modules/wishlist-access/unshare.test.ts',
+  },
+  // F5 L-14 · specs/006-wishlist-access/tasks.md T037, T047.
+  {
+    route: 'POST /api/wishlists/:wishlistId/link',
+    test: 'modules/wishlist-access/link-issue.test.ts',
+  },
+  // F5 L-15 · specs/006-wishlist-access/tasks.md T038, T047.
+  {
+    route: 'DELETE /api/wishlists/:wishlistId/link',
+    test: 'modules/wishlist-access/link-revoke.test.ts',
+  },
+  // F5 SH-2 · specs/006-wishlist-access/tasks.md T021, T026.
+  { route: 'GET /api/shared-wishlists/:wishlistId', test: 'modules/shared-wishlists/get.test.ts' },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

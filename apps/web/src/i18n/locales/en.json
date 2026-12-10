@@ -7,6 +7,7 @@
     "label": "Main navigation",
     "wishes": "My wishes",
     "wishlists": "My wishlists",
+    "shared": "Shared with me",
     "events": "Events",
     "invitations": "Invitations",
     "settings": "Settings",
@@ -146,7 +147,8 @@
     "list": {
       "title": "My wishlists",
       "create": "Create wishlist",
-      "empty": "No wishlists yet. Create your first one."
+      "empty": "No wishlists yet. Create your first one.",
+      "open": "Shared"
     },
     "new": {
       "title": "New wishlist"
@@ -190,6 +192,55 @@
     "wishBlock": {
       "title": "Wishlists",
       "empty": "No wishlists yet."
+    },
+    "access": {
+      "title": "Access",
+      "recipients": "Shared with",
+      "noRecipients": "This wishlist is not shared with anyone yet.",
+      "candidates": "Share with family members",
+      "noCandidates": "No one to share with: there are no other members, or everyone already has access.",
+      "open": "Share",
+      "revoke": "Revoke access",
+      "link": {
+        "title": "Guest link",
+        "none": "There is no link. With a link, the wishlist can be viewed without signing in.",
+        "active": "The link is active: anyone with it can view the wishlist without signing in.",
+        "issue": "Create link",
+        "reissue": "New link",
+        "revoke": "Revoke link",
+        "reissueConfirmTitle": "Create a new link?",
+        "reissueConfirmText": "The previous link will stop working.",
+        "reissueConfirm": "Create new link",
+        "reissueCancel": "Cancel",
+        "revokeConfirmTitle": "Revoke the link?",
+        "revokeConfirmText": "The link will stop working. Wishlist recipients keep their access.",
+        "revokeConfirm": "Revoke",
+        "revokeCancel": "Cancel",
+        "panelTitle": "Link created",
+        "panelLink": "Wishlist link",
+        "panelHint": "The link is shown only once. Copy it and send it to the people you want to show the wishlist to.",
+        "copy": "Copy link",
+        "copied": "Link copied.",
+        "close": "Hide link"
+      }
+    }
+  },
+  "shared": {
+    "list": {
+      "title": "Shared with me",
+      "empty": "No wishlists have been shared with you yet.",
+      "loadMore": "Show more"
+    },
+    "owner": "Owner: {{name}}",
+    "view": {
+      "empty": "This wishlist has no wishes yet.",
+      "loadMore": "Show more wishes",
+      "unavailable": "This wishlist is unavailable.",
+      "backToList": "Back to shared wishlists"
+    },
+    "wish": {
+      "showDescription": "Show description",
+      "hideDescription": "Hide description"
     }
   },
   "events": {
@@ -252,6 +303,13 @@
       "too_small": "The value is too short.",
       "too_big": "The value is too long.",
       "invalid_format": "Invalid format."
+    }
+  },
+  "guest": {
+    "openInApp": "Open in the app",
+    "invalid": {
+      "title": "This link is not valid",
+      "text": "The link is incorrect or has been revoked. Ask the wishlist owner to send a new one."
     }
   }
 }

@@ -61,11 +61,13 @@ export type WishlistWishesQuery = z.infer<typeof wishlistWishesQuerySchema>;
 
 // L-1…L-4. Без .transform(): сериализатор вызывает encode (F2, R-13).
 // Полей familyId, ownerProfileId нет.
+// F5 R-10, FR-007: isOpen — есть получатель или активная ссылка; вычисляется, не хранится.
 export const wishlistSchema = z.object({
   id: z.uuid(),
   title: z.string().min(1).max(200),
   event: eventSchema.nullable(),
   createdAt: z.iso.datetime({ precision: 3 }),
+  isOpen: z.boolean(),
 });
 export type Wishlist = z.infer<typeof wishlistSchema>;
 

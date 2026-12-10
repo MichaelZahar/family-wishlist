@@ -21,6 +21,7 @@ import {
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
+import { MIXED_TITLE, MIXED_TITLE_CLEAN, ONLY_INVISIBLE } from '../../test/invisible.js';
 
 // F4 T060, EV-4. Источник: specs/003-wishlists/tasks.md T060; spec.md US5 (сценарий 4), Edge Cases
 // («разовое событие с прошедшей датой»), FR-028, FR-031…FR-033, FR-040…FR-042, FR-045;
@@ -425,6 +426,36 @@ describe('F4 T060 EV-4 PUT /api/events/:eventId', () => {
 
         // Контроль: отказ дан проверкой Origin, а не отсутствием роута.
         expectUpdated(await putEvent(created.id, UPDATE, { cookie }));
+      },
+    );
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 3, 5),
+  // FR-043…FR-045, AC-18; contracts/api.md, «Невидимые символы» (`title` события); research.md R-16.
+  describe('F5 T059: невидимые символы в названии события (FR-043…FR-045, AC-18)', () => {
+    it('F5 T059 AC-18, US6 сценарий 3, FR-043: EV-4 с названием "А U+202E Б U+200B В" → "АБВ"; в БД так же', async () => {
+      const { owner, cookie } = await actor();
+      const created = await createEvent(ctx, owner);
+
+      const body = expectUpdated(
+        await putEvent(created.id, { ...UPDATE, title: MIXED_TITLE }, { cookie }),
+      );
+
+      expect(body.title).toBe(MIXED_TITLE_CLEAN);
+      expect((await row(created.id))?.title).toBe(MIXED_TITLE_CLEAN);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 FR-045: EV-4 с названием — %s → 400 [{ title, too_small }]; БД без изменений',
+      async (_title, title) => {
+        const { owner, cookie } = await actor();
+        const created = await createEvent(ctx, owner);
+        const before = await dbSnapshot(ctx.db);
+
+        expectFields(await putEvent(created.id, { ...UPDATE, title }, { cookie }), [
+          { path: 'title', code: 'too_small' },
+        ]);
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
       },
     );
   });

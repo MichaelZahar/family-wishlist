@@ -69,3 +69,51 @@ describe('Price', () => {
     },
   );
 });
+
+// F5 T046 · FR-031, R-17 (✅ подтверждено человеком 2026-12-07): гостевая страница `/s`
+// форматирует цену по первой локали браузера — необязательный проп `locale` (T049). Без пропа —
+// язык интерфейса, как F2. Проп передаётся разворотом объекта: до T049 его нет в `PriceProps`,
+// а лишнее свойство разворота TypeScript не проверяет.
+describe('Price: проп locale', () => {
+  async function renderWithLocale(
+    language: 'ru' | 'en',
+    price: string,
+    currency: string,
+    locale: string,
+  ): Promise<HTMLElement> {
+    await i18n.changeLanguage(language);
+    const props = { price, currency: currencyCodeSchema.parse(currency), locale };
+    const { container } = render(<Price {...props} />);
+    return container;
+  }
+
+  it.each([
+    ['ru', '1500.50', 'EUR', '1.500,50 €'],
+    ['en', '1500.50', 'EUR', '1.500,50 €'],
+    ['en', '15.00', 'USD', '15,00 $'],
+    ['ru', '1500.50', 'JPY', '1.500,5 ¥'],
+    ['en', '12990.00', 'RUB', '12.990,00 RUB'],
+  ] as const)(
+    'F5 T046 FR-031, R-17: интерфейс %s, locale="de-DE" — %s %s показано по de-DE: %s',
+    async (language, price, currency, expected) => {
+      const container = await renderWithLocale(language, price, currency, 'de-DE');
+      expect(visible(container.textContent)).toBe(expected);
+    },
+  );
+
+  it('F5 T046 R-17: locale="de-DE" и без пропа при одном языке интерфейса дают разный текст; без пропа — по языку интерфейса', async () => {
+    await i18n.changeLanguage('en');
+    const code = currencyCodeSchema.parse('EUR');
+    const plain = render(<Price price="1500.50" currency={code} />);
+    expect(visible(plain.container.textContent)).toBe('€1,500.50');
+    cleanup();
+
+    const container = await renderWithLocale('en', '1500.50', 'EUR', 'de-DE');
+    expect(visible(container.textContent)).toBe('1.500,50 €');
+  });
+
+  it('F5 T046 R-7: locale="de-DE" не округляет значение', async () => {
+    const container = await renderWithLocale('en', '999999999.01', 'USD', 'de-DE');
+    expect(visible(container.textContent)).toBe('999.999.999,01 $');
+  });
+});

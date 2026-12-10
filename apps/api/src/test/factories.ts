@@ -11,10 +11,13 @@ import {
   event,
   familyInvitation,
   profile,
+  shareLink,
   wish,
   wishlist,
   wishlistItem,
+  wishlistShare,
 } from '../db/schema/index.js';
+import { generateToken, hashToken } from '../modules/invitations/token.js';
 import { createTestDb } from './db.js';
 
 // Тестовые фабрики (T013). Данные создаются через auth.api.* экземпляра из createAuth(),
@@ -410,4 +413,69 @@ export async function addToWishlist(
   }
 
   return row;
+}
+
+// --- Доступ к вишлисту (F5, T014) ---
+
+export type TestWishlistShare = typeof wishlistShare.$inferSelect;
+
+// Открытый токен: в БД его нет, только `hashToken(token)` (D-08, I-4). Тест передаёт токен только
+// в заголовке `Authorization` G-1 и не пишет его в снимки (C14).
+export type TestShareLink = { id: string; token: string };
+
+// Доступ профиля к вишлисту. Прямая вставка: заданное `createdAt` (порядок SH-1) через L-12 не
+// получить. Согласованность семьи, владельца и получателя не проверяется: тесты изоляции и ограничений
+// создают и нарушения; второй рубеж — составные FK таблицы (data-model.md, «Ограничения»).
+export async function shareWishlist(
+  ctx: TestContext,
+  opts: { family: TestFamily; wishlistId: string; profileId: string; createdAt?: Date },
+): Promise<TestWishlistShare> {
+  const { family, wishlistId, profileId, createdAt } = opts;
+
+  const [row] = await ctx.db
+    .insert(wishlistShare)
+    .values({
+      wishlistId,
+      recipientProfileId: profileId,
+      familyId: family.id,
+      ...(createdAt ? { createdAt } : {}),
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: доступ к вишлисту не создан');
+  }
+
+  return row;
+}
+
+// Ссылка вишлиста. Без `revokedAt` — активная; при активной ссылке того же вишлиста вставка
+// нарушает `share_link_active_uidx` (D-21): тест сначала отзывает прежнюю. Прямая вставка:
+// отозванную ссылку и заданное `createdAt` через L-14 не получить. Токен — формат R-4.
+// `revokedAt` без `createdAt` — `createdAt = revokedAt`: `DEFAULT now()` берёт часы Postgres, они
+// могут опережать часы процесса тестов, и `share_link_revoked_check` (revoked_at >= created_at, R-9)
+// отклонил бы строку.
+export async function createShareLink(
+  ctx: TestContext,
+  opts: { family: TestFamily; wishlistId: string; createdAt?: Date; revokedAt?: Date | null },
+): Promise<TestShareLink> {
+  const { family, wishlistId, createdAt, revokedAt } = opts;
+  const token = generateToken();
+
+  const [row] = await ctx.db
+    .insert(shareLink)
+    .values({
+      wishlistId,
+      familyId: family.id,
+      tokenHash: hashToken(token),
+      revokedAt: revokedAt ?? null,
+      ...(createdAt ? { createdAt } : revokedAt ? { createdAt: revokedAt } : {}),
+    })
+    .returning({ id: shareLink.id });
+
+  if (!row) {
+    throw new Error('Фабрика: ссылка вишлиста не создана');
+  }
+
+  return { id: row.id, token };
 }

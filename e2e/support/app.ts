@@ -6,6 +6,7 @@ import {
   type Browser,
   type BrowserContext,
   type BrowserContextOptions,
+  type Locator,
   type Page,
 } from '@playwright/test';
 
@@ -221,6 +222,87 @@ export async function expectNoHorizontalScroll(page: Page) {
     'document.documentElement.scrollWidth <= document.documentElement.clientWidth',
   );
   expect(fits, `горизонтальная прокрутка на ${new URL(page.url()).pathname}`).toBe(true);
+}
+
+// Строка с кнопкой (N-UX-01, P-18): ширина кнопки не меньше ширины по содержимому, подпись в одну
+// строку и не обрезана, кнопка внутри строки и не перекрывает соседний элемент `neighbour`.
+// Отсутствия горизонтальной прокрутки для этого недостаточно. `label` — подпись в языке страницы.
+export async function expectRowButtonFits(row: Locator, neighbour: Locator, label: string) {
+  const button = row.getByRole('button', { name: label, exact: true });
+  await expect(button).toBeVisible();
+  await expect(button).toHaveText(label);
+  const measure = await button.evaluate((element) => {
+    type Rect = { top: number; left: number; right: number; width: number; height: number };
+    type Range = { selectNodeContents(node: unknown): void; getClientRects(): ArrayLike<Rect> };
+    type Style = Record<
+      'paddingLeft' | 'paddingRight' | 'borderLeftWidth' | 'borderRightWidth',
+      string
+    >;
+    const view = globalThis as unknown as {
+      document: { createRange(): Range };
+      getComputedStyle: (node: unknown) => Style;
+    };
+    const { document } = view;
+    const box = element as unknown as {
+      scrollWidth: number;
+      clientWidth: number;
+      getBoundingClientRect(): Rect;
+    };
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rects = Array.from(range.getClientRects()).filter(
+      (rect) => rect.width > 0 && rect.height > 0,
+    );
+    const tops = new Set(rects.map((rect) => Math.round(rect.top)));
+    const style = view.getComputedStyle(element);
+    const chrome = [
+      style.paddingLeft,
+      style.paddingRight,
+      style.borderLeftWidth,
+      style.borderRightWidth,
+    ].reduce((sum, value) => sum + Number.parseFloat(value), 0);
+    const textWidth =
+      rects.length === 0
+        ? 0
+        : Math.max(...rects.map((rect) => rect.right)) -
+          Math.min(...rects.map((rect) => rect.left));
+    return {
+      lines: tops.size,
+      scrollWidth: box.scrollWidth,
+      clientWidth: box.clientWidth,
+      width: box.getBoundingClientRect().width,
+      contentWidth: textWidth + chrome,
+    };
+  });
+  expect(measure.lines, `подпись «${label}» — одна строка`).toBe(1);
+  expect(
+    measure.scrollWidth,
+    `подпись «${label}» не обрезана: scrollWidth ≤ clientWidth`,
+  ).toBeLessThanOrEqual(measure.clientWidth);
+  expect(
+    measure.width,
+    `ширина кнопки «${label}» не меньше ширины по содержимому`,
+  ).toBeGreaterThanOrEqual(measure.contentWidth - 0.5);
+
+  const [rowBox, buttonBox, neighbourBox] = await Promise.all([
+    row.boundingBox(),
+    button.boundingBox(),
+    neighbour.boundingBox(),
+  ]);
+  if (!rowBox || !buttonBox || !neighbourBox) throw new Error('строка, кнопка или сосед скрыты');
+  expect(buttonBox.x, 'кнопка не выходит за левый край строки').toBeGreaterThanOrEqual(
+    rowBox.x - 0.5,
+  );
+  expect(
+    buttonBox.x + buttonBox.width,
+    'кнопка не выходит за правый край строки',
+  ).toBeLessThanOrEqual(rowBox.x + rowBox.width + 0.5);
+  const overlaps =
+    buttonBox.x < neighbourBox.x + neighbourBox.width - 0.5 &&
+    neighbourBox.x < buttonBox.x + buttonBox.width - 0.5 &&
+    buttonBox.y < neighbourBox.y + neighbourBox.height - 0.5 &&
+    neighbourBox.y < buttonBox.y + buttonBox.height - 0.5;
+  expect(overlaps, `кнопка «${label}» не перекрывает соседний элемент строки`).toBe(false);
 }
 
 // Язык интерфейса страницы без изменения профиля: ответ E-2 `GET /api/me` подменяется

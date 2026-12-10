@@ -7,15 +7,21 @@ import {
   expectNoHorizontalScroll,
   membersList,
   openSecretLink,
+  expectRowButtonFits,
   readSecretLink,
+  routeProfileLanguage,
   t,
   test,
   uniqueSuffix,
+  type SecretLink,
 } from './support/app.ts';
+import { translate, type Language } from './support/i18n.ts';
 import {
   readSharedFamily,
+  SHARED_ACCESS_OWNER_STATE,
   SHARED_ADMIN_STATE,
   SHARED_EMPTY_POOL_STATE,
+  SHARED_PARSE_MEMBER_2_STATE,
 } from './support/shared-family.ts';
 import {
   LINK_PAGE_IMAGE_ORIGIN,
@@ -32,12 +38,15 @@ import {
 } from './support/wishes.ts';
 import {
   addWishesViaApi,
+  createSharedWishlistFixture,
   createWishlistFixture,
   createWishlistViaApi,
   deleteWishlistFixture,
   deleteWishlistsViaApi,
   expectLongLinkRemoveButtonFits,
   listItems,
+  LONG_DESCRIPTION_LENGTH,
+  longDescription,
   type WishlistFixture,
 } from './support/wishlists.ts';
 
@@ -48,8 +57,9 @@ import {
 // F4 T079 · SC-010: страницы T078 — `/wishlists` пустой и с вишлистами, `/wishlists/new` с ошибкой
 // поля и раскрытым «Новое событие», `/wishlists/:id`, `/wishlists/:id/add`, `/wishes/:wishId`
 // с блоком «Вишлисты», `/events` пустой и с событиями, `/events/new`, диалоги удаления.
+// F5 T071 · SC-013, P-18: страницы T070 при 360 px на `ru` и `en`, геометрия строк с кнопками.
 // Расход лимитов: 0 × E-1, 0 × E-10 (admin — общая семья прогона; приглашение не принимают;
-// участник с пустым пулом создан в `setup`, его E-10 учтён там).
+// участник с пустым пулом создан в `setup`, его E-10 учтён там); F5 — 1 × G-1, 1 × L-14.
 
 test.use({ viewport: { width: 360, height: 740 } });
 
@@ -571,3 +581,260 @@ test.describe('F4: admin общей семьи', () => {
     await expectNoHorizontalScroll(page);
   });
 });
+
+// F5 (specs/006-wishlist-access): G-1 гостевой страницы `/s` — токен только в заголовке.
+const PUBLIC_WISHLIST_PATH = '/api/public/wishlist';
+const MOBILE_VIEWPORT = { width: 360, height: 740 };
+
+test.describe('F5: участник общей семьи с пустым «Открытые мне»', () => {
+  // T071 · SC-013, N-UX-01. Профиль из `setup`: сценарии F5 ему вишлисты не открывают (R-20).
+  // Язык — подмена E-2 (`routeProfileLanguage`), профиль не меняется.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × G-1, 0 × L-14.
+  test.use({ storageState: SHARED_EMPTY_POOL_STATE });
+
+  for (const language of ['ru', 'en'] as const) {
+    test(`SC-013, N-UX-01 (${language}): «/shared» пустая при 360 px — без горизонтальной прокрутки`, async ({
+      page,
+    }) => {
+      const tr = (key: string) => translate(language, key);
+      await routeProfileLanguage(page, language);
+      await page.goto('/shared');
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      await expect(
+        page.getByRole('heading', { level: 1, name: tr('shared.list.title') }),
+      ).toBeVisible();
+      await expect(page.getByText(tr('shared.list.empty'), { exact: true })).toBeVisible();
+      await expectNoHorizontalScroll(page);
+    });
+  }
+});
+
+test.describe('F5: владелец вишлистов, получатель и гость', () => {
+  // T071 · SC-013, N-UX-01, P-18: страницы T070 при 360 px на `ru` и `en` — без горизонтальной
+  // прокрутки; кнопки «Отозвать доступ», «Новая ссылка», «Отозвать ссылку» и раскрытия описания
+  // не уже ширины по содержимому, подпись в одну строку (`expectRowButtonFits`). Описание из 2000
+  // символов раскрыто. Вишлист `accessOwner` с длинными названиями — W-2, EV-2, L-2, L-7; открыт
+  // `parseMember2` через L-12: `access.spec.ts` US4 проверяет место вишлиста первым на «Открытые
+  // мне» `parseMember1` (R-20). Язык владельца и получателя — подмена E-2
+  // (`routeProfileLanguage`); гостя — язык браузера контекста. Ссылка выпускается один раз (L-14);
+  // `/s` на `en` получает ответ G-1 из `ru` подменой `route` — до API запрос не доходит.
+  // Данные удаляются в `finally` (L-5).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 1 × G-1 (гость `ru`; `/s#abc` G-1 не запрашивает — U2),
+  // 1 × L-14 у `accessOwner`.
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  test('SC-013, N-UX-01, P-18: блок «Доступ», диалоги ссылки, «Открытые мне», открытый вишлист с раскрытым описанием, «/s» и «ссылка недействительна» при 360 px на ru и en — без горизонтальной прокрутки, кнопки строк целиком', async ({
+    page,
+    openContext,
+  }) => {
+    const { parseMember2 } = readSharedFamily();
+    const run = uniqueSuffix();
+    await routeLinkImages(page.context());
+    await page.goto('/');
+    let fixture: Partial<WishlistFixture> = {};
+    // Запросы G-1, дошедшие до API, и ответы G-1 подменой `route`.
+    let publicRequests = 0;
+    let replayed = 0;
+
+    try {
+      const description = longDescription(run);
+      fixture = await createSharedWishlistFixture(
+        page,
+        {
+          wish: { ...longWishWithImage(run, `mobile-shared-${run}`), description },
+          event: longTitle('360 px событие F5', run),
+          wishlist: longTitle('360 px открытый вишлист', run),
+        },
+        parseMember2.displayName,
+      );
+      const { wish, wishlist } = fixture as WishlistFixture;
+      const sharedWish = { title: wish.title, description };
+
+      const recipientContext = await openContext({
+        storageState: SHARED_PARSE_MEMBER_2_STATE,
+        viewport: MOBILE_VIEWPORT,
+      });
+      await routeLinkImages(recipientContext);
+      const recipientPage = await recipientContext.newPage();
+
+      let link: SecretLink = { url: '' };
+      let publicResponse: { status: number; contentType: string; body: Buffer } | null = null;
+
+      for (const language of ['ru', 'en'] as const) {
+        const tr = (key: string) => translate(language, key);
+        const access = page.getByRole('region', { name: tr('wishlists.access.title') });
+        const linkButton = (key: string) =>
+          access.getByRole('button', { name: tr(`wishlists.access.link.${key}`), exact: true });
+
+        await test.step(`${language}: блок «Доступ» — панель ссылки, строка получателя, кнопки ссылки, диалоги`, async () => {
+          await routeProfileLanguage(page, language);
+          await page.goto(`/wishlists/${wishlist.id}`);
+          await expect(page.locator('html')).toHaveAttribute('lang', language);
+          await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+
+          if (language === 'ru') {
+            await linkButton('issue').click();
+            link = await readSecretLink(page, tr('wishlists.access.link.panelLink'));
+            await expectNoHorizontalScroll(page);
+            await linkButton('close').click();
+          }
+          await expect(
+            access.getByText(tr('wishlists.access.link.active'), { exact: true }),
+          ).toBeVisible();
+
+          const recipientRow = access.getByRole('listitem').filter({
+            has: page.getByRole('button', { name: tr('wishlists.access.revoke'), exact: true }),
+            hasText: parseMember2.displayName,
+          });
+          await expect(recipientRow).toHaveCount(1);
+          await expectRowButtonFits(
+            recipientRow,
+            recipientRow.getByText(parseMember2.displayName, { exact: true }),
+            tr('wishlists.access.revoke'),
+          );
+          const linkRow = access
+            .locator('p')
+            .filter({
+              has: page.getByRole('button', {
+                name: tr('wishlists.access.link.reissue'),
+                exact: true,
+              }),
+            })
+            .filter({
+              has: page.getByRole('button', {
+                name: tr('wishlists.access.link.revoke'),
+                exact: true,
+              }),
+            });
+          await expect(linkRow).toHaveCount(1);
+          await expectRowButtonFits(
+            linkRow,
+            linkButton('revoke'),
+            tr('wishlists.access.link.reissue'),
+          );
+          await expectRowButtonFits(
+            linkRow,
+            linkButton('reissue'),
+            tr('wishlists.access.link.revoke'),
+          );
+          await expectNoHorizontalScroll(page);
+
+          for (const [open, title, cancel] of [
+            ['reissue', 'reissueConfirmTitle', 'reissueCancel'],
+            ['revoke', 'revokeConfirmTitle', 'revokeCancel'],
+          ] as const) {
+            await linkButton(open).click();
+            const dialog = page.getByRole('alertdialog', {
+              name: tr(`wishlists.access.link.${title}`),
+            });
+            await expect(dialog).toBeVisible();
+            await expectNoHorizontalScroll(page);
+            await dialog
+              .getByRole('button', { name: tr(`wishlists.access.link.${cancel}`), exact: true })
+              .click();
+            await expect(dialog).toHaveCount(0);
+          }
+        });
+
+        await test.step(`${language}: «Открытые мне» с вишлистом; открытый вишлист с раскрытым описанием`, async () => {
+          await routeProfileLanguage(recipientPage, language);
+          await recipientPage.goto('/shared');
+          await expect(recipientPage.locator('html')).toHaveAttribute('lang', language);
+          await expect(
+            listItems(recipientPage).getByRole('link', { name: wishlist.title, exact: true }),
+          ).toBeVisible();
+          await expectNoHorizontalScroll(recipientPage);
+
+          await recipientPage.goto(`/shared/${wishlist.id}`);
+          await expect(
+            recipientPage.getByRole('heading', { level: 1, name: wishlist.title }),
+          ).toBeVisible();
+          await expectDescriptionToggleFits(recipientPage, sharedWish, language);
+          await expectNoHorizontalScroll(recipientPage);
+        });
+
+        await test.step(`${language}: «/s» по ссылке с раскрытым описанием; «/s#abc» — «ссылка недействительна»`, async () => {
+          const guestContext = await openContext({
+            locale: language === 'ru' ? 'ru-RU' : 'en-US',
+            viewport: MOBILE_VIEWPORT,
+          });
+          await routeLinkImages(guestContext);
+          if (publicResponse) {
+            const replay = publicResponse;
+            await guestContext.route(`**${PUBLIC_WISHLIST_PATH}*`, async (route) => {
+              replayed += 1;
+              await route.fulfill({
+                status: replay.status,
+                contentType: replay.contentType,
+                body: replay.body,
+              });
+            });
+          }
+          const guestPage = await guestContext.newPage();
+          guestPage.on('request', (request) => {
+            if (new URL(request.url()).pathname === PUBLIC_WISHLIST_PATH) publicRequests += 1;
+          });
+          const response = guestPage.waitForResponse(
+            (candidate) => new URL(candidate.url()).pathname === PUBLIC_WISHLIST_PATH,
+          );
+          await openSecretLink(guestPage, link);
+          const received = await response;
+          expect(received.status(), 'ответ G-1').toBe(200);
+          publicResponse ??= {
+            status: received.status(),
+            contentType: received.headers()['content-type'] ?? 'application/json',
+            body: await received.body(),
+          };
+          await expect(guestPage.locator('html')).toHaveAttribute('lang', language);
+          await expect(
+            guestPage.getByRole('heading', { level: 1, name: wishlist.title }),
+          ).toBeVisible();
+          await expectDescriptionToggleFits(guestPage, sharedWish, language);
+          await expectNoHorizontalScroll(guestPage);
+
+          await openSecretLink(guestPage, { url: `${new URL(link.url).origin}/s#abc` });
+          await expect(
+            guestPage.getByRole('heading', { level: 1, name: tr('guest.invalid.title') }),
+          ).toBeVisible();
+          await expectNoHorizontalScroll(guestPage);
+          await guestPage.waitForLoadState('networkidle');
+        });
+      }
+
+      expect(
+        publicRequests - replayed,
+        'R-20: запросов G-1 до API за сценарий T071',
+      ).toBeLessThanOrEqual(1);
+    } finally {
+      await deleteWishlistFixture(page, fixture);
+    }
+  });
+});
+
+// Строка желания получателя и гостя: кнопка раскрытия описания целиком до и после раскрытия
+// (P-18); описание из 2000 символов раскрыто на месте полностью (FR-011).
+async function expectDescriptionToggleFits(
+  page: Page,
+  wish: { title: string; description: string },
+  language: Language,
+) {
+  const tr = (key: string) => translate(language, key);
+  const row = listItems(page).filter({ hasText: wish.title });
+  await expect(row).toHaveCount(1);
+  const titleText = row.getByText(wish.title, { exact: true });
+  await expectRowButtonFits(row, titleText, tr('shared.wish.showDescription'));
+  await row.getByRole('button', { name: tr('shared.wish.showDescription'), exact: true }).click();
+  const hide = row.getByRole('button', { name: tr('shared.wish.hideDescription'), exact: true });
+  await expect(hide).toHaveAttribute('aria-expanded', 'true');
+  const description = row.getByText(wish.description, { exact: true });
+  await expect(description).toBeVisible();
+  expect(
+    (
+      await description.evaluate(
+        (element) => (element as unknown as { textContent: string | null }).textContent ?? '',
+      )
+    ).length,
+    'описание раскрыто целиком',
+  ).toBe(LONG_DESCRIPTION_LENGTH);
+  await expectRowButtonFits(row, titleText, tr('shared.wish.hideDescription'));
+}

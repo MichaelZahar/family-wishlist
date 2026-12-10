@@ -14,6 +14,12 @@ import {
   type TestUser,
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import {
+  KEPT_TITLE,
+  MIXED_TITLE,
+  MIXED_TITLE_CLEAN,
+  ONLY_INVISIBLE,
+} from '../../test/invisible.js';
 
 // F4 T059, EV-2. Источник: specs/003-wishlists/tasks.md T059; spec.md US5, Edge Cases, FR-028,
 // FR-029, FR-031…FR-033, FR-045, FR-049; contracts/api.md EV-2, «Общие правила», «Примеры ошибок
@@ -375,6 +381,40 @@ describe('F4 T059 EV-2 POST /api/events', () => {
         // Контроль: отказ дан проверкой Origin, а не отсутствием роута.
         expectCreated(await postEvent(BIRTHDAY, { cookie }));
         expect(await eventCount()).toBe(1);
+      },
+    );
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 3, 5),
+  // FR-043…FR-045, AC-18; contracts/api.md, «Невидимые символы» (`title` события); research.md R-16.
+  describe('F5 T059: невидимые символы в названии события (FR-043…FR-045, AC-18)', () => {
+    it('F5 T059 AC-18, US6 сценарий 3, FR-043: EV-2 с названием "А U+202E Б U+200B В" → "АБВ"; в БД так же', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(await postEvent({ ...BIRTHDAY, title: MIXED_TITLE }, { cookie }));
+
+      expect(body.title).toBe(MIXED_TITLE_CLEAN);
+      const [row] = await ctx.db.select().from(event).where(eq(event.id, body.id));
+      expect(row?.title).toBe(MIXED_TITLE_CLEAN);
+    });
+
+    it('F5 T059 FR-044: EV-2 — эмодзи «семья» (U+200D внутри), U+200C, U+00AD в названии сохраняются без изменений', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(await postEvent({ ...BIRTHDAY, title: KEPT_TITLE }, { cookie }));
+
+      expect(body.title).toBe(KEPT_TITLE);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 FR-045: EV-2 с названием — %s → 400 [{ title, too_small }]; строк нет',
+      async (_title, title) => {
+        const { cookie } = await actor();
+
+        expectFields(await postEvent({ ...BIRTHDAY, title }, { cookie }), [
+          { path: 'title', code: 'too_small' },
+        ]);
+        expect(await eventCount()).toBe(0);
       },
     );
   });

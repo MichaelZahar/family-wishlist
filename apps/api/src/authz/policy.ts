@@ -23,10 +23,34 @@ export type Action =
   | 'wishlist.view'
   | 'wishlist.edit'
   | 'event.view'
-  | 'event.edit';
+  | 'event.edit'
+  | 'wishlistAccess.view'
+  | 'wishlistShare.edit'
+  | 'shareLink.edit';
 
-// Таблица прав — данные: строка = действие, значение = роли, которым оно разрешено.
-const PERMISSIONS: Record<Action, readonly Role[]> = {
+declare const guestBrand: unique symbol;
+
+// Субъект «гость» — третий тип субъекта (ADR-005, ADR-009; specs/006-wishlist-access/research.md, R-2).
+// Брендированный тип: единственный конструктор вне тестов — resolveGuest
+// (apps/api/src/modules/public/guest.ts, S-5). Actor не меняется: поля kind у пользователя нет.
+export type Guest = {
+  readonly kind: 'guest';
+  readonly shareLinkId: string;
+  readonly wishlistId: string;
+  readonly familyId: string;
+  readonly [guestBrand]: true;
+};
+
+export type Subject = Actor | Guest;
+
+export function isGuest(subject: Subject): subject is Guest {
+  return 'kind' in subject && subject.kind === 'guest';
+}
+
+type SubjectKey = Role | 'guest';
+
+// Таблица прав — данные: строка = действие, значение = роли и 'guest', которым оно разрешено.
+const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   'member.list': ['member', 'admin'],
   'invitation.create': ['admin'],
   'invitation.list': ['admin'],
@@ -37,18 +61,27 @@ const PERMISSIONS: Record<Action, readonly Role[]> = {
   'wishPool.edit': ['member', 'admin'],
   // Вишлисты, события: столбец «Владелец». Чужой профиль вне области ownProfile — 404
   // (specs/003-wishlists/research.md, R-1, R-22).
-  'wishlist.view': ['member', 'admin'],
+  // F5 R-2: «Видеть вишлист», «Видеть событие открытого вишлиста», «Видеть желание внутри открытого
+  // вишлиста» — столбец «Гость» ✅: только G-1, только вишлист своей ссылки (область guestWishlist).
+  'wishlist.view': ['member', 'admin', 'guest'],
   'wishlist.edit': ['member', 'admin'],
   'event.view': ['member', 'admin'],
   'event.edit': ['member', 'admin'],
+  // F5 R-2: «Видеть получателей и ссылку вишлиста», «Открыть пользователю / отозвать»,
+  // «Создать / отозвать ссылку» — столбец «Владелец»; вишлист вне области ownProfile — 404.
+  'wishlistAccess.view': ['member', 'admin'],
+  'wishlistShare.edit': ['member', 'admin'],
+  'shareLink.edit': ['member', 'admin'],
 };
 
-export function can(actor: Actor, action: Action): boolean {
-  return PERMISSIONS[action].includes(actor.role);
+export function can(subject: Subject, action: Action): boolean {
+  const key: SubjectKey = isGuest(subject) ? 'guest' : subject.role;
+
+  return PERMISSIONS[action].includes(key);
 }
 
-export function assertCan(actor: Actor, action: Action): void {
-  if (!can(actor, action)) {
+export function assertCan(subject: Subject, action: Action): void {
+  if (!can(subject, action)) {
     throw new AppError('FORBIDDEN');
   }
 }
@@ -80,4 +113,38 @@ export type ProfileScope = {
 
 export function ownProfile(actor: Actor): ProfileScope {
   return { familyId: actor.familyId, profileId: actor.profileId } as ProfileScope;
+}
+
+declare const recipientScopeBrand: unique symbol;
+
+// Область поиска вишлистов, открытых пользователю: строки wishlist_share профиля актора
+// (specs/006-wishlist-access/research.md, R-2). Отдельный бренд: область владельца ownProfile
+// сюда не подставляется. Репозиторий SH-1, SH-2 принимает её первым аргументом.
+export type RecipientScope = {
+  readonly familyId: string;
+  readonly profileId: string;
+  readonly [recipientScopeBrand]: true;
+};
+
+export function recipientOf(actor: Actor): RecipientScope {
+  return { familyId: actor.familyId, profileId: actor.profileId } as RecipientScope;
+}
+
+declare const guestWishlistScopeBrand: unique symbol;
+
+// Область гостя: только вишлист активной ссылки, по которой установлен субъект (R-2, R-4).
+// Репозиторий G-1 принимает её первым аргументом.
+export type GuestWishlistScope = {
+  readonly familyId: string;
+  readonly wishlistId: string;
+  readonly shareLinkId: string;
+  readonly [guestWishlistScopeBrand]: true;
+};
+
+export function guestWishlist(guest: Guest): GuestWishlistScope {
+  return {
+    familyId: guest.familyId,
+    wishlistId: guest.wishlistId,
+    shareLinkId: guest.shareLinkId,
+  } as GuestWishlistScope;
 }

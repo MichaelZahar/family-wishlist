@@ -4,7 +4,16 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { ApiError } from '../api/client';
 import i18n from '../i18n';
-import { fieldErrorText, findAlert, localDay, text, type Language } from '../test/page';
+import {
+  fieldErrorText,
+  findAlert,
+  INVISIBLE_MIXED,
+  INVISIBLE_MIXED_CLEAN,
+  INVISIBLE_ONLY,
+  localDay,
+  text,
+  type Language,
+} from '../test/page';
 import { renderWithProviders } from '../test/render';
 import { EventForm } from './EventForm';
 
@@ -284,5 +293,45 @@ describe('EventForm', () => {
         expect(fieldErrorText(await findTitle(language))).toBeUndefined();
       },
     );
+  });
+});
+
+// F5 T061 · User Story 6, невидимые символы (specs/006-wishlist-access/spec.md FR-043…FR-045;
+// contracts/api.md, «Невидимые символы»; research.md R-16; AC-18): название события —
+// `eventTitleSchema` (= `wishTitleSchema`); форма отправляет результат `eventInputSchema`.
+describe('EventForm F5 T061: невидимые символы (FR-043…FR-045)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(INVISIBLE_ONLY)(
+    'F5 T061 FR-045: название события только из символов FR-043 (%s) — events.form.errors.titleRequired под полем, запроса нет',
+    async (_name, value) => {
+      const { onSubmit, fetchMock } = renderForm();
+      await fill({ type: 'custom', title: value, date: FUTURE });
+      await submit();
+
+      await expectFieldError(await findTitle(), 'events.form.errors.titleRequired');
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('F5 T061 AC-18, FR-043, US6 сценарий 3: название события «А{U+202E}Б{U+200B}В» уходит как «АБВ»', async () => {
+    const { onSubmit } = renderForm();
+    await fill({ type: 'custom', title: INVISIBLE_MIXED, date: FUTURE });
+    await setYearly(false);
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({
+      type: 'custom',
+      title: INVISIBLE_MIXED_CLEAN,
+      date: FUTURE,
+      yearly: false,
+    });
+    expect(fieldErrorText(await findTitle())).toBeUndefined();
   });
 });

@@ -7,11 +7,18 @@ import {
   type WishlistPoolResponse,
   type WishlistWishesResponse,
 } from '@family-wishlist/shared';
-import { and, asc, count, desc, eq, exists, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import type { ProfileScope } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
-import { event, wish, wishlist, wishlistItem } from '../../db/schema/index.js';
+import {
+  event,
+  shareLink,
+  wish,
+  wishlist,
+  wishlistItem,
+  wishlistShare,
+} from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
 import { isPastOneTime } from '../events/dates.js';
 import {
@@ -33,6 +40,8 @@ import { encodePositionCursor } from './cursor.js';
 // Каждый метод принимает ProfileScope первым аргументом и фильтрует по family_id и владельцу
 // (C5, I-2). family_id и владелец новых строк — только из scope (I-1). Каждый подзапрос
 // к wishlist_item фильтрует wishlist_item.family_id = scope.familyId (C5, R-6, R-15).
+
+type Executor = Db | Tx;
 
 export type WishlistInputValues = {
   title: string;
@@ -61,19 +70,56 @@ function eventOfWishlist(scope: ProfileScope) {
   );
 }
 
+// F5 R-10, FR-007: пометка «Открыт» — есть доступ пользователю (wishlist_share_pkey) или активная
+// ссылка (share_link_active_uidx). Подзапросы фильтруют family_id области (C5); получатели и ссылка
+// в ответ не попадают. Подзапросы — через построитель: внешний столбец квалифицирован
+// ("wishlist"."id") независимо от JOIN запроса. В sql-шаблоне списка SELECT запроса из одной
+// таблицы Drizzle пишет "id" без таблицы — внутри подзапроса это id его строки (F5 US1-1).
+function isOpenOf(qb: Executor, scope: ProfileScope) {
+  return or(
+    exists(
+      qb
+        .select({ wishlistId: wishlistShare.wishlistId })
+        .from(wishlistShare)
+        .where(
+          and(
+            eq(wishlistShare.wishlistId, wishlist.id),
+            eq(wishlistShare.familyId, scope.familyId),
+          ),
+        ),
+    ),
+    exists(
+      qb
+        .select({ id: shareLink.id })
+        .from(shareLink)
+        .where(
+          and(
+            eq(shareLink.wishlistId, wishlist.id),
+            isNull(shareLink.revokedAt),
+            eq(shareLink.familyId, scope.familyId),
+          ),
+        ),
+    ),
+  )!.mapWith(Boolean);
+}
+
 // Поля ответа: без familyId, ownerProfileId (C13, R-17). Вложенный объект LEFT JOIN Drizzle
 // возвращает null, если у вишлиста нет события области.
-const wishlistColumns = {
-  id: wishlist.id,
-  title: wishlist.title,
-  createdAt: wishlist.createdAt,
-  event: eventColumns,
-};
+function wishlistColumns(qb: Executor, scope: ProfileScope) {
+  return {
+    id: wishlist.id,
+    title: wishlist.title,
+    createdAt: wishlist.createdAt,
+    isOpen: isOpenOf(qb, scope),
+    event: eventColumns,
+  };
+}
 
 function toWishlist(row: {
   id: string;
   title: string;
   createdAt: Date;
+  isOpen: boolean;
   event: EventRow | null;
 }): Wishlist {
   return {
@@ -81,13 +127,14 @@ function toWishlist(row: {
     title: row.title,
     event: row.event ? toEvent(row.event) : null,
     createdAt: row.createdAt.toISOString(),
+    isOpen: row.isOpen,
   };
 }
 
 // L-1 (R-4): все вишлисты области, ≤ 50 по D-15; createdAt по убыванию, при равенстве — id.
 async function listWishlists(db: Db, scope: ProfileScope): Promise<Wishlist[]> {
   const rows = await db
-    .select(wishlistColumns)
+    .select(wishlistColumns(db, scope))
     .from(wishlist)
     .leftJoin(event, eventOfWishlist(scope))
     .where(wishlistInScope(scope))
@@ -104,7 +151,7 @@ async function findWishlist(
   wishlistId: string,
 ): Promise<Wishlist | null> {
   const [row] = await db
-    .select(wishlistColumns)
+    .select(wishlistColumns(db, scope))
     .from(wishlist)
     .leftJoin(event, eventOfWishlist(scope))
     .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
@@ -150,7 +197,7 @@ function checkEventDate(found: Event, currentEventId: string | null, now: Date):
 
 async function readWishlist(tx: Tx, scope: ProfileScope, wishlistId: string): Promise<Wishlist> {
   const [row] = await tx
-    .select(wishlistColumns)
+    .select(wishlistColumns(tx, scope))
     .from(wishlist)
     .leftJoin(event, eventOfWishlist(scope))
     .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
@@ -316,12 +363,19 @@ async function poolPage(
   const rows = await db
     .select({
       ...wishColumns,
-      inWishlist: sql<boolean>`EXISTS (
-        SELECT 1 FROM ${wishlistItem} AS wi
-        WHERE wi.wishlist_id = ${wishlistId}::uuid
-          AND wi.wish_id = ${wish.id}
-          AND wi.family_id = ${scope.familyId}::uuid
-      )`,
+      // Подзапрос через построитель: столбец желания — "wish"."id" (F4 R-15, F5 US1-2).
+      inWishlist: exists(
+        db
+          .select({ wishId: wishlistItem.wishId })
+          .from(wishlistItem)
+          .where(
+            and(
+              eq(wishlistItem.wishlistId, wishlistId),
+              eq(wishlistItem.wishId, wish.id),
+              eq(wishlistItem.familyId, scope.familyId),
+            ),
+          ),
+      ).mapWith(Boolean),
     })
     .from(wish)
     .where(and(wishInScope(scope), cursor ? afterPoolCursor(cursor) : undefined))

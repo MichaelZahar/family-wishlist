@@ -6,15 +6,29 @@
 
 export type RouteMethod = string;
 
-export type ListedRoute = { method: RouteMethod; url: string };
+// `config`, `preHandler`, `schema` — опции роута так, как их передал код продукта (до хуков
+// плагинов): тесты F5 проверяют `config.session`, общий обработчик лимита и схему тела
+// (specs/006-wishlist-access/tasks.md T037, T041, T043).
+export type ListedRoute = {
+  method: RouteMethod;
+  url: string;
+  config?: unknown;
+  preHandler?: unknown;
+  schema?: unknown;
+};
+
+type RouteOptionsSeen = {
+  method: string | string[];
+  url: string;
+  config?: unknown;
+  preHandler?: unknown;
+  schema?: unknown;
+};
 
 // Минимум интерфейса Fastify: подходит и `buildApp`, и голый `Fastify()`.
 export type RouteSource = {
   ready(): PromiseLike<unknown>;
-  addHook(
-    name: 'onRoute',
-    hook: (route: { method: string | string[]; url: string }) => void,
-  ): unknown;
+  addHook(name: 'onRoute', hook: (route: RouteOptionsSeen) => void): unknown;
 };
 
 const recorded = new WeakMap<object, ListedRoute[]>();
@@ -25,9 +39,14 @@ export function recordRoutes<App extends RouteSource>(app: App): App {
   const routes: ListedRoute[] = [];
 
   recorded.set(app, routes);
-  app.addHook('onRoute', ({ method, url }) => {
+  app.addHook('onRoute', ({ method, url, config, preHandler, schema }) => {
+    // Копия массива: плагины (`@fastify/rate-limit`) дописывают свои обработчики позже.
+    const handlers: unknown = Array.isArray(preHandler)
+      ? [...(preHandler as unknown[])]
+      : preHandler;
+
     for (const item of Array.isArray(method) ? method : [method]) {
-      routes.push({ method: item, url });
+      routes.push({ method: item, url, config, preHandler: handlers, schema });
     }
   });
 

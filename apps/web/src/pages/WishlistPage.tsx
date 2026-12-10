@@ -13,6 +13,7 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EventDate } from '../components/EventDate';
 import { Price } from '../components/Price';
+import { WishlistAccess } from '../components/WishlistAccess';
 import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
@@ -172,6 +173,8 @@ export function WishlistPage() {
           </button>
         </p>
       )}
+      {/* F5: блок «Доступ» — получатели и открытие участникам (specs/006-wishlist-access). */}
+      <WishlistAccess wishlistId={wishlistId} />
       <p className="form-footer">
         <Link to="/wishlists">{t('wishlists.view.backToList')}</Link>
       </p>
