@@ -20,6 +20,7 @@ import {
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
+import { MIXED_TITLE, MIXED_TITLE_CLEAN, ONLY_INVISIBLE, ZWSP } from '../../test/invisible.js';
 
 // F4 T053, L-4 без события. Источник: specs/003-wishlists/tasks.md T053; spec.md US4 (сценарии 1, 4),
 // FR-005, FR-022, FR-023, FR-040…FR-042, FR-045; contracts/api.md L-4, «Общие правила»,
@@ -118,6 +119,8 @@ describe('F4 T053 L-4 PUT /api/wishlists/:wishlistId без события', () 
         title: 'Новое название',
         event: null,
         createdAt: '2026-05-01T10:20:30.456Z',
+        // F5 T015, R-10: без доступов и ссылок вишлист не открыт.
+        isOpen: false,
       });
       expect(response.headers['cache-control']).toBe('no-store');
       expect((await row(list.id))?.title).toBe('Новое название');
@@ -368,6 +371,76 @@ describe('F4 T053 L-4 PUT /api/wishlists/:wishlistId без события', () 
 
         // Контроль: отказ дан проверкой Origin, а не отсутствием роута.
         expectUpdated(await putWishlist(list.id, { title: 'Origin' }, { cookie }));
+      },
+    );
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 3, 5),
+  // FR-043…FR-045, AC-18; contracts/api.md, «Невидимые символы» (`title` вишлиста, `title` события
+  // в `newEvent`); research.md R-16.
+  describe('F5 T059: невидимые символы в названии вишлиста и newEvent (FR-043…FR-045, AC-18)', () => {
+    it('F5 T059 AC-18, US6 сценарий 3, FR-043: L-4 с названием "А U+202E Б U+200B В" → "АБВ"; в БД так же', async () => {
+      const { owner, cookie } = await actor();
+      const list = await createWishlist(ctx, { ...owner, title: 'Старое название' });
+
+      const body = expectUpdated(await putWishlist(list.id, { title: MIXED_TITLE }, { cookie }));
+
+      expect(body.title).toBe(MIXED_TITLE_CLEAN);
+      expect((await row(list.id))?.title).toBe(MIXED_TITLE_CLEAN);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 FR-045: L-4 с названием — %s → 400 [{ title, too_small }]; БД без изменений',
+      async (_title, title) => {
+        const { owner, cookie } = await actor();
+        const list = await createWishlist(ctx, owner);
+        const before = await dbSnapshot(ctx.db);
+
+        expectFields(await putWishlist(list.id, { title }, { cookie }), [
+          { path: 'title', code: 'too_small' },
+        ]);
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
+      },
+    );
+
+    it('F5 T059 AC-18, US6 сценарий 3: L-4 с newEvent.title "А U+202E Б U+200B В" → событие "АБВ"', async () => {
+      const { owner, cookie } = await actor();
+      const list = await createWishlist(ctx, owner);
+
+      const body = expectUpdated(
+        await putWishlist(
+          list.id,
+          {
+            title: `Праздник${ZWSP}`,
+            newEvent: { type: 'birthday', title: MIXED_TITLE, date: '1990-06-15', yearly: true },
+          },
+          { cookie },
+        ),
+      );
+
+      expect(body.title).toBe('Праздник');
+      expect(body.event?.title).toBe(MIXED_TITLE_CLEAN);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 FR-045: L-4 с newEvent.title — %s → 400 [{ newEvent.title, too_small }]; БД без изменений',
+      async (_title, title) => {
+        const { owner, cookie } = await actor();
+        const list = await createWishlist(ctx, owner);
+        const before = await dbSnapshot(ctx.db);
+
+        expectFields(
+          await putWishlist(
+            list.id,
+            {
+              title: 'Праздник',
+              newEvent: { type: 'birthday', title, date: '1990-06-15', yearly: true },
+            },
+            { cookie },
+          ),
+          [{ path: 'newEvent.title', code: 'too_small' }],
+        );
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
       },
     );
   });

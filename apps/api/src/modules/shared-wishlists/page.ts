@@ -1,0 +1,215 @@
+import {
+  WISHLIST_WISHES_PAGE_SIZE,
+  type SharedWish,
+  type SharedWishlistPage,
+} from '@family-wishlist/shared';
+import { and, asc, eq, exists, gt, isNull, ne, type SQL } from 'drizzle-orm';
+
+import type { GuestWishlistScope, RecipientScope } from '../../authz/policy.js';
+import type { Db } from '../../db/client.js';
+import {
+  event,
+  profile,
+  shareLink,
+  wish,
+  wishlist,
+  wishlistItem,
+  wishlistShare,
+} from '../../db/schema/index.js';
+import { encodePositionCursor } from '../wishlists/cursor.js';
+
+// Страница открытого вишлиста — общая для SH-2 (получатель) и G-1 (гость)
+// (specs/006-wishlist-access/research.md, R-11, R-12; S-4). Экспортируемые функции принимают только
+// брендированную область authz: recipientOf(actor) вместе с wishlistId либо guestWishlist(guest).
+// Условие доступа — в SQL заголовка и в SQL желаний: ошибка вызывающего роута не открывает
+// вишлист вне области. Ответ — без id вишлиста, получателей, ссылки, isOpen, parseStatus,
+// createdAt и данных о бронях (FR-013, FR-026, FR-040, C13).
+
+// Условие доступа над строкой wishlist; строится только из брендированной области ниже.
+// Подзапросы — через построитель: столбцы квалифицируются именем таблицы (в sql-шаблоне Drizzle
+// пишет столбец без таблицы, и внутри подзапроса он указал бы на таблицу подзапроса).
+type Access = { readonly familyId: string; readonly condition: SQL };
+
+// and() с аргументами всегда даёт SQL; пустое условие сняло бы фильтр доступа — отказ, не запрос.
+function accessCondition(condition: SQL | undefined): SQL {
+  if (!condition) throw new Error('shared-wishlists: пустое условие доступа');
+
+  return condition;
+}
+
+// Получатель: вишлист семьи актора с доступом профиля актора по (wishlist_id, family_id,
+// recipient_profile_id) (R-2). Свой вишлист — на L-3: доступа владельцу L-12 не создаёт (D-07).
+function recipientAccess(db: Db, scope: RecipientScope, wishlistId: string): Access {
+  return {
+    familyId: scope.familyId,
+    condition: accessCondition(
+      and(
+        eq(wishlist.id, wishlistId),
+        eq(wishlist.familyId, scope.familyId),
+        ne(wishlist.ownerProfileId, scope.profileId),
+        exists(
+          db
+            .select({ wishlistId: wishlistShare.wishlistId })
+            .from(wishlistShare)
+            .where(
+              and(
+                eq(wishlistShare.wishlistId, wishlist.id),
+                eq(wishlistShare.familyId, wishlist.familyId),
+                eq(wishlistShare.familyId, scope.familyId),
+                eq(wishlistShare.recipientProfileId, scope.profileId),
+              ),
+            ),
+        ),
+      ),
+    ),
+  };
+}
+
+// Гость: вишлист активной ссылки, по которой установлен субъект (R-2, R-4).
+function guestAccess(db: Db, scope: GuestWishlistScope): Access {
+  return {
+    familyId: scope.familyId,
+    condition: accessCondition(
+      and(
+        eq(wishlist.id, scope.wishlistId),
+        eq(wishlist.familyId, scope.familyId),
+        exists(
+          db
+            .select({ id: shareLink.id })
+            .from(shareLink)
+            .where(
+              and(
+                eq(shareLink.id, scope.shareLinkId),
+                eq(shareLink.wishlistId, wishlist.id),
+                eq(shareLink.familyId, wishlist.familyId),
+                isNull(shareLink.revokedAt),
+              ),
+            ),
+        ),
+      ),
+    ),
+  };
+}
+
+// Заголовок: название, текущее имя владельца (FR-032), событие вишлиста владельца той же семьи
+// без id, type, createdAt (✅ Q-59, D-13). Нет доступа — null.
+async function readHeader(db: Db, access: Access): Promise<SharedWishlistPage['wishlist'] | null> {
+  const [row] = await db
+    .select({
+      title: wishlist.title,
+      ownerDisplayName: profile.displayName,
+      event: { title: event.title, date: event.date, yearly: event.yearly },
+    })
+    .from(wishlist)
+    .innerJoin(
+      profile,
+      and(eq(profile.id, wishlist.ownerProfileId), eq(profile.familyId, wishlist.familyId)),
+    )
+    .leftJoin(
+      event,
+      and(
+        eq(event.id, wishlist.eventId),
+        eq(event.familyId, wishlist.familyId),
+        eq(event.profileId, wishlist.ownerProfileId),
+      ),
+    )
+    .where(access.condition)
+    .limit(1);
+
+  return row ?? null;
+}
+
+// Валюту в БД ограничивает CHECK, список — sharedWishSchema при сериализации ответа.
+function toSharedWish(row: Omit<SharedWish, 'currency'> & { currency: string | null }): SharedWish {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    url: row.url,
+    price: row.price,
+    currency: row.currency as SharedWish['currency'],
+    imageUrl: row.imageUrl,
+    store: row.store,
+  };
+}
+
+// Желания вишлиста в порядке position, ≤ 50; удалённые из пула не показываются (D-09, F4 R-12).
+// С курсором — строки с position больше курсора; значение — параметр запроса (R-11).
+async function readWishes(
+  db: Db,
+  access: Access,
+  afterPosition: number | undefined,
+): Promise<Pick<SharedWishlistPage, 'wishes' | 'nextCursor'>> {
+  const rows = await db
+    .select({
+      id: wish.id,
+      title: wish.title,
+      description: wish.description,
+      url: wish.url,
+      price: wish.price,
+      currency: wish.currency,
+      imageUrl: wish.imageUrl,
+      store: wish.store,
+      position: wishlistItem.position,
+    })
+    .from(wishlistItem)
+    .innerJoin(
+      wishlist,
+      and(eq(wishlist.id, wishlistItem.wishlistId), eq(wishlist.familyId, wishlistItem.familyId)),
+    )
+    .innerJoin(
+      wish,
+      and(
+        eq(wish.id, wishlistItem.wishId),
+        eq(wish.familyId, wishlistItem.familyId),
+        eq(wish.ownerProfileId, wishlist.ownerProfileId),
+        isNull(wish.deletedAt),
+      ),
+    )
+    .where(
+      and(
+        eq(wishlistItem.familyId, access.familyId),
+        access.condition,
+        afterPosition === undefined ? undefined : gt(wishlistItem.position, afterPosition),
+      ),
+    )
+    .orderBy(asc(wishlistItem.position))
+    .limit(WISHLIST_WISHES_PAGE_SIZE + 1);
+
+  const page = rows.slice(0, WISHLIST_WISHES_PAGE_SIZE);
+  const last = page.at(-1);
+  const nextCursor =
+    rows.length > WISHLIST_WISHES_PAGE_SIZE && last ? encodePositionCursor(last.position) : null;
+
+  return { wishes: page.map(toSharedWish), nextCursor };
+}
+
+async function readPage(
+  db: Db,
+  access: Access,
+  afterPosition: number | undefined,
+): Promise<SharedWishlistPage | null> {
+  const header = await readHeader(db, access);
+  if (!header) return null;
+
+  return { wishlist: header, ...(await readWishes(db, access, afterPosition)) };
+}
+
+// SH-2: вишлист, открытый профилю актора. Нет доступа, чужой, несуществующий — null (404).
+export function recipientWishlistPage(
+  db: Db,
+  scope: RecipientScope,
+  wishlistId: string,
+  afterPosition?: number,
+): Promise<SharedWishlistPage | null> {
+  return readPage(db, recipientAccess(db, scope, wishlistId), afterPosition);
+}
+
+// G-1: вишлист активной ссылки гостя. Ссылка отозвана, вишлист удалён — null (404).
+export function guestWishlistPage(
+  db: Db,
+  scope: GuestWishlistScope,
+  afterPosition?: number,
+): Promise<SharedWishlistPage | null> {
+  return readPage(db, guestAccess(db, scope), afterPosition);
+}

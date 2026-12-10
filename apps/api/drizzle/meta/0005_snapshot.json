@@ -1,5 +1,5 @@
 {
-  "id": "66cf5aba-c4e7-4a71-901b-5a75fff3ecac",
+  "id": "9e9d14f8-a61b-4298-bb8b-d620161395e6",
   "prevId": "2a395c7a-5cc9-4c23-8d4c-5dcccf3f86d1",
   "version": "7",
   "dialect": "postgresql",
@@ -679,11 +679,11 @@
           "name": "created_by_profile_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp (3) with time zone",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
@@ -775,7 +775,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "no action",
           "onUpdate": "no action"
         },
         "family_invitation_used_by_profile_id_profile_id_fk": {
@@ -788,7 +788,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -912,7 +912,16 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "profile_id_family_uidx": {
+          "name": "profile_id_family_uidx",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "family_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "profile_adult_xor_managed_check": {

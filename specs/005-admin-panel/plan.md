@@ -22,7 +22,7 @@ admin меняет роль участника, удаляет участник�
 | E-11 `PUT …/:profileId/role`, E-12 `DELETE …/:profileId`, E-13 `PATCH /family`; `409 LAST_ADMIN`                                                                 | R-5, R-7           |
 | Действия `member.changeRole`, `member.remove`, `family.rename`; E-6 — `invitation.list`                                                                          | R-6                |
 | История: объединение по `status`, имена на момент запроса, курсор F2, `created_at` → `timestamptz(3)`                                                            | R-8                |
-| Миграция `0005`: `created_by_profile_id` NULL, FK `SET NULL` × 2                                                                                                 | R-9                |
+| Миграция `0007_next_forge`: `created_by_profile_id` NULL, FK `SET NULL` × 2                                                                                      | R-9                |
 | FR-036 F1 заменён FR-041: правки спеки и контракта F1 внесены; тесты и e2e F1 — задачами                                                                         | R-10               |
 | Глобальный `401` → `/login` в web                                                                                                                                | R-11               |
 | e2e — одна отдельная семья: 1 × E-1, 1 × E-10                                                                                                                    | R-12               |
@@ -34,7 +34,7 @@ admin меняет роль участника, удаляет участник�
 
 **Primary Dependencies**: Fastify 5 + `fastify-type-provider-zod`, zod 4.6, Drizzle ORM 0.45.4, Better Auth 1.7.23 (плагин `organization`); React 19, TanStack Query 5, i18next. Новых зависимостей нет
 
-**Storage**: PostgreSQL 17; `family_invitation` — две FK `ON DELETE SET NULL`, `created_by_profile_id` NULL, `created_at` `timestamptz(3)`; миграция `apps/api/drizzle/0005_*.sql` (`data-model.md`)
+**Storage**: PostgreSQL 17; `family_invitation` — две FK `ON DELETE SET NULL`, `created_by_profile_id` NULL, `created_at` `timestamptz(3)`; миграция `apps/api/drizzle/0007_next_forge.sql` (`data-model.md`)
 
 **Testing**: Vitest — `shared` (схемы F7), `api` (`app.inject()`, контрактный тест Better Auth, гонки D-19 через параллельные `inject`, `dbSnapshot`), `web` (Testing Library + jsdom); e2e — Playwright, отдельная семья; производительность — `RUN_PERF=1`
 
@@ -75,7 +75,7 @@ _GATE: Must pass before Phase 0 research. Re-check after Phase 1 design._
 | Гейт 3, P-3. `security-reviewer`              | ✅                | Ревью плана 2026-12-08 — S-1…S-8 закрыты (`research.md`, «Правки по ревью безопасности плана»); после US1…US4 (T035) и перед PR — запланированы                      |
 | DoD. Переменные окружения                     | ✅ Не применяется | Новых переменных нет                                                                                                                                                 |
 | DoD, P-5. Принятый риск                       | ✅                | RK-1…RK-5 (`research.md`, R-15) приняты (✅ Q-F7-2 → А; RK-5 и расширение RK-1 — 2026-12-08); называются в описании PR                                               |
-| DoD. Миграции обратно совместимы              | ✅                | `0005` снимает NOT NULL, меняет действие FK и точность времени; код F4 работает с новой схемой (`data-model.md`, «Миграция»)                                         |
+| DoD. Миграции обратно совместимы              | ✅                | `0007_next_forge` снимает NOT NULL, меняет действие FK и точность времени; код F4 работает с новой схемой (`data-model.md`, «Миграция»)                              |
 
 **Повторная проверка после Phase 1** (2026-12-07): нарушений конституции нет. ✅ Q-F7-1 и ✅ Q-F7-2 решены человеком 2026-12-07; открытых вопросов нет.
 
@@ -108,7 +108,7 @@ packages/shared/src/
     └── *.test.ts                # границы FamilyName, Role, объединение по status, курсор 1…128
 
 apps/api/
-├── drizzle/0005_*.sql           # pnpm db:generate после rebase (P-17)
+├── drizzle/0007_next_forge.sql          # pnpm db:generate после rebase (P-17)
 └── src/
     ├── auth/better-auth.contract.test.ts   # + блок F7: NV-7…NV-12 (R-3) — первая задача
     ├── authz/policy.ts          # + member.changeRole, member.remove, family.rename
@@ -172,7 +172,7 @@ e2e/
 | 0   | ✅ Решения человека Q-F7-1, Q-F7-2; ✅ `/speckit-analyze` (`research.md`, «Правки по `/speckit-analyze`»); ✅ ревью плана `security-reviewer` 2026-12-08: S-1…S-8, решения человека (`research.md`, «Правки по ревью безопасности плана») | —          |
 | 1   | Контрактный тест Better Auth NV-7…NV-12 (R-3); расхождение — возврат на plan                                                                                                                                                              | 0          |
 | 2   | Контракт `packages/shared` с тестами схем                                                                                                                                                                                                 | 1          |
-| 3   | Миграция `0005`, схема `family-invitation.ts`, действия `authz`, фабрики                                                                                                                                                                  | 2          |
+| 3   | Миграция `0007_next_forge`, схема `family-invitation.ts`, действия `authz`, фабрики                                                                                                                                                       | 2          |
 | 4   | US1 + US2 + US3 + US4 (P1): E-11, E-12, транзакция D-19, изоляция, права; web: действия строки, диалог, самоудаление, глобальный `401`; e2e шаги 3–6, 9, 10                                                                               | 3          |
 | 5   | `security-reviewer` по шагу 4 (гейт 3, P-3)                                                                                                                                                                                               | 4          |
 | 6   | US5: E-6 история, `InvitationsPage`, правки тестов и e2e F1 (R-10); удаление `invitationsResponseSchema`                                                                                                                                  | 5          |

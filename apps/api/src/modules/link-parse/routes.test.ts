@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
-import { type ErrorEnvelope, linkParseResultSchema } from '@family-wishlist/shared';
+import { type ErrorEnvelope, linkParseResultSchema, stripInvisible } from '@family-wishlist/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolveHost } from '../../outbound/safe-fetch.js';
@@ -11,6 +11,7 @@ import { buildLoggerOptions, type ReportError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import { createFamily, createWish, resetDb, sessionCookie } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import { FR043_CODE_POINTS, ZWJ, ZWNJ } from '../../test/invisible.js';
 import { dbSnapshot } from '../../test/isolation.js';
 import {
   CP1251_PAGE,
@@ -53,8 +54,42 @@ const FAILED_BODY = '{"status":"failed"}';
 const RESULT_KEYS = ['currency', 'imageUrl', 'price', 'status', 'store', 'title'];
 const SLOW_TEST = { timeout: 30_000 } as const;
 
+// F5 T076, FR-043, R-16: метки punycode, которые после `domainToUnicode` дали бы символ FR-043.
+// Метка `xn--ab-…` — кодировка «a<символ>b». `new URL` такие имена пропускает; `domainToUnicode`
+// (UTS #46) отвергает метку и оставляет имя в punycode. Подбор — эксперимент T076 по всем 147
+// символам FR-043 в разных контекстах: ни один не дошёл до Unicode. Тест — регрессия.
+const PUNYCODE_FR043_LABELS: readonly (readonly [string, string])[] = [
+  ['U+061C', 'xn--ab-esd'],
+  ['U+200B', 'xn--ab-g1t'],
+  ['U+200E', 'xn--ab-p1t'],
+  ['U+200F', 'xn--ab-s1t'],
+  ['U+202A', 'xn--ab-33t'],
+  ['U+202E', 'xn--ab-g4t'],
+  ['U+2060', 'xn--ab-q8t'],
+  ['U+2064', 'xn--ab-28t'],
+  ['U+2066', 'xn--ab-88t'],
+  ['U+2069', 'xn--ab-i9t'],
+  ['U+FEFF', 'xn--ab-ot3n'],
+  ['U+E0000', 'xn--ab-jw06t'],
+  ['U+E007F', 'xn--ab-f706t'],
+  // U+202E между арабскими буквами: контекст RTL-метки.
+  ['U+202E в арабской метке', 'xn--ngba990r'],
+];
+
+// FR-044, UTS #46 CONTEXTJ: ZWNJ и ZWJ после вирамы деванагари (क्‌ष, क्‍ष) разрешены в имени и
+// после `domainToUnicode` остаются; в набор FR-043 не входят.
+const PUNYCODE_CONTEXTJ_LABELS: readonly (readonly [string, string, string])[] = [
+  ['U+200C после вирамы', 'xn--11b2ezcs70k', `\u0915\u094D${ZWNJ}\u0937`],
+  ['U+200D после вирамы', 'xn--11b2ezcw70k', `\u0915\u094D${ZWJ}\u0937`],
+];
+
+const PUNYCODE_HOSTS = [...PUNYCODE_FR043_LABELS, ...PUNYCODE_CONTEXTJ_LABELS].map(
+  ([, label]) => `${label}.shop.test`,
+);
+
 // Имя → адреса; прочие имена — ошибка DNS.
 const DNS: Record<string, string[]> = {
+  ...Object.fromEntries(PUNYCODE_HOSTS.map((host) => [host, ['127.0.0.1']])),
   [HOST]: ['127.0.0.1'],
   'shop.test': ['127.0.0.1'],
   'internal.shop.test': ['10.0.0.1'],
@@ -316,6 +351,44 @@ describe('F3 T033 W-6 AC-7, R-13: содержимое полей', () => {
 
     expect(expectResult(response).title).toBe(CP1251_PAGE.title);
   });
+});
+
+describe('F5 T076 W-6 FR-043, FR-044, R-16: store из домена без og:site_name', () => {
+  function fr043CharsOf(value: string): string[] {
+    return [...value]
+      .map((char) => char.codePointAt(0) ?? 0)
+      .filter((code) => FR043_CODE_POINTS.includes(code))
+      .map((code) => `U+${code.toString(16).toUpperCase()}`);
+  }
+
+  it.each(PUNYCODE_FR043_LABELS)(
+    'FR-043: домен с меткой punycode %s (%s) → в store ответа нет символов FR-043',
+    async (_name, label) => {
+      const host = `${label}.shop.test`;
+      const response = await parse(loopback, { url: pages.url('/title-only', host) });
+
+      const body = expectResult(response);
+      expect(body.status).toBe('partial');
+      expect(typeof body.store).toBe('string');
+      const store = body.store as string;
+      expect(fr043CharsOf(store)).toEqual([]);
+      expect(stripInvisible(store)).toBe(store);
+      expect(resolveHost).toHaveBeenCalledWith(host, expect.anything());
+    },
+  );
+
+  it.each(PUNYCODE_CONTEXTJ_LABELS)(
+    'FR-044: домен с меткой punycode %s (%s) → store в Unicode, ZWNJ/ZWJ сохранены, символов FR-043 нет',
+    async (_name, label, unicodeLabel) => {
+      const response = await parse(loopback, {
+        url: pages.url('/title-only', `${label}.shop.test`),
+      });
+
+      const body = expectResult(response);
+      expect(body.store).toBe(`${unicodeLabel}.shop.test`);
+      expect(fr043CharsOf(body.store as string)).toEqual([]);
+    },
+  );
 });
 
 describe('F3 T033 W-6 FR-036, R-11: заголовки запроса к странице', () => {

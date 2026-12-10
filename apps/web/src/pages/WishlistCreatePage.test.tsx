@@ -25,6 +25,7 @@ const CREATED: Wishlist = wishlistSchema.parse({
   title: 'На день рождения',
   event: null,
   createdAt: '2026-12-05T10:00:00.000Z',
+  isOpen: false,
 });
 
 // Загруженный ранее список: после L-2 он устарел (R-19).

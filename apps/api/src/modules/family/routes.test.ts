@@ -12,6 +12,7 @@ import {
   type TestUser,
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import { ZWSP } from '../../test/invisible.js';
 
 // T029. Источник: specs/001-auth-family/contracts/api.md, E-4, тип `Member`, «Общие правила»;
 // spec.md FR-030 (список участников: имя и роль), FR-017, FR-031; docs/permissions.md, «Семья»,
@@ -236,6 +237,25 @@ describe('T029 E-4 GET /api/family/members', () => {
       expectMembers(response, [a.admin, a.member]);
       expect(response.body).not.toContain(added.profileId);
       expect(response.body).not.toContain(added.displayName);
+    });
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md Edge Cases («Строки,
+  // сохранённые до F5 с символами FR-043, не меняются»), ✅ Q-63; contracts/api.md, «Невидимые
+  // символы» («Ответы отдают сохранённое значение как есть»); research.md R-16
+  // (`displayNameValueSchema`).
+  describe('F5 T059: имя до F5 из одних символов FR-043 (R-16, ✅ Q-63)', () => {
+    it('F5 T059 R-16, ✅ Q-63: участник с именем "U+200B", записанным фабрикой, → E-4 200 с этим значением, не 500', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const legacy = await addMember(ctx, family, { displayName: ZWSP });
+
+      const response = await getMembers(await sessionCookie(ctx, admin));
+
+      expectMembers(response, [admin, legacy]);
+      expect(
+        response.json<MembersResponse>().members.find((item) => item.profileId === legacy.profileId)
+          ?.displayName,
+      ).toBe(ZWSP);
     });
   });
 });

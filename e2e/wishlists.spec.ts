@@ -38,6 +38,7 @@ import {
   listWishlistsViaApi,
   localDate,
   openWishlists,
+  wishlistWishItems,
 } from './support/wishlists.ts';
 
 // F4 · Вишлисты (specs/003-wishlists). Вишлисты, события и желания создаются через UI или L-2,
@@ -152,7 +153,7 @@ test.describe('US1: вишлист из желаний пула', () => {
         await submit.click();
 
         await expect(page).toHaveURL(`/wishlists/${wishlistId}`);
-        const items = listItems(page);
+        const items = wishlistWishItems(page);
         await expect(items).toHaveCount(5);
         for (const [index, wish] of added.entries()) {
           await expect(
@@ -204,8 +205,22 @@ test.describe('US1: вишлист из желаний пула', () => {
   test('AC-15: вишлист с названием из пробелов — ошибка под полем, вишлист не создан', async ({
     page,
   }) => {
+    // Список L-1 admin делят параллельные сценарии (a11y, mobile создают свои вишлисты под той же
+    // сессией): сравнение списков целиком — гонка. «Вишлист не создан» проверяется так:
+    // 1) ни один ответ L-2 `POST /api/wishlists` этой страницы не `201` (отправка, если была,
+    //    отклонена);
+    // 2) среди вишлистов, появившихся за время теста (L-1 «после» − «до» по `id`), нет вишлиста
+    //    с пустым после обрезки названием — чужие сценарии таких не создают.
+    // Исчезновение прежних не проверяется: параллельные сценарии удаляют свои вишлисты в `finally`.
     await page.goto('/');
     const before = await listWishlistsViaApi(page);
+    const createStatuses: number[] = [];
+    page.on('response', (response) => {
+      const request = response.request();
+      if (request.method() === 'POST' && new URL(response.url()).pathname === '/api/wishlists') {
+        createStatuses.push(response.status());
+      }
+    });
 
     await openWishlists(page);
     await openCreateForm(page);
@@ -215,7 +230,15 @@ test.describe('US1: вишлист из желаний пула', () => {
     await expect(field).toHaveAttribute('aria-invalid', 'true');
     await expect(field).toHaveAccessibleDescription(t('wishlists.form.errors.titleRequired'));
     await expect(page).toHaveURL('/wishlists/new');
-    expect(await listWishlistsViaApi(page)).toEqual(before);
+
+    expect(createStatuses, 'ответы L-2 этой страницы: ни одного `201`').not.toContain(201);
+    const after = await listWishlistsViaApi(page);
+    const beforeIds = new Set(before.map((wishlist) => wishlist.id));
+    const appeared = after.filter((wishlist) => !beforeIds.has(wishlist.id));
+    expect(
+      appeared.filter((wishlist) => wishlist.title.trim() === ''),
+      'новые вишлисты с названием из пробелов',
+    ).toEqual([]);
   });
 });
 
@@ -708,7 +731,7 @@ test.describe('US6: большой вишлист', () => {
     }
 
     await page.goto(`/wishlists/${wishlist.id}`);
-    const items = listItems(page);
+    const items = wishlistWishItems(page);
     const loadMore = page
       .getByRole('main')
       .getByRole('button', { name: t('wishlists.view.loadMore'), exact: true });

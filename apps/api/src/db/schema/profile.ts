@@ -5,6 +5,7 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -41,5 +42,8 @@ export const profile = pgTable(
       sql`${table.userId} IS NULL OR ${table.language} IS NOT NULL`,
     ),
     check('profile_language_check', sql`${table.language} IN ('ru', 'en')`),
+    // F5, D-07: цель составного FK wishlist_share_recipient_family_fk
+    // (specs/006-wishlist-access/data-model.md, «profile»).
+    unique('profile_id_family_uidx').on(table.id, table.familyId),
   ],
 );

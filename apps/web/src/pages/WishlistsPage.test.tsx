@@ -28,12 +28,14 @@ const LIST: WishlistsResponse = wishlistsResponseSchema.parse({
       title: 'На Новый год',
       event: null,
       createdAt: '2026-12-05T10:00:01.000Z',
+      isOpen: false,
     },
     {
       id: SECOND_ID,
       title: 'На день рождения',
       event: null,
       createdAt: '2026-12-05T10:00:00.000Z',
+      isOpen: false,
     },
   ],
 });
@@ -148,6 +150,7 @@ describe('WishlistsPage', () => {
             title: 'Просто так',
             event: null,
             createdAt: '2026-12-05T09:00:00.000Z',
+            isOpen: false,
           },
         ],
       });
@@ -163,6 +166,31 @@ describe('WishlistsPage', () => {
       expect(item('На день рождения')).toContain(eventDateText(language, '1990-06-15', true));
       expect(item('На день рождения')).toContain(text(language, 'events.yearly'));
       expect(item('Просто так')).not.toContain(text(language, 'events.yearly'));
+    },
+  );
+
+  // F5 T022 · User Story 1, пометка «Открыт» (FR-007; R-10; contracts/api.md, «Страницы web»:
+  // `/wishlists` — «+ пометка «Открыт» у вишлиста с `isOpen`»).
+  it.each(['ru', 'en'] as const)(
+    'F5 T022 AC-1, FR-007: isOpen: true — пометка wishlists.list.open в элементе; isOpen: false — без пометки (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const [first, second] = LIST.wishlists;
+      renderList({
+        wishlists: [
+          { ...first!, isOpen: true },
+          { ...second!, isOpen: false },
+        ],
+      });
+      await screen.findByRole('link', { name: 'На Новый год' });
+
+      const item = (title: string) =>
+        visibleText(screen.getByRole('link', { name: title }).closest('li')?.textContent);
+      const mark = text(language, 'wishlists.list.open');
+
+      expect(item('На Новый год')).toContain(mark);
+      expect(item('На день рождения')).not.toContain(mark);
+      expect(screen.getAllByText(mark)).toHaveLength(1);
     },
   );
 });

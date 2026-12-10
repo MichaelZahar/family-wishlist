@@ -11,8 +11,9 @@ import { sanitize, toPlainText } from './sanitize.js';
 //   toPlainText(value: string, maxLength: number): string | null
 //     — шаги R-15: (2) повторный разбор `htmlparser2` с `decodeEntities: false`, только текст,
 //       без текста <script>, <style>, <noscript>, <template>; (3) удаление U+0000…U+001F,
-//       U+007F…U+009F и `\p{Cf}`; (4) пробелы схлопываются, края обрезаются; (5) обрезка до
-//       `maxLength` единиц UTF-16, одиночный суррогат в конце отбрасывается; (6) пусто → null.
+//       U+007F…U+009F, затем символов FR-043 F5 (`stripInvisible`) вместо `\p{Cf}` F3;
+//       (4) пробелы схлопываются, края обрезаются; (5) обрезка до `maxLength` единиц UTF-16,
+//       одиночный суррогат в конце отбрасывается; (6) пусто → null.
 //   sanitize(metadata: PageMetadata, pageUrl: URL): ParsedFields
 //     — первый кандидат каждого поля, прошедший проверки R-15; `pageUrl` — итоговый адрес
 //       страницы после редиректов (относительная картинка, домен магазина).
@@ -24,6 +25,13 @@ import { sanitize, toPlainText } from './sanitize.js';
 //     siteName: string | null;  // og:site_name после toPlainText(…, 100)
 //     store: string;            // siteName, иначе домен pageUrl (R-16)
 //   }
+//
+// F5 T060: шаг 3 меняет спека F5 (specs/006-wishlist-access/spec.md FR-046, US6 сценарий 4,
+// ✅ Q-63; research.md R-16; contracts/api.md, «Невидимые символы»). Ожидание F3 «U+200C, U+200D
+// удаляются» (класс `\p{Cf}`) заменено решением FR-046: U+200C, U+200D, U+00AD сохраняются,
+// прочие символы `Cf` вне набора FR-043 разбор больше не удаляет. Проверка не ослаблена (C11,
+// C16): каждый символ FR-043 и управляющие C0, C1 по-прежнему удаляются, ожидание сохранения
+// проверяется явно.
 //
 // Данные вымышленные (C14).
 
@@ -83,14 +91,60 @@ describe('F3 T031 R-15: toPlainText', () => {
     ['U+202E RLO', ch(0x202e)],
     ['U+061C ALM', ch(0x061c)],
     ['U+200B', ch(0x200b)],
-    ['U+200C', ch(0x200c)],
-    ['U+200D', ch(0x200d)],
     ['U+2060', ch(0x2060)],
     ['U+2064', ch(0x2064)],
     ['U+FEFF', ch(0xfeff)],
     ['U+E0001', ch(0xe0001)],
   ])('R-15, L-5: %s удаляется', (_name, char) => {
     expect(toPlainText(`Чай${char}ник`, 200)).toBe('Чайник');
+  });
+
+  // F5 T060, FR-046: каждый одиночный символ набора FR-043 и границы каждого диапазона.
+  it.each([
+    ['U+061C', 0x061c],
+    ['U+200B', 0x200b],
+    ['U+200E', 0x200e],
+    ['U+200F', 0x200f],
+    ['U+202A', 0x202a],
+    ['U+202E', 0x202e],
+    ['U+2060', 0x2060],
+    ['U+2064', 0x2064],
+    ['U+2066', 0x2066],
+    ['U+2069', 0x2069],
+    ['U+FEFF', 0xfeff],
+    ['U+E0000', 0xe0000],
+    ['U+E007F', 0xe007f],
+  ])('F5 T060 FR-046, R-16: символ FR-043 %s удаляется', (_name, code) => {
+    expect(toPlainText(`Чай${ch(code)}ник`, 200)).toBe('Чайник');
+  });
+
+  it.each([
+    ['U+200C ZWNJ', 0x200c],
+    ['U+200D ZWJ', 0x200d],
+    ['U+00AD мягкий перенос', 0x00ad],
+  ])(
+    'F5 T060 FR-046, FR-044, US6 сценарий 4: %s сохраняется (заменяет ожидание F3 по решению FR-046)',
+    (_name, code) => {
+      expect(toPlainText(`Чай${ch(code)}ник`, 200)).toBe(`Чай${ch(code)}ник`);
+    },
+  );
+
+  it.each([
+    ['U+0600', 0x0600],
+    ['U+180E', 0x180e],
+    ['U+FFF9', 0xfff9],
+  ])('F5 T060 FR-046, R-16: символ Cf вне набора FR-043 %s больше не удаляется', (_name, code) => {
+    expect(toPlainText(`Чай${ch(code)}ник`, 200)).toBe(`Чай${ch(code)}ник`);
+  });
+
+  it('F5 T060 FR-046, AC-18: эмодзи «семья» (U+200D внутри) сохраняется без изменений', () => {
+    const family = `${ch(0x1f468)}${ch(0x200d)}${ch(0x1f469)}${ch(0x200d)}${ch(0x1f467)}`;
+
+    expect(toPlainText(`Семья ${family}`, 200)).toBe(`Семья ${family}`);
+  });
+
+  it('F5 T060 FR-046: управляющие C0 и C1 удаляются, как в F3, вместе с символами FR-043', () => {
+    expect(toPlainText(`A${ch(0x01)}${ch(0x202e)}B${ch(0x9f)}${ch(0x200b)}C`, 200)).toBe('ABC');
   });
 
   it('R-15: последовательности пробельных символов — один пробел, края обрезаются', () => {
@@ -299,6 +353,44 @@ describe('F3 T031 R-16, FR-013: магазин', () => {
     const result = only({}, new URL(`https://${host}/p`));
 
     expect(result.store).toBe(host.slice(0, 100));
+  });
+});
+
+describe('F5 T060 FR-046: название и магазин разбора (US6 сценарий 4, ✅ Q-63)', () => {
+  const KEPT = `${ch(0x200c)}${ch(0x200d)}${ch(0x00ad)}`;
+
+  it('F5 T060 FR-046: символы FR-043 в названии удаляются; U+200C, U+200D, U+00AD сохраняются', () => {
+    const result = only({ titles: [`На${ch(0x202e)}уш${ch(0xfeff)}ники${KEPT} Sony`] });
+
+    expect(result.title).toBe(`Наушники${KEPT} Sony`);
+  });
+
+  it('F5 T060 FR-046: символы FR-043 в магазине удаляются; U+200C, U+200D, U+00AD сохраняются', () => {
+    const result = only({ siteNames: [`Ма${ch(0x2066)}га${ch(0xe0001)}зин${KEPT}`] });
+
+    expect(result.siteName).toBe(`Магазин${KEPT}`);
+    expect(result.store).toBe(`Магазин${KEPT}`);
+  });
+
+  it('F5 T060 FR-046: результат с сохранёнными символами проходит linkParseResultSchema без изменений', () => {
+    const fields = only({
+      titles: [`Чай${ch(0x200b)}ник${ch(0x00ad)}`],
+      siteNames: [`Shop${ch(0x200c)}`],
+    });
+    const result = {
+      status: 'partial',
+      title: fields.title,
+      price: null,
+      currency: null,
+      imageUrl: null,
+      store: fields.store,
+    };
+
+    expect(fields.title).toBe(`Чайник${ch(0x00ad)}`);
+    expect(fields.store).toBe(`Shop${ch(0x200c)}`);
+    const parsed = linkParseResultSchema.safeParse(result);
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toMatchObject({ title: fields.title, store: fields.store });
   });
 });
 

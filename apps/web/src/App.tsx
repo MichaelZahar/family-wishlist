@@ -10,6 +10,7 @@ import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
+import { GuestWishlistPage } from './pages/GuestWishlistPage';
 import { InvitationsPage } from './pages/InvitationsPage';
 import { InvitePage } from './pages/InvitePage';
 import { Layout } from './pages/Layout';
@@ -18,6 +19,8 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { PoolPage } from './pages/PoolPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SharedListPage } from './pages/SharedListPage';
+import { SharedWishlistPage } from './pages/SharedWishlistPage';
 import { WishCreatePage } from './pages/WishCreatePage';
 import { WishEditPage } from './pages/WishEditPage';
 import { WishlistAddPage } from './pages/WishlistAddPage';
@@ -56,11 +59,15 @@ export function AppRoutes() {
           <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
           <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
           <Route path="/wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
+          <Route path="/shared" element={<SharedListPage />} />
+          <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/events/new" element={<EventCreatePage />} />
           <Route path="/events/:eventId/edit" element={<EventEditPage />} />
         </Route>
       </Route>
+      {/* Гостевой просмотр (R-6, R-17): без входа, без `SessionLayout`; `/S` — не гостевая (S-6). */}
+      <Route path="/s" caseSensitive element={<GuestWishlistPage />} />
       <Route path="/invite" element={<InvitePage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />

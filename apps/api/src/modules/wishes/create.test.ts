@@ -13,6 +13,17 @@ import {
   type TestUser,
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import {
+  ALL_INVISIBLE,
+  BOM,
+  DESCRIPTION_WITH_INVISIBLE,
+  KEPT_TITLE,
+  MIXED_TITLE,
+  MIXED_TITLE_CLEAN,
+  ONLY_INVISIBLE,
+  RLO,
+  ZWSP,
+} from '../../test/invisible.js';
 
 // F2 T016. Источник: specs/002-wish-pool/tasks.md T016; spec.md US1 (сценарии 1–6), Edge Cases,
 // FR-001…FR-012, FR-030, FR-031, FR-033, SC-004, SC-005; contracts/api.md W-2, «Общие правила»,
@@ -552,5 +563,113 @@ describe('F2 T016 W-2 POST /api/wishes', () => {
         expect(await wishCount()).toBe(0);
       },
     );
+  });
+
+  // F5 T059. Источник: specs/006-wishlist-access/tasks.md T059; spec.md US6 (сценарии 1, 2, 5, 6),
+  // Edge Cases, FR-043…FR-045, AC-18, ✅ Q-63; contracts/api.md, «Невидимые символы», «Примеры
+  // ошибок валидации»; research.md R-16.
+  describe('F5 T059: невидимые символы в названии и магазине (FR-043…FR-045, AC-18)', () => {
+    async function storedRow(id: string) {
+      const [row] = await ctx.db.select().from(wish).where(eq(wish.id, id));
+
+      return row;
+    }
+
+    it('F5 T059 AC-18, US6 сценарий 1, FR-043: название "А U+202E Б U+200B В" → "АБВ", магазин без U+FEFF; в БД так же', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(
+        await postWish(
+          { title: MIXED_TITLE, url: SHOP_URL, store: `${BOM}Sh${BOM}op${ZWSP}` },
+          { cookie },
+        ),
+      );
+
+      expect(body.title).toBe(MIXED_TITLE_CLEAN);
+      expect(body.store).toBe('Shop');
+      expect(await storedRow(body.id)).toMatchObject({ title: MIXED_TITLE_CLEAN, store: 'Shop' });
+    });
+
+    it('F5 T059 FR-043: каждый символ набора и границы диапазонов удаляются из названия и магазина', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(
+        await postWish(
+          { title: `A${ALL_INVISIBLE}B`, url: SHOP_URL, store: `S${ALL_INVISIBLE}T` },
+          { cookie },
+        ),
+      );
+
+      expect(body.title).toBe('AB');
+      expect(body.store).toBe('ST');
+    });
+
+    it('F5 T059 AC-18, US6 сценарий 2, FR-044: эмодзи «семья» (U+200D внутри), U+200C, U+00AD сохраняются без изменений; в БД так же', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(
+        await postWish({ title: KEPT_TITLE, url: SHOP_URL, store: KEPT_TITLE }, { cookie }),
+      );
+
+      expect(body.title).toBe(KEPT_TITLE);
+      expect(body.store).toBe(KEPT_TITLE);
+      expect(await storedRow(body.id)).toMatchObject({ title: KEPT_TITLE, store: KEPT_TITLE });
+    });
+
+    it('F5 T059 FR-045: длина — после удаления: 200 видимых символов с U+200B внутри → 201; 201 видимый → too_big', async () => {
+      const { cookie } = await actor();
+      const title = `${'я'.repeat(100)}${ZWSP}${'я'.repeat(100)}`;
+
+      const body = expectCreated(await postWish({ title }, { cookie }));
+
+      expect(body.title).toBe('я'.repeat(200));
+      expectFields(await postWish({ title: `${title}я` }, { cookie }), [
+        { path: 'title', code: 'too_big' },
+      ]);
+      expect(await wishCount()).toBe(1);
+    });
+
+    it.each(ONLY_INVISIBLE)(
+      'F5 T059 US6 сценарий 5, FR-045: название — %s → 400 [{ title, too_small }]; строк в wish не добавлено',
+      async (_title, title) => {
+        const { cookie } = await actor();
+
+        const response = await postWish({ title }, { cookie });
+
+        expectFields(response, [{ path: 'title', code: 'too_small' }]);
+        expect(await wishCount()).toBe(0);
+      },
+    );
+
+    it('F5 T059 FR-045, contracts «Невидимые символы»: магазин из одних символов FR-043 → store: null', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(
+        await postWish({ title: 'A', url: SHOP_URL, store: `${ZWSP}${RLO} ${BOM}` }, { cookie }),
+      );
+
+      expect(body.store).toBeNull();
+      expect((await storedRow(body.id))?.store).toBeNull();
+    });
+
+    it('F5 T059 US6 сценарий 6, ✅ Q-63: описание с символами FR-043 сохранено и возвращено без изменений', async () => {
+      const { cookie } = await actor();
+
+      const body = expectCreated(
+        await postWish({ title: 'A', description: DESCRIPTION_WITH_INVISIBLE }, { cookie }),
+      );
+
+      expect(body.description).toBe(DESCRIPTION_WITH_INVISIBLE);
+      expect((await storedRow(body.id))?.description).toBe(DESCRIPTION_WITH_INVISIBLE);
+    });
+
+    it('F5 T059 Edge Cases, F2 R-20: U+0000 в названии с символами FR-043 — по-прежнему invalid_format; строк нет', async () => {
+      const { cookie } = await actor();
+
+      const response = await postWish({ title: `${ZWSP}A\u0000` }, { cookie });
+
+      expectFields(response, [{ path: 'title', code: 'invalid_format' }]);
+      expect(await wishCount()).toBe(0);
+    });
   });
 });

@@ -30,8 +30,15 @@ const WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
       title: 'На день рождения',
       event: null,
       createdAt: '2026-12-05T10:00:01.000Z',
+      isOpen: false,
     },
-    { id: NEW_YEAR_ID, title: 'На Новый год', event: null, createdAt: '2026-12-05T10:00:00.000Z' },
+    {
+      id: NEW_YEAR_ID,
+      title: 'На Новый год',
+      event: null,
+      createdAt: '2026-12-05T10:00:00.000Z',
+      isOpen: false,
+    },
   ],
 });
 

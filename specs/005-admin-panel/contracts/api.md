@@ -18,7 +18,7 @@
 
 ## Типы
 
-Типы F1 `Role`, `DisplayName`, `FamilyName`, `Member` не меняются.
+Типы F1 `Role`, `DisplayName`, `FamilyName`, `Member` не меняются. `DisplayNameValue` — поле ответов F5 (`displayNameValueSchema`: 1…80 без обрезки и удаления; F5 `research.md`, R-16); имена в ответах F7 — на нём (`research.md`, R-18).
 
 | Тип                         | Поля и правила                                                                                                                                        |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -33,14 +33,14 @@
 
 `InvitationHistoryItem`:
 
-| `status`  | `usedAt` | `revokedAt` | `usedByName`            |
-| --------- | -------- | ----------- | ----------------------- |
-| `active`  | `null`   | `null`      | `null`                  |
-| `used`    | дата     | `null`      | `DisplayName` \| `null` |
-| `revoked` | `null`   | дата        | `null`                  |
-| `expired` | `null`   | `null`      | `null`                  |
+| `status`  | `usedAt` | `revokedAt` | `usedByName`                 |
+| --------- | -------- | ----------- | ---------------------------- |
+| `active`  | `null`   | `null`      | `null`                       |
+| `used`    | дата     | `null`      | `DisplayNameValue` \| `null` |
+| `revoked` | `null`   | дата        | `null`                       |
+| `expired` | `null`   | `null`      | `null`                       |
 
-- `createdByName` — `DisplayName` автора на момент запроса или `null`: автор удалён (FR-019, FR-023).
+- `createdByName` — `DisplayNameValue` автора на момент запроса или `null`: автор удалён (FR-019, FR-023).
 - `usedByName` = `null` при `used` — вступивший удалён (FR-023).
 - `id` — UUID; даты — ISO 8601, UTC, с миллисекундами и `Z`.
 - Полей `token`, `tokenHash`, `url`, `familyId`, `createdByProfileId`, `usedByProfileId`, email нет (FR-024).
@@ -67,7 +67,7 @@ E-6 заменяет одноимённый роут F1: прежний отве
 - E-11: снятие роли с единственного admin семьи, в том числе с себя, — `409 LAST_ADMIN`; роль не меняется (FR-006).
 - E-11: новая роль действует со следующего запроса участника без повторного входа (FR-003).
 - E-11 admin → member: в той же транзакции перестают действовать все ссылки сброса пароля участников семьи (FR-042; `research.md`, R-4, шаг 5). member → admin и повтор роли ссылки не затрагивают.
-- E-12: удаляются аккаунт, сессии, участие, профиль, желания, вишлисты, события и ссылки сброса пароля участника; приглашения остаются с `createdByName`/`usedByName` = `null` (FR-011, FR-015; `research.md`, R-2).
+- E-12: удаляются аккаунт, сессии, участие, профиль, желания, вишлисты, события и ссылки сброса пароля участника; с вишлистами — их доступы и ссылки F5, доступы участника как получателя — тоже (F5 FR-034, D-22; `research.md`, R-18); приглашения остаются с `createdByName`/`usedByName` = `null` (FR-011, FR-015; `research.md`, R-2).
 - E-12 admin: в той же транзакции перестают действовать все ссылки сброса пароля участников семьи, в том числе выпущенные оставшимися admin (FR-042). E-12 member — только ссылки удаляемого.
 - E-12: действующие приглашения удаляемого отзываются в той же транзакции: в E-6 — `revoked` с `revokedAt` и `createdByName: null`; E-9, E-10 по их токенам — `410 INVITATION_INVALID` (FR-017; пересмотр ✅ Q-51). Использованные, отозванные и истёкшие не меняются.
 - E-12: удаление единственного admin, в том числе себя, — `409 LAST_ADMIN`; ничего не удалено (FR-006).
@@ -127,7 +127,7 @@ E-6 заменяет одноимённый роут F1: прежний отве
 | `familySchema`, `Family`                                            | Ответ E-13; `meSchema.family` использует его без изменения формы                                                                                                   |
 | `INVITATION_STATUSES`, `invitationStatusSchema`, `InvitationStatus` | Состояния истории                                                                                                                                                  |
 | `INVITATION_HISTORY_PAGE_SIZE`                                      | `50`                                                                                                                                                               |
-| `invitationHistoryItemSchema`, `InvitationHistoryItem`              | `z.discriminatedUnion('status', …)`; без `.transform()`                                                                                                            |
+| `invitationHistoryItemSchema`, `InvitationHistoryItem`              | `z.discriminatedUnion('status', …)`; без `.transform()` и `.overwrite()`; имена — `displayNameValueSchema` (R-18)                                                  |
 | `invitationHistoryQuerySchema`, `InvitationHistoryQuery`            | Query E-6: `{ cursor?: string 1…128 }`; содержимое курсора не проверяет                                                                                            |
 | `invitationHistoryResponseSchema`, `InvitationHistoryResponse`      | Ответ E-6                                                                                                                                                          |
 | `invitationsResponseSchema`, `InvitationsResponse`                  | Удаляются отдельной задачей после перехода API и web на историю (R-10)                                                                                             |

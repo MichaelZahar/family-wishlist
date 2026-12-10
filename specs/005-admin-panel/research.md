@@ -267,7 +267,7 @@
 
 ## R-9. Миграция
 
-- **Decision**: одна expand-миграция `apps/api/drizzle/0005_*.sql`, генерирует `backend-dev` через `pnpm db:generate` после сверки номера с `main` (P-17). Изменения схемы — `data-model.md`:
+- **Decision**: одна expand-миграция `apps/api/drizzle/0007_next_forge.sql`, генерирует `backend-dev` через `pnpm db:generate` после сверки номера с `main` (P-17). Изменения схемы — `data-model.md`:
   - `created_by_profile_id` — `DROP NOT NULL`;
   - FK `created_by_profile_id` и `used_by_profile_id` → `profile.id` — `ON DELETE SET NULL` (снятие и повторное создание ограничения);
   - `created_at` — `timestamptz(3)`.
@@ -379,6 +379,18 @@
 - Невидимые символы `\p{Cf}` не проверяются: единое правило для `title`, `store` и названия семьи — F5 (`docs/plan.md`, «Перенесено в F5»).
 - **Rationale**: управляющий символ в названии семьи искажает заголовок страницы приглашения E-9 и страницы семьи.
 - **Alternatives considered**: правило в `familyNameSchema` — название, принятое E-1 до правила, ломает сериализацию E-2 всей семьи (`500`); миграция очистки названий — изменение данных семьи без её ведома.
+
+## R-18. Merge `main` с F5
+
+Правка 2026-12-10, implement: merge `main` с F5 (`specs/006-wishlist-access`, PR #14). Причина правки контракта — расхождение схем F5 и F7 в `packages/shared/src/auth/schemas.ts`.
+
+- **Decision**: имена в ответе E-6 — `displayNameValueSchema` F5: `invitationHistoryItemSchema.createdByName`, `usedByName` (контракт, «Типы», `InvitationHistoryItem`).
+  - F5 R-16: `displayNameSchema` содержит `.overwrite(stripInvisible)` и `.trim()`; проверки zod выполняются и при сериализации. На `displayNameSchema` ответ E-6 менял бы имя, принятое до F5, а имя из одних символов FR-043 давало бы `500`.
+  - `meSchema.profile.displayName`, `memberSchema.displayName` — `displayNameValueSchema` F5; `meSchema.family` — `familySchema` F7, форма прежняя.
+  - Входные имена E-1, E-3, E-10 — `displayNameSchema` F5. Название семьи на входе E-1, E-13 — `familyNameInputSchema` F7 (R-17); символы FR-043 в названии семьи не удаляются: F5 правило к названию семьи не применяет (F5 R-16, ✅ Q-63). Пункт R-17 «единое правило … — F5» этим закрыт.
+- **Decision**: миграция F7 пересоздана как `0007_next_forge` после `0005_next_amazoness`, `0006_fine_scourge` F5 (P-17); SQL совпадает с прежней `0005_handy_lizard`.
+- **Decision**: каскад E-12 покрывает таблицы F5 без изменения кода: `DELETE "user"` → `profile` → `wishlist` → `wishlist_share`, `share_link`; `wishlist_share` получателя — по составному FK на `profile` (`data-model.md`, «Каскад удаления участника»; F5 D-22, FR-034).
+- **Rationale**: F5 R-16, D-22; C3 — контракт меняет `architect`.
 
 ## Новые зависимости
 

@@ -161,3 +161,31 @@ describe('D5 API scrubEvent (beforeSend)', () => {
     expect(scrubbed.request?.url).toBe('https://app.example.test/api/health');
   });
 });
+
+// F5 T044 (R-15; FR-030, SC-007): токен ссылки G-1 передаётся заголовком `Authorization` (ADR-009).
+// Событие Sentry ошибки G-1 не содержит токена: заголовки удаляются целиком. Реализация уже есть —
+// падение подтверждено временной поломкой `scrub.ts` (P-8). Токен вымышленный (C14).
+describe('F5 T044 R-15 scrubEvent: токен ссылки G-1', () => {
+  const SHARE_TOKEN = 'ShArEtOkEn0123456789abcdefghijklmnopqrstu_-';
+
+  it('F5 T044 R-15, FR-030, SC-007: событие с Authorization: Bearer <token> — заголовков нет, токена нет в событии', () => {
+    const scrubbed = scrubEvent({
+      event_id: '00000000000040008000000000000002',
+      level: 'error',
+      exception: { values: [{ type: 'Error', value: 'G-1 failed' }] },
+      request: {
+        method: 'GET',
+        url: 'https://app.example.test/api/public/wishlist',
+        headers: {
+          authorization: `Bearer ${SHARE_TOKEN}`,
+          'user-agent': 'test-agent',
+        },
+      },
+    }) as ScrubbedEvent;
+
+    expect(SHARE_TOKEN).toHaveLength(43);
+    expect(scrubbed.request?.headers).toBeUndefined();
+    expect(scrubbed.request?.url).toBe('https://app.example.test/api/public/wishlist');
+    expect(JSON.stringify(scrubbed)).not.toContain(SHARE_TOKEN);
+  });
+});

@@ -97,6 +97,8 @@ describe('F4 T024 L-3 GET /api/wishlists/:wishlistId', () => {
         title: 'На день рождения',
         event: null,
         createdAt: '2026-05-01T10:20:30.456Z',
+        // F5 T015, R-10: без доступов и ссылок вишлист не открыт.
+        isOpen: false,
       });
       expect(response.headers['cache-control']).toBe('no-store');
     });

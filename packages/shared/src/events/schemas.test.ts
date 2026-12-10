@@ -199,3 +199,46 @@ describe('T002 defaultYearly (FR-049, R-9)', () => {
     expect(defaultYearly(type)).toBe(yearly);
   });
 });
+
+// F5 T004: specs/006-wishlist-access/contracts/api.md, «Невидимые символы»; research.md F5, R-16;
+// FR-043…FR-045. Правила — как `title` желания.
+
+describe('F5 T004 EventInput.title: невидимые символы (FR-043…FR-045)', () => {
+  it('F5 T004, AC-18: "А\\u202EБ\\u200BВ" → "АБВ"', () => {
+    expect(eventInputSchema.parse({ ...input, title: 'А\u202EБ\u200BВ' })).toMatchObject({
+      title: 'АБВ',
+    });
+  });
+
+  it('F5 T004, R-16: "\\u200B a" → "a"', () => {
+    expect(eventInputSchema.parse({ ...input, title: '\u200B a' })).toMatchObject({ title: 'a' });
+  });
+
+  it('F5 T004, FR-045: 200 видимых символов с U+200B принимаются, 201 → too_big', () => {
+    const title = 'д'.repeat(200);
+
+    expect(eventInputSchema.parse({ ...input, title: `${title}\u200B` })).toMatchObject({ title });
+    expect(fieldsOf(eventInputSchema.safeParse({ ...input, title: `д${title}\u200B` }))).toEqual([
+      { path: 'title', code: 'too_big' },
+    ]);
+  });
+
+  it.each(['\u200B\u202E', '\uFEFF '])('F5 T004, FR-045: title %j → too_small', (title) => {
+    expect(fieldsOf(eventInputSchema.safeParse({ ...input, title }))).toEqual([
+      { path: 'title', code: 'too_small' },
+    ]);
+  });
+
+  it('F5 T004, Edge Cases: U+0000 → invalid_format', () => {
+    expect(fieldsOf(eventInputSchema.safeParse({ ...input, title: 'a\u0000b' }))).toEqual([
+      { path: 'title', code: 'invalid_format' },
+    ]);
+  });
+
+  it.each(['a\u200Cb', 'a\u200Db', 'a\u00ADb', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'])(
+    'F5 T004, FR-044: %j сохраняется',
+    (title) => {
+      expect(eventInputSchema.parse({ ...input, title })).toMatchObject({ title });
+    },
+  );
+});

@@ -1,6 +1,6 @@
 # Data Model: F7 · Админ-панель
 
-Основа: `docs/domain-model.md` (D-01, D-08, D-19, D-20), `specs/001-auth-family/data-model.md`, `research.md`. Источник истины — Drizzle-схема `apps/api/src/db/schema/` и миграция `apps/api/drizzle/0005_*.sql`.
+Основа: `docs/domain-model.md` (D-01, D-08, D-19, D-20), `specs/001-auth-family/data-model.md`, `research.md`. Источник истины — Drizzle-схема `apps/api/src/db/schema/` и миграция `apps/api/drizzle/0007_next_forge.sql`.
 Новых таблиц и столбцов нет. Меняется только `family_invitation` (R-9).
 
 ## `family_invitation`: изменения
@@ -32,7 +32,11 @@ user
 ├── invitation (плагин, пуста)       CASCADE
 └── profile                          CASCADE
     ├── wish ── wishlist_item        CASCADE
-    ├── wishlist ── wishlist_item    CASCADE
+    ├── wishlist                     CASCADE
+    │   ├── wishlist_item            CASCADE
+    │   ├── wishlist_share           CASCADE (F5: получатели его вишлистов, D-22)
+    │   └── share_link               CASCADE (F5: ссылки его вишлистов, в том числе отозванные, D-22)
+    ├── wishlist_share (получатель — цель) CASCADE (F5, FR-034: составной FK (recipient_profile_id, family_id), D-22)
     ├── event                        CASCADE (wishlist.event_id других профилей не ссылается: F4, I-4)
     ├── family_invitation.created_by_profile_id   SET NULL
     ├── family_invitation.used_by_profile_id      SET NULL
@@ -90,7 +94,7 @@ user
 
 ## Миграция
 
-`apps/api/drizzle/0005_*.sql` — генерирует `backend-dev` (`pnpm db:generate`) после rebase на `main` и сверки номера (P-17). Ожидаемый состав:
+`apps/api/drizzle/0007_next_forge.sql` — генерирует `backend-dev` (`pnpm db:generate`) после rebase на `main` и сверки номера (P-17). До merge `main` с F5 — `0005_handy_lizard.sql`; пересоздана после `0005_next_amazoness`, `0006_fine_scourge` F5, SQL не изменился (`research.md`, R-18). Ожидаемый состав:
 
 | Оператор                                                                             | Обратная совместимость (N-BAK-03)                                                     |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |

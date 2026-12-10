@@ -10,6 +10,10 @@ import {
   findButton,
   findInput,
   findStatus,
+  INVISIBLE_KEPT,
+  INVISIBLE_MIXED,
+  INVISIBLE_MIXED_CLEAN,
+  INVISIBLE_ONLY,
   text,
   type Language,
 } from '../test/page';
@@ -1750,5 +1754,92 @@ describe('WishForm F3 T087: порядок полей и валют (FR-047, FR-
     expect(options.filter((option) => option.selected).map((option) => option.value)).toEqual([
       'USD',
     ]);
+  });
+});
+
+// F5 T061 · User Story 6, невидимые символы (specs/006-wishlist-access/spec.md FR-043…FR-045;
+// contracts/api.md, «Невидимые символы»; research.md R-16; AC-18). Форма проверяет значения
+// `wishInputSchema` до запроса и отправляет результат схемы: символы FR-043 удалены из названия
+// и магазина, описание — без изменений (✅ Q-63).
+describe('WishForm F5 T061: невидимые символы (FR-043…FR-045)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(INVISIBLE_ONLY)(
+    'F5 T061 FR-045, US6 сценарий 5: название только из символов FR-043 (%s) — wishes.form.errors.titleRequired под полем, запроса нет',
+    async (_name, value) => {
+      const { onSubmit, fetchMock } = renderForm();
+      await fill({ title: value });
+      await submit();
+
+      await expectFieldError('title', 'wishes.form.errors.titleRequired');
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('F5 T061 AC-18, FR-043, US6 сценарий 6: название «А{U+202E}Б{U+200B}В» уходит как «АБВ»; описание с символами FR-043 — без изменений', async () => {
+    const description = `Белая\u202E\u200Bкружка\uFEFF300 мл`;
+    const { onSubmit } = renderForm();
+    await fill({ title: INVISIBLE_MIXED, description });
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const input = onSubmit.mock.calls[0]?.[0];
+    expect(input?.title).toBe(INVISIBLE_MIXED_CLEAN);
+    expect(input?.description).toBe(description);
+    expect(fieldErrorText(await findField('ru', 'title'))).toBeUndefined();
+  });
+
+  it('F5 T061 FR-044: U+200D эмодзи, U+200C и U+00AD в названии сохраняются, U+200B рядом удаляется', async () => {
+    const { onSubmit } = renderForm();
+    await fill({ title: `\u200B${INVISIBLE_KEPT}\u2060` });
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit.mock.calls[0]?.[0].title).toBe(INVISIBLE_KEPT);
+  });
+
+  it('F5 T061 FR-045: длина названия — после удаления: 200 символов и U+202E проходят и уходят 200 символами', async () => {
+    const { onSubmit } = renderForm();
+    await fill({ title: `${'а'.repeat(100)}\u202E${'а'.repeat(100)}` });
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit.mock.calls[0]?.[0].title).toBe('а'.repeat(200));
+    expect(fieldErrorText(await findField('ru', 'title'))).toBeUndefined();
+  });
+
+  it('F5 T061 AC-18, R-16: магазин с U+FEFF и U+200B внутри уходит без них', async () => {
+    const { onSubmit } = renderEditForm();
+    await findField('ru', 'url');
+
+    fireEvent.change(await findStore(), { target: { value: ' Мага\uFEFFзин\u200B Б ' } });
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit.mock.calls[0]?.[0].store).toBe('Магазин Б');
+  });
+
+  it('F5 T061 R-16: магазин только из символов FR-043 уходит как «значения нет»', async () => {
+    const { onSubmit } = renderEditForm();
+    await findField('ru', 'url');
+
+    fireEvent.change(await findStore(), { target: { value: '\u200B\u2060' } });
+    await submit();
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit.mock.calls[0]?.[0].store).toBeNull();
   });
 });

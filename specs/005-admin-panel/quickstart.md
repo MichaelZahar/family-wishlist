@@ -7,7 +7,7 @@
 ```sh
 pnpm install
 pnpm db:up
-pnpm db:migrate              # применяет 0005_*.sql (F7): SET NULL ссылок приглашения, created_at(3)
+pnpm db:migrate              # применяет 0007_next_forge.sql (F7): SET NULL ссылок приглашения, created_at(3)
 pnpm dev
 ```
 

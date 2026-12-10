@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { stripInvisible } from '../text/invisible.js';
 import { CONTROL_CHAR_PATTERN, rejectPattern } from '../wishes/rules.js';
 
 // Контракт F1: specs/001-auth-family/contracts/api.md, «Типы» и «Собственные роуты».
@@ -21,8 +22,13 @@ export type Email = z.infer<typeof emailSchema>;
 export const passwordSchema = z.string().min(10).max(128);
 export type Password = z.infer<typeof passwordSchema>;
 
-export const displayNameSchema = z.string().trim().min(1).max(80);
+// Тела E-1, E-3, E-10. F5 R-16, FR-043…FR-045: удаление символов FR-043 → обрезка → 1…80.
+export const displayNameSchema = z.string().overwrite(stripInvisible).trim().min(1).max(80);
 export type DisplayName = z.infer<typeof displayNameSchema>;
+
+// Поле ответов (meSchema, memberSchema, история приглашений F7): без обрезки и удаления —
+// строки до F5 отдаются как есть, проверки при .encode значение не меняют (F5 R-16).
+export const displayNameValueSchema = z.string().min(1).max(80);
 
 // Схема ответов (E-2, E-9, F7 Family): без проверки управляющих символов (F7 R-17).
 export const familyNameSchema = z.string().trim().min(1).max(80);
@@ -50,7 +56,11 @@ export type Family = z.infer<typeof familySchema>;
 
 export const meSchema = z.object({
   user: z.object({ id: idSchema, email: emailSchema }),
-  profile: z.object({ id: idSchema, displayName: displayNameSchema, language: languageSchema }),
+  profile: z.object({
+    id: idSchema,
+    displayName: displayNameValueSchema,
+    language: languageSchema,
+  }),
   family: familySchema,
   role: roleSchema,
 });
@@ -58,7 +68,7 @@ export type Me = z.infer<typeof meSchema>;
 
 export const memberSchema = z.object({
   profileId: idSchema,
-  displayName: displayNameSchema,
+  displayName: displayNameValueSchema,
   role: roleSchema,
 });
 export type Member = z.infer<typeof memberSchema>;
@@ -95,7 +105,7 @@ const invitationHistoryBaseSchema = z.object({
   id: idSchema,
   createdAt: historyDateTimeSchema,
   expiresAt: historyDateTimeSchema,
-  createdByName: displayNameSchema.nullable(),
+  createdByName: displayNameValueSchema.nullable(),
 });
 
 export const invitationHistoryItemSchema = z.discriminatedUnion('status', [
@@ -109,7 +119,7 @@ export const invitationHistoryItemSchema = z.discriminatedUnion('status', [
     status: z.literal('used'),
     usedAt: historyDateTimeSchema,
     revokedAt: z.null(),
-    usedByName: displayNameSchema.nullable(),
+    usedByName: displayNameValueSchema.nullable(),
   }),
   invitationHistoryBaseSchema.extend({
     status: z.literal('revoked'),
