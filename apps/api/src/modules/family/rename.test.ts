@@ -1,4 +1,11 @@
-import { familySchema, type ErrorEnvelope, type Family, type Me } from '@family-wishlist/shared';
+import {
+  familySchema,
+  type ErrorEnvelope,
+  type Family,
+  type InvitationHistoryResponse,
+  type Me,
+  type MembersResponse,
+} from '@family-wishlist/shared';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -15,7 +22,14 @@ import {
   sessionCookie,
   type TestFamily,
 } from '../../test/factories.js';
-import { getMe, lookupInvitation, send, type SendOptions } from '../../test/family-requests.js';
+import {
+  getMe,
+  listInvitations,
+  listMembers,
+  lookupInvitation,
+  send,
+  type SendOptions,
+} from '../../test/family-requests.js';
 import { expectEnvelope, rowCounts, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 import { waitUntilBlockedBy } from '../../test/lock-wait.js';
@@ -438,4 +452,127 @@ describe('T062 S-1, FR-003, FR-012, I-2: E-13 перечитывает акто�
     },
     15_000,
   );
+});
+
+// T067. Источник: specs/005-admin-panel/spec.md US6 сценарии 3, 4, FR-043, FR-044, SC-012, Edge
+// Cases; contracts/api.md, «Имена на входе», «Примеры ошибок валидации» (E-13); research.md R-19.
+describe('T067 E-13: невидимые и управляющие символы в названии семьи (FR-043, R-19)', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  async function adminFamily() {
+    const created = await createFamily(ctx, { familyName: 'Семья Прежняя' });
+
+    return { ...created, cookie: await sessionCookie(ctx, created.admin) };
+  }
+
+  it('T067 US6 сценарий 3, FR-043: { name: "Семья U+200B U+202E" } → 200 { name: "Семья" }; в БД "Семья"', async () => {
+    const { family, cookie } = await adminFamily();
+
+    expectFamily(await rename(ctx, { name: 'Семья\u200B\u202E' }, { cookie }), family, 'Семья');
+    expect((await familyRow(ctx, family)).name).toBe('Семья');
+  });
+
+  it.each([
+    ['US6 сценарий 4, FR-043: только U+200B U+2060 и пробел', 'too_small', '\u200B\u2060 '],
+    ['R-19, Edge Cases: U+200B U+0000 — нулевой символ остаётся', 'invalid_format', '\u200B\u0000'],
+  ] as const)(
+    'T067 %s → 400 VALIDATION_ERROR, fields [{ name, %s }]; название не изменено',
+    async (_title, code, name) => {
+      const { family, cookie } = await adminFamily();
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await rename(ctx, { name }, { cookie });
+
+      expectEnvelope(response, 400, 'VALIDATION_ERROR');
+      expect(fieldsOf(response)).toEqual([{ path: 'name', code }]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+      expect((await familyRow(ctx, family)).name).toBe('Семья Прежняя');
+    },
+  );
+});
+
+// T067, страховка ответов (R-18, R-19): правило действует только на входе. Название и имена,
+// записанные фабрикой в обход схем входа, E-2, E-4, E-6, E-9 отдают как есть. Проходит и до T069.
+describe('T067 R-19, Edge Cases: сохранённые название и имена отдаются как есть', () => {
+  // Символы задаются кодами: U+200B — FR-043 F5, U+001B — управляющий (FR-044).
+  const STORED_FAMILY = 'Сем\u200Bья\u001B[0m';
+  const STORED_ADMIN = 'Ан\u200Bна\u001B[31m';
+  const STORED_MEMBER = 'Бо\u001Bрис\u200B';
+
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it('T067 FR-043, FR-044: E-2, E-4, E-6, E-9 → 200 с прежними значениями U+200B и U+001B', async () => {
+    const { family, admin } = await createFamily(ctx, {
+      familyName: STORED_FAMILY,
+      admin: { displayName: STORED_ADMIN },
+    });
+    const joined = await addMember(ctx, family, { displayName: STORED_MEMBER });
+    const cookie = await sessionCookie(ctx, admin);
+    const used = await createInvitation(ctx, family, admin, { state: 'used', usedBy: joined });
+    const active = await createInvitation(ctx, family, admin);
+
+    expect((await familyRow(ctx, family)).name).toBe(STORED_FAMILY);
+
+    const me = await getMe(ctx, cookie);
+
+    expect(me.statusCode, me.body).toBe(200);
+    expect(me.json<Me>().family.name).toBe(STORED_FAMILY);
+    expect(me.json<Me>().profile.displayName).toBe(STORED_ADMIN);
+
+    const members = await listMembers(ctx, cookie);
+
+    expect(members.statusCode, members.body).toBe(200);
+    expect(
+      members
+        .json<MembersResponse>()
+        .members.map((item) => item.displayName)
+        .sort(),
+    ).toEqual([STORED_ADMIN, STORED_MEMBER].sort());
+
+    const history = await listInvitations(ctx, cookie);
+
+    expect(history.statusCode, history.body).toBe(200);
+    const items = history.json<InvitationHistoryResponse>().invitations;
+
+    expect(items.find((item) => item.id === used.id)).toMatchObject({
+      status: 'used',
+      createdByName: STORED_ADMIN,
+      usedByName: STORED_MEMBER,
+    });
+    expect(items.find((item) => item.id === active.id)).toMatchObject({
+      status: 'active',
+      createdByName: STORED_ADMIN,
+    });
+
+    const lookup = await lookupInvitation(ctx, active.token);
+
+    expect(lookup.statusCode, lookup.body).toBe(200);
+    expect(lookup.json<{ familyName: string }>().familyName).toBe(STORED_FAMILY);
+  });
 });

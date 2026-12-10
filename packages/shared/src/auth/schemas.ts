@@ -22,8 +22,15 @@ export type Email = z.infer<typeof emailSchema>;
 export const passwordSchema = z.string().min(10).max(128);
 export type Password = z.infer<typeof passwordSchema>;
 
-// Тела E-1, E-3, E-10. F5 R-16, FR-043…FR-045: удаление символов FR-043 → обрезка → 1…80.
-export const displayNameSchema = z.string().overwrite(stripInvisible).trim().min(1).max(80);
+// Тела E-1, E-3, E-10. F5 R-16, FR-043…FR-045: удаление символов FR-043 → обрезка → 1…80;
+// F7 R-19 (L-3): управляющие символы ASCII после удаления и обрезки — `invalid_format`.
+export const displayNameSchema = z
+  .string()
+  .overwrite(stripInvisible)
+  .trim()
+  .min(1)
+  .max(80)
+  .superRefine(rejectPattern(CONTROL_CHAR_PATTERN));
 export type DisplayName = z.infer<typeof displayNameSchema>;
 
 // Поле ответов (meSchema, memberSchema, история приглашений F7): без обрезки и удаления —
@@ -34,10 +41,16 @@ export const displayNameValueSchema = z.string().min(1).max(80);
 export const familyNameSchema = z.string().trim().min(1).max(80);
 export type FamilyName = z.infer<typeof familyNameSchema>;
 
-// Вход E-1 F1 и E-13 F7: + управляющие символы ASCII после обрезки — `invalid_format` (F7 R-17).
-export const familyNameInputSchema = familyNameSchema.superRefine(
-  rejectPattern(CONTROL_CHAR_PATTERN),
-);
+// Вход E-1 F1 и E-13 F7 (F7 R-17, R-19): удаление символов FR-043 F5 → обрезка → 1…80 →
+// управляющие символы ASCII — `invalid_format`. Не от familyNameSchema: .overwrite в схеме
+// ответа менял бы сохранённые названия при сериализации (R-19, L-2).
+export const familyNameInputSchema = z
+  .string()
+  .overwrite(stripInvisible)
+  .trim()
+  .min(1)
+  .max(80)
+  .superRefine(rejectPattern(CONTROL_CHAR_PATTERN));
 export type FamilyNameInput = z.infer<typeof familyNameInputSchema>;
 
 const idSchema = z.uuid();

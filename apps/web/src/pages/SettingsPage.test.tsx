@@ -494,6 +494,28 @@ describe('SettingsPage F5 T061: невидимые символы в имени 
   });
 });
 
+// F7 T068 · имена на входе (specs/005-admin-panel/spec.md FR-044; contracts/api.md, «Имена на
+// входе»; research.md R-19). E-3: поле проверяется `displayNameSchema` до запроса.
+describe('SettingsPage F7 T068: управляющие символы в имени (FR-044)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T068 FR-044: имя «Имя{U+001B}[31m» — errors.validation.invalid_format под полем, запроса E-3 нет', async () => {
+    const { fetchMock, queryClient, state } = renderSettings();
+
+    const { input } = await saveName('Имя\u001B[31m');
+
+    await waitFor(() => {
+      expect(fieldErrorText(input)).toBe(text('ru', 'errors.validation.invalid_format'));
+    });
+    expect(requestsTo(fetchMock, 'PATCH', ME_PATH)).toHaveLength(0);
+    expect(writeRequests(fetchMock)).toEqual([]);
+    expect(queryClient.getQueryData(meQueryKey)).toEqual(state.me);
+    expect(screen.queryByText(text('ru', 'settings.saved'))).toBeNull();
+  });
+});
+
 // T052 · F7 User Story 7 (specs/005-admin-panel: FR-031, N-PRV-07; бриф AC-20; contracts/api.md,
 // «Страницы web», «Ключи i18n»): на `/settings` у любого вошедшего — блок «Удаление аккаунта» с
 // процедурой через admin семьи, без действия самоудаления. Блок — ближайший общий контейнер

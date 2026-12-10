@@ -1235,3 +1235,47 @@ describe('FamilyPage: переименование семьи (F7 US6)', () => {
     },
   );
 });
+
+// F7 T068 · имена на входе (specs/005-admin-panel/spec.md US6 сценарии 3, 4, FR-043, Edge Cases;
+// contracts/api.md, «Имена на входе», «Ошибки полей формы»; research.md R-19). E-13: форма
+// проверяется `familyRenameInputSchema` до запроса; в теле — название после удаления и обрезки.
+describe('FamilyPage: переименование семьи, невидимые и управляющие символы (F7 T068, FR-043)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    [
+      'US6 сценарий 4: только U+200B U+2060 и пробел',
+      'family.rename.errors.nameRequired',
+      '\u200B\u2060 ',
+    ],
+    [
+      'R-19, Edge Cases: U+200B U+0000 — нулевой символ остаётся',
+      fieldErrorKey('invalid_format'),
+      '\u200B\u0000',
+    ],
+  ])('T068 FR-043, %s → %s под полем, запроса E-13 нет', async (_title, key, value) => {
+    const { fetchMock } = renderRename();
+
+    const input = await submitRename(value);
+
+    await waitFor(() => {
+      expect(fieldErrorText(input)).toBe(text('ru', key));
+    });
+    expect(requestsTo(fetchMock, 'PATCH', RENAME_PATH)).toHaveLength(0);
+    expect(writeRequests(fetchMock)).toEqual([]);
+    expect(screen.queryByText(text('ru', 'family.rename.saved'))).toBeNull();
+  });
+
+  it('T068 FR-043, US6 сценарий 3: «Семья{U+200B}» уходит в E-13 как { "name": "Семья" }', async () => {
+    const { fetchMock } = renderRename();
+
+    await submitRename('Семья\u200B');
+
+    await findStatus(text('ru', 'family.rename.saved'));
+    const sent = requestsTo(fetchMock, 'PATCH', RENAME_PATH);
+    expect(sent).toHaveLength(1);
+    expect(jsonBody(sent[0])).toEqual({ name: 'Семья' });
+  });
+});

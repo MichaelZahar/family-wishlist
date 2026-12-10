@@ -604,3 +604,36 @@ describe('InvitePage F5 T061: невидимые символы в имени (F
     expect(body.token).toBe(FAKE_TOKEN);
   });
 });
+
+// F7 T068 · имена на входе (specs/005-admin-panel/spec.md FR-044; contracts/api.md, «Имена на
+// входе»; research.md R-19). E-10: форма проверяется `invitationAcceptBodySchema` до запроса.
+describe('InvitePage F7 T068: управляющие символы в имени (FR-044)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    resetWindowLocation();
+  });
+
+  // tasks.md T068 задаёт «Имя\nФамилия», но `<input type="text">` удаляет переводы строки из
+  // значения (HTML, санитизация значения; jsdom так же): в форму доходит «ИмяФамилия». Тот же
+  // случай «управляющий символ внутри» проверяется табуляцией — она в значении остаётся.
+  it('T068 FR-044: имя «Имя{U+0009}Фамилия» — errors.validation.invalid_format под полем, запроса E-10 нет', async () => {
+    const { fetchMock } = renderInvite({ accept: () => jsonResponse(201, NEW_MEMBER) });
+
+    const inputs = await fillForm('ru', { displayName: 'Имя\tФамилия' });
+    expect(inputs.displayName.value).toBe('Имя\tФамилия');
+    fireEvent.click(await findSubmit('ru'));
+
+    await waitFor(() => {
+      expect(fieldErrorText(inputs.displayName)).toBe(
+        text('ru', 'errors.validation.invalid_format'),
+      );
+    });
+    for (const other of FIELD_NAMES.filter((name) => name !== 'displayName')) {
+      expect(inputs[other].getAttribute('aria-invalid')).not.toBe('true');
+    }
+    expect(requestsTo(fetchMock, 'POST', ACCEPT_PATH)).toHaveLength(0);
+  });
+});

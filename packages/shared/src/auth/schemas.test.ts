@@ -6,6 +6,7 @@ import {
   displayNameSchema,
   displayNameValueSchema,
   emailSchema,
+  familyNameInputSchema,
   familyNameSchema,
   familyRenameInputSchema,
   familySchema,
@@ -992,4 +993,188 @@ describe('F5 T004 DisplayNameValue: поле ответов (R-16)', () => {
 
     expect(meSchema.encode(value as Parameters<typeof meSchema.encode>[0])).toEqual(value);
   });
+});
+
+// F7 T067: specs/005-admin-panel/contracts/api.md, «Имена на входе», «Примеры ошибок валидации»,
+// «Схемы `packages/shared`»; research.md R-19; spec.md FR-043, FR-044, SC-012, US6 сценарии 3, 4,
+// Edge Cases. Порядок обоих полей: stripInvisible → trim → min(1) → max(80) → управляющие символы.
+
+/** Коды нарушений по порядку. */
+function codesOf(result: z.ZodSafeParseResult<unknown>): string[] {
+  return fieldsOf(result).map((field) => field.code);
+}
+
+// FR-044 F5: символы вне набора FR-043 F5 сохраняются.
+const KEPT_FAMILY_NAMES = [
+  ['U+200C', 'Се\u200Cмья'],
+  ['U+200D', 'Се\u200Dмья'],
+  ['U+00AD', 'Се\u00ADмья'],
+  ['эмодзи «семья»', 'Семья \u{1F468}\u200D\u{1F469}\u200D\u{1F467}'],
+] as const;
+
+describe('F7 T067 FamilyNameInput: невидимые символы на входе (FR-043, R-19)', () => {
+  it('T067 US6 сценарий 3, FR-043: "Семья\\u200B\\u202E" → "Семья"', () => {
+    expect(familyNameInputSchema.parse('Семья\u200B\u202E')).toBe('Семья');
+  });
+
+  it('T067 FR-043, R-19: " \\u200BСемья " → "Семья" — удаление до обрезки', () => {
+    expect(familyNameInputSchema.parse(' \u200BСемья ')).toBe('Семья');
+  });
+
+  it('T067 FR-043, FR-045 F5: 80 видимых символов с U+200B внутри принимаются, 81 → too_big — длина после удаления', () => {
+    const name = 'с'.repeat(80);
+
+    expect(familyNameInputSchema.parse(`${name.slice(0, 40)}\u200B${name.slice(40)}`)).toBe(name);
+    expect(codesOf(familyNameInputSchema.safeParse(`с${name}\u200B`))).toEqual(['too_big']);
+  });
+
+  it.each([
+    ['U+200B U+2060 и пробел', '\u200B\u2060 '],
+    ['U+FEFF U+200B', '\uFEFF\u200B'],
+  ])('T067 US6 сценарий 4, FR-043: только символы FR-043 F5 — %s → too_small', (_, value) => {
+    expect(codesOf(familyNameInputSchema.safeParse(value))).toEqual(['too_small']);
+  });
+
+  it('T067 R-19, Edge Cases: "\\u200B\\u0000" → invalid_format — нулевой символ остаётся после удаления', () => {
+    expect(codesOf(familyNameInputSchema.safeParse('\u200B\u0000'))).toEqual(['invalid_format']);
+  });
+
+  it('T067 R-19, Edge Cases: "\\u200B\\n" → too_small — перевод строки обрезан после удаления', () => {
+    expect(codesOf(familyNameInputSchema.safeParse('\u200B\n'))).toEqual(['too_small']);
+  });
+
+  it.each(KEPT_FAMILY_NAMES)('T067 FR-044 F5: %s сохраняется', (_, value) => {
+    expect(familyNameInputSchema.parse(value)).toBe(value);
+  });
+
+  it('T067 FR-043, E-1: registerBodySchema.familyName — "Семья\\u200B\\u202E" → "Семья", "\\uFEFF\\u200B" → too_small, "\\u200B\\u0000" → invalid_format', () => {
+    expect(
+      registerBodySchema.parse({ ...registerBody, familyName: 'Семья\u200B\u202E' }).familyName,
+    ).toBe('Семья');
+    expect(
+      fieldsOf(registerBodySchema.safeParse({ ...registerBody, familyName: '\uFEFF\u200B' })),
+    ).toEqual([{ path: 'familyName', code: 'too_small' }]);
+    expect(
+      fieldsOf(registerBodySchema.safeParse({ ...registerBody, familyName: '\u200B\u0000' })),
+    ).toEqual([{ path: 'familyName', code: 'invalid_format' }]);
+  });
+
+  it('T067 FR-043, E-13: familyRenameInputSchema.name — "Семья\\u200B\\u202E" → "Семья", "\\u200B\\u2060 " → too_small, "\\u200B\\u0000" → invalid_format', () => {
+    expect(familyRenameInputSchema.parse({ name: 'Семья\u200B\u202E' })).toEqual({
+      name: 'Семья',
+    });
+    expect(fieldsOf(familyRenameInputSchema.safeParse({ name: '\u200B\u2060 ' }))).toEqual([
+      { path: 'name', code: 'too_small' },
+    ]);
+    expect(fieldsOf(familyRenameInputSchema.safeParse({ name: '\u200B\u0000' }))).toEqual([
+      { path: 'name', code: 'invalid_format' },
+    ]);
+  });
+
+  it.each(KEPT_FAMILY_NAMES)(
+    'T067 FR-044 F5: %s сохраняется в registerBodySchema и familyRenameInputSchema',
+    (_, value) => {
+      expect(registerBodySchema.parse({ ...registerBody, familyName: value }).familyName).toBe(
+        value,
+      );
+      expect(familyRenameInputSchema.parse({ name: value })).toEqual({ name: value });
+    },
+  );
+});
+
+// FR-044: управляющие символы ASCII внутри значения после удаления и обрезки.
+const CONTROL_DISPLAY_NAMES = [
+  ['U+0000', 'a\u0000b'],
+  ['ESC-последовательность', 'Имя\u001B[31m'],
+  ['перевод строки внутри', 'Имя\nФамилия'],
+  ['U+007F', 'a\u007Fb'],
+] as const;
+
+describe('F7 T067 DisplayName: управляющие символы на входе (FR-044, R-19)', () => {
+  it.each(CONTROL_DISPLAY_NAMES)('T067 FR-044: %s → invalid_format', (_, value) => {
+    expect(codesOf(displayNameSchema.safeParse(value))).toEqual(['invalid_format']);
+  });
+
+  it('T067 R-19, Edge Cases: "\\u200B\\u0000" → invalid_format — нулевой символ остаётся после удаления', () => {
+    expect(codesOf(displayNameSchema.safeParse('\u200B\u0000'))).toEqual(['invalid_format']);
+  });
+
+  it('T067 R-19, Edge Cases: "\\u200B\\n" → too_small — перевод строки обрезан после удаления', () => {
+    expect(codesOf(displayNameSchema.safeParse('\u200B\n'))).toEqual(['too_small']);
+  });
+
+  it('T067 R-19: "\\n Имя \\t" → "Имя" — управляющие символы по краям обрезаются', () => {
+    expect(displayNameSchema.parse('\n Имя \t')).toBe('Имя');
+  });
+
+  it('T067 R-19, contracts «Имена на входе»: "\\u0000" + 80 × "a" → too_big и invalid_format — выполняются все проверки', () => {
+    expect(codesOf(displayNameSchema.safeParse(`\u0000${'a'.repeat(80)}`))).toEqual([
+      'too_big',
+      'invalid_format',
+    ]);
+  });
+
+  it.each(CONTROL_DISPLAY_NAMES)(
+    'T067 FR-044, E-1: registerBodySchema.displayName %s → [{ displayName, invalid_format }]',
+    (_, displayName) => {
+      expect(fieldsOf(registerBodySchema.safeParse({ ...registerBody, displayName }))).toEqual([
+        { path: 'displayName', code: 'invalid_format' },
+      ]);
+    },
+  );
+
+  it.each(CONTROL_DISPLAY_NAMES)(
+    'T067 FR-044, E-3: updateMeBodySchema.displayName %s → [{ displayName, invalid_format }]',
+    (_, displayName) => {
+      expect(fieldsOf(updateMeBodySchema.safeParse({ displayName }))).toEqual([
+        { path: 'displayName', code: 'invalid_format' },
+      ]);
+    },
+  );
+
+  it.each(CONTROL_DISPLAY_NAMES)(
+    'T067 FR-044, E-10: invitationAcceptBodySchema.displayName %s → [{ displayName, invalid_format }]',
+    (_, displayName) => {
+      expect(
+        fieldsOf(invitationAcceptBodySchema.safeParse({ ...acceptBody, displayName })),
+      ).toEqual([{ path: 'displayName', code: 'invalid_format' }]);
+    },
+  );
+});
+
+describe('F7 T067 схемы ответов не меняются (FR-043, FR-044, R-19)', () => {
+  // Строки, сохранённые до правки, отдаются как есть; тест проходит и до T069 (R-18).
+  it.each(['a\u0000b', '\u200B'])(
+    'T067 R-19: meSchema, memberSchema, familySchema, invitationHistoryItemSchema — .encode значения %j проходит и не меняет его',
+    (value) => {
+      const meValue = {
+        ...me,
+        profile: { ...me.profile, displayName: value },
+        family: { ...me.family, name: value },
+      };
+      const memberValue = { ...member, displayName: value };
+      const familyValue = { id: FAMILY_ID, name: value };
+      const historyValue = {
+        id: INVITATION_ID,
+        createdAt: CREATED_AT,
+        expiresAt: EXPIRES_AT,
+        createdByName: value,
+        status: 'used',
+        usedAt: CREATED_AT,
+        revokedAt: null,
+        usedByName: value,
+      };
+
+      expect(meSchema.encode(meValue as Parameters<typeof meSchema.encode>[0])).toEqual(meValue);
+      expect(memberSchema.encode(memberValue as Parameters<typeof memberSchema.encode>[0])).toEqual(
+        memberValue,
+      );
+      expect(familySchema.encode(familyValue)).toEqual(familyValue);
+      expect(
+        invitationHistoryItemSchema.encode(
+          historyValue as Parameters<typeof invitationHistoryItemSchema.encode>[0],
+        ),
+      ).toEqual(historyValue);
+    },
+  );
 });

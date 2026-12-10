@@ -517,7 +517,9 @@ describe('RegisterPage F5 T061: невидимые символы в имени 
     },
   );
 
-  it('F5 T061 AC-18, FR-043, ✅ Q-63: имя «А{U+202E}Б{U+200B}В» уходит в E-1 как «АБВ»; название семьи с символами FR-043 — без изменений', async () => {
+  // F7 R-19 (FR-043 F7, 2026-12-10) пересматривает ✅ Q-63 для входа названия семьи: символы
+  // FR-043 удаляются и из `familyName`.
+  it('F5 T061 AC-18, FR-043; F7 T068 FR-043, R-19: имя «А{U+202E}Б{U+200B}В» уходит в E-1 как «АБВ»; название семьи с символами FR-043 — без них', async () => {
     const familyName = `Тест\u200Bовы\u202E`;
     const { fetchMock } = renderRegister(() => errorResponse(500, 'INTERNAL_ERROR'));
 
@@ -529,6 +531,53 @@ describe('RegisterPage F5 T061: невидимые символы в имени 
     });
     const body = sentBody(fetchMock);
     expect(body.displayName).toBe(INVISIBLE_MIXED_CLEAN);
-    expect(body.familyName).toBe(familyName);
+    expect(body.familyName).toBe('Тестовы');
+  });
+});
+
+// F7 T068 · имена на входе (specs/005-admin-panel/spec.md FR-043, FR-044; contracts/api.md,
+// «Имена на входе»; research.md R-19). E-1: форма проверяется `registerBodySchema` до запроса;
+// ошибки — `fieldErrorKey` F1 (`errors.validation.*`); в теле — значение после удаления и обрезки.
+describe('RegisterPage F7 T068: имена на входе (FR-043, FR-044)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    ['FR-044: имя «a{U+0000}b»', 'displayName', 'a\u0000b', 'errors.validation.invalid_format'],
+    [
+      'FR-043: название семьи «{U+200B}{U+2060}»',
+      'familyName',
+      '\u200B\u2060',
+      'errors.validation.too_small',
+    ],
+  ] as const)(
+    'T068 %s (поле %s, %j) → %s под полем, запроса E-1 нет',
+    async (_title, field, value, key) => {
+      const { fetchMock } = renderRegister(() => jsonResponse(201, makeMe()));
+
+      const inputs = await fillForm('ru', { [field]: value });
+      fireEvent.click(await findSubmit('ru'));
+
+      await waitFor(() => {
+        expect(fieldErrorText(inputs[field])).toBe(text('ru', key));
+      });
+      for (const other of FIELD_NAMES.filter((name) => name !== field)) {
+        expect(inputs[other].getAttribute('aria-invalid')).not.toBe('true');
+      }
+      expect(registerCalls(fetchMock)).toHaveLength(0);
+    },
+  );
+
+  it('T068 FR-043, US6 сценарий 3: название семьи «Семья{U+200B}» уходит в E-1 как «Семья»', async () => {
+    const { fetchMock } = renderRegister(() => errorResponse(500, 'INTERNAL_ERROR'));
+
+    await fillForm('ru', { familyName: 'Семья\u200B' });
+    fireEvent.click(await findSubmit('ru'));
+
+    await waitFor(() => {
+      expect(registerCalls(fetchMock)).toHaveLength(1);
+    });
+    expect(sentBody(fetchMock).familyName).toBe('Семья');
   });
 });
