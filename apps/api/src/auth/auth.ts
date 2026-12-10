@@ -35,9 +35,18 @@ export async function captureResetToken(fn: () => Promise<unknown>): Promise<str
   return capture.token;
 }
 
+// Хеширование пароля в формате Better Auth `emailAndPassword.password`.
+export interface PasswordHasher {
+  hash: (password: string) => Promise<string>;
+  verify: (data: { hash: string; password: string }) => Promise<boolean>;
+}
+
 export interface AuthDeps {
   db: Db;
   config: Config;
+  // Только для тестов: быстрая замена scrypt (`src/test/fast-password-hash.ts`). Без опции —
+  // scrypt Better Auth; рабочий код опцию не передаёт (`auth/password-hash.test.ts`).
+  passwordHasher?: PasswordHasher;
   // Логгер приложения. Без него Better Auth не пишет ничего: свой вывод библиотека направляет
   // в `console` в обход `redact` приложения (R-21, C14).
   logger?: AuthLogger;
@@ -56,7 +65,7 @@ function loggerOptions(logger: AuthLogger | undefined) {
 }
 
 // Границы Better Auth — docs/adr.md, ADR-007; решения — specs/001-auth-family/research.md.
-export function createAuth({ db, config, logger }: AuthDeps) {
+export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
   const auth = betterAuth({
     logger: loggerOptions(logger),
     // Необработанную ошибку роута библиотека иначе пишет в `console` целиком, с SQL и параметрами
@@ -76,6 +85,7 @@ export function createAuth({ db, config, logger }: AuthDeps) {
       maxPasswordLength: 128,
       resetPasswordTokenExpiresIn: DAY_SECONDS,
       revokeSessionsOnPasswordReset: true,
+      ...(passwordHasher ? { password: passwordHasher } : {}),
       // Письмо не отправляется: ссылку участнику передаёт admin (R-6). Колбэк только отдаёт токен
       // в контекст `captureResetToken`; вне контекста токен отбрасывается. В лог ничего не идёт.
       sendResetPassword: ({ token }) => {

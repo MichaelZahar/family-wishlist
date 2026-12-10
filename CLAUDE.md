@@ -101,6 +101,7 @@
 - Файлы — рядом с кодом: `src/**/*.test.ts`, в web также `*.test.tsx`.
 - Проекты Vitest заданы в корневом `vitest.config.ts`: `shared`, `api` и `scripts` — окружение `node`, `web` — `jsdom` + Testing Library.
 - API тестируется через `createTestApp(options, overrides)` (`apps/api/src/test/app.ts`) и `app.inject()` без запуска сервера; внутри — `createTestDb()`, `createAuth()`, `buildApp({ db, auth, config })`.
+- Тесты API хешируют пароль быстрой заглушкой `src/test/fast-password-hash.ts`; scrypt Better Auth — опция `realPasswordHash: true` у `createTestApp` (в `overrides`) и `createTestContext`. Тест-страж — `apps/api/src/auth/password-hash.test.ts`.
 - `overrides.config` — частичный `Config` поверх тестового; прочие поля `overrides` — зависимости `buildApp` (например `reportError`, `resolveHost` — DNS для разбора ссылок).
 - Проект `api` идёт с `fileParallelism: false`: файлы делят одну тестовую БД, `resetDb` делает TRUNCATE.
 - Тесты API НЕ ДОЛЖНЫ запускаться двумя агентами одновременно в одном worktree: БД общая.

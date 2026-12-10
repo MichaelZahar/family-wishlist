@@ -51,6 +51,8 @@ import type { TestResponse } from './test/http.js';
 // Методика: запросы пачки уходят одновременно через `app.inject`; время запроса — от отправки
 // до ответа, ожидание в очереди процесса входит. p95 — метод ближайшего ранга. Перед замером —
 // один прогревающий запрос E-1: первое обращение создаёт контекст Better Auth и соединения пула.
+// Хеш пароля — scrypt Better Auth, как в рабочем коде (`realPasswordHash: true`): замер включает
+// хеширование, быстрый тестовый хеш занизил бы время.
 
 const P95_LIMIT_MS = 1000;
 const SIGN_IN_USERS = 50;
@@ -96,7 +98,7 @@ describe('T074 время ответа входа, регистрации и п�
   let ctx: TestApp;
 
   beforeAll(async () => {
-    ctx = await createTestApp();
+    ctx = await createTestApp({}, { realPasswordHash: true });
   });
 
   beforeEach(async () => {

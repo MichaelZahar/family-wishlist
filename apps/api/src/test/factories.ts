@@ -19,6 +19,7 @@ import {
 } from '../db/schema/index.js';
 import { generateToken, hashToken } from '../modules/invitations/token.js';
 import { createTestDb } from './db.js';
+import { fastPasswordHasher } from './fast-password-hash.js';
 
 // Тестовые фабрики (T013). Данные создаются через auth.api.* экземпляра из createAuth(),
 // без buildApp и без прямых вставок. Файлы тестов API делят одну БД и идут последовательно
@@ -46,11 +47,23 @@ const MIGRATIONS_TABLE = '__drizzle_migrations';
 
 let sequence = 0;
 
-export function createTestContext(): TestContext {
+export type TestContextOptions = {
+  // `true` — scrypt Better Auth, как в рабочем коде. По умолчанию — быстрый хеш
+  // `fast-password-hash.ts`: scrypt на каждый `signUpEmail` замедляет тесты в разы.
+  realPasswordHash?: boolean;
+};
+
+export function createTestContext({
+  realPasswordHash = false,
+}: TestContextOptions = {}): TestContext {
   const { db, pool } = createTestDb();
   // Тесты идут только против тестовой БД (ADR-006, C4).
   const config = loadConfig({ ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST });
-  const auth = createAuth({ db, config });
+  const auth = createAuth({
+    db,
+    config,
+    ...(realPasswordHash ? {} : { passwordHasher: fastPasswordHasher }),
+  });
 
   return {
     auth,
