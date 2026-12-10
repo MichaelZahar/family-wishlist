@@ -1,5 +1,6 @@
 import {
   membersResponseSchema,
+  sharedWishlistsResponseSchema,
   wishlistAccessSchema,
   type MembersResponse,
 } from '@family-wishlist/shared';
@@ -43,6 +44,7 @@ import {
   acceptInvitation,
   adminProfileIds,
   betterAuthCode,
+  get,
   getMe,
   issueResetToken,
   listInvitations,
@@ -61,7 +63,7 @@ import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 // contracts/api.md, «Общие правила», E-12 «Уточнения», «Изоляция»; research.md R-2, R-5;
 // data-model.md I-3, I-4; бриф AC-7…AC-11; ревью плана S-1, S-2, S-8. Удаление единственного
 // admin (`409 LAST_ADMIN`) — `last-admin.test.ts` (T027). Данные вымышленные (C14).
-// F5 AC-12, FR-034, D-22 (specs/006-wishlist-access/spec.md, US1 сценарий 4, «Допущения»): доступы
+// F5 AC-12, FR-034, D-22 (specs/006-wishlist-access/spec.md, F5 US5 сценарий 4, «Допущения»): доступы
 // и ссылки вишлистов удалённого участника — проверка на уровне E-12 после мержа F7.
 
 const FOREIGN_ORIGIN = 'https://evil.example.com';
@@ -578,6 +580,16 @@ describe('T017 E-12 DELETE /api/family/members/:profileId', () => {
       });
     }
 
+    // SH-1 получателя: id открытых ему вишлистов первой страницы.
+    async function sharedIds(cookie: string): Promise<string[]> {
+      const response = await get(ctx, '/api/shared-wishlists', cookie);
+
+      expect(response.statusCode).toBe(200);
+      return sharedWishlistsResponseSchema
+        .parse(response.json<unknown>())
+        .wishlists.map((row) => row.id);
+    }
+
     function getAccess(wishlistId: string, cookie: string) {
       return ctx.app.inject({
         method: 'GET',
@@ -586,19 +598,33 @@ describe('T017 E-12 DELETE /api/family/members/:profileId', () => {
       });
     }
 
-    it('F5 AC-12, FR-034, D-22: вишлист удалённого с получателем и ссылкой — после E-12 строк wishlist_share и share_link нет, G-1 с токеном → 404 NOT_FOUND', async () => {
+    it('F5 AC-12, FR-034, D-22, EC-10: вишлист удалённого с получателем и ссылкой — после E-12 строк wishlist_share и share_link нет, G-1 с токеном → 404 NOT_FOUND; получатель: SH-2 → 404 NOT_FOUND, SH-1 вишлист не показывает', async () => {
       const { family, admin } = await createFamily(ctx);
       const target = await addMember(ctx, family);
       const recipient = await addMember(ctx, family);
       const list = await createWishlist(ctx, { family, profileId: target.profileId });
       await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
       const link = await createShareLink(ctx, { family, wishlistId: list.id });
+      const recipientCookie = await sessionCookie(ctx, recipient);
 
       expect((await guestView(link.token)).statusCode).toBe(200);
+      expect((await get(ctx, `/api/shared-wishlists/${list.id}`, recipientCookie)).statusCode).toBe(
+        200,
+      );
+      expect(await sharedIds(recipientCookie)).toEqual([list.id]);
 
       expectRemoved(
         await removeMember(ctx, target.profileId, { cookie: await sessionCookie(ctx, admin) }),
       );
+
+      // EC-10 (specs/006-wishlist-access/spec.md, Edge Cases): владелец удалён — получатель
+      // получает «не найдено», в списке открытых вишлистов этого вишлиста нет.
+      expectEnvelope(
+        await get(ctx, `/api/shared-wishlists/${list.id}`, recipientCookie),
+        404,
+        'NOT_FOUND',
+      );
+      expect(await sharedIds(recipientCookie)).toEqual([]);
 
       expect(
         await ctx.db.select().from(wishlistShare).where(eq(wishlistShare.wishlistId, list.id)),
@@ -613,7 +639,7 @@ describe('T017 E-12 DELETE /api/family/members/:profileId', () => {
       expectEnvelope(await guestView(link.token), 404, 'NOT_FOUND');
     });
 
-    it('F5 AC-12, FR-034, US1 сценарий 4: удалённый — получатель вишлиста другого участника; после E-12 его строки wishlist_share нет, L-11 владельца его не показывает, прочий доступ на месте', async () => {
+    it('F5 AC-12, FR-034, F5 US5 сценарий 4: удалённый — получатель вишлиста другого участника; после E-12 его строки wishlist_share нет, L-11 владельца его не показывает, прочий доступ на месте', async () => {
       const { family, admin } = await createFamily(ctx);
       const owner = await addMember(ctx, family);
       const target = await addMember(ctx, family);

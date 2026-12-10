@@ -18,7 +18,7 @@
 
 ## Типы
 
-Типы F1 `Role`, `DisplayName`, `FamilyName`, `Member` не меняются. `DisplayNameValue` — поле ответов F5 (`displayNameValueSchema`: 1…80 без обрезки и удаления; F5 `research.md`, R-16); имена в ответах F7 — на нём (`research.md`, R-18).
+F7 не меняет типы F1 `Role`, `DisplayName`, `FamilyName`, `Member`; после F5 `DisplayName` содержит `.overwrite`, `Member.displayName` — `DisplayNameValue`. `DisplayNameValue` — поле ответов F5 (`displayNameValueSchema`: 1…80 без обрезки и удаления; F5 `research.md`, R-16); имена в ответах F7 — на нём (`research.md`, R-18).
 
 | Тип                         | Поля и правила                                                                                                                                        |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |

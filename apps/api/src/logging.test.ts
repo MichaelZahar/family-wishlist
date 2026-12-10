@@ -20,6 +20,7 @@ import {
   type Wish,
   type WishPoolResponse,
 } from '@family-wishlist/shared';
+import { eq } from 'drizzle-orm';
 import {
   afterAll,
   afterEach,
@@ -1933,6 +1934,9 @@ const PANEL_STRANGER_FAMILY = 'leak-t055-stranger-family';
 const PANEL_BOGUS_SESSION = 'leak-t055-bogus-session-token-000000';
 const PANEL_BOGUS_CURSOR = 'leak-t055-bogus-cursor';
 const PANEL_UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+// F5 у удаляемого (ревью гейта 3 после мержа F5, security L-4): название вишлиста, открытого
+// получателю (L-12) и по ссылке (L-14).
+const PANEL_WISHLIST_TITLE = 'leak-t055-wishlist-title';
 
 describe('F7 T055 панель администратора E-6, E-11…E-13: в логах нет email, паролей, имён, названия семьи, токенов и cookie (FR-039, N-PRV-03, C14)', () => {
   let ctx: TestApp;
@@ -2018,7 +2022,7 @@ describe('F7 T055 панель администратора E-6, E-11…E-13: в
     }
   }
 
-  it('T055 FR-039, N-PRV-03, C14: E-6 (две страницы), E-11, E-12 (участник и самоудаление), E-13 и отказы 400, 401, 403, 404, 409 LAST_ADMIN — в логах нет email, паролей, имён участников, названия семьи, токенов приглашений и ссылок сброса, cookie', async () => {
+  it('T055 FR-039, N-PRV-03, C14: E-6 (две страницы), E-11, E-12 (участник и самоудаление), E-13 и отказы 400, 401, 403, 404, 409 LAST_ADMIN — в логах нет email, паролей, имён участников, названия семьи, токенов приглашений и ссылок сброса, токена, хеша и названия вишлиста удаляемого (F5 L-12, L-14), cookie', async () => {
     const users = PANEL_USERS;
     const password = PANEL_PASSWORD;
     const { family, admin } = await createFamily(ctx, {
@@ -2037,7 +2041,7 @@ describe('F7 T055 панель администратора E-6, E-11…E-13: в
     const removedOwner = { family, profileId: removed.profileId };
     await createWish(ctx, removedOwner);
     await createEvent(ctx, removedOwner);
-    await createWishlist(ctx, removedOwner);
+    const removedList = await createWishlist(ctx, { ...removedOwner, title: PANEL_WISHLIST_TITLE });
     const invitations = [await createInvitation(ctx, family, removed)];
     // Истории больше страницы: E-6 отдаёт курсор.
     for (let index = 0; index < INVITATION_HISTORY_PAGE_SIZE; index += 1) {
@@ -2082,6 +2086,31 @@ describe('F7 T055 панель администратора E-6, E-11…E-13: в
       )
     ).json<PasswordResetLink>();
     const resetToken = tokenOf(resetLink.url);
+
+    // F5 (D-22): вишлист удаляемого открыт участнику (L-12) и по ссылке (L-14); E-12 удалит
+    // доступ и ссылку каскадом. Токен — только в ответе L-14, хеш — в БД.
+    await step(
+      send('POST', `/api/wishlists/${removedList.id}/shares`, {
+        cookie: removedCookie,
+        payload: { profileIds: [member.profileId] },
+      }),
+      204,
+    );
+    const shareUrl = (
+      await step(
+        send('POST', `/api/wishlists/${removedList.id}/link`, { cookie: removedCookie }),
+        201,
+      )
+    ).json<{ url: string }>().url;
+    const shareToken = tokenOf(shareUrl);
+    const shareHashes = (
+      await ctx.db
+        .select({ hash: shareLink.tokenHash })
+        .from(shareLink)
+        .where(eq(shareLink.wishlistId, removedList.id))
+    ).map((row) => row.hash);
+
+    expect(shareHashes).toHaveLength(1);
 
     // E-6: первая и вторая страница; невалидный курсор; member; без сессии; поддельная cookie.
     const firstPage = (
@@ -2164,6 +2193,8 @@ describe('F7 T055 панель администратора E-6, E-11…E-13: в
       `DELETE ${memberPath(removed.profileId)}`,
       `DELETE ${memberPath(second.profileId)}`,
       `DELETE ${memberPath(stranger.admin.profileId)}`,
+      `POST /api/wishlists/${removedList.id}/shares`,
+      `POST /api/wishlists/${removedList.id}/link`,
     ]) {
       expect(routes.has(route), `запрос ${route} в логе`).toBe(true);
     }
@@ -2178,6 +2209,8 @@ describe('F7 T055 панель администратора E-6, E-11…E-13: в
         invitation.tokenHash,
       ]),
       'ссылка сброса': [resetLink.url, resetToken],
+      'ссылка вишлиста': [shareUrl, shareToken, ...shareHashes],
+      'название вишлиста': [PANEL_WISHLIST_TITLE],
       'cookie сессии': [
         adminCookie,
         secondCookie,
