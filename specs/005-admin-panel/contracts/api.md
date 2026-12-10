@@ -18,18 +18,19 @@
 
 ## Типы
 
-F7 не меняет типы F1 `Role`, `DisplayName`, `FamilyName`, `Member`; после F5 `DisplayName` содержит `.overwrite`, `Member.displayName` — `DisplayNameValue`. `DisplayNameValue` — поле ответов F5 (`displayNameValueSchema`: 1…80 без обрезки и удаления; F5 `research.md`, R-16); имена в ответах F7 — на нём (`research.md`, R-18).
+F7 не меняет типы F1 `Role`, `FamilyName`, `Member`; после F5 `DisplayName` содержит `.overwrite`, `Member.displayName` — `DisplayNameValue`. С 2026-12-10 `DisplayName` отклоняет управляющие символы (FR-044; `research.md`, R-19). `DisplayNameValue` — поле ответов F5 (`displayNameValueSchema`: 1…80 без обрезки и удаления; F5 `research.md`, R-16); имена в ответах F7 — на нём (`research.md`, R-18).
 
-| Тип                         | Поля и правила                                                                                                                                        |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RoleInput`                 | `{ role: Role }` — `admin` \| `member`; иное, в том числе `owner`, — `invalid_value` (FR-002)                                                         |
-| `FamilyNameInput`           | `FamilyName` на входе E-1 F1 и E-13: + управляющие символы ASCII U+0000…U+001F, U+007F после обрезки — `invalid_format` (FR-028; `research.md`, R-17) |
-| `FamilyRenameInput`         | `{ name: FamilyNameInput }` — обрезка, 1…80, без управляющих символов (FR-028)                                                                        |
-| `Family`                    | `{ id, name }` — как `Me.family`                                                                                                                      |
-| `InvitationStatus`          | `active` \| `used` \| `revoked` \| `expired`                                                                                                          |
-| `InvitationHistoryItem`     | Объединение по `status`, общие поля `{ id, createdAt, expiresAt, createdByName }`; см. ниже                                                           |
-| `InvitationHistoryResponse` | `{ invitations: InvitationHistoryItem[], nextCursor }`                                                                                                |
-| `InvitationHistoryQuery`    | `{ cursor?: string 1…128 }`                                                                                                                           |
+| Тип                         | Поля и правила                                                                                                                                                                    |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RoleInput`                 | `{ role: Role }` — `admin` \| `member`; иное, в том числе `owner`, — `invalid_value` (FR-002)                                                                                     |
+| `FamilyNameInput`           | Вход E-1 F1 и E-13: удаление символов FR-043 F5 → обрезка → 1…80 → управляющие символы ASCII U+0000…U+001F, U+007F — `invalid_format` (FR-028, FR-043; `research.md`, R-17, R-19) |
+| `DisplayName`               | Вход E-1, E-3, E-10 F1: удаление символов FR-043 F5 → обрезка → 1…80 → управляющие символы ASCII U+0000…U+001F, U+007F — `invalid_format` (FR-044; `research.md`, R-19)           |
+| `FamilyRenameInput`         | `{ name: FamilyNameInput }` — удаление символов FR-043 F5, обрезка, 1…80, без управляющих символов (FR-028, FR-043)                                                               |
+| `Family`                    | `{ id, name }` — как `Me.family`                                                                                                                                                  |
+| `InvitationStatus`          | `active` \| `used` \| `revoked` \| `expired`                                                                                                                                      |
+| `InvitationHistoryItem`     | Объединение по `status`, общие поля `{ id, createdAt, expiresAt, createdByName }`; см. ниже                                                                                       |
+| `InvitationHistoryResponse` | `{ invitations: InvitationHistoryItem[], nextCursor }`                                                                                                                            |
+| `InvitationHistoryQuery`    | `{ cursor?: string 1…128 }`                                                                                                                                                       |
 
 `InvitationHistoryItem`:
 
@@ -86,14 +87,38 @@ E-6 заменяет одноимённый роут F1: прежний отве
 
 Примеры ошибок валидации:
 
-| Запрос                           | Ответ                                                     |
-| -------------------------------- | --------------------------------------------------------- |
-| E-11 `{ "role": "owner" }`       | `400`, `[{ "path": "role", "code": "invalid_value" }]`    |
-| E-11 `{}`                        | `400`, `[{ "path": "role", "code": "invalid_type" }]`     |
-| E-13 `{ "name": "   " }`         | `400`, `[{ "path": "name", "code": "too_small" }]`        |
-| E-13 `{ "name": "<81 символ>" }` | `400`, `[{ "path": "name", "code": "too_big" }]`          |
-| E-13 `{ "name": "a\u0000b" }`    | `400`, `[{ "path": "name", "code": "invalid_format" }]`   |
-| E-6 `?cursor=%%%`                | `400`, `[{ "path": "cursor", "code": "invalid_format" }]` |
+| Запрос                                      | Ответ                                                          |
+| ------------------------------------------- | -------------------------------------------------------------- |
+| E-11 `{ "role": "owner" }`                  | `400`, `[{ "path": "role", "code": "invalid_value" }]`         |
+| E-11 `{}`                                   | `400`, `[{ "path": "role", "code": "invalid_type" }]`          |
+| E-13 `{ "name": "   " }`                    | `400`, `[{ "path": "name", "code": "too_small" }]`             |
+| E-13 `{ "name": "<81 символ>" }`            | `400`, `[{ "path": "name", "code": "too_big" }]`               |
+| E-13 `{ "name": "a\u0000b" }`               | `400`, `[{ "path": "name", "code": "invalid_format" }]`        |
+| E-13 `{ "name": "\u200B\u2060 " }`          | `400`, `[{ "path": "name", "code": "too_small" }]`             |
+| E-13 `{ "name": "\u200B\u0000" }`           | `400`, `[{ "path": "name", "code": "invalid_format" }]`        |
+| E-1 `{ …, "familyName": "\uFEFF\u200B" }`   | `400`, `[{ "path": "familyName", "code": "too_small" }]`       |
+| E-1 `{ …, "displayName": "a\u0000b" }`      | `400`, `[{ "path": "displayName", "code": "invalid_format" }]` |
+| E-3 `{ "displayName": "Имя\u001B[31m" }`    | `400`, `[{ "path": "displayName", "code": "invalid_format" }]` |
+| E-10 `{ …, "displayName": "Имя\nФамилия" }` | `400`, `[{ "path": "displayName", "code": "invalid_format" }]` |
+| E-6 `?cursor=%%%`                           | `400`, `[{ "path": "cursor", "code": "invalid_format" }]`      |
+
+## Имена на входе
+
+Правка 2026-12-10 по ревью безопасности после merge `main` с F5, находки L-2, L-3 (`research.md`, R-19). Роуты E-1, E-3, E-10 — F1 (`specs/001-auth-family/contracts/api.md`); их коды и тела не меняются, кроме отказов ниже.
+
+| Поле                 | Роуты          | Схема                   | Порядок                                                                                  |
+| -------------------- | -------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
+| `familyName`; `name` | E-1; E-13      | `familyNameInputSchema` | `stripInvisible` → `trim` → `min(1)` → `max(80)` → `rejectPattern(CONTROL_CHAR_PATTERN)` |
+| `displayName`        | E-1, E-3, E-10 | `displayNameSchema`     | `stripInvisible` → `trim` → `min(1)` → `max(80)` → `rejectPattern(CONTROL_CHAR_PATTERN)` |
+
+- Все проверки — по значению после удаления символов FR-043 F5 и обрезки; порядок и коды — как у `wishTitleSchema` F2, F5 (F2 R-20, F5 R-16).
+- Проверки zod выполняются все: значение > 80 символов с управляющим символом — `too_big` и `invalid_format`. Пустое после удаления и обрезки — только `too_small`.
+- Невидимые символы и управляющий символ: `"\u200B\u0000"` → `"\u0000"` — `invalid_format`; `"\u200B\n"` → `""` (`trim` убирает `\t`, `\n`, `\r`, `\v`, `\f` по краям) — `too_small`.
+- `\t`, `\n`, `\r` внутри значения — `invalid_format`; по краям обрезаются.
+- Тело запроса и запись в БД — значение после удаления и обрезки.
+- Схемы ответов не меняются: `familyNameSchema` (E-2 `Me.family.name`, E-9 `familyName`, E-13 `Family.name`) и `displayNameValueSchema` (`Me.profile.displayName`, `Member.displayName`, E-6). Строки, сохранённые до правки, отдаются как есть; ответа `500` на них нет.
+- Ключи i18n не добавляются: `invalid_format`, `too_small`, `too_big` — `fieldErrorKey(code)` F1 (`errors.validation.*`, есть в `ru.json` и `en.json`); E-13 `too_small` — `family.rename.errors.nameRequired` («Ошибки полей формы»).
+- Web проверяет формы теми же схемами до запроса: `RegisterPage` — `registerBodySchema`, `InvitePage` — `invitationAcceptBodySchema`, `SettingsPage` — `displayNameSchema`, `FamilyRenameForm` — `familyRenameInputSchema`. Нарушение — ошибка под полем, запрос не отправляется; правка `apps/web` не нужна.
 
 ## Коды ошибок
 
@@ -118,19 +143,20 @@ E-6 заменяет одноимённый роут F1: прежний отве
 
 Появятся в `packages/shared/src/auth/`; реэкспорт — `packages/shared/src/index.ts`. Вносит `architect` первой задачей implement.
 
-| Экспорт                                                             | Назначение                                                                                                                                                         |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ERROR_CODES` (`auth/errors.ts`)                                    | + `LAST_ADMIN`                                                                                                                                                     |
-| `roleInputSchema`, `RoleInput`                                      | Тело E-11 (`schemas.ts`)                                                                                                                                           |
-| `familyNameInputSchema`, `FamilyNameInput`                          | `familyNameSchema` + `rejectPattern(CONTROL_CHAR_PATTERN)`; также поле `familyName` в `registerBodySchema` (E-1 F1). `familyNameSchema` ответов не меняется (R-17) |
-| `familyRenameInputSchema`, `FamilyRenameInput`                      | Тело E-13 на `familyNameInputSchema`                                                                                                                               |
-| `familySchema`, `Family`                                            | Ответ E-13; `meSchema.family` использует его без изменения формы                                                                                                   |
-| `INVITATION_STATUSES`, `invitationStatusSchema`, `InvitationStatus` | Состояния истории                                                                                                                                                  |
-| `INVITATION_HISTORY_PAGE_SIZE`                                      | `50`                                                                                                                                                               |
-| `invitationHistoryItemSchema`, `InvitationHistoryItem`              | `z.discriminatedUnion('status', …)`; без `.transform()` и `.overwrite()`; имена — `displayNameValueSchema` (R-18)                                                  |
-| `invitationHistoryQuerySchema`, `InvitationHistoryQuery`            | Query E-6: `{ cursor?: string 1…128 }`; содержимое курсора не проверяет                                                                                            |
-| `invitationHistoryResponseSchema`, `InvitationHistoryResponse`      | Ответ E-6                                                                                                                                                          |
-| `invitationsResponseSchema`, `InvitationsResponse`                  | Удаляются отдельной задачей после перехода API и web на историю (R-10)                                                                                             |
+| Экспорт                                                             | Назначение                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERROR_CODES` (`auth/errors.ts`)                                    | + `LAST_ADMIN`                                                                                                                                                                                                              |
+| `roleInputSchema`, `RoleInput`                                      | Тело E-11 (`schemas.ts`)                                                                                                                                                                                                    |
+| `familyNameInputSchema`, `FamilyNameInput`                          | `z.string().overwrite(stripInvisible).trim().min(1).max(80).superRefine(rejectPattern(CONTROL_CHAR_PATTERN))`; также поле `familyName` в `registerBodySchema` (E-1 F1). `familyNameSchema` ответов не меняется (R-17, R-19) |
+| `displayNameSchema`, `DisplayName` (F1, F5)                         | + `.superRefine(rejectPattern(CONTROL_CHAR_PATTERN))` после `.max(80)`; поля E-1, E-3, E-10. `displayNameValueSchema` ответов не меняется (R-19)                                                                            |
+| `familyRenameInputSchema`, `FamilyRenameInput`                      | Тело E-13 на `familyNameInputSchema`                                                                                                                                                                                        |
+| `familySchema`, `Family`                                            | Ответ E-13; `meSchema.family` использует его без изменения формы                                                                                                                                                            |
+| `INVITATION_STATUSES`, `invitationStatusSchema`, `InvitationStatus` | Состояния истории                                                                                                                                                                                                           |
+| `INVITATION_HISTORY_PAGE_SIZE`                                      | `50`                                                                                                                                                                                                                        |
+| `invitationHistoryItemSchema`, `InvitationHistoryItem`              | `z.discriminatedUnion('status', …)`; без `.transform()` и `.overwrite()`; имена — `displayNameValueSchema` (R-18)                                                                                                           |
+| `invitationHistoryQuerySchema`, `InvitationHistoryQuery`            | Query E-6: `{ cursor?: string 1…128 }`; содержимое курсора не проверяет                                                                                                                                                     |
+| `invitationHistoryResponseSchema`, `InvitationHistoryResponse`      | Ответ E-6                                                                                                                                                                                                                   |
+| `invitationsResponseSchema`, `InvitationsResponse`                  | Удаляются отдельной задачей после перехода API и web на историю (R-10)                                                                                                                                                      |
 
 Проверки входа в API, а не в `packages/shared` (практика F1, F2):
 
