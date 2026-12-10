@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { ParseStatus } from '@family-wishlist/shared';
 import { eq, sql } from 'drizzle-orm';
 
-import { type Auth, createAuth } from '../auth/auth.js';
+import { type Auth, createAuth, type PasswordHasher } from '../auth/auth.js';
 import { runWithProfileInput } from '../auth/profile-context.js';
 import { type Config, loadConfig } from '../config.js';
 import type { Db } from '../db/client.js';
@@ -25,7 +25,15 @@ import { fastPasswordHasher } from './fast-password-hash.js';
 // без buildApp и без прямых вставок. Файлы тестов API делят одну БД и идут последовательно
 // (fileParallelism: false в vitest.config.ts).
 
-export type TestContext = { auth: Auth; db: Db; config: Config; close(): Promise<void> };
+export type TestContext = {
+  auth: Auth;
+  db: Db;
+  config: Config;
+  // Хешер пароля `auth`; `undefined` — scrypt Better Auth. Свой экземпляр `createAuth` поверх
+  // пользователей фабрики ДОЛЖЕН получить тот же хешер, иначе пароль фабрики не подойдёт.
+  passwordHasher: PasswordHasher | undefined;
+  close(): Promise<void>;
+};
 
 export type TestUser = {
   userId: string;
@@ -59,16 +67,14 @@ export function createTestContext({
   const { db, pool } = createTestDb();
   // Тесты идут только против тестовой БД (ADR-006, C4).
   const config = loadConfig({ ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST });
-  const auth = createAuth({
-    db,
-    config,
-    ...(realPasswordHash ? {} : { passwordHasher: fastPasswordHasher }),
-  });
+  const passwordHasher = realPasswordHash ? undefined : fastPasswordHasher;
+  const auth = createAuth({ db, config, ...(passwordHasher ? { passwordHasher } : {}) });
 
   return {
     auth,
     db,
     config,
+    passwordHasher,
     close: async () => {
       await pool.end();
     },

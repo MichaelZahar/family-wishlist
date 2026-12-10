@@ -66,6 +66,11 @@ function loggerOptions(logger: AuthLogger | undefined) {
 
 // Границы Better Auth — docs/adr.md, ADR-007; решения — specs/001-auth-family/research.md.
 export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
+  // Замена хеша — только для тестов; в production — ошибка при старте, а не слабый хеш паролей.
+  if (passwordHasher && config.isProduction) {
+    throw new Error('createAuth: passwordHasher запрещён в production');
+  }
+
   const auth = betterAuth({
     logger: loggerOptions(logger),
     // Необработанную ошибку роута библиотека иначе пишет в `console` целиком, с SQL и параметрами

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { account } from '../db/schema/index.js';
+import { account, user } from '../db/schema/index.js';
 import { createTestApp, type TestApp } from '../test/app.js';
 import {
   addMember,
@@ -16,7 +16,7 @@ import {
   sessionCookie,
   type TestContext,
 } from '../test/factories.js';
-import { FAST_HASH_PREFIX } from '../test/fast-password-hash.js';
+import { FAST_HASH_PREFIX, fastPasswordHasher } from '../test/fast-password-hash.js';
 import { createAuth } from './auth.js';
 
 // Тест-страж хеша пароля. Тесты API по умолчанию хешируют пароль быстрой заглушкой
@@ -38,7 +38,10 @@ const SCRYPT_KEY_LENGTH = 64;
 
 const SRC_DIR = fileURLToPath(new URL('..', import.meta.url));
 const TEST_DIR = join(SRC_DIR, 'test');
-const AUTH_MODULE = join('auth', 'auth.ts');
+// Корневой `scripts/`: `db-seed.ts` тоже вызывает `createAuth`.
+const SCRIPTS_DIR = fileURLToPath(new URL('../../../../scripts', import.meta.url));
+const ROOT_DIR = fileURLToPath(new URL('../../../..', import.meta.url));
+const AUTH_MODULE = join('apps', 'api', 'src', 'auth', 'auth.ts');
 
 function scryptKey(password: string, salt: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -106,9 +109,28 @@ describe('хеш пароля: рабочий путь — scrypt Better Auth, �
       await expectScrypt(await passwordHashOf(ctx, response.user.id), PASSWORD);
     });
 
-    it('рабочий код не передаёт passwordHasher: опция встречается только в auth/auth.ts', () => {
-      const offenders = productionSources()
-        .map((path) => ({ file: relative(SRC_DIR, path), source: readFileSync(path, 'utf8') }))
+    it('createAuth с passwordHasher при config.isProduction → ошибка; без него — экземпляр создаётся', () => {
+      const production = { ...ctx.config, isProduction: true };
+
+      expect(() =>
+        createAuth({ db: ctx.db, config: production, passwordHasher: fastPasswordHasher }),
+      ).toThrow('passwordHasher запрещён в production');
+      expect(() => createAuth({ db: ctx.db, config: production })).not.toThrow();
+    });
+
+    it('рабочий код и scripts/ не передают passwordHasher: опция встречается только в auth/auth.ts', () => {
+      const sources = [...productionSources(), ...productionSources(SCRIPTS_DIR)];
+
+      // Обход действительно видит вызовы createAuth: server.ts и scripts/db-seed.ts.
+      expect(sources.map((path) => relative(ROOT_DIR, path))).toEqual(
+        expect.arrayContaining([
+          join('apps', 'api', 'src', 'server.ts'),
+          join('scripts', 'db-seed.ts'),
+        ]),
+      );
+
+      const offenders = sources
+        .map((path) => ({ file: relative(ROOT_DIR, path), source: readFileSync(path, 'utf8') }))
         .filter(({ file, source }) => file !== AUTH_MODULE && /passwordHasher/.test(source))
         .map(({ file }) => file);
 
@@ -186,6 +208,28 @@ describe('хеш пароля: рабочий путь — scrypt Better Auth, �
 
       expect(wrong.statusCode).toBe(401);
       expect(wrong.json<{ code?: unknown }>().code).toBe('INVALID_EMAIL_OR_PASSWORD');
+    });
+
+    it('E-1: POST /api/register → 201; пароль хранится scrypt и входит', async () => {
+      const email = 'hash-guard-register@example.test';
+      const registered = await post('/api/register', {
+        email,
+        password: PASSWORD,
+        displayName: 'Страж',
+        familyName: 'Семья стража',
+        language: 'ru',
+      });
+
+      expect(registered.statusCode).toBe(201);
+
+      const [row] = await ctx.db
+        .select({ userId: account.userId })
+        .from(account)
+        .innerJoin(user, eq(user.id, account.userId))
+        .where(eq(user.email, email));
+
+      await expectScrypt(await passwordHashOf(ctx, row!.userId), PASSWORD);
+      expect((await signIn(email, PASSWORD)).statusCode).toBe(200);
     });
 
     it('E-5 → B-4: новый пароль хранится scrypt и входит, старый — нет', async () => {
