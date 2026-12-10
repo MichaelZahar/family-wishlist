@@ -909,7 +909,7 @@ T085. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 
 ## F5. Доступ к вишлисту
 
-Бриф — `docs/briefs/F5-wishlist-access.md`. Спека — `specs/006-wishlist-access`. Ветка — `006-wishlist-access`, worktree `pnpm wt:new 006-wishlist-access` (ADR-006). Запись — задача T079 после T078.
+Бриф — `docs/briefs/F5-wishlist-access.md`. Спека — `specs/006-wishlist-access`. Ветка — `006-wishlist-access`, worktree `pnpm wt:new 006-wishlist-access` (ADR-006). Запись — задача T079 после T078; дополнена после мержа PR #14.
 
 ### Методология
 
@@ -941,6 +941,9 @@ T085. Команда: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:c
 | Финальное ревью T076, исправления | 2026-12-08, 14:28–14:40 | Коммиты `7aa4ed5`, `c55192e`, `caa0efa`, `a3e5c1c`, `ddea338` |
 | `/verify-spec` T077 | 2026-12-08, 14:55 | Коммит `8fa67bc` |
 | Финальная проверка T078, запись T079 | 2026-12-08 | HEAD `8fa67bc` + отметка T077; см. «Финальная проверка» |
+| PR #14, CI (T080) | 2026-12-08, 16:06–22:08 | Первый зелёный CI — 18 мин 33 с на коммите `2629078`; два прогона на `6644fc2` отменены по таймауту 20 мин (сбой 8); финальный CI зелёный, 15 мин 0 с на коммите `5049c1d` |
+| Мерж | 2026-12-10, 11:01 | Мерж-коммит `f0c5fc2` |
+| Ретро | 2026-12-10 | P-19…P-22 приняты; коммит `docs: F5 merged (PR #14), F5 retro P-19…P-22` |
 
 - От брифа до T077 — 2 календарных дня, около 24 ч по часам, включая простой между Polish и T075 (около 11,5 ч).
 - Implement (Foundational → Polish) — около 4 ч по часам.
@@ -1094,11 +1097,13 @@ T078, 2026-12-08, HEAD `8fa67bc` + отметка T077. Числа переда�
 
 ### Выводы
 
-Предложения для ретро F5. Решения — TBD: ретро.
+Решения приняты в ретро F5 2026-12-10.
 
 | # | Предложение | Куда | Основание | Решение |
 | --- | --- | --- | --- | --- |
-| P-19 | Перед `/verify-spec` и `pnpm e2e` СЛЕДУЕТ проверять, что порты `API_PORT` и `WEB_PORT` worktree свободны | `.claude/skills/verify-spec`, `.claude/skills/release` | Сбой 7 | TBD: ретро |
-| P-20 | Условие `EXISTS` в Drizzle СЛЕДУЕТ строить через `exists(db.select()…)`; `sql`-шаблон — с явным квалификатором таблицы и тестом `.toSQL()` | `.claude/agents/backend-dev.md` | Итерация 1 | TBD: ретро |
-| P-21 | Новый блок на существующей странице СЛЕДУЕТ сопровождать поиском e2e-локаторов этой страницы по ролям и тексту (P-15) | `.claude/agents/frontend-dev.md`, `test-engineer.md` | Итерации 3, 4 | TBD: ретро |
-| P-22 | Бюджет L-14 в e2e исчерпан (6 из 6); бюджеты лимитов СЛЕДУЕТ пересчитывать на шаге plan каждой фичи с e2e этого роута | `docs/plan.md`, development flow | «Финальная проверка», расход лимитов | TBD: ретро |
+| P-19 | Перед `/verify-spec` и `pnpm e2e` СЛЕДУЕТ проверять, что порты `API_PORT` и `WEB_PORT` worktree свободны | `.claude/skills/verify-spec`, `.claude/skills/release` | Сбой 7 | ✅ `.claude/skills/verify-spec/SKILL.md`, шаг 3; `.claude/skills/release/SKILL.md`, шаги 2 и 4; `docs/plan.md`, 4.1 |
+| P-20 | Условие `EXISTS` в Drizzle СЛЕДУЕТ строить через `exists(db.select()…)`; `sql`-шаблон — с явным квалификатором таблицы и тестом `.toSQL()` | `.claude/agents/backend-dev.md` | Итерация 1 | ✅ `.claude/agents/backend-dev.md`, «Правила» |
+| P-21 | Новый блок на существующей странице СЛЕДУЕТ сопровождать поиском e2e-локаторов этой страницы по ролям и тексту (P-15) | `.claude/agents/frontend-dev.md`, `test-engineer.md` | Итерации 3, 4 | ✅ `.claude/agents/frontend-dev.md`, `.claude/agents/test-engineer.md`, «Правила» |
+| P-22 | Бюджет L-14 в e2e исчерпан (6 из 6); бюджеты лимитов СЛЕДУЕТ пересчитывать на шаге plan каждой фичи с e2e этого роута | `docs/plan.md`, development flow | «Финальная проверка», расход лимитов | ✅ `docs/plan.md`, 4.1 |
+
+Сбой 8 (таймаут CI) отдельного предложения не имеет: быстрый хеш пароля в тестах API — отдельный PR `chore/fast-test-hash` (`docs/plan.md`, 5.1).
