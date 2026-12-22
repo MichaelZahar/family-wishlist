@@ -1390,3 +1390,45 @@ describe('FamilyPage: блок «Детские профили» (F8 T024)', () 
     );
   });
 });
+
+// F8 T052 · E-12 `409 MANAGES_CHILD_PROFILE` (specs/007-child-profiles/contracts/api.md, «Страницы
+// web», «Коды ошибок»; spec.md US6 сценарии 4, 6, FR-027): удаление участника, который управляет
+// детским профилем, отклонено — `errors.managesChildProfile` над списком участников, участник в
+// списке, диалог закрыт. Данные вымышленные (C14).
+describe('FamilyPage: удаление управляющего детского профиля (F8 T052, FR-027)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T052 FR-027, C15: ключ errors.managesChildProfile есть в локали %s',
+    (language) => {
+      expect(text(language, 'errors.managesChildProfile')).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ['member', BORIS_MEMBER],
+    ['второй admin', GALINA],
+  ])(
+    'T052 FR-027, AC-12, US6 сценарии 4, 6: E-12 %s → 409 MANAGES_CHILD_PROFILE — errors.managesChildProfile над списком участников; участник в списке, диалог закрыт, перехода на вход нет',
+    async (_title, target) => {
+      const { fetchMock } = renderPanel({
+        remove: () => errorResponse(409, 'MANAGES_CHILD_PROFILE'),
+      });
+
+      confirmIn(await openRemoveDialog(target));
+
+      await findAlertAboveList(text('ru', 'errors.managesChildProfile'));
+      expect(requestsTo(fetchMock, 'DELETE', removePath(target))).toHaveLength(1);
+      expect(queryDialog()).toBeNull();
+      await waitFor(() => {
+        expect(screen.getAllByRole('listitem')).toHaveLength(TWO_ADMINS.length);
+      });
+      expect(await findMemberItem(target)).toBeDefined();
+      expect(screen.queryByText(text('ru', 'errors.lastAdmin'))).toBeNull();
+      expect(screen.queryByText(text('ru', 'errors.generic'))).toBeNull();
+      expect(screen.queryByText(LOGIN)).toBeNull();
+    },
+  );
+});

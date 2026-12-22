@@ -399,3 +399,255 @@ describe('FamilyChildren: создание детского профиля (F8 T
     });
   });
 });
+
+// F8 T052 · US6, смена управляющего: CH-4 `PUT /api/family/children/:profileId/manager` (specs/007-
+// child-profiles/contracts/api.md, «Страницы web», «Ключи i18n»; research.md R-11; FR-023, FR-043;
+// US6 сценарии 1, 10). admin в строке ребёнка — «Сменить управляющего»: выбор из участников E-4, в
+// том числе себя; «Сохранить» — один CH-4 с `{ managerProfileId }`; «Отмена» — без запроса. После
+// `200` — перезапрос CH-1, сброс кэша профиля ребёнка (`['profile', <id>]`), сообщение
+// `family.children.manager.linksKept` в блоке (FR-043). Данные вымышленные (C14).
+describe('FamilyChildren: смена управляющего (F8 T052, FR-023, FR-043)', () => {
+  const MANAGER_KEYS = [
+    'family.children.manager.action',
+    'family.children.manager.select',
+    'family.children.manager.save',
+    'family.children.manager.cancel',
+    'family.children.manager.linksKept',
+  ] as const;
+
+  function managerPath(childId: string): string {
+    return `${CHILDREN_PATH}/${childId}/manager`;
+  }
+
+  type ChangeHandler = (child: ChildProfile, state: ServerState, init?: RequestInit) => Response;
+
+  // CH-4 по умолчанию: управляющий из тела записан в состояние CH-1.
+  const changeOnServer: ChangeHandler = (current, state, init) => {
+    const { managerProfileId } = JSON.parse(init?.body as string) as { managerProfileId: string };
+    const updated = child(current.id, current.displayName, managerProfileId);
+    state.children = state.children.map((row) => (row.id === current.id ? updated : row));
+    return jsonResponse(200, updated);
+  };
+
+  function renderManager({
+    me = ME,
+    children = [VASYA, ANYA],
+    change = changeOnServer,
+  }: { me?: Me; children?: ChildProfile[]; change?: ChangeHandler } = {}) {
+    const state: ServerState = { me, children: [...children] };
+    const handlers: Record<string, FetchHandler> = {
+      'GET /api/me': () => jsonResponse(200, state.me),
+      [`GET ${MEMBERS_PATH}`]: () => jsonResponse(200, MEMBERS),
+      [`GET ${CHILDREN_PATH}`]: () =>
+        jsonResponse(200, childProfilesResponseSchema.parse({ children: state.children })),
+      [`POST ${CHILDREN_PATH}`]: (init) => createOnServer(state, init),
+    };
+    for (const row of children) {
+      handlers[`PUT ${managerPath(row.id)}`] = (init) => change(row, state, init);
+    }
+    return { ...renderWithProviders(<FamilyChildren />, { route: '/', handlers }), state };
+  }
+
+  async function findRow(name: string): Promise<HTMLElement> {
+    const list = await findChildrenList();
+    return waitFor(() => {
+      const row = within(list)
+        .getAllByRole('listitem')
+        .find((item) => within(item).queryByText(name) !== null);
+      if (!row) throw new Error(`Нет строки ребёнка ${name}`);
+      return row;
+    });
+  }
+
+  function queryManagerAction(row: HTMLElement): HTMLButtonElement | null {
+    return within(row).queryByRole<HTMLButtonElement>('button', {
+      name: text('ru', 'family.children.manager.action'),
+    });
+  }
+
+  async function openManagerForm(name: string): Promise<HTMLSelectElement> {
+    const row = await findRow(name);
+    const action = await waitFor(() => {
+      const button = queryManagerAction(row);
+      if (!button) throw new Error(`Нет действия «Сменить управляющего» у ${name}`);
+      return button;
+    });
+    fireEvent.click(action);
+    const select = await screen.findByRole('combobox', {
+      name: text('ru', 'family.children.manager.select'),
+    });
+    expect(select).toBeInstanceOf(HTMLSelectElement);
+    return select as HTMLSelectElement;
+  }
+
+  async function chooseManager(select: HTMLSelectElement, managerProfileId: string) {
+    await waitFor(() => {
+      expect(Array.from(select.options).some((option) => option.value === managerProfileId)).toBe(
+        true,
+      );
+    });
+    fireEvent.change(select, { target: { value: managerProfileId } });
+  }
+
+  function save(): void {
+    fireEvent.click(
+      screen.getByRole('button', { name: text('ru', 'family.children.manager.save') }),
+    );
+  }
+
+  function childrenSection(): HTMLElement {
+    const heading = screen.getByRole('heading', { name: text('ru', 'family.children.title') });
+    const section = heading.closest('section');
+    expect(section, 'блок «Детские профили» — <section>').not.toBeNull();
+    return section as HTMLElement;
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T052 C15, FR-039: ключи family.children.manager.* есть в ru и en и различаются', () => {
+    for (const key of MANAGER_KEYS) {
+      expect(text('ru', key), key).not.toBe(text('en', key));
+    }
+  });
+
+  it('T052 FR-023, «Страницы web»: admin — «Сменить управляющего» в каждой строке; выбор family.children.manager.select — все участники E-4, в том числе сам admin', async () => {
+    renderManager();
+
+    for (const row of await findRows(2)) {
+      await waitFor(() => {
+        expect(queryManagerAction(row)).not.toBeNull();
+      });
+    }
+    const select = await openManagerForm('Вася');
+    await waitFor(() => {
+      for (const member of MEMBERS.members) {
+        const option = Array.from(select.options).find((row) => row.value === member.profileId);
+        expect(option, member.displayName).toBeDefined();
+        expect(option?.textContent).toContain(member.displayName);
+      }
+    });
+    expect(select.options).toHaveLength(MEMBERS.members.length);
+  });
+
+  it.each([
+    ['member Вера', 'Аня', () => ANYA, VERA, 'Вера'],
+    ['сам admin', 'Вася', () => VASYA, ME.profile.id, ME.profile.displayName],
+  ])(
+    'T052 FR-023, US6 сценарий 1: новый управляющий — %s → один PUT /api/family/children/:id/manager с { managerProfileId }; перезапрос CH-1, в строке новый управляющий',
+    async (_title, name, childOf, managerProfileId, managerName) => {
+      const target = childOf();
+      const { fetchMock } = renderManager();
+      await findRows(2);
+      const before = childrenCalls(fetchMock);
+
+      await chooseManager(await openManagerForm(name), managerProfileId);
+      save();
+
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'PUT', managerPath(target.id))).toHaveLength(1);
+      });
+      const sent = requestsTo(fetchMock, 'PUT', managerPath(target.id));
+      expect(jsonBody(sent[0])).toEqual({ managerProfileId });
+      expect(writeRequests(fetchMock)).toEqual([`PUT ${managerPath(target.id)}`]);
+      await waitFor(() => {
+        expect(childrenCalls(fetchMock)).toBeGreaterThan(before);
+      });
+      await waitFor(async () => {
+        expect(visibleText((await findRow(name)).textContent)).toContain(
+          withName('family.children.managerName', managerName),
+        );
+      });
+    },
+  );
+
+  it('T052 FR-023: «Отмена» — запроса нет, выбор управляющего закрыт, управляющий прежний', async () => {
+    const { fetchMock } = renderManager();
+
+    const select = await openManagerForm('Вася');
+    await chooseManager(select, VERA);
+    fireEvent.click(
+      screen.getByRole('button', { name: text('ru', 'family.children.manager.cancel') }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('combobox', { name: text('ru', 'family.children.manager.select') }),
+      ).toBeNull();
+    });
+    expect(writeRequests(fetchMock)).toEqual([]);
+    expect(visibleText((await findRow('Вася')).textContent)).toContain(
+      withName('family.children.managerName', 'Борис'),
+    );
+  });
+
+  it('T052 FR-043, RK-4, US6 сценарий 10: после 200 CH-4 — family.children.manager.linksKept в блоке «Детские профили»; до смены сообщения нет', async () => {
+    renderManager();
+    await findRows(2);
+    expect(screen.queryByText(text('ru', 'family.children.manager.linksKept'))).toBeNull();
+
+    await chooseManager(await openManagerForm('Вася'), VERA);
+    save();
+
+    const message = await screen.findByText(text('ru', 'family.children.manager.linksKept'));
+    expect(childrenSection().contains(message)).toBe(true);
+  });
+
+  it('T052 R-11, S-5, FR-016: после 200 CH-4 кэш данных профиля ребёнка (ключи [profile, <id>]) сброшен — удалён или помечен устаревшим', async () => {
+    const { queryClient } = renderManager();
+    const key = ['profile', VASYA.id, 'wishes'];
+    queryClient.setQueryData(key, { wishes: [], nextCursor: null });
+    await findRows(2);
+
+    await chooseManager(await openManagerForm('Вася'), VERA);
+    save();
+
+    await screen.findByText(text('ru', 'family.children.manager.linksKept'));
+    await waitFor(() => {
+      const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+      expect(query === undefined || query.state.isInvalidated, 'кэш профиля ребёнка').toBe(true);
+    });
+  });
+
+  it('T052 «Страницы web», ответы форм: 404 → errors.notFound и перезапрос CH-1; сообщения linksKept нет', async () => {
+    const { fetchMock } = renderManager({ change: () => errorResponse(404, 'NOT_FOUND') });
+    await findRows(2);
+    const before = childrenCalls(fetchMock);
+
+    await chooseManager(await openManagerForm('Вася'), VERA);
+    save();
+
+    await findAlert(text('ru', 'errors.notFound'));
+    await waitFor(() => {
+      expect(childrenCalls(fetchMock)).toBeGreaterThan(before);
+    });
+    expect(screen.queryByText(text('ru', 'family.children.manager.linksKept'))).toBeNull();
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T052 FR-003, US6 сценарий 8: member, в том числе управляющий, действия «Сменить управляющего» не видит (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderManager({ me: MEMBER_ME });
+
+      const rows = await findRows(2, language);
+      // Действия появляются после E-2; ждём ответ E-2 и CH-1.
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'GET', '/api/me').length).toBeGreaterThan(0);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      for (const row of rows) {
+        expect(
+          within(row).queryByRole('button', {
+            name: text(language, 'family.children.manager.action'),
+          }),
+        ).toBeNull();
+      }
+      expect(
+        screen.queryByRole('combobox', { name: text(language, 'family.children.manager.select') }),
+      ).toBeNull();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+});

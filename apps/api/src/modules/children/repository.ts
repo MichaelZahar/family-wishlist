@@ -1,15 +1,15 @@
 import { CHILD_PROFILES_MAX, type ChildProfile } from '@family-wishlist/shared';
-import { and, asc, count, eq, exists, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, exists, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import type { Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
-import { member, profile } from '../../db/schema/index.js';
+import { member, profile, wishlist, wishlistShare } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
 import { lockFamily, reloadActor, type Tx } from '../family/lock-limits.js';
 
 // Детские профили семьи (specs/007-child-profiles/research.md, R-6, R-10; contracts/api.md, CH-1,
-// CH-2). Семья — только из актора (C5, D-01); права проверены `assertCan` в обработчике (C12).
+// CH-2, CH-4). Семья — только из актора (C5, D-01); права проверены `assertCan` в обработчике (C12).
 
 const manager = alias(profile, 'manager');
 
@@ -109,5 +109,69 @@ export async function createChildProfile(
     if (!created) throw new AppError('INTERNAL_ERROR');
 
     return { id: created.id, displayName: created.displayName, manager: found };
+  });
+}
+
+// CH-4 (R-6, R-7): одна транзакция под блокировкой строки семьи F7 — актор перечитан, детский
+// профиль (`404`), управляющий как шаг 1 CH-2 (`404`), тот же — ответ без записи. Иначе `UPDATE`
+// отдельным запросом раньше `DELETE` доступов: `UPDATE` ждёт `FOR SHARE` строки ребёнка у L-12
+// (гонка D-25), а `DELETE` — новый запрос `READ COMMITTED` — видит вставленный L-12 доступ.
+// `share_link` не трогается (FR-042).
+export async function changeChildManager(
+  db: Db,
+  actor: Actor,
+  childProfileId: string,
+  managerProfileId: string,
+): Promise<ChildProfile> {
+  const { familyId } = actor;
+
+  return db.transaction(async (tx) => {
+    if (!(await lockFamily(tx, familyId))) throw new AppError('UNAUTHENTICATED');
+
+    await reloadActor(tx, actor, 'childProfile.changeManager');
+
+    const [child] = await tx
+      .select({
+        id: profile.id,
+        displayName: profile.displayName,
+        managedByProfileId: profile.managedByProfileId,
+      })
+      .from(profile)
+      .where(
+        and(eq(profile.id, childProfileId), eq(profile.familyId, familyId), isNull(profile.userId)),
+      )
+      .limit(1);
+    if (!child) throw new AppError('NOT_FOUND');
+
+    // Детский профиль, в том числе сам ребёнок, управляющим не находится: `404`, не CHECK `23514`.
+    const found = await findManager(tx, familyId, managerProfileId);
+    if (!found) throw new AppError('NOT_FOUND');
+
+    const result: ChildProfile = { id: child.id, displayName: child.displayName, manager: found };
+
+    // Тот же управляющий — без записи, доступы не меняются (Edge Cases).
+    if (child.managedByProfileId === found.profileId) return result;
+
+    await tx
+      .update(profile)
+      .set({ managedByProfileId: found.profileId })
+      .where(and(eq(profile.id, child.id), eq(profile.familyId, familyId), isNull(profile.userId)));
+
+    // FR-021, D-25: управляющий не бывает получателем вишлистов своего ребёнка.
+    await tx.delete(wishlistShare).where(
+      and(
+        eq(wishlistShare.familyId, familyId),
+        eq(wishlistShare.recipientProfileId, found.profileId),
+        inArray(
+          wishlistShare.wishlistId,
+          tx
+            .select({ id: wishlist.id })
+            .from(wishlist)
+            .where(and(eq(wishlist.familyId, familyId), eq(wishlist.ownerProfileId, child.id))),
+        ),
+      ),
+    );
+
+    return result;
   });
 }

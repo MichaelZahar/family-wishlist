@@ -74,6 +74,19 @@ async function assertOtherAdmin(tx: Tx, familyId: string, target: Target): Promi
   if ((row?.admins ?? 0) === 0) throw new AppError('LAST_ADMIN');
 }
 
+// F8 R-CHD-06 (specs/007-child-profiles/research.md, R-6; FR-025): цель управляет хотя бы одним
+// детским профилем семьи — `409`, ничего не изменено. Без шага `DELETE "user"` упал бы на FK
+// `profile_managed_by_family_fk` (`23503`). Под блокировкой семьи: CH-4 и CH-2 упорядочены с E-12.
+async function assertManagesNoChild(tx: Tx, familyId: string, target: Target): Promise<void> {
+  const [managed] = await tx
+    .select({ id: profile.id })
+    .from(profile)
+    .where(and(eq(profile.familyId, familyId), eq(profile.managedByProfileId, target.profileId)))
+    .limit(1);
+
+  if (managed) throw new AppError('MANAGES_CHILD_PROFILE');
+}
+
 // Ссылки сброса пароля всех участников семьи (FR-042, S-1): автор ссылки не хранится (F1 R-6),
 // строка `verification` — `value` = `user.id` текстом (R-2, NV-12).
 async function deleteFamilyResetLinks(tx: Tx, familyId: string): Promise<void> {
@@ -143,6 +156,8 @@ export async function changeRole(
 export async function removeMember(db: Db, actor: Actor, profileId: string): Promise<void> {
   await underFamilyLock(db, actor, 'member.remove', profileId, async (tx, target) => {
     await assertOtherAdmin(tx, actor.familyId, target);
+    // Порядок отказов: `LAST_ADMIN` → `MANAGES_CHILD_PROFILE` (FR-026).
+    await assertManagesNoChild(tx, actor.familyId, target);
 
     if (target.role === ADMIN) {
       await deleteFamilyResetLinks(tx, actor.familyId);

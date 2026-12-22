@@ -897,3 +897,84 @@ describe('F8 T045 WishlistAccess: вишлист выбранного ребён
     expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBeNull();
   });
 });
+
+// F8 T052 · FR-043, RK-4 (specs/007-child-profiles/contracts/api.md, «Страницы web», «Ключи i18n»;
+// spec.md US6 сценарий 10): на вишлисте выбранного ребёнка с активной ссылкой (L-11
+// `link.active: true`) рядом со статусом ссылки — подсказка `wishlists.access.link.childKeptHint`:
+// ссылка действует и после смены управляющего, выпущенную прежним стоит перевыпустить или отозвать.
+// Без активной ссылки и на своём вишлисте подсказки нет. Данные вымышленные (C14).
+describe('F8 T052 WishlistAccess: подсказка о ссылке на вишлисте ребёнка (FR-043, RK-4)', () => {
+  const CHILD_ROUTE = `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`;
+  const OWN_ROUTE = `/wishlists/${WISHLIST_ID}`;
+
+  function ProfileRoutes() {
+    return (
+      <Routes>
+        <Route
+          path="/wishlists/:wishlistId"
+          element={<WishlistAccess wishlistId={WISHLIST_ID} />}
+        />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route
+            path="wishlists/:wishlistId"
+            element={<WishlistAccess wishlistId={WISHLIST_ID} />}
+          />
+        </Route>
+      </Routes>
+    );
+  }
+
+  function renderHintBlock(route: string, active: boolean) {
+    return renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, wishlistAccessSchema.parse({ recipients: [], link: { active } })),
+        'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+      },
+    });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T052 FR-043, C15: ключ wishlists.access.link.childKeptHint есть в ru и en и различается', () => {
+    expect(text('ru', 'wishlists.access.link.childKeptHint')).not.toBe(
+      text('en', 'wishlists.access.link.childKeptHint'),
+    );
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F8 T052 FR-043, RK-4, US6 сценарий 10: вишлист ребёнка с активной ссылкой — подсказка childKeptHint рядом со статусом link.active, после него (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderHintBlock(CHILD_ROUTE, true);
+
+      const status = await screen.findByText(text(language, 'wishlists.access.link.active'));
+      const hint = await screen.findByText(text(language, 'wishlists.access.link.childKeptHint'));
+      // Рядом: общий родитель, подсказка — после статуса.
+      expect(hint.parentElement).toBe(status.parentElement);
+      expect(status.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBe(CHILD.id);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F8 T052 FR-043: вишлист ребёнка без активной ссылки — link.none, подсказки нет', async () => {
+    renderHintBlock(CHILD_ROUTE, false);
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.link.none'))).toBeDefined();
+    expect(screen.queryByText(text('ru', 'wishlists.access.link.childKeptHint'))).toBeNull();
+  });
+
+  it('F8 T052 FR-043: свой вишлист с активной ссылкой — link.active, подсказки нет', async () => {
+    const { fetchMock } = renderHintBlock(OWN_ROUTE, true);
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.link.active'))).toBeDefined();
+    expect(screen.queryByText(text('ru', 'wishlists.access.link.childKeptHint'))).toBeNull();
+    expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBeNull();
+  });
+});

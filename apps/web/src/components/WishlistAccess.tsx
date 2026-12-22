@@ -10,6 +10,7 @@ import {
   useWishlistAccess,
 } from '../api/wishlist-access';
 import { useMe } from '../auth/use-me';
+import { useSelectedProfile } from '../profiles/selected-profile';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SecretLinkPanel } from './SecretLinkPanel';
@@ -21,9 +22,12 @@ type LinkConfirm = 'reissue' | 'revoke';
 // подтверждения; ссылка активна — «Новая ссылка» и «Отозвать ссылку» через `ConfirmDialog`.
 // Ссылка из ответа L-14 живёт только в состоянии блока, пока открыта `SecretLinkPanel`: мутация
 // сбрасывается сразу после ответа и в кэше не остаётся (S-11). `429` L-14 — `errors.rateLimited`
-// (✅ S-8); состояние ссылки не меняется.
+// (✅ S-8); состояние ссылки не меняется. F8 FR-043, RK-4: на вишлисте выбранного ребёнка с активной
+// ссылкой — подсказка `childKeptHint` сразу после статуса: ссылка переживает смену управляющего.
 function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active: boolean }) {
   const { t } = useTranslation();
+  const { profileId: selectedProfileId } = useSelectedProfile();
+  const childSelected = selectedProfileId !== undefined;
   const issue = useIssueLink(wishlistId);
   const revoke = useRevokeLink(wishlistId);
   const [url, setUrl] = useState<string | null>(null);
@@ -74,6 +78,7 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
       {active ? (
         <>
           <p>{t('wishlists.access.link.active')}</p>
+          {childSelected && <p>{t('wishlists.access.link.childKeptHint')}</p>}
           <p className="button-row">
             <button
               ref={reissueButton}

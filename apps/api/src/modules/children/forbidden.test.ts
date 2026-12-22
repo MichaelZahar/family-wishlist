@@ -18,13 +18,15 @@ import { dbSnapshot } from '../../test/isolation.js';
 import type * as LockLimits from '../family/lock-limits.js';
 import * as lockLimits from '../family/lock-limits.js';
 
-// F8 T022 · C19 для CH-1, CH-2. Источник: specs/007-child-profiles/contracts/api.md, «Общие правила»
+// F8 T022, T051 · C19 для CH-1, CH-2, CH-4. Источник: specs/007-child-profiles/contracts/api.md, «Общие правила»
 // («Действие проверяет `assertCan` до проверки формата параметра пути, до чтения заголовка
 // `X-Profile-Id` и до поиска»), «Роуты» (столбец `assertCan`), «Порядок отказов»; research.md R-4;
 // FR-003. CH-1 разрешён обеим ролям: отказ `assertCan` получить можно только подменой. CH-2 — отказ
 // до блокировки семьи, поиска управляющего и счёта лимита: ответ одинаков для допустимого,
-// недопустимого управляющего и при 20 детских профилях. Мок действует на файл целиком: CH-3…CH-5
-// дополняются в T051, T059. Данные вымышленные (C14).
+// недопустимого управляющего и при 20 детских профилях. CH-4 (T051) — отказ до проверки формата
+// `:profileId`, блокировки семьи и поиска детского профиля и управляющего: ответ одинаков для своего,
+// чужого и не-UUID `:profileId`. Мок действует на файл целиком: CH-3, CH-5 дополняются в T059.
+// Данные вымышленные (C14).
 
 vi.mock('../../authz/policy.js', async (importOriginal) => ({
   ...(await importOriginal<typeof Policy>()),
@@ -60,6 +62,7 @@ async function setupFixture(ctx: TestApp) {
   const manager = await addMember(ctx, family, { displayName: 'Борис' });
   const child = await createChildProfile(ctx, family, manager, 'Маша');
   const foreign = await createFamily(ctx);
+  const foreignChild = await createChildProfile(ctx, foreign.family, foreign.admin, 'Чужой');
 
   return {
     family,
@@ -67,6 +70,7 @@ async function setupFixture(ctx: TestApp) {
     manager,
     child,
     foreignAdult: foreign.admin,
+    foreignChild,
     cookie: await sessionCookie(ctx, admin),
   };
 }
@@ -182,5 +186,61 @@ describe('F8 T022 C19, R-4: CH-1, CH-2 — отказ assertCan → 403 FORBIDDE
         'childProfile.create',
       );
     });
+  });
+
+  describe('CH-4 PUT /api/family/children/:profileId/manager', () => {
+    function managerRequest(profileId: string, managerProfileId: string): InjectOptions {
+      return {
+        method: 'PUT',
+        url: `/api/family/children/${profileId}/manager`,
+        payload: { managerProfileId },
+      };
+    }
+
+    it('T051 контроль: с настоящим assertCan → 200; проверено действие childProfile.changeManager', async () => {
+      const fixture = await setupFixture(ctx);
+
+      const response = await send(
+        managerRequest(fixture.child.profileId, fixture.admin.profileId),
+        fixture.cookie,
+      );
+
+      expect(response.statusCode).toBe(200);
+      expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'childProfile.changeManager');
+    });
+
+    // `:profileId`: свой ребёнок, ребёнок другой семьи, несуществующий UUID, не-UUID.
+    const PROFILE_TARGETS: [string, (f: Fixture) => string][] = [
+      ['детский профиль своей семьи', (f) => f.child.profileId],
+      ['детский профиль другой семьи', (f) => f.foreignChild.profileId],
+      ['несуществующий UUID', () => UNKNOWN_ID],
+      ['не UUID', () => 'not-a-uuid'],
+    ];
+
+    it.each(PROFILE_TARGETS)(
+      'T051 C19, FR-003, R-4: отказ assertCan, :profileId — %s → 403 FORBIDDEN до проверки формата, блокировки семьи и поиска, не 404; БД без изменений',
+      async (_name, profileOf) => {
+        const fixture = await setupFixture(ctx);
+
+        await expectForbidden(
+          fixture,
+          managerRequest(profileOf(fixture), fixture.admin.profileId),
+          'childProfile.changeManager',
+        );
+      },
+    );
+
+    it.each(MANAGER_TARGETS)(
+      'T051 C19, R-4: отказ assertCan, управляющий в теле — %s → 403 FORBIDDEN до поиска управляющего; БД без изменений',
+      async (_name, managerOf) => {
+        const fixture = await setupFixture(ctx);
+
+        await expectForbidden(
+          fixture,
+          managerRequest(fixture.child.profileId, managerOf(fixture)),
+          'childProfile.changeManager',
+        );
+      },
+    );
   });
 });

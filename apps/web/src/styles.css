@@ -190,6 +190,15 @@ body {
   gap: 0.5rem;
 }
 
+/* F8 US6: форма смены управляющего — на всю ширину строки ребёнка, кнопки по ширине подписи. */
+.child-manager-form {
+  flex-basis: 100%;
+}
+
+.child-manager-form .button-row button {
+  width: auto;
+}
+
 /* F7: действия admin в строке участника; подписи — в одну строку, кнопки переносятся (P-18). */
 .member-actions button {
   white-space: nowrap;

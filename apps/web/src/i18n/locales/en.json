@@ -102,6 +102,13 @@
       },
       "errors": {
         "nameRequired": "Enter a name."
+      },
+      "manager": {
+        "action": "Change manager",
+        "select": "New manager",
+        "save": "Save",
+        "cancel": "Cancel",
+        "linksKept": "The manager has been changed. Links to the child's wishlists still work."
       }
     }
   },
@@ -281,7 +288,8 @@
         "panelHint": "The link is shown only once. Copy it and send it to the people you want to show the wishlist to.",
         "copy": "Copy link",
         "copied": "Link copied.",
-        "close": "Hide link"
+        "close": "Hide link",
+        "childKeptHint": "The link still works after the manager changes. If the previous manager issued it, issue a new one or revoke it."
       }
     }
   },

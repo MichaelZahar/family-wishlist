@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { childProfilesQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import { text, type Language } from '../test/page';
 import { LocationProbe } from '../test/location';
@@ -18,7 +19,7 @@ import {
   SECOND_CHILD,
   withName,
 } from '../test/profiles';
-import { renderWithProviders, type FetchMock } from '../test/render';
+import { jsonResponse, renderWithProviders, type FetchMock } from '../test/render';
 import { ProfileSwitcher } from './ProfileSwitcher';
 
 // F8 T032 · переключатель профиля (specs/007-child-profiles/research.md, R-11, R-17;
@@ -228,5 +229,64 @@ describe('F8 T032 ProfileSwitcher: выбор ведёт в тот же разд
     await waitFor(() => {
       expect(currentPath()).toBe(`/profiles/${SECOND_CHILD.id}/events`);
     });
+  });
+});
+
+// F8 T052 · US6 сценарий 6 и сценарий 1 (AC-8, FR-016, R-11): после смены управляющего CH-1 отдаёт
+// ребёнка с другим `manager.profileId`; после перезапроса CH-1 ребёнок пропадает из переключателя
+// прежнего управляющего без перезагрузки и повторного входа. Последний управляемый ребёнок ушёл —
+// переключателя нет (FR-008). Данные вымышленные (C14).
+describe('F8 T052 ProfileSwitcher: смена управляющего (US6, AC-8)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderWithServer(initial: ChildProfile[]) {
+    const state = { children: [...initial] };
+    const result = renderWithProviders(<TestRoutes />, {
+      route: '/wishes',
+      me: MANAGER,
+      handlers: { [CHILDREN_ROUTE]: () => jsonResponse(200, { children: state.children }) },
+    });
+    return { ...result, state };
+  }
+
+  function reassigned(child: ChildProfile): ChildProfile {
+    return {
+      ...child,
+      manager: { profileId: FOREIGN_CHILD.manager.profileId, displayName: 'Борис' },
+    };
+  }
+
+  it('T052 US6 сценарий 1, AC-8, R-11: CH-1 после смены — ребёнок под управлением другого; после перезапроса CH-1 его варианта нет, второй ребёнок на месте', async () => {
+    const { queryClient, fetchMock, state } = renderWithServer([CHILD, SECOND_CHILD]);
+    const select = await findSwitcher();
+    expect(within(select).getByRole('option', { name: CHILD.displayName })).toBeDefined();
+    const before = requestCount(fetchMock, 'GET', CHILDREN_PATH);
+
+    state.children = [reassigned(CHILD), SECOND_CHILD];
+    await queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
+
+    await waitFor(() => {
+      expect(requestCount(fetchMock, 'GET', CHILDREN_PATH)).toBeGreaterThan(before);
+      expect(within(select).queryByRole('option', { name: CHILD.displayName })).toBeNull();
+    });
+    expect(optionTexts(await findSwitcher())).toEqual([
+      withName(text('ru', 'profiles.switcher.own'), MANAGER.profile.displayName),
+      SECOND_CHILD.displayName,
+    ]);
+  });
+
+  it('T052 FR-008, US6 сценарий 1: единственный управляемый ребёнок передан другому — после перезапроса CH-1 переключателя нет', async () => {
+    const { queryClient, state } = renderWithServer([CHILD]);
+    await findSwitcher();
+
+    state.children = [reassigned(CHILD)];
+    await queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('combobox')).toBeNull();
+    });
+    expect(document.querySelector('select')).toBeNull();
   });
 });
