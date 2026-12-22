@@ -1,6 +1,15 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { expect, membersList, t, test, uniqueSuffix } from './support/app.ts';
+import {
+  expect,
+  membersList,
+  openSecretLink,
+  readSecretLink,
+  t,
+  test,
+  uniqueSuffix,
+  type SecretLink,
+} from './support/app.ts';
 import { profilePath } from './support/children.ts';
 import {
   readSharedFamily,
@@ -26,7 +35,8 @@ import {
 // US2…US7 (T035, T043, T048, T055, T063) ведут его дальше и удаляют в конце. admin и `member`
 // общей семьи управляющими не становятся. Постоянные детские профили — из `shared-family.setup.ts`.
 //
-// Расход лимитов (файл): 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1; у CH-1…CH-5 лимита нет.
+// Расход лимитов (файл): 0 × E-1, 0 × E-10, 0 × W-6, 1 × L-14 (`parseMember2`, US5), ≤ 1 × G-1 (US5);
+// у CH-1…CH-5 лимита нет.
 
 const CHILDREN_API = '/api/family/children';
 
@@ -742,5 +752,192 @@ test.describe.serial('F8 детские профили: временный пр�
     }
 
     expect(childWishlist?.id, 'вишлист ребёнка для US5').toEqual(expect.any(String));
+  });
+
+  // T048 · US5 — шаги 11, 12 quickstart.md (R-14). Управляющий `parseMember2` на вишлисте
+  // временного ребёнка из US4: блок «Доступ» — без самого управляющего и детских профилей; открытие
+  // admin общей семьи и `accessOwner` (L-12 в интерфейсе), ссылка (L-14). admin здесь — только
+  // получатель, не управляющий (R-14); «Открытые мне» — по названию вишлиста. Гость — контекст без
+  // `storageState`. Отзыв доступа admin и повторное открытие: admin остаётся получателем для US7,
+  // ссылка — активной для US6, `accessOwner` — получателем, которого снимает CH-4 (US6, FR-024).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 1 × L-14 (`parseMember2`), ≤ 1 × G-1.
+  test('US5 шаги 11–12 (AC-6, AC-11, FR-020, FR-022, SC-008, US5 сценарии 1, 2, 5): в «Доступ» вишлиста ребёнка нет parseMember2 и детских профилей; parseMember2 открывает вишлист admin и accessOwner и выпускает ссылку; получатель и гость видят владельцем ребёнка, имени parseMember2 нет; после отзыва доступа admin — «Вишлист недоступен»; повторное открытие', async ({
+    openContext,
+  }) => {
+    const child = temporaryChild;
+    if (!child) throw new Error('временный детский профиль не создан блоком US1');
+    const wishlist = childWishlist;
+    if (!wishlist) throw new Error('вишлист временного ребёнка не создан блоком US4');
+    const { admin, accessOwner, accessOwnerChild, parseMember2, parseMember2Child } =
+      readSharedFamily();
+    // Получатель — admin общей семьи: его «Открытые мне» другие сценарии не проверяют ни по порядку,
+    // ни по пустоте; у `parseMember1` порядок проверяет `access.spec.ts` US4 шаг 14 (F5 R-20).
+    const recipient = admin;
+    const wishlistPath = profilePath(child.id, `wishlists/${wishlist.id}`);
+    const ownerText = (name: string) => t('shared.owner').replace('{{name}}', name);
+
+    const managerContext = await openContext({ storageState: SHARED_PARSE_MEMBER_2_STATE });
+    const page = await managerContext.newPage();
+    const recipientContext = await openContext({ storageState: SHARED_ADMIN_STATE });
+    const recipientPage = await recipientContext.newPage();
+    const guestPage = await (await openContext()).newPage();
+    let publicRequests = 0;
+    guestPage.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/public/wishlist') publicRequests += 1;
+    });
+
+    const access = page.getByRole('region', { name: t('wishlists.access.title') });
+    const candidate = (name: string) => access.getByRole('checkbox', { name, exact: true });
+    const recipientRow = (name: string) =>
+      access.getByRole('listitem').filter({
+        has: page.getByRole('button', { name: t('wishlists.access.revoke'), exact: true }),
+        hasText: name,
+      });
+    const openButton = access.getByRole('button', {
+      name: t('wishlists.access.open'),
+      exact: true,
+    });
+
+    async function openSharedWishlist() {
+      await recipientPage.goto('/shared');
+      await expect(
+        recipientPage.getByRole('heading', { level: 1, name: t('shared.list.title') }),
+      ).toBeVisible();
+      const row = listItems(recipientPage).filter({
+        has: recipientPage.getByRole('link', { name: wishlist?.title ?? '', exact: true }),
+      });
+      await expect(row).toHaveCount(1);
+      return row;
+    }
+
+    try {
+      await test.step('шаг 11 (AC-11, FR-020, D-25, US5 сценарий 5): «Доступ» вишлиста ребёнка — admin и accessOwner среди кандидатов; parseMember2 и детских профилей нет', async () => {
+        await page.goto(wishlistPath);
+        await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        await expect(access).toBeVisible();
+        await expect(candidate(recipient.displayName)).toBeVisible();
+        await expect(candidate(accessOwner.displayName)).toBeVisible();
+        await expect(access.getByRole('checkbox')).not.toHaveCount(0);
+        for (const name of [
+          parseMember2.displayName,
+          child.displayName,
+          parseMember2Child.displayName,
+          accessOwnerChild.displayName,
+        ]) {
+          await expect(candidate(name), `кандидат «${name}»`).toHaveCount(0);
+          await expect(access, `«${name}» в блоке «Доступ»`).not.toContainText(name);
+        }
+      });
+
+      await test.step('шаг 12 (AC-6, FR-012): parseMember2 открывает вишлист admin и accessOwner — оба в «Кому открыт»', async () => {
+        for (const name of [recipient.displayName, accessOwner.displayName]) {
+          const box = candidate(name);
+          // P-13: флажок с асинхронным состоянием — `click()` + `toBeChecked()`.
+          await box.click();
+          await expect(box).toBeChecked();
+        }
+        const response = page.waitForResponse(
+          (shares) =>
+            shares.request().method() === 'POST' &&
+            new URL(shares.url()).pathname === `/api/wishlists/${wishlist.id}/shares`,
+        );
+        await openButton.click();
+        const answer = await response;
+        expect(answer.status(), 'ответ L-12').toBe(204);
+        expect(answer.request().headers()['x-profile-id'], 'X-Profile-Id запроса L-12').toBe(
+          child.id,
+        );
+        await expect(recipientRow(recipient.displayName)).toHaveCount(1);
+        await expect(recipientRow(accessOwner.displayName)).toHaveCount(1);
+        await expect(candidate(recipient.displayName)).toHaveCount(0);
+        await expect(candidate(accessOwner.displayName)).toHaveCount(0);
+      });
+
+      let link: SecretLink = { url: '' };
+      await test.step('шаг 12 (AC-6, FR-012): parseMember2 выпускает ссылку; после закрытия панели — «Ссылка активна»', async () => {
+        await expect(
+          access.getByText(t('wishlists.access.link.none'), { exact: true }),
+        ).toBeVisible();
+        await access
+          .getByRole('button', { name: t('wishlists.access.link.issue'), exact: true })
+          .click();
+        link = await readSecretLink(page, t('wishlists.access.link.panelLink'));
+        expect(new URL(link.url).pathname).toBe('/s');
+        await access
+          .getByRole('button', { name: t('wishlists.access.link.close'), exact: true })
+          .click();
+        await expect(
+          access.getByText(t('wishlists.access.link.active'), { exact: true }),
+        ).toBeVisible();
+      });
+
+      await test.step('шаг 12 (AC-6, FR-022, SC-008, US5 сценарий 1): admin на «Открытые мне» — вишлист по названию, владелец — ребёнок; имени parseMember2 нет', async () => {
+        const row = await openSharedWishlist();
+        await expect(row).toContainText(ownerText(child.displayName));
+        await expect(row).toContainText(wishlist.eventTitle);
+        await expect(row).not.toContainText(parseMember2.displayName);
+
+        await row.getByRole('link', { name: wishlist.title, exact: true }).click();
+        await expect(recipientPage).toHaveURL(urlPattern(`/shared/${wishlist.id}`));
+        const main = recipientPage.getByRole('main');
+        await expect(
+          recipientPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
+        await expect(main).toContainText(ownerText(child.displayName));
+        await expect(main).not.toContainText(parseMember2.displayName);
+      });
+
+      await test.step('шаг 12 (AC-6, FR-022, SC-008): гость по ссылке — владелец ребёнок, имени parseMember2 нет', async () => {
+        await openSecretLink(guestPage, link);
+        await expect(
+          guestPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
+        const main = guestPage.getByRole('main');
+        await expect(main).toContainText(ownerText(child.displayName));
+        await expect(main).toContainText(wishlist.eventTitle);
+        await expect(main).not.toContainText(parseMember2.displayName);
+        await expect(guestPage.getByRole('navigation')).toHaveCount(0);
+      });
+
+      await test.step('US5 сценарий 2 (FR-012): parseMember2 отзывает доступ admin — после обновления у admin «Вишлист недоступен»', async () => {
+        await recipientRow(recipient.displayName)
+          .getByRole('button', { name: t('wishlists.access.revoke'), exact: true })
+          .click();
+        await expect(recipientRow(recipient.displayName)).toHaveCount(0);
+        await expect(candidate(recipient.displayName)).toBeVisible();
+        await expect(recipientRow(accessOwner.displayName)).toHaveCount(1);
+
+        await recipientPage.reload();
+        await expect(recipientPage).toHaveURL(urlPattern(`/shared/${wishlist.id}`));
+        const main = recipientPage.getByRole('main');
+        await expect(main.getByRole('alert')).toHaveText(t('shared.view.unavailable'));
+        await expect(main.getByRole('heading', { level: 1 })).toHaveCount(0);
+        await expect(main).not.toContainText(wishlist.title);
+        await expect(main).not.toContainText(child.displayName);
+      });
+
+      await test.step('для US7: parseMember2 снова открывает вишлист admin — вишлист на «Открытые мне»; ссылка активна', async () => {
+        const box = candidate(recipient.displayName);
+        await box.click();
+        await expect(box).toBeChecked();
+        await openButton.click();
+        await expect(recipientRow(recipient.displayName)).toHaveCount(1);
+        await page.reload();
+        await expect(recipientRow(recipient.displayName)).toHaveCount(1);
+        await expect(recipientRow(accessOwner.displayName)).toHaveCount(1);
+        await expect(
+          access.getByText(t('wishlists.access.link.active'), { exact: true }),
+        ).toBeVisible();
+
+        const row = await openSharedWishlist();
+        await expect(row).toContainText(ownerText(child.displayName));
+      });
+
+      expect(publicRequests, 'R-14: запросов G-1 за сценарий T048').toBeLessThanOrEqual(1);
+    } finally {
+      await managerContext.close();
+      await recipientContext.close();
+    }
   });
 });
