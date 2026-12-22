@@ -2,14 +2,14 @@ import { CHILD_PROFILES_MAX, type ChildProfile } from '@family-wishlist/shared';
 import { and, asc, count, eq, exists, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
-import type { Actor } from '../../authz/policy.js';
+import type { Actor, ChildScope } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { member, profile, wishlist, wishlistShare } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
 import { lockFamily, reloadActor, type Tx } from '../family/lock-limits.js';
 
-// Детские профили семьи (specs/007-child-profiles/research.md, R-6, R-10; contracts/api.md, CH-1,
-// CH-2, CH-4). Семья — только из актора (C5, D-01); права проверены `assertCan` в обработчике (C12).
+// Детские профили семьи (specs/007-child-profiles/research.md, R-6, R-8, R-10; contracts/api.md,
+// CH-1…CH-5). Семья — только из актора (C5, D-01); права проверены `assertCan` в обработчике (C12).
 
 const manager = alias(profile, 'manager');
 
@@ -173,5 +173,72 @@ export async function changeChildManager(
     );
 
     return result;
+  });
+}
+
+// CH-3 (R-8): один `UPDATE` в области `childProfilesOf` — без блокировки семьи. Детский профиль
+// семьи области; у member — только под его управлением (FR-034). Пусто — `404`, имя не изменено.
+// Ответ — с текущим именем управляющего (пара составного FK D-23).
+export async function renameChildProfile(
+  db: Db,
+  scope: ChildScope,
+  childProfileId: string,
+  displayName: string,
+): Promise<ChildProfile> {
+  const [updated] = await db
+    .update(profile)
+    .set({ displayName })
+    .where(
+      and(
+        eq(profile.id, childProfileId),
+        eq(profile.familyId, scope.familyId),
+        isNull(profile.userId),
+        scope.managerProfileId === null
+          ? undefined
+          : eq(profile.managedByProfileId, scope.managerProfileId),
+      ),
+    )
+    .returning({
+      id: profile.id,
+      displayName: profile.displayName,
+      managedByProfileId: profile.managedByProfileId,
+    });
+  if (!updated) throw new AppError('NOT_FOUND');
+  // CHECK D-06: у детского профиля управляющий есть всегда; проверка — сужение типа.
+  if (!updated.managedByProfileId) throw new AppError('INTERNAL_ERROR');
+
+  const [found] = await db
+    .select({ profileId: manager.id, displayName: manager.displayName })
+    .from(manager)
+    .where(and(eq(manager.id, updated.managedByProfileId), eq(manager.familyId, scope.familyId)))
+    .limit(1);
+  // Управляющий не удаляется, пока управляет (R-CHD-06): проверка — сужение типа.
+  if (!found) throw new AppError('INTERNAL_ERROR');
+
+  return { id: updated.id, displayName: updated.displayName, manager: found };
+}
+
+// CH-5 (R-6; FR-031, D-24): одна транзакция под блокировкой строки семьи F7 — актор перечитан,
+// `DELETE` детского профиля. Желания, вишлисты, состав, события, доступы и ссылки удаляет каскад
+// FK в БД: перечня таблиц в коде нет. Пусто — `404`.
+export async function deleteChildProfile(
+  db: Db,
+  actor: Actor,
+  childProfileId: string,
+): Promise<void> {
+  const { familyId } = actor;
+
+  await db.transaction(async (tx) => {
+    if (!(await lockFamily(tx, familyId))) throw new AppError('UNAUTHENTICATED');
+
+    await reloadActor(tx, actor, 'childProfile.delete');
+
+    const deleted = await tx
+      .delete(profile)
+      .where(
+        and(eq(profile.id, childProfileId), eq(profile.familyId, familyId), isNull(profile.userId)),
+      )
+      .returning({ id: profile.id });
+    if (deleted.length === 0) throw new AppError('NOT_FOUND');
   });
 }

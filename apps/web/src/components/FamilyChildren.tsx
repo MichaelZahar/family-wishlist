@@ -1,13 +1,20 @@
 import {
   childProfileCreateInputSchema,
   childProfileManagerInputSchema,
+  childProfileRenameInputSchema,
   stripInvisible,
   type ChildProfile,
 } from '@family-wishlist/shared';
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useChangeChildManager, useChildProfiles, useCreateChildProfile } from '../api/children';
+import {
+  useChangeChildManager,
+  useChildProfiles,
+  useCreateChildProfile,
+  useDeleteChildProfile,
+  useRenameChildProfile,
+} from '../api/children';
 import { ApiError } from '../api/client';
 import { useFamilyMembers } from '../api/family';
 import { useMe } from '../auth/use-me';
@@ -17,13 +24,15 @@ import {
   type ErrorMessageKey,
   type FieldErrorKey,
 } from '../i18n/error-message';
+import { ConfirmDialog } from './ConfirmDialog';
 import { FormField } from './FormField';
 
 // F8 US1: блок «Детские профили» страницы семьи — CH-1 список, CH-2 создание для admin
 // (specs/007-child-profiles/contracts/api.md, «Страницы web», «Ключи i18n»; research.md, R-11).
 // Управляющий выбирается из участников E-4, в том числе сам admin (FR-001). US6: admin в строке
 // ребёнка — «Сменить управляющего» (CH-4, FR-023); после `200` — `manager.linksKept` (FR-043).
-// Изменение имени и удаление — US7, US8.
+// US7: admin — «Изменить имя» (CH-3, FR-029) и «Удалить» через `ConfirmDialog` (CH-5, FR-030).
+// Изменение имени у member-управляющего — US8.
 
 // Разделитель шаблона: в переводах и отображаемых именах его нет.
 const SLOT = '\u0000';
@@ -153,6 +162,106 @@ function ManagerForm({
   );
 }
 
+// Изменение имени (CH-3): поле с текущим именем; то же имя — форма закрывается без запроса.
+function RenameForm({
+  child,
+  onDone,
+  onError,
+}: {
+  child: ChildProfile;
+  onDone: () => void;
+  onError: (key: ErrorMessageKey, close: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const inputId = useId();
+  const rename = useRenameChildProfile();
+  const [name, setName] = useState(() => stripInvisible(child.displayName));
+  const [error, setError] = useState<NameErrorKey | undefined>();
+  // Защита от повторной отправки до перерисовки кнопки.
+  const inFlight = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
+  function showError(key: NameErrorKey) {
+    setError(key);
+    input.current?.focus();
+  }
+
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    // Проверка схемой контракта до запроса; тело — результат схемы (FR-006).
+    const parsed = childProfileRenameInputSchema.safeParse({ displayName: name });
+    if (!parsed.success) {
+      const { displayName } = toFieldErrors(
+        parsed.error.issues.map((issue) => ({
+          path: String(issue.path[0] ?? ''),
+          code: issue.code,
+        })),
+      );
+      showError(displayName ?? 'family.children.errors.nameRequired');
+      return;
+    }
+    if (parsed.data.displayName === child.displayName) {
+      onDone();
+      return;
+    }
+    inFlight.current = true;
+    setError(undefined);
+    rename.mutate(
+      { childId: child.id, body: parsed.data },
+      {
+        onSuccess: () => {
+          inFlight.current = false;
+          onDone();
+        },
+        onError: (failure) => {
+          inFlight.current = false;
+          const fields = failure instanceof ApiError ? toFieldErrors(failure.fields ?? []) : {};
+          if (fields.displayName) {
+            showError(fields.displayName);
+            return;
+          }
+          const code = failure instanceof ApiError ? failure.code : undefined;
+          // `404`, `403`: CH-1 перезапрашивается, форма закрывается.
+          onError(errorMessageKey(failure), code === 'NOT_FOUND' || code === 'FORBIDDEN');
+        },
+      },
+    );
+  }
+
+  return (
+    <form className="form child-rename-form" noValidate onSubmit={handleSubmit}>
+      <FormField
+        ref={input}
+        id={inputId}
+        label={t('family.children.rename.name')}
+        name="displayName"
+        type="text"
+        autoComplete="off"
+        value={name}
+        onChange={(event) => {
+          setName(event.target.value);
+        }}
+        error={error ? t(error) : undefined}
+      />
+      <p className="button-row">
+        <button type="submit" disabled={rename.isPending}>
+          {t('family.children.rename.save')}
+        </button>
+        <button type="button" disabled={rename.isPending} onClick={onDone}>
+          {t('family.children.rename.cancel')}
+        </button>
+      </p>
+    </form>
+  );
+}
+
+type EditKind = 'rename' | 'manager';
+
 function ChildRow({
   child,
   isAdmin,
@@ -160,22 +269,27 @@ function ChildRow({
   onEdit,
   onDone,
   onError,
+  onDelete,
 }: {
   child: ChildProfile;
   isAdmin: boolean;
-  editing: boolean;
-  onEdit: () => void;
+  editing: EditKind | null;
+  onEdit: (kind: EditKind) => void;
   onDone: (changed: boolean) => void;
   onError: (key: ErrorMessageKey, close: boolean) => void;
+  onDelete: (opener: HTMLButtonElement) => void;
 }) {
   const { t } = useTranslation();
   const nameId = useId();
-  const action = useRef<HTMLButtonElement>(null);
+  const renameAction = useRef<HTMLButtonElement>(null);
+  const managerAction = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(editing);
 
   // Форма закрыта — фокус на кнопку, с которой её открыли (N-UX-02).
   useEffect(() => {
-    if (wasEditing.current && !editing) action.current?.focus();
+    if (wasEditing.current && !editing) {
+      (wasEditing.current === 'rename' ? renameAction : managerAction).current?.focus();
+    }
     wasEditing.current = editing;
   }, [editing]);
 
@@ -189,12 +303,49 @@ function ChildRow({
       </div>
       {isAdmin && !editing && (
         <div className="button-row member-actions">
-          <button ref={action} type="button" aria-describedby={nameId} onClick={onEdit}>
+          <button
+            ref={renameAction}
+            type="button"
+            aria-describedby={nameId}
+            onClick={() => {
+              onEdit('rename');
+            }}
+          >
+            {t('family.children.rename.action')}
+          </button>
+          <button
+            ref={managerAction}
+            type="button"
+            aria-describedby={nameId}
+            onClick={() => {
+              onEdit('manager');
+            }}
+          >
             {t('family.children.manager.action')}
+          </button>
+          <button
+            type="button"
+            aria-describedby={nameId}
+            onClick={(event) => {
+              onDelete(event.currentTarget);
+            }}
+          >
+            {t('family.children.delete.action')}
           </button>
         </div>
       )}
-      {isAdmin && editing && <ManagerForm child={child} onDone={onDone} onError={onError} />}
+      {isAdmin && editing === 'rename' && (
+        <RenameForm
+          child={child}
+          onDone={() => {
+            onDone(false);
+          }}
+          onError={onError}
+        />
+      )}
+      {isAdmin && editing === 'manager' && (
+        <ManagerForm child={child} onDone={onDone} onError={onError} />
+      )}
     </li>
   );
 }
@@ -327,32 +478,61 @@ export function FamilyChildren() {
   const { t } = useTranslation();
   const { data: me } = useMe();
   const children = useChildProfiles();
+  const removeChild = useDeleteChildProfile();
   const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const isAdmin = me?.role === 'admin';
-  // Одна форма смены управляющего за раз; сообщение блока — итог последней смены.
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // Одна открытая форма за раз; сообщение блока — итог последнего действия.
+  const [editing, setEditing] = useState<{ childId: string; kind: EditKind } | null>(null);
   const [notice, setNotice] = useState<'linksKept' | null>(null);
-  const [managerError, setManagerError] = useState<ErrorMessageKey | null>(null);
+  const [actionError, setActionError] = useState<ErrorMessageKey | null>(null);
+  const [deleting, setDeleting] = useState<ChildProfile | null>(null);
+  // Фокус после диалога: кнопка «Удалить» строки; после удаления строки нет — заголовок блока.
+  const focusAfterDialog = useRef<HTMLElement | null>(null);
 
-  function startEdit(childId: string) {
+  function startEdit(childId: string, kind: EditKind) {
     setNotice(null);
-    setManagerError(null);
-    setEditingId(childId);
+    setActionError(null);
+    setEditing({ childId, kind });
   }
 
   function finishEdit(changed: boolean) {
-    setEditingId(null);
+    setEditing(null);
     if (changed) setNotice('linksKept');
   }
 
   function failEdit(key: ErrorMessageKey, close: boolean) {
-    setManagerError(key);
-    if (close) setEditingId(null);
+    setActionError(key);
+    if (close) setEditing(null);
+  }
+
+  function startDelete(child: ChildProfile, opener: HTMLButtonElement) {
+    setNotice(null);
+    setActionError(null);
+    setEditing(null);
+    focusAfterDialog.current = opener;
+    setDeleting(child);
+  }
+
+  function confirmDelete(child: ChildProfile) {
+    if (removeChild.isPending) return;
+    removeChild.mutate(child.id, {
+      onSuccess: () => {
+        focusAfterDialog.current = heading.current;
+        setDeleting(null);
+      },
+      onError: (error) => {
+        setActionError(errorMessageKey(error));
+        setDeleting(null);
+      },
+    });
   }
 
   return (
     <section className="settings-section">
-      <h2 id={headingId}>{t('family.children.title')}</h2>
+      <h2 ref={heading} id={headingId} tabIndex={-1}>
+        {t('family.children.title')}
+      </h2>
       {children.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {children.status === 'error' && (
         <p role="alert" className="form-error">
@@ -360,9 +540,9 @@ export function FamilyChildren() {
         </p>
       )}
       {notice && <p role="status">{t(`family.children.manager.${notice}`)}</p>}
-      {managerError && (
+      {actionError && (
         <p role="alert" className="form-error">
-          {t(managerError)}
+          {t(actionError)}
         </p>
       )}
       {children.status === 'success' &&
@@ -375,17 +555,43 @@ export function FamilyChildren() {
                 key={child.id}
                 child={child}
                 isAdmin={isAdmin}
-                editing={isAdmin && editingId === child.id}
-                onEdit={() => {
-                  startEdit(child.id);
+                editing={isAdmin && editing?.childId === child.id ? editing.kind : null}
+                onEdit={(kind) => {
+                  startEdit(child.id, kind);
                 }}
                 onDone={finishEdit}
                 onError={failEdit}
+                onDelete={(opener) => {
+                  startDelete(child, opener);
+                }}
               />
             ))}
           </ul>
         ))}
       {isAdmin && <CreateChildForm />}
+      {deleting && (
+        <ConfirmDialog
+          title={t('family.children.delete.confirmTitle', {
+            name: stripInvisible(deleting.displayName),
+          })}
+          confirmLabel={t('family.children.delete.confirm')}
+          cancelLabel={t('family.children.delete.cancel')}
+          busy={removeChild.isPending}
+          restoreFocusTo={focusAfterDialog}
+          onConfirm={() => {
+            confirmDelete(deleting);
+          }}
+          onCancel={() => {
+            if (!removeChild.isPending) setDeleting(null);
+          }}
+        >
+          <p>
+            {t('family.children.delete.confirmText', {
+              name: stripInvisible(deleting.displayName),
+            })}
+          </p>
+        </ConfirmDialog>
+      )}
     </section>
   );
 }

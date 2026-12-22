@@ -94,6 +94,10 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
     route: 'PUT /api/family/children/:profileId/manager',
     test: 'modules/children/manager.test.ts',
   },
+  // F8 CH-3 · specs/007-child-profiles/tasks.md T057, T061.
+  { route: 'PATCH /api/family/children/:profileId', test: 'modules/children/rename.test.ts' },
+  // F8 CH-5 · specs/007-child-profiles/tasks.md T058, T061.
+  { route: 'DELETE /api/family/children/:profileId', test: 'modules/children/delete.test.ts' },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

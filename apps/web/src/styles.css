@@ -190,12 +190,15 @@ body {
   gap: 0.5rem;
 }
 
-/* F8 US6: форма смены управляющего — на всю ширину строки ребёнка, кнопки по ширине подписи. */
-.child-manager-form {
+/* F8 US6, US7: формы смены управляющего и изменения имени — на всю ширину строки ребёнка,
+   кнопки по ширине подписи. */
+.child-manager-form,
+.child-rename-form {
   flex-basis: 100%;
 }
 
-.child-manager-form .button-row button {
+.child-manager-form .button-row button,
+.child-rename-form .button-row button {
   width: auto;
 }
 

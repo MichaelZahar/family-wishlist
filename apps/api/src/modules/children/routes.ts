@@ -1,6 +1,7 @@
 import {
   childProfileCreateInputSchema,
   childProfileManagerInputSchema,
+  childProfileRenameInputSchema,
   childProfileSchema,
   childProfilesResponseSchema,
 } from '@family-wishlist/shared';
@@ -8,16 +9,22 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import { requireActor } from '../../auth/session.js';
-import { assertCan } from '../../authz/policy.js';
+import { assertCan, childProfilesOf } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
-import { changeChildManager, createChildProfile, listChildProfiles } from './repository.js';
+import {
+  changeChildManager,
+  createChildProfile,
+  deleteChildProfile,
+  listChildProfiles,
+  renameChildProfile,
+} from './repository.js';
 
 // Формат параметра проверяет обработчик после прав (C19): member получает `403` на любой id.
 const childParamsSchema = z.object({ profileId: z.string() });
 
-// Детские профили (specs/007-child-profiles/contracts/api.md, CH-1, CH-2, CH-4). Заголовок `X-Profile-Id`
+// Детские профили (specs/007-child-profiles/contracts/api.md, CH-1…CH-5). Заголовок `X-Profile-Id`
 // не читается (FR-010). Ответы — по схемам `packages/shared`: поля вне схемы сериализатор
 // отбрасывает (FR-035). Проверка `Origin` изменяющих роутов — глобальный хук `registerOriginCheck`.
 export const childProfileRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
@@ -69,6 +76,47 @@ export const childProfileRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { 
       if (!isUuid(profileId)) throw new AppError('NOT_FOUND');
 
       return changeChildManager(db, actor, profileId, request.body.managerProfileId);
+    },
+  );
+
+  // CH-3. Порядок отказов: Origin (глобальный хук) → тело (схема роута, до сессии) → `401` →
+  // `403` → формат `:profileId` (`404`) → детский профиль в области `childProfilesOf` (`404`).
+  // Без блокировки семьи (R-8). Поля тела вне схемы отбрасываются.
+  app.patch(
+    '/api/family/children/:profileId',
+    {
+      schema: {
+        params: childParamsSchema,
+        body: childProfileRenameInputSchema,
+        response: { 200: childProfileSchema },
+      },
+    },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'childProfile.rename');
+
+      const { profileId } = request.params;
+      if (!isUuid(profileId)) throw new AppError('NOT_FOUND');
+
+      return renameChildProfile(db, childProfilesOf(actor), profileId, request.body.displayName);
+    },
+  );
+
+  // CH-5. Порядок отказов: Origin (глобальный хук) → `401` → `403` → формат `:profileId` (`404`) →
+  // блокировка семьи → актор перечитан → детский профиль (`404`). Ответ — `204` без тела.
+  app.delete(
+    '/api/family/children/:profileId',
+    { schema: { params: childParamsSchema } },
+    async (request, reply) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'childProfile.delete');
+
+      const { profileId } = request.params;
+      if (!isUuid(profileId)) throw new AppError('NOT_FOUND');
+
+      await deleteChildProfile(db, actor, profileId);
+
+      return reply.code(204).send();
     },
   );
 

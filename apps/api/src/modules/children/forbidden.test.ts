@@ -18,14 +18,16 @@ import { dbSnapshot } from '../../test/isolation.js';
 import type * as LockLimits from '../family/lock-limits.js';
 import * as lockLimits from '../family/lock-limits.js';
 
-// F8 T022, T051 · C19 для CH-1, CH-2, CH-4. Источник: specs/007-child-profiles/contracts/api.md, «Общие правила»
+// F8 T022, T051, T059 · C19 для CH-1…CH-5. Источник: specs/007-child-profiles/contracts/api.md, «Общие правила»
 // («Действие проверяет `assertCan` до проверки формата параметра пути, до чтения заголовка
 // `X-Profile-Id` и до поиска»), «Роуты» (столбец `assertCan`), «Порядок отказов»; research.md R-4;
 // FR-003. CH-1 разрешён обеим ролям: отказ `assertCan` получить можно только подменой. CH-2 — отказ
 // до блокировки семьи, поиска управляющего и счёта лимита: ответ одинаков для допустимого,
 // недопустимого управляющего и при 20 детских профилях. CH-4 (T051) — отказ до проверки формата
 // `:profileId`, блокировки семьи и поиска детского профиля и управляющего: ответ одинаков для своего,
-// чужого и не-UUID `:profileId`. Мок действует на файл целиком: CH-3, CH-5 дополняются в T059.
+// чужого и не-UUID `:profileId`. CH-3, CH-5 (T059) — отказ до проверки формата `:profileId` и поиска
+// детского профиля, у CH-5 — и до блокировки семьи; ответ одинаков для своего, чужого и не-UUID
+// `:profileId`. Мок действует на файл целиком.
 // Данные вымышленные (C14).
 
 vi.mock('../../authz/policy.js', async (importOriginal) => ({
@@ -240,6 +242,66 @@ describe('F8 T022 C19, R-4: CH-1, CH-2 — отказ assertCan → 403 FORBIDDE
           managerRequest(fixture.child.profileId, managerOf(fixture)),
           'childProfile.changeManager',
         );
+      },
+    );
+  });
+
+  // T059: CH-3, CH-5 — `:profileId` своего ребёнка, ребёнка другой семьи, несуществующий UUID, не-UUID.
+  const CHILD_TARGETS: [string, (f: Fixture) => string][] = [
+    ['детский профиль своей семьи', (f) => f.child.profileId],
+    ['детский профиль другой семьи', (f) => f.foreignChild.profileId],
+    ['несуществующий UUID', () => UNKNOWN_ID],
+    ['не UUID', () => 'not-a-uuid'],
+  ];
+
+  describe('CH-3 PATCH /api/family/children/:profileId', () => {
+    function renameRequest(profileId: string): InjectOptions {
+      return {
+        method: 'PATCH',
+        url: `${CHILDREN_URL}/${profileId}`,
+        payload: { displayName: 'Новое имя' },
+      };
+    }
+
+    it('T059 контроль: с настоящим assertCan → 200; проверено действие childProfile.rename', async () => {
+      const fixture = await setupFixture(ctx);
+
+      const response = await send(renameRequest(fixture.child.profileId), fixture.cookie);
+
+      expect(response.statusCode).toBe(200);
+      expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'childProfile.rename');
+    });
+
+    it.each(CHILD_TARGETS)(
+      'T059 C19, FR-034, R-4: отказ assertCan, :profileId — %s → 403 FORBIDDEN до проверки формата и поиска, не 404; имя не изменено, БД без изменений',
+      async (_name, profileOf) => {
+        const fixture = await setupFixture(ctx);
+
+        await expectForbidden(fixture, renameRequest(profileOf(fixture)), 'childProfile.rename');
+      },
+    );
+  });
+
+  describe('CH-5 DELETE /api/family/children/:profileId', () => {
+    function deleteRequest(profileId: string): InjectOptions {
+      return { method: 'DELETE', url: `${CHILDREN_URL}/${profileId}` };
+    }
+
+    it('T059 контроль: с настоящим assertCan → 204; проверено действие childProfile.delete', async () => {
+      const fixture = await setupFixture(ctx);
+
+      const response = await send(deleteRequest(fixture.child.profileId), fixture.cookie);
+
+      expect(response.statusCode).toBe(204);
+      expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'childProfile.delete');
+    });
+
+    it.each(CHILD_TARGETS)(
+      'T059 C19, FR-003, R-4: отказ assertCan, :profileId — %s → 403 FORBIDDEN до проверки формата, блокировки семьи и поиска, не 404; ребёнок не удалён, БД без изменений',
+      async (_name, profileOf) => {
+        const fixture = await setupFixture(ctx);
+
+        await expectForbidden(fixture, deleteRequest(profileOf(fixture)), 'childProfile.delete');
       },
     );
   });
