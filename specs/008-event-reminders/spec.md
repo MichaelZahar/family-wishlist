@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft
+**Status**: Approved
 
 **Input**: User description: "docs/briefs/F15-event-reminders.md"
 
