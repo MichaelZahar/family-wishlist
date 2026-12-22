@@ -1349,3 +1349,23 @@ T070, последняя полная цепочка C1 и C1a, на `ce17eb2` �
 | P-27 | Ревью плана `security-reviewer` до implement СЛЕДУЕТ делать для фич, меняющих права | `docs/plan.md`, development flow | S-1, S-2 ревью плана | ✅ `docs/plan.md`, 4.1 |
 | P-28 | Дополнить P-17: после пересоздания миграции поверх `main` СЛЕДУЕТ удалить запись прежней миграции из `__drizzle_migrations` БД worktree или пересоздать БД; иначе мигратор молча пропускает миграции `main` | `docs/plan.md`, 4.1; `.claude/agents/backend-dev.md` | Сбой 8 | ✅ `docs/plan.md`, 4.1 и 5.2; `.claude/agents/backend-dev.md`, «Правила» |
 | P-29 | Проверку `git fetch origin main` шага 1 `/release` СЛЕДУЕТ повторять непосредственно перед push: `main` мог уйти вперёд после финальной проверки | `.claude/skills/release/SKILL.md` | Сбой 11 | ✅ `.claude/skills/release/SKILL.md`, шаг 7 |
+
+## F8. Детские профили
+
+Бриф — `docs/briefs/F8-child-profiles.md`. Спека — `specs/007-child-profiles`. Ветка — `007-child-profiles`, worktree `pnpm wt:new 007-child-profiles` (ADR-006). Полная запись — задача T078.
+
+### Находки ревью
+
+Ревью безопасности US1–US3 (T039), `security-reviewer`, HEAD `932ca74`: CRITICAL, HIGH и MEDIUM нет.
+
+| # | Находка | Решение |
+| --- | --- | --- |
+| T039-1 | LOW. `lockSelectedProfile` не вызывался вне тестов; в условии кандидатов L-12 не было `profile.id <> scope.managerProfileId` (D-25): управляющий мог стать получателем вишлиста ребёнка, а после F6 увидел бы брони (C13) | ✅ Закрыто в T046 (`d879301`): L-12 первым запросом вызывает `lockSelectedProfile`, условие — `ne(profile.id, scope.managerProfileId)`. Тесты — `apps/api/src/modules/wishlist-access/child-share.test.ts`: AC-11, гонка R-7, `lock_timeout` (P-23). Подтверждено ревью T056 |
+| T039-2 | LOW. `apps/api/src/authz/selected-profile.ts` импортирует `applyLockLimits`, `restoreStatementTimeout` из `apps/api/src/modules/family/lock-limits.ts`: слой прав зависит от модуля роутов; цикла нет | Открыта: вынести в нейтральный модуль, например `apps/api/src/db/lock-limits.ts`, до T075 |
+
+Ревью безопасности US6 (T056), `security-reviewer`, HEAD `1cf4369`: CRITICAL, HIGH и MEDIUM нет. Дедлоков нет; D-25 при гонке закрыт с обеих сторон; порядок `LAST_ADMIN` → `MANAGES_CHILD_PROFILE`, C19 и C5 подтверждены.
+
+| # | Находка | Решение |
+| --- | --- | --- |
+| T056-1 | LOW, процесс. Находки T039 не были записаны в `docs/process-log.md` | ✅ Закрыто этой записью |
+| T056-2 | INFO. Гонка (a) в `apps/api/src/modules/children/manager.test.ts` ждёт любую блокировку (`waitForLockWaitOrSettle`), а не держателя L-12. Ложного прохода нет | Открыта: по возможности усилить на `waitUntilBlockedBy(ctx, await gate.client)` в T075 |
