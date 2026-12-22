@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 
 import { useCreateEvent } from '../api/events';
 import { EventForm } from '../components/EventForm';
+import { ProfileLabel } from '../profiles/ProfileLabel';
 import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 5, EV-2 `POST /api/events` (specs/003-wishlists/contracts/api.md, «Страницы web»;
@@ -23,6 +24,7 @@ export function EventCreatePage() {
   return (
     <main className="page">
       <h1>{t('events.new.title')}</h1>
+      <ProfileLabel />
       <EventForm onSubmit={handleSubmit} />
     </main>
   );

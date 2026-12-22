@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { wishlistPoolQueryKey, wishlistWishesQueryKey } from '../api/query-keys';
+import { wishlistPoolQueryKey, wishlistsQueryKey, wishlistWishesQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import { deferredResponse, jsonBody, requestsTo, text, urlOf } from '../test/page';
 import { errorResponse, jsonResponse, renderWithProviders, type FetchMock } from '../test/render';
@@ -546,8 +546,12 @@ describe('F8 T041 WishlistAddPage: выбранный профиль', () => {
     expectProfileHeader(fetchMock, CHILD.id);
   });
 
-  it('F8 T041 FR-013, FR-041, US4-1: добавление — L-7 с X-Profile-Id; переход на /profiles/<ребёнок>/wishlists/:id', async () => {
-    const { fetchMock } = renderProfileAdd(`${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`);
+  it('F8 T041 FR-013, FR-041, US4-1, R-11: добавление — L-7 с X-Profile-Id; переход на /profiles/<ребёнок>/wishlists/:id; инвалидированы вишлисты ребёнка, свои — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileAdd(
+      `${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`,
+    );
+    queryClient.setQueryData(wishlistsQueryKey(CHILD.id), { wishlists: [WISHLIST] });
+    queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
     await screen.findByRole('checkbox', { name: /^Наушники/ });
 
     fireEvent.click(checkboxOf('Наушники'));
@@ -560,6 +564,8 @@ describe('F8 T041 WishlistAddPage: выбранный профиль', () => {
     expect(adds).toHaveLength(1);
     expect(profileHeaderOf(adds[0])).toBe(CHILD.id);
     expect(jsonBody(adds[0])).toEqual({ wishIds: [idOf(1), idOf(3)] });
+    expect(queryClient.getQueryState(wishlistsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
   it('F8 T041 FR-041: «К вишлисту» на странице ребёнка — ссылка с префиксом /profiles/<ребёнок>', async () => {

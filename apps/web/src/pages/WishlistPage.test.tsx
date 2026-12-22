@@ -1000,8 +1000,12 @@ describe('F8 T041 WishlistPage: выбранный профиль', () => {
     expect(currentPath()).toBe(`${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`);
   });
 
-  it('F8 T041 FR-013, FR-041: удаление вишлиста ребёнка — L-5 с X-Profile-Id, переход на /profiles/<ребёнок>/wishlists', async () => {
-    const { fetchMock } = renderProfileWishlist(`${CHILD_BASE}/wishlists/${WISHLIST_ID}`);
+  it('F8 T041 FR-013, FR-041, R-11: удаление вишлиста ребёнка — L-5 с X-Profile-Id, переход на /profiles/<ребёнок>/wishlists; инвалидирован список вишлистов ребёнка, свой — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileWishlist(
+      `${CHILD_BASE}/wishlists/${WISHLIST_ID}`,
+    );
+    queryClient.setQueryData(wishlistsQueryKey(CHILD.id), { wishlists: [WISHLIST] });
+    queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
 
     await screen.findByRole('heading', { level: 1, name: WISHLIST.title });
     fireEvent.click(await findButton(text('ru', 'wishlists.view.delete')));
@@ -1015,6 +1019,8 @@ describe('F8 T041 WishlistPage: выбранный профиль', () => {
     const deletes = requestsTo(fetchMock, 'DELETE', `/api/wishlists/${WISHLIST_ID}`);
     expect(deletes).toHaveLength(1);
     expect(profileHeaderOf(deletes[0])).toBe(CHILD.id);
+    expect(queryClient.getQueryState(wishlistsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
   it('F8 T041 FR-009: на вишлисте ребёнка — метка «Профиль: <имя ребёнка>»', async () => {

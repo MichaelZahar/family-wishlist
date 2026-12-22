@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 
 import { useCreateWishlist } from '../api/wishlists';
 import { WishlistForm } from '../components/WishlistForm';
+import { ProfileLabel } from '../profiles/ProfileLabel';
 import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 1, L-2 `POST /api/wishlists` (specs/003-wishlists/contracts/api.md, «Страницы web»;
@@ -23,6 +24,7 @@ export function WishlistCreatePage() {
   return (
     <main className="page">
       <h1>{t('wishlists.new.title')}</h1>
+      <ProfileLabel />
       <WishlistForm onSubmit={handleSubmit} />
     </main>
   );

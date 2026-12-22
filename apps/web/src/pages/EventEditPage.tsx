@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { useEvent, useUpdateEvent } from '../api/events';
 import { EventForm } from '../components/EventForm';
 import { errorMessageKey } from '../i18n/error-message';
+import { ProfileLabel } from '../profiles/ProfileLabel';
 import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 5, EV-3 `GET` и EV-4 `PUT /api/events/:eventId` (specs/003-wishlists/contracts/api.md,
@@ -26,6 +27,7 @@ export function EventEditPage() {
   return (
     <main className="page">
       <h1>{t('events.edit.title')}</h1>
+      <ProfileLabel />
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {query.status === 'error' && (
         <>

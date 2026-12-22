@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { mergePages, useAddWishes, useWishlist, useWishlistPool } from '../api/wishlists';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { WishlistNotAvailable } from './WishlistPage';
+import { ProfileLabel } from '../profiles/ProfileLabel';
 import { useSelectedProfile } from '../profiles/selected-profile';
 
 // L-7 принимает 1…50 `wishIds` (specs/003-wishlists/contracts/api.md, «Типы», `AddWishesInput`).
@@ -71,6 +72,7 @@ export function WishlistAddPage() {
   return (
     <main className="page">
       <h1>{t('wishlists.add.title')}</h1>
+      <ProfileLabel />
       {wishlist.status === 'success' && <p className="item-line">{wishlist.data.title}</p>}
       {pool.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {pool.status === 'error' && (
