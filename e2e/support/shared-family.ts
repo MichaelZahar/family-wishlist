@@ -37,6 +37,15 @@ export const SHARED_PARSE_MEMBER_2_STATE = `${DIRECTORY}parse-member-2.json`;
 // меняется и восстанавливается в `finally`; остальные сценарии имя владельца F5 не проверяют.
 export const SHARED_ACCESS_OWNER_STATE = `${DIRECTORY}access-owner.json`;
 
+// F8, T028: постоянный детский профиль общей семьи (specs/007-child-profiles/research.md, R-14).
+// Создаёт admin в `setup` через CH-2; управляющие — `accessOwner` и `parseMember2`: переключатель
+// профиля у них есть весь прогон, независимо от порядка воркеров. Сценарии НЕ ДОЛЖНЫ
+// переименовывать, удалять постоянные детские профили и менять их управляющего.
+export interface SharedChild {
+  id: string;
+  displayName: string;
+}
+
 export interface SharedFamily {
   admin: Account & { familyName: string };
   // Участник, вступивший по приглашению. Его сессия не сохраняется.
@@ -48,6 +57,9 @@ export interface SharedFamily {
   parseMember2: Account;
   // Владелец вишлистов F5; сессия — `SHARED_ACCESS_OWNER_STATE`.
   accessOwner: Account;
+  // F8, T028: постоянные детские профили; управляющий — `accessOwner` и `parseMember2`.
+  accessOwnerChild: SharedChild;
+  parseMember2Child: SharedChild;
 }
 
 export function writeSharedFamily(family: SharedFamily): void {

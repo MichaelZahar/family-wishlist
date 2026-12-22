@@ -82,11 +82,12 @@ export { expect };
 
 // Строки участников на «Семья» — только список с подписью `family.membersTitle` (F8 R-13, P-15):
 // блок «Детские профили» после него — свой список, его строки в счёт и фильтры не попадают.
-// Подпись — `aria-labelledby` у `<ul>` участников на заголовок (F8 T027).
-export function membersList(page: Page) {
+// Подпись — `aria-labelledby` у `<ul>` участников на заголовок (F8 T027). `language` — язык
+// интерфейса страницы: подпись списка переведена (F8 T028; `mobile.spec.ts` T058, `en`).
+export function membersList(page: Page, language: Language = LANGUAGE) {
   return page
     .getByRole('main')
-    .getByRole('list', { name: t('family.membersTitle'), exact: true })
+    .getByRole('list', { name: translate(language, 'family.membersTitle'), exact: true })
     .getByRole('listitem');
 }
 

@@ -384,8 +384,8 @@ test.describe('F7: admin общей семьи', () => {
         admin.familyName,
       );
 
-      const longRow = membersList(page).filter({ hasText: LONG_NAME });
-      const memberRow = membersList(page).filter({ hasText: member.displayName });
+      const longRow = membersList(page, language).filter({ hasText: LONG_NAME });
+      const memberRow = membersList(page, language).filter({ hasText: member.displayName });
       await expect(longRow).toHaveCount(1);
       await expect(memberRow).toHaveCount(1);
       for (const row of [longRow, memberRow]) {
