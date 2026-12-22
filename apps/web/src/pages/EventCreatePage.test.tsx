@@ -12,6 +12,17 @@ import {
   renderWithProviders,
   type FetchHandler,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectProfileHeader,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { EventCreatePage } from './EventCreatePage';
 
 // F4 T064 · User Story 5, EV-2 `POST /api/events` (FR-028, FR-029; R-19: после EV-2 — инвалидация
@@ -130,5 +141,78 @@ describe('EventCreatePage', () => {
 
     await findAlert(text('ru', 'errors.eventLimitReached'));
     expect(screen.queryByText(LIST_PAGE)).toBeNull();
+  });
+});
+
+// F8 T041 · создание события выбранного профиля (specs/007-child-profiles/research.md, R-11;
+// contracts/api.md, «Страницы web»; spec.md FR-013, FR-041; US4 сценарий 1). Под
+// `/profiles/:profileId` (`ProfileRoute`) EV-2 несёт `X-Profile-Id`, после `201` — события того же
+// профиля, инвалидированы данные ребёнка. Данные вымышленные (C14).
+describe('F8 T041 EventCreatePage: выбранный профиль', () => {
+  const CHILD_BASE = `/profiles/${CHILD.id}`;
+
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/events/new" element={<EventCreatePage />} />
+          <Route path="/events" element={<p>{LIST_PAGE}</p>} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="events/new" element={<EventCreatePage />} />
+            <Route path="events" element={<p>{LIST_PAGE}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileCreate(route: string) {
+    const result = renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD),
+        [CREATE_ROUTE]: () => jsonResponse(201, CREATED),
+      },
+    });
+    for (const profileId of [undefined, CHILD.id]) {
+      result.queryClient.setQueryData(eventsQueryKey(profileId), CACHED);
+      result.queryClient.setQueryData(wishlistsQueryKey(profileId), { wishlists: [] });
+    }
+    return result;
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T041 FR-013, FR-041, US4-1: EV-2 со страницы ребёнка — с X-Profile-Id; переход на /profiles/<ребёнок>/events; инвалидированы события и вишлисты ребёнка, свои — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileCreate(`${CHILD_BASE}/events/new`);
+
+    await fillAndSubmit();
+
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/events`);
+    const created = requestsTo(fetchMock, 'POST', '/api/events');
+    expect(created).toHaveLength(1);
+    expect(profileHeaderOf(created[0])).toBe(CHILD.id);
+    expectProfileHeader(fetchMock, CHILD.id);
+    expect(queryClient.getQueryState(eventsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T041 FR-011: EV-2 со своей страницы — без X-Profile-Id; переход на /events; данные ребёнка не инвалидированы', async () => {
+    const { fetchMock, queryClient } = renderProfileCreate('/events/new');
+
+    await fillAndSubmit();
+
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe('/events');
+    expectProfileHeader(fetchMock, null);
+    expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(eventsQueryKey(CHILD.id))?.isInvalidated).toBe(false);
   });
 });

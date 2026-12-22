@@ -12,6 +12,17 @@ import {
   renderWithProviders,
   type FetchHandler,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectProfileHeader,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { EventEditPage } from './EventEditPage';
 
 // F4 T064 · User Story 5, EV-3 `GET` и EV-4 `PUT /api/events/:eventId` (FR-028, US5-4; R-19: после
@@ -175,5 +186,92 @@ describe('EventEditPage', () => {
     expect(back, 'нет ссылки на /events').toBeDefined();
     fireEvent.click(back as HTMLElement);
     expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+  });
+});
+
+// F8 T041 · изменение события выбранного профиля (specs/007-child-profiles/research.md, R-11;
+// contracts/api.md, «Страницы web»; spec.md FR-013, FR-041; US4 сценарий 4). Под
+// `/profiles/:profileId` (`ProfileRoute`) EV-3 и EV-4 несут `X-Profile-Id`, переход после сохранения
+// и «К списку» — с префиксом. Данные вымышленные (C14).
+describe('F8 T041 EventEditPage: выбранный профиль', () => {
+  const CHILD_BASE = `/profiles/${CHILD.id}`;
+
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/events/:eventId/edit" element={<EventEditPage />} />
+          <Route path="/events" element={<p>{LIST_PAGE}</p>} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="events/:eventId/edit" element={<EventEditPage />} />
+            <Route path="events" element={<p>{LIST_PAGE}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileEdit(route: string, get: FetchHandler = () => jsonResponse(200, EVENT)) {
+    const result = renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD),
+        [`GET ${EVENT_PATH}`]: get,
+        [`PUT ${EVENT_PATH}`]: () => jsonResponse(200, UPDATED),
+      },
+    });
+    for (const profileId of [undefined, CHILD.id]) {
+      result.queryClient.setQueryData(eventsQueryKey(profileId), CACHED);
+      result.queryClient.setQueryData(wishlistsQueryKey(profileId), { wishlists: [] });
+    }
+    return result;
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T041 FR-013, FR-041, US4-4: на странице ребёнка EV-3 и EV-4 — с X-Profile-Id; переход на /profiles/<ребёнок>/events; инвалидированы данные ребёнка, свои — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileEdit(`${CHILD_BASE}/events/${EVENT_ID}/edit`);
+    const title = await findFilledForm();
+
+    fireEvent.change(title, { target: { value: UPDATED.title } });
+    save();
+
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/events`);
+    const puts = requestsTo(fetchMock, 'PUT', EVENT_PATH);
+    expect(puts).toHaveLength(1);
+    expect(profileHeaderOf(puts[0])).toBe(CHILD.id);
+    expectProfileHeader(fetchMock, CHILD.id);
+    expect(queryClient.getQueryState(eventsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T041 FR-041: 404 на EV-3 ребёнка — «К списку» ведёт на /profiles/<ребёнок>/events', async () => {
+    renderProfileEdit(`${CHILD_BASE}/events/${EVENT_ID}/edit`, () =>
+      errorResponse(404, 'NOT_FOUND'),
+    );
+
+    await findAlert(text('ru', 'errors.notFound'));
+    const back = screen.getByRole('link', { name: text('ru', 'events.edit.backToList') });
+    expect(back.getAttribute('href')).toBe(`${CHILD_BASE}/events`);
+    fireEvent.click(back);
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+  });
+
+  it('F8 T041 FR-011: своя страница — без X-Profile-Id; переход на /events', async () => {
+    const { fetchMock } = renderProfileEdit(`/events/${EVENT_ID}/edit`);
+    await findFilledForm();
+
+    save();
+
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe('/events');
+    expectProfileHeader(fetchMock, null);
   });
 });
