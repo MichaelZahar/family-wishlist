@@ -1,7 +1,17 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, membersList, t, test, uniqueSuffix } from './support/app.ts';
-import { readSharedFamily, SHARED_ADMIN_STATE } from './support/shared-family.ts';
+import { profilePath } from './support/children.ts';
+import {
+  readSharedFamily,
+  SHARED_ACCESS_OWNER_STATE,
+  SHARED_ADMIN_STATE,
+  SHARED_EMPTY_POOL_STATE,
+  SHARED_PARSE_MEMBER_1_STATE,
+  SHARED_PARSE_MEMBER_2_STATE,
+} from './support/shared-family.ts';
+import { poolItems } from './support/wishes.ts';
+import { familyProfileIdViaApi } from './support/wishlists.ts';
 
 // F8 · Детские профили (specs/007-child-profiles): сценарий research.md, R-14, на общей семье.
 // admin общей семьи создаёт временный детский профиль с управляющим `parseMember2` (Б); блоки
@@ -58,6 +68,100 @@ async function openFamilyPage(page: Page) {
   await expect(
     page.getByRole('heading', { level: 2, name: t('family.children.title') }),
   ).toBeVisible();
+}
+
+// US2: переключатель профиля в шапке (`<header>`, вне `<nav>`) и метка «Профиль: <имя>» в `main`
+// (R-11, R-17; FR-008, FR-009).
+function switcher(page: Page): Locator {
+  return page
+    .getByRole('banner')
+    .getByRole('combobox', { name: t('profiles.switcher.label'), exact: true });
+}
+
+function ownOptionText(name: string): string {
+  return t('profiles.switcher.own').replace('{{name}}', name);
+}
+
+function profileLabelText(name: string): string {
+  return t('profiles.label').replace('{{name}}', name);
+}
+
+function profileLabel(page: Page, name: string): Locator {
+  return page.getByRole('main').getByText(profileLabelText(name), { exact: true });
+}
+
+// Любая метка профиля: текст начинается с «Профиль: ».
+function anyProfileLabel(page: Page): Locator {
+  const prefix = t('profiles.label').split('{{name}}')[0] ?? '';
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return page.getByText(new RegExp(`^${escaped}`));
+}
+
+function navigation(page: Page): Locator {
+  return page.getByRole('navigation', { name: t('nav.label') });
+}
+
+function urlPattern(path: string): RegExp {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^[^?#]*${escaped}$`);
+}
+
+const UUID_SOURCE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+// Пул открыт и CH-1 получен: переключатель и метка уже отрисованы, если они есть.
+async function openPoolWithChildren(page: Page, path: string) {
+  const children = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' && new URL(response.url()).pathname === CHILDREN_API,
+  );
+  await page.goto(path);
+  expect((await children).status(), 'ответ CH-1').toBe(200);
+  await expect(page.getByRole('heading', { level: 1, name: t('wishes.pool.title') })).toBeVisible();
+}
+
+// Форма `…/wishes/new` открыта; сохраняет желание и возвращает ответ W-2 с заголовком запроса.
+async function saveWish(page: Page, title: string) {
+  const response = page.waitForResponse(
+    (candidate) =>
+      candidate.request().method() === 'POST' &&
+      new URL(candidate.url()).pathname === '/api/wishes',
+  );
+  await page.getByLabel(t('wishes.form.title'), { exact: true }).fill(title);
+  await page.getByRole('button', { name: t('wishes.form.save') }).click();
+  const answer = await response;
+  expect(answer.status(), 'ответ W-2').toBe(201);
+  const body = (await answer.json()) as { id: string };
+  return { id: body.id, profileHeader: answer.request().headers()['x-profile-id'] };
+}
+
+// W-5 из контекста страницы; `profileId` — желание детского профиля (`X-Profile-Id`). Желания
+// только что созданы шагом: ожидается `204`, `404` — ошибка области профиля.
+async function deleteWishesInProfile(
+  page: Page,
+  wishes: readonly { id: string; profileId?: string }[],
+) {
+  const statuses = await page.evaluate(
+    async (items) => {
+      const result: number[] = [];
+      for (const item of items) {
+        const response = await fetch(`/api/wishes/${encodeURIComponent(item.id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: item.profileId === undefined ? {} : { 'X-Profile-Id': item.profileId },
+        });
+        result.push(response.status);
+      }
+      return result;
+    },
+    [...wishes],
+  );
+  for (const status of statuses) {
+    expect(status, 'ответ W-5 `DELETE /api/wishes/:wishId`').toBe(204);
+  }
+}
+
+function poolLink(page: Page, title: string): Locator {
+  return poolItems(page).getByRole('link', { name: title, exact: true });
 }
 
 test.describe.serial('F8 детские профили: временный профиль общей семьи (R-14)', () => {
@@ -151,5 +255,293 @@ test.describe.serial('F8 детские профили: временный пр�
     expect(temporaryChild?.id, 'идентификатор временного детского профиля для US2…US7').toEqual(
       expect.any(String),
     );
+  });
+
+  // T035 · US2 — шаги 1, 4, 6–8, 10 quickstart.md (R-13, R-14, P-15). Управляющий — `parseMember2`;
+  // желания ребёнка остаются для US4. Желание в своём пуле `parseMember2` (US2 сценарий 8)
+  // удаляется в `finally`. Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1.
+  test('US2 шаги 1, 4, 6–8, 10 (AC-4, FR-008…FR-010, FR-040, FR-041, SC-002, US2 сценарии 5, 7–9): у admin и участников без управления переключателя нет; parseMember2 выбирает ребёнка за ≤ 2 действия и ведёт его пул вручную; адрес хранит профиль; «Открытые мне», «Семья», «Настройки» — свои; чужой адрес пула ребёнка — свой пул и «Профиль недоступен»', async ({
+    page,
+    openContext,
+  }) => {
+    const child = temporaryChild;
+    if (!child) throw new Error('временный детский профиль не создан блоком US1');
+    const { accessOwner, accessOwnerChild, parseMember2, parseMember2Child } = readSharedFamily();
+    const run = uniqueSuffix();
+    const childPool = profilePath(child.id, 'wishes');
+    const firstTitle = `Желание ребёнка 1 ${run}`;
+    const firstRenamed = `Желание ребёнка 1 изменено ${run}`;
+    const secondTitle = `Желание ребёнка 2 ${run}`;
+    const ownTabTitle = `Желание вкладки своего профиля ${run}`;
+    const childTabTitle = `Желание вкладки ребёнка ${run}`;
+
+    await test.step('шаг 1 (US2 сценарий 5, FR-008, FR-009): admin, участники без управления — переключателя и метки нет', async () => {
+      const sessions = [
+        { name: 'admin', page },
+        {
+          name: 'parseMember1',
+          page: await (await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE })).newPage(),
+        },
+        {
+          name: 'emptyPoolMember',
+          page: await (await openContext({ storageState: SHARED_EMPTY_POOL_STATE })).newPage(),
+        },
+      ];
+      for (const session of sessions) {
+        await openPoolWithChildren(session.page, '/wishes');
+        await expect(
+          session.page.getByRole('banner').getByRole('combobox'),
+          `переключатель у ${session.name}`,
+        ).toHaveCount(0);
+        await expect(anyProfileLabel(session.page), `метка у ${session.name}`).toHaveCount(0);
+      }
+    });
+
+    const managerContext = await openContext({ storageState: SHARED_PARSE_MEMBER_2_STATE });
+    const managerPage = await managerContext.newPage();
+    await managerPage.goto('/');
+    const ownProfileId = await familyProfileIdViaApi(managerPage, parseMember2.displayName);
+
+    try {
+      await test.step('шаг 4 (AC-1, FR-008, FR-009, SC-002): parseMember2 выбирает ребёнка — 1 действие; адрес `/profiles/<id>/wishes`, метка с именем ребёнка', async () => {
+        await openPoolWithChildren(managerPage, '/wishes');
+        const select = switcher(managerPage);
+        await expect(select).toBeVisible();
+        await expect(select).toHaveValue(ownProfileId);
+        await expect(select.locator('option')).toHaveText([
+          ownOptionText(parseMember2.displayName),
+          parseMember2Child.displayName,
+          child.displayName,
+        ]);
+        await expect(profileLabel(managerPage, parseMember2.displayName)).toBeVisible();
+
+        // Действие 1 (SC-002: ≤ 2): выбор ребёнка в нативном `<select>`.
+        await select.selectOption({ label: child.displayName });
+        await expect(managerPage).toHaveURL(urlPattern(childPool));
+        await expect(
+          managerPage.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+        ).toBeVisible();
+        await expect(select).toHaveValue(child.id);
+        await expect(profileLabel(managerPage, child.displayName)).toBeVisible();
+        await expect(profileLabel(managerPage, parseMember2.displayName)).toHaveCount(0);
+      });
+
+      let firstPath = '';
+      await test.step('шаг 5 (AC-4, FR-012): два желания вручную в пуле ребёнка, первое изменено, второе удалено', async () => {
+        for (const title of [firstTitle, secondTitle]) {
+          await managerPage
+            .getByRole('main')
+            .getByRole('link', { name: t('wishes.pool.create') })
+            .click();
+          await expect(managerPage).toHaveURL(urlPattern(profilePath(child.id, 'wishes/new')));
+          await expect(
+            managerPage.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+          ).toBeVisible();
+          const saved = await saveWish(managerPage, title);
+          expect(saved.profileHeader, 'X-Profile-Id запроса W-2').toBe(child.id);
+          await expect(managerPage).toHaveURL(urlPattern(childPool));
+          await expect(poolLink(managerPage, title)).toBeVisible();
+          await expect(profileLabel(managerPage, child.displayName)).toBeVisible();
+        }
+
+        await poolLink(managerPage, firstTitle).click();
+        await expect(managerPage).toHaveURL(
+          new RegExp(`^[^?#]*/profiles/${child.id}/wishes/${UUID_SOURCE}$`),
+        );
+        await expect(
+          managerPage.getByRole('heading', { level: 1, name: firstTitle }),
+        ).toBeVisible();
+        await expect(profileLabel(managerPage, child.displayName)).toBeVisible();
+        await managerPage
+          .getByRole('main')
+          .getByRole('link', { name: t('wishes.view.edit'), exact: true })
+          .click();
+        await expect(managerPage).toHaveURL(
+          new RegExp(`^[^?#]*/profiles/${child.id}/wishes/${UUID_SOURCE}/edit$`),
+        );
+        await managerPage.getByLabel(t('wishes.form.title'), { exact: true }).fill(firstRenamed);
+        await managerPage.getByRole('button', { name: t('wishes.form.save') }).click();
+        await expect(
+          managerPage.getByRole('heading', { level: 1, name: firstRenamed }),
+        ).toBeVisible();
+        await expect(managerPage).toHaveURL(
+          new RegExp(`^[^?#]*/profiles/${child.id}/wishes/${UUID_SOURCE}$`),
+        );
+        firstPath = new URL(managerPage.url()).pathname;
+
+        await navigation(managerPage)
+          .getByRole('link', { name: t('nav.wishes') })
+          .click();
+        await expect(managerPage).toHaveURL(urlPattern(childPool));
+        await poolLink(managerPage, secondTitle).click();
+        await expect(
+          managerPage.getByRole('heading', { level: 1, name: secondTitle }),
+        ).toBeVisible();
+        await managerPage
+          .getByRole('main')
+          .getByRole('button', { name: t('wishes.view.delete'), exact: true })
+          .first()
+          .click();
+        const dialog = managerPage.getByRole('alertdialog', {
+          name: t('wishes.delete.confirmTitle'),
+        });
+        await dialog.getByRole('button', { name: t('wishes.delete.confirm'), exact: true }).click();
+        await expect(managerPage).toHaveURL(urlPattern(childPool));
+        await expect(poolLink(managerPage, firstRenamed)).toBeVisible();
+        await expect(managerPage.getByRole('main')).not.toContainText(secondTitle);
+        await expect(managerPage.getByRole('main')).not.toContainText(firstTitle);
+      });
+
+      await test.step('шаг 5 (AC-4): свой пул parseMember2 желаний ребёнка не содержит', async () => {
+        await switcher(managerPage).selectOption({
+          label: ownOptionText(parseMember2.displayName),
+        });
+        await expect(managerPage).toHaveURL(urlPattern('/wishes'));
+        await expect(
+          managerPage.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(managerPage, parseMember2.displayName)).toBeVisible();
+        const main = managerPage.getByRole('main');
+        await expect(main).not.toContainText(firstRenamed);
+        await expect(main).not.toContainText(firstTitle);
+        await expect(main).not.toContainText(secondTitle);
+      });
+
+      await test.step('шаг 6 (FR-041, US2 сценарий 7): обновление страницы и адрес желания в новой странице — профиль ребёнка, метка, желание открыто', async () => {
+        await managerPage.goto(firstPath);
+        await expect(
+          managerPage.getByRole('heading', { level: 1, name: firstRenamed }),
+        ).toBeVisible();
+        await managerPage.reload();
+        await expect(
+          managerPage.getByRole('heading', { level: 1, name: firstRenamed }),
+        ).toBeVisible();
+        await expect(managerPage).toHaveURL(urlPattern(firstPath));
+        await expect(switcher(managerPage)).toHaveValue(child.id);
+        await expect(profileLabel(managerPage, child.displayName)).toBeVisible();
+
+        const copied = managerPage.url();
+        const secondPage = await managerContext.newPage();
+        await secondPage.goto(copied);
+        await expect(
+          secondPage.getByRole('heading', { level: 1, name: firstRenamed }),
+        ).toBeVisible();
+        await expect(secondPage).toHaveURL(urlPattern(firstPath));
+        await expect(switcher(secondPage)).toHaveValue(child.id);
+        await expect(profileLabel(secondPage, child.displayName)).toBeVisible();
+        await secondPage.close();
+      });
+
+      await test.step('шаг 7 (FR-041, US2 сценарий 8): две страницы `accessOwner` — свой пул и пул постоянного ребёнка; желание каждой — в пуле своей страницы', async () => {
+        // От `accessOwner`, не `parseMember2`: первую строку пула `parseMember2` проверяет
+        // `link-parsing.spec.ts` US2 (`expectFirstInPool`) в другом воркере. Позицию, первую строку
+        // и пустоту пула `accessOwner` и его постоянного ребёнка сценарии не проверяют. Оба
+        // желания удаляются сразу после проверки: постоянный ребёнок общий для прогона.
+        const ownerContext = await openContext({ storageState: SHARED_ACCESS_OWNER_STATE });
+        const ownPage = await ownerContext.newPage();
+        const childPage = await ownerContext.newPage();
+        const ownerChildPool = profilePath(accessOwnerChild.id, 'wishes');
+        const created: { id: string; profileId?: string }[] = [];
+        try {
+          await ownPage.goto('/wishes/new');
+          await expect(
+            ownPage.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+          ).toBeVisible();
+          await childPage.goto(profilePath(accessOwnerChild.id, 'wishes/new'));
+          await expect(
+            childPage.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+          ).toBeVisible();
+
+          const own = await saveWish(ownPage, ownTabTitle);
+          created.push({ id: own.id });
+          expect(own.profileHeader, 'X-Profile-Id W-2 своей страницы').toBeUndefined();
+          const childWish = await saveWish(childPage, childTabTitle);
+          created.push({ id: childWish.id, profileId: accessOwnerChild.id });
+          expect(childWish.profileHeader, 'X-Profile-Id W-2 страницы ребёнка').toBe(
+            accessOwnerChild.id,
+          );
+
+          await ownPage.reload();
+          await expect(ownPage).toHaveURL(urlPattern('/wishes'));
+          await expect(poolLink(ownPage, ownTabTitle)).toBeVisible();
+          await expect(ownPage.getByRole('main')).not.toContainText(childTabTitle);
+          await expect(profileLabel(ownPage, accessOwner.displayName)).toBeVisible();
+
+          await childPage.reload();
+          await expect(childPage).toHaveURL(urlPattern(ownerChildPool));
+          await expect(poolLink(childPage, childTabTitle)).toBeVisible();
+          await expect(childPage.getByRole('main')).not.toContainText(ownTabTitle);
+          await expect(profileLabel(childPage, accessOwnerChild.displayName)).toBeVisible();
+        } finally {
+          await deleteWishesInProfile(ownPage, created.splice(0));
+        }
+      });
+
+      await test.step('шаг 8 (FR-009, FR-010, FR-040): из профиля ребёнка «Открытые мне», «Семья», «Настройки» — страницы parseMember2; затем свой пул с меткой parseMember2', async () => {
+        const nav = navigation(managerPage);
+        const pages = [
+          {
+            link: nav.getByRole('link', { name: t('nav.shared'), exact: true }),
+            url: '/shared',
+            heading: t('shared.list.title'),
+          },
+          {
+            // «Семья» — бренд, ссылка на `/` (contracts/api.md F1, «Страницы web»).
+            link: nav.locator('a[href="/"]'),
+            url: '/',
+            heading: t('family.title'),
+          },
+          {
+            link: nav.getByRole('link', { name: t('nav.settings'), exact: true }),
+            url: '/settings',
+            heading: t('settings.title'),
+          },
+        ];
+        for (const target of pages) {
+          await openPoolWithChildren(managerPage, childPool);
+          await expect(profileLabel(managerPage, child.displayName)).toBeVisible();
+          await target.link.click();
+          await expect(managerPage).toHaveURL(urlPattern(target.url));
+          await expect(
+            managerPage.getByRole('heading', { level: 1, name: target.heading }),
+          ).toBeVisible();
+          await expect(switcher(managerPage)).toHaveValue(ownProfileId);
+        }
+        // Последней открыта «Настройки»: имя и язык — parseMember2.
+        await expect(
+          managerPage.getByLabel(t('settings.displayName'), { exact: true }),
+        ).toHaveValue(parseMember2.displayName);
+        await expect(managerPage.getByLabel(t('settings.language'), { exact: true })).toHaveValue(
+          'ru',
+        );
+        await expect(managerPage.locator('html')).toHaveAttribute('lang', 'ru');
+
+        await nav.getByRole('link', { name: t('nav.wishes'), exact: true }).click();
+        await expect(managerPage).toHaveURL(urlPattern('/wishes'));
+        await expect(profileLabel(managerPage, parseMember2.displayName)).toBeVisible();
+        await expect(switcher(managerPage)).toHaveValue(ownProfileId);
+        await expect(managerPage.getByRole('main')).not.toContainText(firstRenamed);
+      });
+
+      await test.step('шаг 10 (US2 сценарий 9, FR-033): parseMember1 открывает адрес пула ребёнка — свой пул и «Профиль недоступен»', async () => {
+        const otherPage = await (
+          await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE })
+        ).newPage();
+        await otherPage.goto(childPool);
+        await expect(otherPage).toHaveURL(urlPattern('/wishes'));
+        await expect(
+          otherPage.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+        ).toBeVisible();
+        await expect(
+          otherPage.getByRole('status').filter({ hasText: t('profiles.unavailable') }),
+        ).toBeVisible();
+        const main = otherPage.getByRole('main');
+        await expect(main).not.toContainText(firstRenamed);
+        await expect(otherPage.locator('body')).not.toContainText(child.displayName);
+        await expect(otherPage.getByRole('banner').getByRole('combobox')).toHaveCount(0);
+      });
+    } finally {
+      await managerContext.close();
+    }
   });
 });
