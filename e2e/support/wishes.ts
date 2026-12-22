@@ -22,39 +22,53 @@ export interface CreatedWish {
   title: string;
 }
 
+// F8 (specs/007-child-profiles, R-11, R-14): `profileId` — запрос в области детского профиля,
+// которым управляет актор (заголовок `X-Profile-Id`); без него — свой профиль, как F2–F4.
+export interface ProfileScopeOptions {
+  profileId?: string;
+}
+
+export function profileHeaders(options: ProfileScopeOptions): Record<string, string> {
+  return options.profileId === undefined ? {} : { 'X-Profile-Id': options.profileId };
+}
+
 // Страница должна быть открыта на адресе приложения (любой путь): иначе `Origin` чужой.
 // Желания создаются по очереди в порядке массива: последнее — первое в пуле.
 export async function createWishesViaApi(
   page: Page,
   wishes: readonly WishRequest[],
+  options: ProfileScopeOptions = {},
 ): Promise<CreatedWish[]> {
-  const result = await page.evaluate(async (inputs) => {
-    const created: { id: string; title: string }[] = [];
-    for (const input of inputs) {
-      const response = await fetch('/api/wishes', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: input.title,
-          description: input.description ?? null,
-          url: input.url ?? null,
-          price: input.price ?? null,
-          currency: input.currency ?? null,
-          imageUrl: input.imageUrl ?? null,
-          store: input.store ?? null,
-          parseStatus: input.parseStatus ?? null,
-        }),
-      });
-      if (response.status !== 201) {
-        // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
-        return { failedStatus: response.status, body: await response.text(), created };
+  const result = await page.evaluate(
+    async ({ inputs, scope }) => {
+      const created: { id: string; title: string }[] = [];
+      for (const input of inputs) {
+        const response = await fetch('/api/wishes', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', ...scope },
+          body: JSON.stringify({
+            title: input.title,
+            description: input.description ?? null,
+            url: input.url ?? null,
+            price: input.price ?? null,
+            currency: input.currency ?? null,
+            imageUrl: input.imageUrl ?? null,
+            store: input.store ?? null,
+            parseStatus: input.parseStatus ?? null,
+          }),
+        });
+        if (response.status !== 201) {
+          // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
+          return { failedStatus: response.status, body: await response.text(), created };
+        }
+        const wish = (await response.json()) as { id: string; title: string };
+        created.push({ id: wish.id, title: wish.title });
       }
-      const wish = (await response.json()) as { id: string; title: string };
-      created.push({ id: wish.id, title: wish.title });
-    }
-    return { failedStatus: null, body: null, created };
-  }, wishes);
+      return { failedStatus: null, body: null, created };
+    },
+    { inputs: [...wishes], scope: profileHeaders(options) },
+  );
   expect(
     { status: result.failedStatus, body: result.body },
     'ответ W-2 `POST /api/wishes`',
@@ -62,8 +76,12 @@ export async function createWishesViaApi(
   return result.created;
 }
 
-export async function createWishViaApi(page: Page, wish: WishRequest): Promise<CreatedWish> {
-  const [created] = await createWishesViaApi(page, [wish]);
+export async function createWishViaApi(
+  page: Page,
+  wish: WishRequest,
+  options: ProfileScopeOptions = {},
+): Promise<CreatedWish> {
+  const [created] = await createWishesViaApi(page, [wish], options);
   if (!created) throw new Error('W-2 не вернул желание');
   return created;
 }

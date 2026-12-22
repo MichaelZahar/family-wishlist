@@ -10,8 +10,16 @@ import {
   SHARED_PARSE_MEMBER_1_STATE,
   SHARED_PARSE_MEMBER_2_STATE,
 } from './support/shared-family.ts';
-import { poolItems } from './support/wishes.ts';
-import { familyProfileIdViaApi } from './support/wishlists.ts';
+import { createWishesViaApi, poolItems } from './support/wishes.ts';
+import {
+  eventDateText,
+  familyProfileIdViaApi,
+  listEventsViaApi,
+  listItems,
+  listWishlistsViaApi,
+  localDate,
+  wishlistWishItems,
+} from './support/wishlists.ts';
 
 // F8 · Детские профили (specs/007-child-profiles): сценарий research.md, R-14, на общей семье.
 // admin общей семьи создаёт временный детский профиль с управляющим `parseMember2` (Б); блоки
@@ -29,6 +37,9 @@ const childName = `Маша-${childSuffix}`;
 
 // Временный детский профиль цепочки: переходит между тестами `serial` в памяти воркера.
 let temporaryChild: { id: string; displayName: string } | undefined;
+
+// Вишлист ребёнка из US4 (T043) с привязкой к событию ребёнка: остаётся для US5 (T048).
+let childWishlist: { id: string; title: string; eventTitle: string } | undefined;
 
 function childrenBlock(page: Page): Locator {
   return page
@@ -543,5 +554,193 @@ test.describe.serial('F8 детские профили: временный пр�
     } finally {
       await managerContext.close();
     }
+  });
+
+  // T043 · US4 — шаг 9 quickstart.md (R-14). Управляющий `parseMember2` в профиле временного
+  // ребёнка: 3 желания ребёнка — W-2 с `X-Profile-Id`; событие, вишлист с привязкой к нему и
+  // добавление желаний — в интерфейсе. Свои пул, вишлисты и события `parseMember2` не меняются:
+  // первую строку его пула проверяет `link-parsing.spec.ts` (`expectFirstInPool`). Вишлист и событие
+  // ребёнка остаются для US5; удаляются с ребёнком (CH-5, T063).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1.
+  test('US4 шаг 9 (AC-5, FR-013, FR-014): parseMember2 в профиле ребёнка создаёт событие «День рождения …», вишлист с привязкой к нему и добавляет 3 желания ребёнка; вишлист и событие — на страницах ребёнка, на своих страницах parseMember2 их нет', async ({
+    openContext,
+  }) => {
+    const child = temporaryChild;
+    if (!child) throw new Error('временный детский профиль не создан блоком US1');
+    const { parseMember2 } = readSharedFamily();
+    const run = uniqueSuffix();
+    const eventTitle = `День рождения ${child.displayName} ${run}`;
+    const wishlistTitle = `Вишлист ребёнка ${run}`;
+    const eventDate = localDate({ years: 1 });
+    const wishTitles = [1, 2, 3].map(
+      (index) => `Желание для вишлиста ребёнка ${String(index)} ${run}`,
+    );
+
+    const managerContext = await openContext({ storageState: SHARED_PARSE_MEMBER_2_STATE });
+    const page = await managerContext.newPage();
+    try {
+      await page.goto('/');
+      const wishes = await createWishesViaApi(
+        page,
+        wishTitles.map((title) => ({ title })),
+        { profileId: child.id },
+      );
+      expect(wishes.map((wish) => wish.title)).toEqual(wishTitles);
+
+      await test.step('шаг 9 (AC-5, FR-013): 3 желания W-2 с `X-Profile-Id` — в пуле ребёнка, не в своём пуле parseMember2', async () => {
+        await openPoolWithChildren(page, profilePath(child.id, 'wishes'));
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        for (const title of wishTitles) {
+          await expect(poolLink(page, title)).toBeVisible();
+        }
+        await openPoolWithChildren(page, '/wishes');
+        await expect(profileLabel(page, parseMember2.displayName)).toBeVisible();
+        for (const title of wishTitles) {
+          await expect(page.getByRole('main')).not.toContainText(title);
+        }
+      });
+
+      await test.step('шаг 9 (AC-5, FR-013): событие «День рождения …» в интерфейсе — в списке событий ребёнка', async () => {
+        await page.goto(profilePath(child.id, 'events'));
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('events.list.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        const main = page.getByRole('main');
+        await main.getByRole('link', { name: t('events.list.create') }).click();
+        await expect(page).toHaveURL(urlPattern(profilePath(child.id, 'events/new')));
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+
+        await main
+          .getByLabel(t('events.form.type'), { exact: true })
+          .selectOption({ label: t('events.types.birthday') });
+        await expect(main.getByLabel(t('events.form.yearly'), { exact: true })).toBeChecked();
+        await main.getByLabel(t('events.form.title'), { exact: true }).fill(eventTitle);
+        await main.getByLabel(t('events.form.date'), { exact: true }).fill(eventDate);
+        const response = page.waitForResponse(
+          (candidate) =>
+            candidate.request().method() === 'POST' &&
+            new URL(candidate.url()).pathname === '/api/events',
+        );
+        await main.getByRole('button', { name: t('events.form.save') }).click();
+        const answer = await response;
+        expect(answer.status(), 'ответ EV-2').toBe(201);
+        expect(answer.request().headers()['x-profile-id'], 'X-Profile-Id запроса EV-2').toBe(
+          child.id,
+        );
+
+        await expect(page).toHaveURL(urlPattern(profilePath(child.id, 'events')));
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        const item = listItems(page).filter({ hasText: eventTitle });
+        await expect(item).toHaveCount(1);
+        await expect(item).toContainText(t('events.types.birthday'));
+        await expect(item).toContainText(eventDateText(eventDate, true));
+      });
+
+      let wishlistId = '';
+      await test.step('шаг 9 (AC-5, FR-014): вишлист в интерфейсе с привязкой к событию ребёнка', async () => {
+        await page.goto(profilePath(child.id, 'wishlists'));
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.list.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        const main = page.getByRole('main');
+        await main.getByRole('link', { name: t('wishlists.list.create') }).click();
+        await expect(page).toHaveURL(urlPattern(profilePath(child.id, 'wishlists/new')));
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.new.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+
+        await main.getByLabel(t('wishlists.form.title'), { exact: true }).fill(wishlistTitle);
+        const select = main.getByLabel(t('wishlists.form.event'), { exact: true });
+        // Варианты — события ребёнка (EV-1 с `X-Profile-Id`, FR-014).
+        const option = select.locator('option', { hasText: eventTitle });
+        await expect(option).toHaveCount(1);
+        await select.selectOption((await option.getAttribute('value')) ?? '');
+        const response = page.waitForResponse(
+          (candidate) =>
+            candidate.request().method() === 'POST' &&
+            new URL(candidate.url()).pathname === '/api/wishlists',
+        );
+        await page.getByRole('button', { name: t('wishlists.form.save') }).click();
+        const answer = await response;
+        expect(answer.status(), 'ответ L-2').toBe(201);
+        expect(answer.request().headers()['x-profile-id'], 'X-Profile-Id запроса L-2').toBe(
+          child.id,
+        );
+        wishlistId = ((await answer.json()) as { id: string }).id;
+
+        await expect(page).toHaveURL(urlPattern(profilePath(child.id, `wishlists/${wishlistId}`)));
+        await expect(page.getByRole('heading', { level: 1, name: wishlistTitle })).toBeVisible();
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        await expect(main).toContainText(eventTitle);
+        await expect(main).toContainText(eventDateText(eventDate, true));
+        childWishlist = { id: wishlistId, title: wishlistTitle, eventTitle };
+      });
+
+      await test.step('шаг 9 (AC-5, FR-013): 3 желания ребёнка добавлены в вишлист в интерфейсе', async () => {
+        const main = page.getByRole('main');
+        await main.getByRole('link', { name: t('wishlists.view.addWishes') }).click();
+        await expect(page).toHaveURL(
+          urlPattern(profilePath(child.id, `wishlists/${wishlistId}/add`)),
+        );
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.add.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        const submit = page.getByRole('button', { name: t('wishlists.add.submit') });
+        await expect(submit).toBeDisabled();
+        for (const title of wishTitles) {
+          const box = main.getByRole('checkbox', { name: title, exact: true });
+          // P-13: флажок — `click()` + `toBeChecked()`.
+          await box.click();
+          await expect(box).toBeChecked();
+        }
+        await submit.click();
+
+        await expect(page).toHaveURL(urlPattern(profilePath(child.id, `wishlists/${wishlistId}`)));
+        await expect(page.getByRole('heading', { level: 1, name: wishlistTitle })).toBeVisible();
+        const items = wishlistWishItems(page);
+        await expect(items).toHaveCount(3);
+        for (const title of wishTitles) {
+          await expect(items.getByRole('link', { name: title, exact: true })).toBeVisible();
+        }
+      });
+
+      await test.step('шаг 9 (AC-5): вишлист с событием — в списке вишлистов ребёнка; событие — в событиях ребёнка', async () => {
+        await page.goto(profilePath(child.id, 'wishlists'));
+        await expect(profileLabel(page, child.displayName)).toBeVisible();
+        const item = listItems(page).filter({
+          has: page.getByRole('link', { name: wishlistTitle, exact: true }),
+        });
+        await expect(item).toHaveCount(1);
+        await expect(item).toContainText(eventTitle);
+        await page.reload();
+        await expect(item).toHaveCount(1);
+      });
+
+      await test.step('шаг 9 (AC-5): на своих страницах parseMember2 вишлиста и события ребёнка нет', async () => {
+        await page.goto('/wishlists');
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('wishlists.list.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(page, parseMember2.displayName)).toBeVisible();
+        await expect(page.getByRole('main')).not.toContainText(wishlistTitle);
+        await page.goto('/events');
+        await expect(
+          page.getByRole('heading', { level: 1, name: t('events.list.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(page, parseMember2.displayName)).toBeVisible();
+        await expect(page.getByRole('main')).not.toContainText(eventTitle);
+        // L-1, EV-1 без заголовка — области своего профиля parseMember2 (ответ API, не только UI).
+        expect((await listWishlistsViaApi(page)).map((item) => item.id)).not.toContain(wishlistId);
+        expect((await listEventsViaApi(page)).map((item) => item.title)).not.toContain(eventTitle);
+      });
+    } finally {
+      await managerContext.close();
+    }
+
+    expect(childWishlist?.id, 'вишлист ребёнка для US5').toEqual(expect.any(String));
   });
 });

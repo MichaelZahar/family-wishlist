@@ -5,7 +5,9 @@ import { translate, type Language } from './i18n.ts';
 import {
   createWishViaApi,
   deleteWishesViaApi,
+  profileHeaders,
   type CreatedWish,
+  type ProfileScopeOptions,
   type WishRequest,
 } from './wishes.ts';
 
@@ -22,18 +24,20 @@ export interface CreatedWishlist {
 }
 
 // Страница должна быть открыта на адресе приложения (любой путь): иначе `Origin` чужой.
-// `eventId` — привязка к своему событию (L-2, FR-003).
+// `eventId` — привязка к своему событию (L-2, FR-003); `options.profileId` — вишлист детского
+// профиля актора (`X-Profile-Id`, F8), `eventId` — тогда событие этого профиля (FR-014).
 export async function createWishlistViaApi(
   page: Page,
   title: string,
   eventId?: string,
+  options: ProfileScopeOptions = {},
 ): Promise<CreatedWishlist> {
   const result = await page.evaluate(
-    async (body) => {
+    async ({ body, scope }) => {
       const response = await fetch('/api/wishlists', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...scope },
         body: JSON.stringify(body),
       });
       if (response.status !== 201) {
@@ -43,7 +47,10 @@ export async function createWishlistViaApi(
       const wishlist = (await response.json()) as { id: string; title: string };
       return { status: 201, body: null, created: { id: wishlist.id, title: wishlist.title } };
     },
-    eventId === undefined ? { title } : { title, eventId },
+    {
+      body: eventId === undefined ? { title } : { title, eventId },
+      scope: profileHeaders(options),
+    },
   );
   expect({ status: result.status, body: result.body }, 'ответ L-2 `POST /api/wishlists`').toEqual({
     status: 201,
@@ -193,20 +200,28 @@ export interface CreatedEvent extends EventFixture {
   id: string;
 }
 
-// EV-2: событие актора; страница открыта на адресе приложения.
-export async function createEventViaApi(page: Page, input: EventFixture): Promise<CreatedEvent> {
-  const result = await page.evaluate(async (body) => {
-    const response = await fetch('/api/events', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (response.status !== 201) {
-      return { status: response.status, body: await response.text(), created: null };
-    }
-    return { status: 201, body: null, created: (await response.json()) as CreatedEvent };
-  }, input);
+// EV-2: событие актора; страница открыта на адресе приложения. `options.profileId` — событие
+// детского профиля актора (`X-Profile-Id`, F8).
+export async function createEventViaApi(
+  page: Page,
+  input: EventFixture,
+  options: ProfileScopeOptions = {},
+): Promise<CreatedEvent> {
+  const result = await page.evaluate(
+    async ({ body, scope }) => {
+      const response = await fetch('/api/events', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', ...scope },
+        body: JSON.stringify(body),
+      });
+      if (response.status !== 201) {
+        return { status: response.status, body: await response.text(), created: null };
+      }
+      return { status: 201, body: null, created: (await response.json()) as CreatedEvent };
+    },
+    { body: input, scope: profileHeaders(options) },
+  );
   expect({ status: result.status, body: result.body }, 'ответ EV-2 `POST /api/events`').toEqual({
     status: 201,
     body: null,
