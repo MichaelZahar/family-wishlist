@@ -198,7 +198,7 @@ e2e/
 ├── admin-panel.spec.ts          # + шаги R-CHD-06 (F7, своя семья)
 ├── shared-family.setup.ts       # + 2 постоянных детских профиля через CH-2
 ├── support/
-│   ├── app.ts                   # membersList — только список участников (R-13)
+│   ├── app.ts                   # membersList — только список участников, подпись family.membersTitle (R-13)
 │   ├── children.ts              # createChildViaApi, profilePath
 │   └── shared-family.ts         # + идентификаторы постоянных детских профилей
 ├── a11y.spec.ts                 # + переключатель, страницы ребёнка, блок «Детские профили» (R-17)
@@ -218,15 +218,15 @@ e2e/
 | 2   | Контракт в `packages/shared`: `profiles/*`, 2 кода, с тестами                                                                                                                                                                                                     | 1          |
 | 3   | Миграция `profile` и тест ограничений D-23; `authz`: действия, `resolveSelectedProfile`, области с тестами матрицы; `PROFILE_SCOPED_ROUTES`, тест покрытия, `expectProfileIsolated` — тесты до перевода роутов                                                    | 2          |
 | 4   | Перевод W-, L-, EV- на область выбранного профиля с тестами столбца «Управляющий» до реализации; тесты F2–F5 без заголовка — без изменений                                                                                                                        | 3          |
-| 5   | User Story 1: CH-1, CH-2 (лимит и гонка — тесты до реализации), C19 (`forbidden.test.ts`); блок «Детские профили» (список, создание); e2e US1                                                                                                                     | 3          |
-| 6   | User Story 2: маршруты `/profiles/:profileId`, `apiFetch` с заголовком, ключи кэша, переключатель, метка, недоступный профиль; e2e US2                                                                                                                            | 4, 5       |
+| 5   | User Story 1: CH-1, CH-2 (лимит и гонка — тесты до реализации), C19 (`forbidden.test.ts`); блок «Детские профили» (список, создание), `aria-labelledby` списка участников для `membersList`; e2e US1; переключатель у Б в интерфейсе — e2e US2                    | 3          |
+| 6   | User Story 2: маршруты `/profiles/:profileId`, `apiFetch` с заголовком, ключи кэша и тесты web с ключами строкой, переключатель, метка, недоступный профиль; поиск e2e-локаторов метки; e2e US2                                                                   | 4, 5       |
 | 7   | User Story 3: изоляция — `expectProfileIsolated` на 25 роутах, «Член семьи», «admin», другая семья, `401`, AC-14, AC-19                                                                                                                                           | 4          |
 | 8   | `security-reviewer` по US1–US3: `authz`, заголовок, область (гейт 3, P-3)                                                                                                                                                                                         | 6, 7       |
 | 9   | User Story 4: вишлисты и события ребёнка, FR-014, FR-015; e2e US4                                                                                                                                                                                                 | 6          |
 | 10  | User Story 5: L-12 без управляющего (R-7), AC-10, FR-022; блок «Доступ» без управляющего; e2e US5                                                                                                                                                                 | 9          |
-| 11  | User Story 6: CH-4 (D-25, гонка L-12 и CH-4), E-12 `409 MANAGES_CHILD_PROFILE` (гонка с CH-4), AC-9; UI смены управляющего и отказа E-12; e2e US6 и шаги в `admin-panel.spec.ts`                                                                                  | 5, 10      |
+| 11  | User Story 6: CH-4 (D-25, гонка L-12 и CH-4), E-12 `409 MANAGES_CHILD_PROFILE` (гонка с CH-4), AC-9; UI смены управляющего и отказа E-12; e2e US6 с разбором ссылки у `accessOwner` и шаги в `admin-panel.spec.ts`                                                | 5, 10      |
 | 12  | `security-reviewer` по US6: E-12 и блокировки (гейт 3)                                                                                                                                                                                                            | 11         |
-| 13  | User Story 7: CH-3, CH-5 (каскад D-24), `ConfirmDialog`; e2e US7                                                                                                                                                                                                  | 5          |
+| 13  | User Story 7: CH-3, CH-5 (каскад D-24), `ConfirmDialog`; e2e US7, удаление ребёнка в `admin-panel.spec.ts`                                                                                                                                                        | 5          |
 | 14  | User Story 8: блок для member, действия по ролям; e2e US8                                                                                                                                                                                                         | 5, 13      |
 | 15  | Polish: a11y, 360 px, производительность, `CLAUDE.md` (бюджет G-1, правило управляющих e2e, модуль `children`); ручной проход `quickstart.md` владельцем (P-14); финальное ревью `security-reviewer`, затем `reviewer`; `/verify-spec`; `docs/process-log.md`; PR | 6–14       |
 
