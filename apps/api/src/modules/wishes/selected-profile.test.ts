@@ -78,7 +78,8 @@ describe('F8 T012 W-1…W-5: пул выбранного профиля (FR-012,
   function send(
     fixture: Fixture,
     options: InjectOptions,
-    profileId: string | undefined = fixture.child.profileId,
+    // `null` — запрос без `X-Profile-Id` (`undefined` подставил бы значение по умолчанию).
+    profileId: string | null = fixture.child.profileId,
   ) {
     return ctx.app.inject({
       ...options,
@@ -86,7 +87,7 @@ describe('F8 T012 W-1…W-5: пул выбранного профиля (FR-012,
         ...options.headers,
         cookie: fixture.managerCookie,
         origin: ctx.config.appUrl,
-        ...(profileId === undefined ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
+        ...(profileId === null ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
       },
     });
   }
@@ -219,7 +220,7 @@ describe('F8 T012 W-1…W-5: пул выбранного профиля (FR-012,
     it('F8 T012 FR-011: без заголовка — как F2: W-1 свой пул, W-3 желания ребёнка → 404', async () => {
       const fixture = await setup();
 
-      const list = await send(fixture, { method: 'GET', url: '/api/wishes' }, undefined);
+      const list = await send(fixture, { method: 'GET', url: '/api/wishes' }, null);
       expect(list.statusCode).toBe(200);
       expect(list.json<{ wishes: { id: string }[] }>().wishes.map(({ id }) => id)).toEqual([
         fixture.managerWish.id,
@@ -228,7 +229,7 @@ describe('F8 T012 W-1…W-5: пул выбранного профиля (FR-012,
       const child = await send(
         fixture,
         { method: 'GET', url: `/api/wishes/${fixture.childWish.id}` },
-        undefined,
+        null,
       );
       expectEnvelope(child, 404, 'NOT_FOUND');
     });

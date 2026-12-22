@@ -98,7 +98,8 @@ describe('F8 T013 L-1…L-10: вишлисты выбранного профил
   function send(
     fixture: Fixture,
     options: InjectOptions,
-    profileId: string | undefined = fixture.child.profileId,
+    // `null` — запрос без `X-Profile-Id` (`undefined` подставил бы значение по умолчанию).
+    profileId: string | null = fixture.child.profileId,
   ) {
     return ctx.app.inject({
       ...options,
@@ -106,7 +107,7 @@ describe('F8 T013 L-1…L-10: вишлисты выбранного профил
         ...options.headers,
         cookie: fixture.managerCookie,
         origin: ctx.config.appUrl,
-        ...(profileId === undefined ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
+        ...(profileId === null ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
       },
     });
   }

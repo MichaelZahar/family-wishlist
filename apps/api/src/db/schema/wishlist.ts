@@ -39,7 +39,7 @@ export const wishlist = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow().notNull(),
   },
   (table) => [
-    // L-1; поиск и счёт в области ownProfile (R-4, R-7).
+    // L-1; поиск и счёт в области profileScope (R-4, R-7).
     index('wishlist_owner_idx').on(
       table.familyId,
       table.ownerProfileId,

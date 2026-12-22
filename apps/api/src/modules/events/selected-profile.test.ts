@@ -84,7 +84,8 @@ describe('F8 T014 EV-1…EV-5: события выбранного профил�
   function send(
     fixture: Fixture,
     options: InjectOptions,
-    profileId: string | undefined = fixture.child.profileId,
+    // `null` — запрос без `X-Profile-Id` (`undefined` подставил бы значение по умолчанию).
+    profileId: string | null = fixture.child.profileId,
   ) {
     return ctx.app.inject({
       ...options,
@@ -92,7 +93,7 @@ describe('F8 T014 EV-1…EV-5: события выбранного профил�
         ...options.headers,
         cookie: fixture.managerCookie,
         origin: ctx.config.appUrl,
-        ...(profileId === undefined ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
+        ...(profileId === null ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
       },
     });
   }
@@ -182,16 +183,12 @@ describe('F8 T014 EV-1…EV-5: события выбранного профил�
     it('F8 T014 FR-011: без заголовка — как F4: EV-1 свои события, EV-3 события ребёнка → 404', async () => {
       const fixture = await setup();
 
-      const list = await send(fixture, { method: 'GET', url: '/api/events' }, undefined);
+      const list = await send(fixture, { method: 'GET', url: '/api/events' }, null);
       expect(list.json<{ events: { id: string }[] }>().events.map(({ id }) => id)).toEqual([
         fixture.managerEvent.id,
       ]);
       expectEnvelope(
-        await send(
-          fixture,
-          { method: 'GET', url: `/api/events/${fixture.childEvent.id}` },
-          undefined,
-        ),
+        await send(fixture, { method: 'GET', url: `/api/events/${fixture.childEvent.id}` }, null),
         404,
         'NOT_FOUND',
       );

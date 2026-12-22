@@ -29,7 +29,7 @@ export const event = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow().notNull(),
   },
   (table) => [
-    // EV-1; поиск и счёт в области ownProfile (R-4, R-7).
+    // EV-1; поиск и счёт в области profileScope (R-4, R-7).
     index('event_owner_idx').on(
       table.familyId,
       table.profileId,

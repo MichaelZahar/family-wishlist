@@ -77,10 +77,10 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   'childProfile.rename': ['member', 'admin'],
   'childProfile.changeManager': ['admin'],
   'childProfile.delete': ['admin'],
-  // Пул желаний: столбец «Владелец». Чужой пул вне области ownPool — 404 (specs/002-wish-pool/research.md, R-1).
+  // Пул желаний: столбец «Владелец». Чужой пул вне области poolScope — 404 (specs/002-wish-pool/research.md, R-1).
   'wishPool.view': ['member', 'admin'],
   'wishPool.edit': ['member', 'admin'],
-  // Вишлисты, события: столбец «Владелец». Чужой профиль вне области ownProfile — 404
+  // Вишлисты, события: столбец «Владелец». Чужой профиль вне области profileScope — 404
   // (specs/003-wishlists/research.md, R-1, R-22).
   // F5 R-2: «Видеть вишлист», «Видеть событие открытого вишлиста», «Видеть желание внутри открытого
   // вишлиста» — столбец «Гость» ✅: только G-1, только вишлист своей ссылки (область guestWishlist).
@@ -89,7 +89,7 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   'event.view': ['member', 'admin'],
   'event.edit': ['member', 'admin'],
   // F5 R-2: «Видеть получателей и ссылку вишлиста», «Открыть пользователю / отозвать»,
-  // «Создать / отозвать ссылку» — столбец «Владелец»; вишлист вне области ownProfile — 404.
+  // «Создать / отозвать ссылку» — столбец «Владелец»; вишлист вне области profileScope — 404.
   'wishlistAccess.view': ['member', 'admin'],
   'wishlistShare.edit': ['member', 'admin'],
   'shareLink.edit': ['member', 'admin'],
@@ -122,18 +122,13 @@ export type SelectedProfile = {
 
 declare const wishScopeBrand: unique symbol;
 
-// Область поиска желаний: только свой пул (R-1, ✅ Q-30). Брендированный тип — значение создаёт
-// только authz через ownPool; репозиторий желаний принимает его первым аргументом.
+// Область поиска желаний: пул выбранного профиля (R-1, ✅ Q-30; F8 R-3). Брендированный тип —
+// значение создаёт только authz через poolScope; репозиторий желаний принимает его первым аргументом.
 export type WishScope = {
   readonly familyId: string;
   readonly ownerProfileId: string;
   readonly [wishScopeBrand]: true;
 };
-
-// Удаляется в T019: роуты переходят на poolScope (F8 R-3).
-export function ownPool(actor: Actor): WishScope {
-  return { familyId: actor.familyId, ownerProfileId: actor.profileId } as WishScope;
-}
 
 // Пул выбранного профиля (F8 R-3): прежнее условие F2 для владельца — выбранного профиля.
 export function poolScope(selected: SelectedProfile): WishScope {
@@ -142,8 +137,8 @@ export function poolScope(selected: SelectedProfile): WishScope {
 
 declare const profileScopeBrand: unique symbol;
 
-// Область поиска вишлистов и событий: только свой профиль (specs/003-wishlists/research.md, R-1;
-// ✅ Q-40, ✅ Q-41). Брендированный тип — значение создаёт только authz через ownProfile;
+// Область поиска вишлистов и событий: выбранный профиль (specs/003-wishlists/research.md, R-1;
+// ✅ Q-40, ✅ Q-41; F8 R-3). Брендированный тип — значение создаёт только authz через profileScope;
 // репозитории вишлистов и событий принимают его первым аргументом.
 // F8 R-3, R-7: `managerProfileId` — управляющий, если выбран детский профиль; `null` — свой профиль.
 // Используется в L-12 (lockSelectedProfile, исключение управляющего из получателей).
@@ -153,15 +148,6 @@ export type ProfileScope = {
   readonly managerProfileId: string | null;
   readonly [profileScopeBrand]: true;
 };
-
-// Удаляется в T019: роуты переходят на profileScope (F8 R-3).
-export function ownProfile(actor: Actor): ProfileScope {
-  return {
-    familyId: actor.familyId,
-    profileId: actor.profileId,
-    managerProfileId: null,
-  } as ProfileScope;
-}
 
 // Вишлисты и события выбранного профиля (F8 R-3): прежнее условие F4, F5 для владельца —
 // выбранного профиля.
@@ -193,7 +179,7 @@ export function childProfilesOf(actor: Actor): ChildScope {
 declare const recipientScopeBrand: unique symbol;
 
 // Область поиска вишлистов, открытых пользователю: строки wishlist_share профиля актора
-// (specs/006-wishlist-access/research.md, R-2). Отдельный бренд: область владельца ownProfile
+// (specs/006-wishlist-access/research.md, R-2). Отдельный бренд: область владельца profileScope
 // сюда не подставляется. Репозиторий SH-1, SH-2 принимает её первым аргументом.
 export type RecipientScope = {
   readonly familyId: string;

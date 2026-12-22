@@ -9,7 +9,7 @@ import type { Tx } from '../events/repository.js';
 
 // Доступ к вишлисту владельца (specs/006-wishlist-access/research.md, R-2, R-8, R-10;
 // data-model.md, «wishlist_share», «share_link»). Каждый метод принимает ProfileScope первым
-// аргументом: вишлист ищется только среди вишлистов профиля актора (ownProfile) и фильтруется
+// аргументом: вишлист ищется только среди вишлистов выбранного профиля (profileScope, F8 R-3) и фильтруется
 // по family_id (C5, I-1). family_id новых строк — только из scope.
 
 function wishlistInScope(scope: ProfileScope) {
