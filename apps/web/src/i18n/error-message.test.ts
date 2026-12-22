@@ -26,6 +26,9 @@ const KEY_BY_CODE: Record<ErrorCode, string> = {
   EVENT_LIMIT_REACHED: 'errors.eventLimitReached',
   // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок».
   LAST_ADMIN: 'errors.lastAdmin',
+  // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок».
+  CHILD_PROFILE_LIMIT_REACHED: 'errors.childProfileLimitReached',
+  MANAGES_CHILD_PROFILE: 'errors.managesChildProfile',
 };
 
 const FIELD_CODES_WITH_OWN_KEY = ['too_small', 'too_big', 'invalid_format'] as const;
@@ -86,6 +89,29 @@ describe('errorMessageKey', () => {
   it('F7 T013 C15: тексты errors.lastAdmin в ru и en различаются', () => {
     expect(translation('ru', 'errors.lastAdmin')).not.toBe(translation('en', 'errors.lastAdmin'));
   });
+
+  it.each([
+    [409, 'CHILD_PROFILE_LIMIT_REACHED', 'errors.childProfileLimitReached'],
+    [409, 'MANAGES_CHILD_PROFILE', 'errors.managesChildProfile'],
+  ] as const)('F8 «Коды ошибок»: ApiError %i %s → ключ %s', async (status, code, key) => {
+    expect(errorMessageKey(await apiErrorFor(status, code))).toBe(key);
+  });
+
+  it.each([
+    ['ru', 'errors.childProfileLimitReached'],
+    ['en', 'errors.childProfileLimitReached'],
+    ['ru', 'errors.managesChildProfile'],
+    ['en', 'errors.managesChildProfile'],
+  ] as const)('F8 C15: в локали %s ключ %s есть и не пуст', (language, key) => {
+    expect(translation(language, key)?.trim()).toBeTruthy();
+  });
+
+  it.each(['errors.childProfileLimitReached', 'errors.managesChildProfile'])(
+    'F8 C15: тексты %s в ru и en различаются',
+    (key) => {
+      expect(translation('ru', key)).not.toBe(translation('en', key));
+    },
+  );
 
   it('T024: ApiError с кодом UNKNOWN → errors.generic', async () => {
     vi.stubGlobal(

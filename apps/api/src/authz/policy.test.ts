@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import { AppError } from '../plugins/errors.js';
+import * as policy from './policy.js';
 import {
   assertCan,
   can,
+  childProfilesOf,
   guestWishlist,
   isGuest,
-  ownPool,
-  ownProfile,
+  poolScope,
+  profileScope,
   recipientOf,
   type Action,
   type Actor,
+  type ChildScope,
   type Guest,
   type ProfileScope,
+  type SelectedProfile,
   type Subject,
   type WishScope,
 } from './policy.js';
@@ -106,6 +110,26 @@ function actorWith(role: Role): Actor {
   };
 }
 
+// SelectedProfile создаёт только resolveSelectedProfile (F8 R-3; тест — selected-profile.test.ts);
+// чистые функции областей проверяются на значении, построенном приведением типа, как гость F5.
+function ownSelected(actor: Actor): SelectedProfile {
+  return {
+    familyId: actor.familyId,
+    profileId: actor.profileId,
+    managerProfileId: null,
+  } as SelectedProfile;
+}
+
+const CHILD_PROFILE_ID = '00000000-0000-4000-8000-000000000005';
+
+function childSelected(manager: Actor): SelectedProfile {
+  return {
+    familyId: manager.familyId,
+    profileId: CHILD_PROFILE_ID,
+    managerProfileId: manager.profileId,
+  } as SelectedProfile;
+}
+
 describe('T014 N-SEC-01 матрица прав «Семья»: can', () => {
   it.each(CELLS)(
     'T014 N-SEC-01 «$row» ($action), $role → can = $allowed',
@@ -188,32 +212,34 @@ describe('F2 T009 N-SEC-01 матрица прав «Пул желаний», с
   });
 });
 
-describe('F2 T009 R-1 область ownPool', () => {
+// F8 T008: ownPool(actor) заменён poolScope(selected) (specs/007-child-profiles/research.md, R-3):
+// проверки F2 T009 — для своего профиля (`managerProfileId: null`).
+describe('F2 T009, F8 T008 R-1, R-3 область poolScope своего профиля', () => {
   it.each(['member', 'admin'] as const)(
-    'F2 T009 R-1 «Владелец»: ownPool(%s) — familyId и ownerProfileId актора',
+    'F2 T009 R-1 «Владелец»: poolScope(свой профиль %s) — familyId и ownerProfileId актора',
     (role) => {
       const actor = actorWith(role);
 
-      expect(ownPool(actor)).toEqual({
+      expect(poolScope(ownSelected(actor))).toEqual({
         familyId: actor.familyId,
         ownerProfileId: actor.profileId,
       });
     },
   );
 
-  it('F2 T009 R-1: область зависит только от актора — другой профиль, другая область', () => {
+  it('F2 T009 R-1: область зависит только от профиля — другой профиль, другая область', () => {
     const owner = actorWith('member');
     const other: Actor = { ...owner, profileId: '00000000-0000-4000-8000-000000000004' };
 
-    expect(ownPool(other)).toEqual({
+    expect(poolScope(ownSelected(other))).toEqual({
       familyId: owner.familyId,
       ownerProfileId: '00000000-0000-4000-8000-000000000004',
     });
-    expect(ownPool(other)).not.toEqual(ownPool(owner));
+    expect(poolScope(ownSelected(other))).not.toEqual(poolScope(ownSelected(owner)));
   });
 
   it('F2 T009 R-1: объектный литерал не присваивается брендированному WishScope', () => {
-    // @ts-expect-error WishScope создаёт только authz через ownPool (R-1).
+    // @ts-expect-error WishScope создаёт только authz через poolScope (R-1, F8 R-3).
     const forged: WishScope = { familyId: 'f', ownerProfileId: 'p' };
 
     expect(forged).toBeDefined();
@@ -265,32 +291,36 @@ describe('F4 T012 N-SEC-01 матрица прав «Вишлисты», «Со�
   });
 });
 
-describe('F4 T012 R-1 область ownProfile', () => {
+// F8 T008: ownProfile(actor) заменён profileScope(selected) (specs/007-child-profiles/research.md,
+// R-3): проверки F4 T012 — для своего профиля (`managerProfileId: null`).
+describe('F4 T012, F8 T008 R-1, R-3 область profileScope своего профиля', () => {
   it.each(['member', 'admin'] as const)(
-    'F4 T012 R-1 «Владелец»: ownProfile(%s) — familyId и profileId актора',
+    'F4 T012 R-1 «Владелец»: profileScope(свой профиль %s) — familyId и profileId актора, managerProfileId: null',
     (role) => {
       const actor = actorWith(role);
 
-      expect(ownProfile(actor)).toEqual({
+      expect(profileScope(ownSelected(actor))).toEqual({
         familyId: actor.familyId,
         profileId: actor.profileId,
+        managerProfileId: null,
       });
     },
   );
 
-  it('F4 T012 R-1: область зависит только от актора — другой профиль, другая область', () => {
+  it('F4 T012 R-1: область зависит только от профиля — другой профиль, другая область', () => {
     const owner = actorWith('member');
     const other: Actor = { ...owner, profileId: '00000000-0000-4000-8000-000000000004' };
 
-    expect(ownProfile(other)).toEqual({
+    expect(profileScope(ownSelected(other))).toEqual({
       familyId: owner.familyId,
       profileId: '00000000-0000-4000-8000-000000000004',
+      managerProfileId: null,
     });
-    expect(ownProfile(other)).not.toEqual(ownProfile(owner));
+    expect(profileScope(ownSelected(other))).not.toEqual(profileScope(ownSelected(owner)));
   });
 
   it('F4 T012 R-1: объектный литерал не присваивается брендированному ProfileScope', () => {
-    // @ts-expect-error ProfileScope создаёт только authz через ownProfile (R-1).
+    // @ts-expect-error ProfileScope создаёт только authz через profileScope (R-1, F8 R-3).
     const forged: ProfileScope = { familyId: 'f', profileId: 'p' };
 
     expect(forged).toBeDefined();
@@ -377,6 +407,12 @@ const ALL_ACTIONS: Record<Action, true> = {
   'wishlistAccess.view': true,
   'wishlistShare.edit': true,
   'shareLink.edit': true,
+  // F8 T008: specs/007-child-profiles/research.md, R-3.
+  'childProfile.list': true,
+  'childProfile.create': true,
+  'childProfile.rename': true,
+  'childProfile.changeManager': true,
+  'childProfile.delete': true,
 };
 
 function expectForbidden(run: () => void): void {
@@ -425,7 +461,7 @@ describe('F5 T012 N-SEC-01 матрица прав «Вишлисты», «Пу�
   });
 });
 
-describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5 и F7, кроме wishlist.view, запрещено', () => {
+describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5, F7 и F8, кроме wishlist.view, запрещено', () => {
   const actions = Object.keys(ALL_ACTIONS) as Action[];
 
   it.each(actions.filter((action) => action !== 'wishlist.view'))(
@@ -440,8 +476,8 @@ describe('F5 T012 R-2 столбец «Гость»: каждое действи
     expect(actions.filter((action) => can(guestSubject(), action))).toEqual(['wishlist.view']);
   });
 
-  it('F5 T012 N-SEC-01: перебор — 17 действий F1–F5 и F7', () => {
-    expect(actions).toHaveLength(17);
+  it('F5 T012, F8 T008 N-SEC-01: перебор — 22 действия F1–F5, F7 и 5 действий childProfile.* F8', () => {
+    expect(actions).toHaveLength(22);
   });
 });
 
@@ -489,9 +525,9 @@ describe('F5 T012 R-2 область recipientOf', () => {
     expect(forged).toBeDefined();
   });
 
-  it('F5 T012 R-2: область ownProfile не присваивается области recipientOf', () => {
+  it('F5 T012 R-2: область profileScope не присваивается области recipientOf', () => {
     // @ts-expect-error Области владельца и получателя — разные брендированные типы (R-2).
-    const forged: ReturnType<typeof recipientOf> = ownProfile(actorWith('member'));
+    const forged: ReturnType<typeof recipientOf> = profileScope(ownSelected(actorWith('member')));
 
     expect(forged).toBeDefined();
   });
@@ -524,5 +560,159 @@ describe('F5 T012 R-2 область guestWishlist', () => {
     const forged: Guest = { kind: 'guest', shareLinkId: 's', wishlistId: 'w', familyId: 'f' };
 
     expect(forged).toBeDefined();
+  });
+});
+
+// F8 T008: specs/007-child-profiles/research.md, R-3; contracts/api.md, «Права»; docs/permissions.md,
+// «Семья» — строки детских профилей. Каждая ячейка — отдельный случай (N-SEC-01). «Только
+// управляющий» у member для «Изменить имя» — область childProfilesOf, не роль (R-3): can = true.
+
+const CHILD_ROWS: { row: string; action: Action; allowed: Record<Role, boolean> }[] = [
+  {
+    row: 'Видеть детские профили и их управляющих (Q-71)',
+    action: 'childProfile.list',
+    allowed: { member: true, admin: true },
+  },
+  {
+    row: 'Создать детский профиль, назначить управляющего',
+    action: 'childProfile.create',
+    allowed: { member: false, admin: true },
+  },
+  {
+    row: 'Изменить имя детского профиля (R-CHD-05)',
+    action: 'childProfile.rename',
+    allowed: { member: true, admin: true },
+  },
+  {
+    row: 'Сменить управляющего детского профиля (R-CHD-03)',
+    action: 'childProfile.changeManager',
+    allowed: { member: false, admin: true },
+  },
+  {
+    row: 'Удалить детский профиль (R-CHD-05)',
+    action: 'childProfile.delete',
+    allowed: { member: false, admin: true },
+  },
+];
+
+const CHILD_CELLS: Cell[] = CHILD_ROWS.flatMap(({ row, action, allowed }) =>
+  (['member', 'admin'] as const).map((role) => ({ row, action, role, allowed: allowed[role] })),
+);
+
+const CHILD_ACTIONS = CHILD_ROWS.map(({ action }) => action);
+
+describe('F8 T008 N-SEC-01 матрица прав «Семья»: детские профили', () => {
+  it.each(CHILD_CELLS)(
+    'F8 T008 R-3 «$row» ($action), $role → can = $allowed',
+    ({ action, role, allowed }) => {
+      expect(can(actorWith(role), action)).toBe(allowed);
+    },
+  );
+
+  it.each(CHILD_CELLS.filter((cell) => cell.allowed))(
+    'F8 T008 R-3 «$row» ($action), $role → assertCan не бросает',
+    ({ action, role }) => {
+      expect(() => assertCan(actorWith(role), action)).not.toThrow();
+    },
+  );
+
+  it.each(CHILD_CELLS.filter((cell) => !cell.allowed))(
+    'F8 T008 R-3, FR-003 «$row» ($action), $role → assertCan бросает AppError FORBIDDEN',
+    ({ action, role }) => {
+      expectForbidden(() => assertCan(actorWith(role), action));
+    },
+  );
+
+  it("F8 T008 AC-2, FR-003: assertCan(member, 'childProfile.create') бросает AppError FORBIDDEN", () => {
+    expectForbidden(() => assertCan(actorWith('member'), 'childProfile.create'));
+  });
+
+  it.each(CHILD_ACTIONS)(
+    'F8 T008 R-3 «Гость» ❌ %s → can = false, assertCan бросает FORBIDDEN',
+    (action) => {
+      expect(can(guestSubject(), action)).toBe(false);
+      expectForbidden(() => assertCan(guestSubject(), action));
+    },
+  );
+
+  it('F8 T008 N-SEC-01 покрыты 10 ячеек: 5 действий × 2 роли', () => {
+    const keys = new Set(CHILD_CELLS.map((cell) => `${cell.action}:${cell.role}`));
+
+    expect(keys.size).toBe(10);
+  });
+});
+
+describe('F8 T008 R-3 область childProfilesOf (CH-3)', () => {
+  it('F8 T008 R-3, FR-029: childProfilesOf(admin) — { familyId, managerProfileId: null }, все детские профили семьи', () => {
+    const admin = actorWith('admin');
+
+    expect(childProfilesOf(admin)).toEqual({ familyId: admin.familyId, managerProfileId: null });
+  });
+
+  it('F8 T008 R-3, FR-034: childProfilesOf(member) — { familyId, managerProfileId: actor.profileId }', () => {
+    const member = actorWith('member');
+
+    expect(childProfilesOf(member)).toEqual({
+      familyId: member.familyId,
+      managerProfileId: member.profileId,
+    });
+  });
+
+  it('F8 T008 R-3: объектный литерал не присваивается брендированному ChildScope', () => {
+    // @ts-expect-error ChildScope создаёт только authz через childProfilesOf (R-3).
+    const forged: ChildScope = { familyId: 'f', managerProfileId: null };
+
+    expect(forged).toBeDefined();
+  });
+});
+
+describe('F8 T008 R-3 области выбранного профиля: poolScope, profileScope', () => {
+  it('F8 T008 R-3, FR-012: poolScope(ребёнок) — WishScope { familyId, ownerProfileId: selected.profileId }', () => {
+    const manager = actorWith('member');
+
+    expect(poolScope(childSelected(manager))).toEqual({
+      familyId: manager.familyId,
+      ownerProfileId: CHILD_PROFILE_ID,
+    });
+  });
+
+  it('F8 T008 R-3, R-7: profileScope(ребёнок) — ProfileScope { familyId, profileId, managerProfileId }', () => {
+    const manager = actorWith('admin');
+
+    expect(profileScope(childSelected(manager))).toEqual({
+      familyId: manager.familyId,
+      profileId: CHILD_PROFILE_ID,
+      managerProfileId: manager.profileId,
+    });
+  });
+
+  it('F8 T008 R-3: объектный литерал не присваивается брендированному SelectedProfile', () => {
+    // @ts-expect-error SelectedProfile создаёт только resolveSelectedProfile (R-3).
+    const forged: SelectedProfile = { familyId: 'f', profileId: 'p', managerProfileId: null };
+
+    expect(forged).toBeDefined();
+  });
+
+  it('F8 T008 R-3: объектный литерал с managerProfileId не присваивается брендированному ProfileScope', () => {
+    // @ts-expect-error ProfileScope создаёт только authz через profileScope (R-3).
+    const forged: ProfileScope = { familyId: 'f', profileId: 'p', managerProfileId: null };
+
+    expect(forged).toBeDefined();
+  });
+
+  it('F8 T008 R-3: область ChildScope не присваивается ProfileScope', () => {
+    // @ts-expect-error Области — разные брендированные типы (R-3).
+    const forged: ProfileScope = childProfilesOf(actorWith('admin'));
+
+    expect(forged).toBeDefined();
+  });
+});
+
+describe('F8 T008 R-3: ownPool и ownProfile удалены (зеленеет в T019)', () => {
+  it('F8 T008 R-3: модуль policy не экспортирует ownPool и ownProfile', () => {
+    const keys = Object.keys(policy);
+
+    expect(keys).not.toContain('ownPool');
+    expect(keys).not.toContain('ownProfile');
   });
 });

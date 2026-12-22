@@ -21,6 +21,11 @@ export type Action =
   | 'member.changeRole'
   | 'member.remove'
   | 'family.rename'
+  | 'childProfile.list'
+  | 'childProfile.create'
+  | 'childProfile.rename'
+  | 'childProfile.changeManager'
+  | 'childProfile.delete'
   | 'wishPool.view'
   | 'wishPool.edit'
   | 'wishlist.view'
@@ -65,6 +70,13 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   'member.changeRole': ['admin'],
   'member.remove': ['admin'],
   'family.rename': ['admin'],
+  // docs/permissions.md, «Семья» — строки детских профилей (specs/007-child-profiles/research.md, R-3).
+  // «Изменить имя»: «только управляющий» у member — область childProfilesOf, не роль (FR-034).
+  'childProfile.list': ['member', 'admin'],
+  'childProfile.create': ['admin'],
+  'childProfile.rename': ['member', 'admin'],
+  'childProfile.changeManager': ['admin'],
+  'childProfile.delete': ['admin'],
   // Пул желаний: столбец «Владелец». Чужой пул вне области ownPool — 404 (specs/002-wish-pool/research.md, R-1).
   'wishPool.view': ['member', 'admin'],
   'wishPool.edit': ['member', 'admin'],
@@ -95,6 +107,19 @@ export function assertCan(subject: Subject, action: Action): void {
   }
 }
 
+declare const selectedProfileBrand: unique symbol;
+
+// Выбранный профиль (specs/007-child-profiles/research.md, R-2, R-3): свой профиль актора
+// (`managerProfileId: null`) или детский профиль под его управлением (`managerProfileId` —
+// profileId актора). Брендированный тип: единственный конструктор вне тестов —
+// resolveSelectedProfile (apps/api/src/authz/selected-profile.ts).
+export type SelectedProfile = {
+  readonly familyId: string;
+  readonly profileId: string;
+  readonly managerProfileId: string | null;
+  readonly [selectedProfileBrand]: true;
+};
+
 declare const wishScopeBrand: unique symbol;
 
 // Область поиска желаний: только свой пул (R-1, ✅ Q-30). Брендированный тип — значение создаёт
@@ -105,8 +130,14 @@ export type WishScope = {
   readonly [wishScopeBrand]: true;
 };
 
+// Удаляется в T019: роуты переходят на poolScope (F8 R-3).
 export function ownPool(actor: Actor): WishScope {
   return { familyId: actor.familyId, ownerProfileId: actor.profileId } as WishScope;
+}
+
+// Пул выбранного профиля (F8 R-3): прежнее условие F2 для владельца — выбранного профиля.
+export function poolScope(selected: SelectedProfile): WishScope {
+  return { familyId: selected.familyId, ownerProfileId: selected.profileId } as WishScope;
 }
 
 declare const profileScopeBrand: unique symbol;
@@ -114,14 +145,49 @@ declare const profileScopeBrand: unique symbol;
 // Область поиска вишлистов и событий: только свой профиль (specs/003-wishlists/research.md, R-1;
 // ✅ Q-40, ✅ Q-41). Брендированный тип — значение создаёт только authz через ownProfile;
 // репозитории вишлистов и событий принимают его первым аргументом.
+// F8 R-3, R-7: `managerProfileId` — управляющий, если выбран детский профиль; `null` — свой профиль.
+// Используется в L-12 (lockSelectedProfile, исключение управляющего из получателей).
 export type ProfileScope = {
   readonly familyId: string;
   readonly profileId: string;
+  readonly managerProfileId: string | null;
   readonly [profileScopeBrand]: true;
 };
 
+// Удаляется в T019: роуты переходят на profileScope (F8 R-3).
 export function ownProfile(actor: Actor): ProfileScope {
-  return { familyId: actor.familyId, profileId: actor.profileId } as ProfileScope;
+  return {
+    familyId: actor.familyId,
+    profileId: actor.profileId,
+    managerProfileId: null,
+  } as ProfileScope;
+}
+
+// Вишлисты и события выбранного профиля (F8 R-3): прежнее условие F4, F5 для владельца —
+// выбранного профиля.
+export function profileScope(selected: SelectedProfile): ProfileScope {
+  return {
+    familyId: selected.familyId,
+    profileId: selected.profileId,
+    managerProfileId: selected.managerProfileId,
+  } as ProfileScope;
+}
+
+declare const childScopeBrand: unique symbol;
+
+// Область поиска детских профилей CH-3 (F8 R-3, R-8): admin — все детские профили семьи
+// (`managerProfileId: null`); member — только под своим управлением (FR-034).
+export type ChildScope = {
+  readonly familyId: string;
+  readonly managerProfileId: string | null;
+  readonly [childScopeBrand]: true;
+};
+
+export function childProfilesOf(actor: Actor): ChildScope {
+  return {
+    familyId: actor.familyId,
+    managerProfileId: actor.role === 'admin' ? null : actor.profileId,
+  } as ChildScope;
 }
 
 declare const recipientScopeBrand: unique symbol;

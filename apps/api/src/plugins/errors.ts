@@ -33,6 +33,10 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   EVENT_LIMIT_REACHED: 409,
   // specs/005-admin-panel/research.md, R-5: последний admin семьи (D-19).
   LAST_ADMIN: 409,
+  // specs/007-child-profiles/research.md, R-4: лимит детских профилей (FR-005), удаление
+  // управляющего детского профиля (FR-025).
+  CHILD_PROFILE_LIMIT_REACHED: 409,
+  MANAGES_CHILD_PROFILE: 409,
 };
 
 export class AppError extends Error {
