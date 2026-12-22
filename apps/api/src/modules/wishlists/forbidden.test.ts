@@ -1,12 +1,16 @@
+import { SELECTED_PROFILE_HEADER } from '@family-wishlist/shared';
 import type { InjectOptions } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as Policy from '../../authz/policy.js';
 import * as policy from '../../authz/policy.js';
+import type * as SelectedProfileModule from '../../authz/selected-profile.js';
+import * as selectedProfile from '../../authz/selected-profile.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addToWishlist,
+  createEvent,
   createTwoFamilies,
   createWish,
   createWishlist,
@@ -15,6 +19,10 @@ import {
 } from '../../test/factories.js';
 import { expectEnvelope } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import {
+  createProfileIsolationFixture,
+  type ProfileIsolationFixture,
+} from '../../test/selected-profile.js';
 
 // F4 T040, C19, R-22; дополнен T045 (L-8), T046 (L-10), T053 (L-4), T054 (L-5), T061 (newEvent).
 // Источник:
@@ -31,8 +39,17 @@ vi.mock('../../authz/policy.js', async (importOriginal) => ({
   assertCan: vi.fn(),
 }));
 
+// F8 T013 C19: шпион поверх настоящей функции — по нему видно, что заголовок `X-Profile-Id` не
+// прочитан и запроса к `profile` нет до отказа `assertCan`.
+vi.mock('../../authz/selected-profile.js', async (importOriginal) => {
+  const original = await importOriginal<typeof SelectedProfileModule>();
+
+  return { ...original, resolveSelectedProfile: vi.fn(original.resolveSelectedProfile) };
+});
+
 const actual = await vi.importActual<typeof Policy>('../../authz/policy.js');
 const assertCan = vi.mocked(policy.assertCan);
+const resolveSelectedProfile = vi.mocked(selectedProfile.resolveSelectedProfile);
 
 const FORBIDDEN_BODY = { error: { code: 'FORBIDDEN', message: 'FORBIDDEN' } };
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -423,4 +440,153 @@ describe('F4 T040 C19, R-22: отказ assertCan → 403 FORBIDDEN до фор�
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     },
   );
+});
+
+// F8 T013 C19 (/speckit-analyze, C1). Источник: specs/007-child-profiles/tasks.md T013;
+// contracts/api.md, «Общие правила» («Действие проверяет assertCan … до чтения заголовка
+// X-Profile-Id»), «Порядок отказов» (L-, EV-); research.md, R-3, R-13. Отказ `assertCan` — до
+// заголовка: с `X-Profile-Id` чужого профиля и не-UUID ответ `403`, не `404`;
+// `resolveSelectedProfile` не вызван. До перевода L-1…L-10 (T017) роуты заголовок не читают — эта
+// часть проходит; падение подтверждает поломка P-8 после T017 (`backend-dev`:
+// `resolveSelectedProfile` до `assertCan`).
+describe('F8 T013 C19 L-1…L-10: отказ assertCan → 403 FORBIDDEN до X-Profile-Id', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    assertCan.mockImplementation(actual.assertCan);
+    resolveSelectedProfile.mockClear();
+  });
+
+  afterEach(() => {
+    assertCan.mockReset();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Идентификаторы данных детского профиля Р; `profileId` — получатель вишлиста Р.
+  type Ids = { wishlistId: string; wishId: string; eventId: string; profileId: string };
+
+  const ROUTES: readonly (readonly [string, Policy.Action, (ids: Ids) => InjectOptions])[] = [
+    ['L-1', 'wishlist.view', () => ({ method: 'GET', url: '/api/wishlists' })],
+    [
+      'L-2',
+      'wishlist.edit',
+      (ids) => ({
+        method: 'POST',
+        url: '/api/wishlists',
+        payload: { title: 'Создано при отказе', eventId: ids.eventId },
+      }),
+    ],
+    ['L-3', 'wishlist.view', (ids) => ({ method: 'GET', url: `/api/wishlists/${ids.wishlistId}` })],
+    [
+      'L-4',
+      'wishlist.edit',
+      (ids) => ({
+        method: 'PUT',
+        url: `/api/wishlists/${ids.wishlistId}`,
+        payload: { title: 'Изменено при отказе' },
+      }),
+    ],
+    [
+      'L-5',
+      'wishlist.edit',
+      (ids) => ({ method: 'DELETE', url: `/api/wishlists/${ids.wishlistId}` }),
+    ],
+    [
+      'L-6',
+      'wishlist.view',
+      (ids) => ({ method: 'GET', url: `/api/wishlists/${ids.wishlistId}/wishes` }),
+    ],
+    [
+      'L-7',
+      'wishlist.edit',
+      (ids) => ({
+        method: 'POST',
+        url: `/api/wishlists/${ids.wishlistId}/wishes`,
+        payload: { wishIds: [ids.wishId] },
+      }),
+    ],
+    [
+      'L-8',
+      'wishlist.edit',
+      (ids) => ({ method: 'DELETE', url: `/api/wishlists/${ids.wishlistId}/wishes/${ids.wishId}` }),
+    ],
+    [
+      'L-9',
+      'wishlist.view',
+      (ids) => ({ method: 'GET', url: `/api/wishlists/${ids.wishlistId}/pool` }),
+    ],
+    [
+      'L-10',
+      'wishlist.view',
+      (ids) => ({ method: 'GET', url: `/api/wishes/${ids.wishId}/wishlists` }),
+    ],
+  ];
+
+  const HEADERS = [
+    ['взрослый участник семьи', (fixture: ProfileIsolationFixture) => fixture.adult.profileId],
+    [
+      'детский профиль другой семьи',
+      (fixture: ProfileIsolationFixture) => fixture.otherFamilyChild.profileId,
+    ],
+    ['не UUID', () => 'not-a-uuid'],
+  ] as const;
+
+  describe.each(ROUTES)('%s', (_route, action, request) => {
+    it.each(HEADERS)(
+      'F8 T013 C19: assertCan отказывает, X-Profile-Id — %s → 403 FORBIDDEN, resolveSelectedProfile не вызван, БД без изменений',
+      async (_title, headerOf) => {
+        const fixture = await createProfileIsolationFixture(ctx);
+        const list = await createWishlist(ctx, {
+          family: fixture.family,
+          profileId: fixture.child.profileId,
+        });
+        const item = await createWish(ctx, {
+          family: fixture.family,
+          profileId: fixture.child.profileId,
+        });
+        await addToWishlist(ctx, {
+          wishlistId: list.id,
+          wishId: item.id,
+          familyId: fixture.family.id,
+        });
+        const event = await createEvent(ctx, {
+          family: fixture.family,
+          profileId: fixture.child.profileId,
+        });
+        const ids: Ids = {
+          wishlistId: list.id,
+          wishId: item.id,
+          eventId: event.id,
+          profileId: fixture.adult.profileId,
+        };
+        const options = request(ids);
+        const before = await dbSnapshot(ctx.db);
+        denyAll();
+
+        const response = await ctx.app.inject({
+          ...options,
+          headers: {
+            cookie: fixture.managerCookie,
+            origin: ctx.config.appUrl,
+            [SELECTED_PROFILE_HEADER]: headerOf(fixture),
+          },
+        });
+
+        expectEnvelope(response, 403, 'FORBIDDEN');
+        expect(response.json<unknown>()).toEqual(FORBIDDEN_BODY);
+        expect(assertCan).toHaveBeenCalledWith(expect.anything(), action);
+        expect(resolveSelectedProfile).not.toHaveBeenCalled();
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
+      },
+    );
+  });
 });
