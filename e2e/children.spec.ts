@@ -6,11 +6,25 @@ import {
   openSecretLink,
   readSecretLink,
   t,
-  test,
   uniqueSuffix,
   type SecretLink,
 } from './support/app.ts';
-import { profilePath } from './support/children.ts';
+import {
+  changeChildManagerInUi,
+  childCreateForm,
+  childRow,
+  managerLabel,
+  profilePath,
+} from './support/children.ts';
+import {
+  CLIPBOARD_PERMISSIONS,
+  FULL_PAGE,
+  pasteUrl,
+  routeLinkImages,
+  test,
+  urlField,
+  waitForParse,
+} from './support/link-pages.ts';
 import {
   readSharedFamily,
   SHARED_ACCESS_OWNER_STATE,
@@ -32,11 +46,12 @@ import {
 
 // F8 · Детские профили (specs/007-child-profiles): сценарий research.md, R-14, на общей семье.
 // admin общей семьи создаёт временный детский профиль с управляющим `parseMember2` (Б); блоки
-// US2…US7 (T035, T043, T048, T055, T063) ведут его дальше и удаляют в конце. admin и `member`
-// общей семьи управляющими не становятся. Постоянные детские профили — из `shared-family.setup.ts`.
+// US2…US7 (T035, T043, T048, T055, T063) ведут его дальше и удаляют в конце; с US6 (T055)
+// управляющий — `accessOwner`. admin и `member` общей семьи управляющими не становятся.
+// Постоянные детские профили — из `shared-family.setup.ts`.
 //
-// Расход лимитов (файл): 0 × E-1, 0 × E-10, 0 × W-6, 1 × L-14 (`parseMember2`, US5), ≤ 1 × G-1 (US5);
-// у CH-1…CH-5 лимита нет.
+// Расход лимитов (файл): 0 × E-1, 0 × E-10, 1 × W-6 (`accessOwner`, US6), 1 × L-14 (`parseMember2`,
+// US5), ≤ 2 × G-1 (US5, US6); у CH-1…CH-5 лимита нет.
 
 const CHILDREN_API = '/api/family/children';
 
@@ -51,37 +66,9 @@ let temporaryChild: { id: string; displayName: string } | undefined;
 // Вишлист ребёнка из US4 (T043) с привязкой к событию ребёнка: остаётся для US5 (T048).
 let childWishlist: { id: string; title: string; eventTitle: string } | undefined;
 
-function childrenBlock(page: Page): Locator {
-  return page
-    .getByRole('main')
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { level: 2, name: t('family.children.title') }) });
-}
-
-function childrenList(page: Page): Locator {
-  return page
-    .getByRole('main')
-    .getByRole('list', { name: t('family.children.title'), exact: true });
-}
-
-function childRow(page: Page, displayName: string): Locator {
-  return childrenList(page)
-    .getByRole('listitem')
-    .filter({ has: page.getByText(displayName, { exact: true }) });
-}
-
-function managerLabel(name: string): string {
-  return t('family.children.managerName').replace('{{name}}', name);
-}
-
-function createForm(page: Page) {
-  const block = childrenBlock(page);
-  return {
-    name: block.getByLabel(t('family.children.create.name'), { exact: true }),
-    manager: block.getByLabel(t('family.children.create.manager'), { exact: true }),
-    submit: block.getByRole('button', { name: t('family.children.create.submit'), exact: true }),
-  };
-}
+// Ссылка вишлиста ребёнка, выпущенная `parseMember2` в US5 (T048): активна для US6 (T055).
+// Только в памяти воркера; в вывод и файлы не попадает (C14).
+let childShareLink: SecretLink | undefined;
 
 async function openFamilyPage(page: Page) {
   await page.goto('/');
@@ -202,7 +189,7 @@ test.describe.serial('F8 детские профили: временный пр�
     });
 
     await openFamilyPage(page);
-    const form = createForm(page);
+    const form = childCreateForm(page);
 
     await test.step('шаг 3 (US1 сценарий 6, FR-006): пустое имя — ошибка под полем, запроса CH-2 нет', async () => {
       await form.submit.click();
@@ -864,6 +851,7 @@ test.describe.serial('F8 детские профили: временный пр�
           .click();
         link = await readSecretLink(page, t('wishlists.access.link.panelLink'));
         expect(new URL(link.url).pathname).toBe('/s');
+        childShareLink = link;
         await access
           .getByRole('button', { name: t('wishlists.access.link.close'), exact: true })
           .click();
@@ -938,6 +926,242 @@ test.describe.serial('F8 детские профили: временный пр�
     } finally {
       await managerContext.close();
       await recipientContext.close();
+    }
+  });
+
+  // T055 · US6 — шаги 15–17 quickstart.md (R-14). Смена управляющего временного ребёнка
+  // `parseMember2` → `accessOwner` в интерфейсе admin (CH-4); дальше управляющий — `accessOwner`
+  // (US7, T063). Получатели вишлиста ребёнка из US5 — admin и `accessOwner`; CH-4 снимает доступ
+  // нового управляющего (D-25, FR-021), admin остаётся. Ссылка из US5 переживает смену (FR-042) и
+  // отзывается новым управляющим. Желание по ссылке — страница `/full` сервера
+  // `e2e/support/link-pages.ts` (AC-4 «по ссылке»): W-6 — счётчик `accessOwner`, другие сценарии
+  // разбора под ним не идут (F3 — `parseMember1`, `parseMember2`). Постоянный `accessOwnerChild`
+  // не меняется: выбор и проверки — по идентификатору и имени временного ребёнка.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 1 × W-6 (`accessOwner`), 0 × L-14, ≤ 1 × G-1.
+  test('US6 шаги 15–17 (AC-4, AC-8, AC-11, FR-016, FR-021, FR-042, FR-043, SC-004): admin меняет управляющего на accessOwner — сообщение о действующих ссылках; parseMember2 после обновления — свой пул и «Профиль недоступен» без повторного входа; accessOwner — ребёнок в переключателе, в «Доступ» не среди получателей, ссылка активна с подсказкой; желание по ссылке в пуле ребёнка; отзыв ссылки — у гостя «Ссылка недействительна»', async ({
+    page,
+    openContext,
+    linkPages,
+  }) => {
+    const child = temporaryChild;
+    if (!child) throw new Error('временный детский профиль не создан блоком US1');
+    const wishlist = childWishlist;
+    if (!wishlist) throw new Error('вишлист временного ребёнка не создан блоком US4');
+    const shareLink = childShareLink;
+    if (!shareLink) throw new Error('ссылка вишлиста ребёнка не выпущена блоком US5');
+    const { admin, accessOwner, accessOwnerChild, parseMember2, parseMember2Child } =
+      readSharedFamily();
+    const childPool = profilePath(child.id, 'wishes');
+    const wishlistPath = profilePath(child.id, `wishlists/${wishlist.id}`);
+
+    const formerContext = await openContext({ storageState: SHARED_PARSE_MEMBER_2_STATE });
+    const formerPage = await formerContext.newPage();
+    const ownerContext = await openContext({
+      storageState: SHARED_ACCESS_OWNER_STATE,
+      permissions: CLIPBOARD_PERMISSIONS,
+    });
+    const ownerPage = await ownerContext.newPage();
+    const guestPage = await (await openContext()).newPage();
+    let parseRequests = 0;
+    ownerPage.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/wishes/parse') {
+        parseRequests += 1;
+      }
+    });
+    let publicRequests = 0;
+    guestPage.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/public/wishlist') publicRequests += 1;
+    });
+
+    const access = ownerPage.getByRole('region', { name: t('wishlists.access.title') });
+    const candidate = (name: string) => access.getByRole('checkbox', { name, exact: true });
+    const recipientRow = (name: string) =>
+      access.getByRole('listitem').filter({
+        has: ownerPage.getByRole('button', { name: t('wishlists.access.revoke'), exact: true }),
+        hasText: name,
+      });
+
+    try {
+      await test.step('шаг 15: parseMember2 открыт на пуле временного ребёнка', async () => {
+        await openPoolWithChildren(formerPage, childPool);
+        await expect(formerPage).toHaveURL(urlPattern(childPool));
+        await expect(switcher(formerPage)).toHaveValue(child.id);
+        await expect(profileLabel(formerPage, child.displayName)).toBeVisible();
+      });
+
+      await test.step('шаг 15 (FR-023, FR-043): admin «Сменить управляющего» → accessOwner — сообщение, что ссылки на вишлисты ребёнка продолжают действовать', async () => {
+        await openFamilyPage(page);
+        await expect(
+          childRow(page, child.displayName).getByText(managerLabel(parseMember2.displayName), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await changeChildManagerInUi(page, child.displayName, accessOwner.displayName);
+        // После обновления — тот же управляющий: CH-4 сохранён, CH-1 его отдаёт.
+        await openFamilyPage(page);
+        await expect(
+          childRow(page, child.displayName).getByText(managerLabel(accessOwner.displayName), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        // Постоянные детские профили не тронуты.
+        await expect(
+          childRow(page, accessOwnerChild.displayName).getByText(
+            managerLabel(accessOwner.displayName),
+            { exact: true },
+          ),
+        ).toBeVisible();
+        await expect(
+          childRow(page, parseMember2Child.displayName).getByText(
+            managerLabel(parseMember2.displayName),
+            { exact: true },
+          ),
+        ).toBeVisible();
+      });
+
+      await test.step('шаг 15 (AC-8, FR-016, SC-004): parseMember2 обновляет — свой пул, «Профиль недоступен», ребёнка нет в переключателе; без повторного входа', async () => {
+        const children = formerPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'GET' &&
+            new URL(response.url()).pathname === CHILDREN_API,
+        );
+        await formerPage.reload();
+        expect((await children).status(), 'ответ CH-1').toBe(200);
+        await expect(formerPage).toHaveURL(urlPattern('/wishes'));
+        await expect(
+          formerPage.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+        ).toBeVisible();
+        await expect(
+          formerPage.getByRole('status').filter({ hasText: t('profiles.unavailable') }),
+        ).toBeVisible();
+        const select = switcher(formerPage);
+        await expect(select.locator('option')).toHaveText([
+          ownOptionText(parseMember2.displayName),
+          parseMember2Child.displayName,
+        ]);
+        await expect(profileLabel(formerPage, parseMember2.displayName)).toBeVisible();
+        await expect(formerPage.locator('body')).not.toContainText(child.displayName);
+      });
+
+      await test.step('шаг 16 (FR-016): accessOwner — временный ребёнок в переключателе, выбор открывает его пул', async () => {
+        await openPoolWithChildren(ownerPage, '/wishes');
+        const select = switcher(ownerPage);
+        await expect(select.locator('option')).toHaveText([
+          ownOptionText(accessOwner.displayName),
+          accessOwnerChild.displayName,
+          child.displayName,
+        ]);
+        await select.selectOption({ label: child.displayName });
+        await expect(ownerPage).toHaveURL(urlPattern(childPool));
+        await expect(select).toHaveValue(child.id);
+        await expect(profileLabel(ownerPage, child.displayName)).toBeVisible();
+      });
+
+      await test.step('шаг 16 (AC-11, FR-021, FR-042, FR-043): «Доступ» вишлиста ребёнка — accessOwner не среди получателей и кандидатов, admin среди получателей, parseMember2 — кандидат; ссылка активна, рядом подсказка', async () => {
+        await ownerPage.goto(wishlistPath);
+        await expect(
+          ownerPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
+        await expect(profileLabel(ownerPage, child.displayName)).toBeVisible();
+        await expect(access).toBeVisible();
+        await expect(recipientRow(admin.displayName)).toHaveCount(1);
+        await expect(recipientRow(accessOwner.displayName)).toHaveCount(0);
+        await expect(candidate(accessOwner.displayName)).toHaveCount(0);
+        await expect(access).not.toContainText(accessOwner.displayName);
+        await expect(candidate(parseMember2.displayName)).toBeVisible();
+        const active = access.getByText(t('wishlists.access.link.active'), { exact: true });
+        await expect(active).toBeVisible();
+        // Подсказка — следующий абзац после статуса ссылки (WishlistAccess, FR-043).
+        await expect(active.locator('xpath=following-sibling::*[1]')).toHaveText(
+          t('wishlists.access.link.childKeptHint'),
+        );
+      });
+
+      await test.step('AC-4 «по ссылке» (FR-012, FR-013): accessOwner создаёт желание в пуле ребёнка по ссылке на `/full` — 1 × W-6', async () => {
+        await routeLinkImages(ownerContext);
+        const url = linkPages.url(`/full?run=${uniqueSuffix()}`);
+        await ownerPage.goto(profilePath(child.id, 'wishes/new'));
+        await expect(
+          ownerPage.getByRole('heading', { level: 1, name: t('wishes.new.title') }),
+        ).toBeVisible();
+        await expect(profileLabel(ownerPage, child.displayName)).toBeVisible();
+        const parse = waitForParse(ownerPage);
+        await pasteUrl(ownerPage, url);
+        expect((await parse).status(), 'ответ W-6').toBe(200);
+        await expect(ownerPage.getByLabel(t('wishes.form.title'), { exact: true })).toHaveValue(
+          FULL_PAGE.title,
+        );
+        await expect(urlField(ownerPage)).toHaveValue(url);
+
+        const response = ownerPage.waitForResponse(
+          (candidateResponse) =>
+            candidateResponse.request().method() === 'POST' &&
+            new URL(candidateResponse.url()).pathname === '/api/wishes',
+        );
+        await ownerPage.getByRole('button', { name: t('wishes.form.save') }).click();
+        const answer = await response;
+        expect(answer.status(), 'ответ W-2').toBe(201);
+        expect(answer.request().headers()['x-profile-id'], 'X-Profile-Id запроса W-2').toBe(
+          child.id,
+        );
+        await expect(ownerPage).toHaveURL(urlPattern(childPool));
+        const row = poolItems(ownerPage).filter({
+          has: ownerPage.getByRole('link', { name: url, exact: true }),
+        });
+        await expect(row).toHaveCount(1);
+        await expect(row.getByRole('link', { name: FULL_PAGE.title, exact: true })).toBeVisible();
+        await expect(profileLabel(ownerPage, child.displayName)).toBeVisible();
+        expect(parseRequests, 'запросов W-6 за сценарий T055').toBe(1);
+      });
+
+      await test.step('шаг 17 (FR-042, R-LST-05): accessOwner «Отозвать ссылку» → подтвердить; гость по ссылке US5 — «Ссылка недействительна»', async () => {
+        await ownerPage.goto(wishlistPath);
+        await expect(
+          ownerPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
+        await access
+          .getByRole('button', { name: t('wishlists.access.link.revoke'), exact: true })
+          .click();
+        const dialog = ownerPage.getByRole('alertdialog', {
+          name: t('wishlists.access.link.revokeConfirmTitle'),
+        });
+        await expect(dialog).toBeVisible();
+        const revoked = ownerPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'DELETE' &&
+            new URL(response.url()).pathname === `/api/wishlists/${wishlist.id}/link`,
+        );
+        await dialog
+          .getByRole('button', { name: t('wishlists.access.link.revokeConfirm'), exact: true })
+          .click();
+        const answer = await revoked;
+        expect(answer.status(), 'ответ L-15').toBe(204);
+        expect(answer.request().headers()['x-profile-id'], 'X-Profile-Id запроса L-15').toBe(
+          child.id,
+        );
+        await expect(dialog).toHaveCount(0);
+        await expect(
+          access.getByText(t('wishlists.access.link.none'), { exact: true }),
+        ).toBeVisible();
+        await expect(
+          access.getByText(t('wishlists.access.link.childKeptHint'), { exact: true }),
+        ).toHaveCount(0);
+
+        await openSecretLink(guestPage, shareLink);
+        await expect(
+          guestPage.getByRole('heading', { level: 1, name: t('guest.invalid.title') }),
+        ).toBeVisible();
+        const main = guestPage.getByRole('main');
+        await expect(main).toContainText(t('guest.invalid.text'));
+        await expect(main).not.toContainText(wishlist.title);
+        await expect(main).not.toContainText(child.displayName);
+        await expect(guestPage.getByRole('navigation')).toHaveCount(0);
+      });
+
+      expect(publicRequests, 'R-14: запросов G-1 за сценарий T055').toBeLessThanOrEqual(1);
+    } finally {
+      await formerContext.close();
+      await ownerContext.close();
     }
   });
 });

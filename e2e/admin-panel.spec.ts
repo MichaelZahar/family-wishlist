@@ -19,14 +19,25 @@ import {
   test,
   uniqueAccount,
   uniqueFamilyName,
+  uniqueSuffix,
 } from './support/app.ts';
+import {
+  changeChildManagerInUi,
+  childRow,
+  createChildInUi,
+  managerLabel,
+} from './support/children.ts';
 
 // F7 · Админ-панель (specs/005-admin-panel): сценарий research.md, R-12, на отдельной семье.
 // admin А регистрирует семью, участник Б вступает по приглашению; дальше — роли и удаление.
 // Шаги 1–2 (история) добавляет T044, 3 — T021, 4–6 — T026, 7 — T051, 8 — T054, 9–10 — T031.
+// F8 T055 (specs/007-child-profiles, R-14, R-CHD-06): после шага 3 А создаёт детский профиль с
+// управляющим Б — удаление Б отклонено; на шаге 9 удаление А, пока А управляет ребёнком, отклонено.
+// Детский профиль остаётся в семье сценария под управлением Б. Ожидания шагов F7 не меняются.
 //
 // Расход лимитов (файл): 1 × E-1, 1 × E-10; входов по email: А — 1 (шаг 10), Б — 0; лимит B-1 —
-// 5 в минуту на пару «адрес + email» (`submitLogin` в `e2e/support/app.ts`).
+// 5 в минуту на пару «адрес + email» (`submitLogin` в `e2e/support/app.ts`). Шаги F8 — 0 сверх F7:
+// у CH-2, CH-4 лимита нет.
 //
 // Сессии А и Б создаются один раз на файл: после регистрации и принятия приглашения их
 // `storageState` сохраняется в `test-results/`, следующие тесты открывают контексты фикстурой
@@ -45,6 +56,8 @@ const familyName = uniqueFamilyName();
 const renamedFamilyName = uniqueFamilyName();
 const adminA = uniqueAccount('panel-a');
 const memberB = uniqueAccount('panel-b');
+// F8 T055: детский профиль семьи сценария (R-CHD-06).
+const childName = `Ребёнок-${uniqueSuffix()}`;
 
 // Третье приглашение шага 2 — действует до шага 7 (AC-16). Переходит между тестами `serial`
 // в памяти воркера; в файлы и вывод не попадает (C14).
@@ -255,6 +268,53 @@ test.describe.serial('F7 админ-панель: роли и удаление �
     expect(removals).toEqual([]);
   });
 
+  // F8 T055 · R-CHD-06 после шага 3 (AC-12, FR-025, FR-027; US6 сценарии 4, 6). А — admin, Б —
+  // member. А создаёт детский профиль с управляющим Б; удаление Б — отказ, Б в списке; А меняет
+  // управляющего на себя. Расход лимитов: 0 × E-1, 0 × E-10; входов по email — 0.
+  test('F8 R-CHD-06 после шага 3 (AC-12, FR-025, FR-027, US6 сценарии 4, 6): Б управляет детским профилем — удаление Б отклонено с подсказкой сменить управляющего, Б в списке; А меняет управляющего на себя', async ({
+    openContext,
+  }) => {
+    const pageA = await openPage(openContext, ADMIN_STATE);
+    await expectFamilyPage(pageA, familyName);
+
+    await test.step('А создаёт детский профиль с управляющим Б', async () => {
+      await createChildInUi(pageA, childName, memberB.displayName);
+    });
+
+    await test.step('удаление Б — `409`, `errors.managesChildProfile`; Б в списке, управляющий — Б', async () => {
+      const rowB = memberRow(pageA, memberB.displayName);
+      await action(rowB, 'family.actions.remove').click();
+      const dialog = pageA.getByRole('alertdialog', {
+        name: t('family.remove.confirmTitle').replace('{{name}}', memberB.displayName),
+      });
+      await expect(dialog).toBeVisible();
+      const removal = memberMutation(pageA, 'DELETE');
+      await dialog.getByRole('button', { name: t('family.remove.confirm'), exact: true }).click();
+      const answer = await removal;
+      expect(answer.status(), 'ответ E-12').toBe(409);
+      expect(((await answer.json()) as { error: { code: string } }).error.code).toBe(
+        'MANAGES_CHILD_PROFILE',
+      );
+      await expect(dialog).toHaveCount(0);
+      await expect(pageA.getByRole('main').getByRole('alert')).toHaveText(
+        t('errors.managesChildProfile'),
+      );
+      await expect(rowB).toBeVisible();
+      await expect(membersList(pageA)).toHaveCount(2);
+
+      await pageA.reload();
+      await expect(memberRow(pageA, memberB.displayName)).toBeVisible();
+      await expect(membersList(pageA)).toHaveCount(2);
+      await expect(
+        childRow(pageA, childName).getByText(managerLabel(memberB.displayName), { exact: true }),
+      ).toBeVisible();
+    });
+
+    await test.step('А меняет управляющего на себя', async () => {
+      await changeChildManagerInUi(pageA, childName, adminA.displayName);
+    });
+  });
+
   // T026, T031 · шаги 4–6 (AC-1, AC-2, AC-3, FR-004, FR-008). Расход лимитов: 0 × E-1,
   // 0 × E-10; входов по email — 0.
   test('шаги 4–6 (AC-1…AC-3, FR-004, FR-008): роль действует со следующего запроса без повторного входа; снятие своей роли скрывает действия admin', async ({
@@ -386,6 +446,38 @@ test.describe.serial('F7 админ-панель: роли и удаление �
       await pageA.reload();
       const ownRow = memberRow(pageA, adminA.displayName);
       await expect(roleLabel(ownRow, 'admin')).toBeVisible();
+
+      // F8 T055 · R-CHD-06 (AC-12, FR-025; US6 сценарий 5): А управляет детским профилем —
+      // удаление себя отклонено; Б меняет управляющего на себя, затем удаление А проходит.
+      await test.step('F8 R-CHD-06: удаление А самим собой — `409`, `errors.managesChildProfile`, А в списке', async () => {
+        await action(ownRow, 'family.actions.remove').click();
+        const refused = pageA.getByRole('alertdialog', {
+          name: t('family.remove.confirmSelfTitle'),
+        });
+        await expect(refused).toBeVisible();
+        const attempt = memberMutation(pageA, 'DELETE');
+        await refused
+          .getByRole('button', { name: t('family.remove.confirm'), exact: true })
+          .click();
+        expect((await attempt).status(), 'ответ E-12').toBe(409);
+        await expect(refused).toHaveCount(0);
+        await expect(pageA.getByRole('main').getByRole('alert')).toHaveText(
+          t('errors.managesChildProfile'),
+        );
+        await expect(pageA).toHaveURL('/');
+        await expect(ownRow).toBeVisible();
+        await expect(membersList(pageA)).toHaveCount(2);
+      });
+
+      await test.step('F8 R-CHD-06: Б меняет управляющего на себя', async () => {
+        await pageB.reload();
+        await expectFamilyPage(pageB, renamedFamilyName);
+        await expect(
+          childRow(pageB, childName).getByText(managerLabel(adminA.displayName), { exact: true }),
+        ).toBeVisible();
+        await changeChildManagerInUi(pageB, childName, memberB.displayName);
+      });
+
       await action(ownRow, 'family.actions.remove').click();
 
       const dialog = pageA.getByRole('alertdialog', { name: t('family.remove.confirmSelfTitle') });
@@ -404,6 +496,10 @@ test.describe.serial('F7 админ-панель: роли и удаление �
       await expect(membersList(pageB)).toHaveCount(1);
       await expect(memberRow(pageB, adminA.displayName)).toHaveCount(0);
       await expectNoOwnAdminActions(pageB, memberB.displayName);
+      // F8 R-CHD-06: детский профиль остаётся под управлением Б.
+      await expect(
+        childRow(pageB, childName).getByText(managerLabel(memberB.displayName), { exact: true }),
+      ).toBeVisible();
     });
 
     await test.step('шаг 10 (AC-10): А входит с прежними email и паролем — сообщение неверного входа', async () => {
