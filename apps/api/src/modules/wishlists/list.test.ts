@@ -16,6 +16,14 @@ import {
   type TestUser,
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import {
+  CHILD_ISOLATION_ACTORS,
+  createChildIsolationFixture,
+  injectAsManager,
+  withSelectedProfile,
+  type ChildIsolationFixture,
+} from '../../test/child-isolation.js';
+import { expectIsolated } from '../../test/isolation.js';
 
 // F4 T023, L-1. Источник: specs/003-wishlists/tasks.md T023; spec.md US1, FR-002, FR-003, FR-007;
 // contracts/api.md L-1, `WishlistsResponse` (✅ Q-38); research.md R-1, R-4; data-model.md I-2.
@@ -155,5 +163,87 @@ describe('F4 T023 L-1 GET /api/wishlists', () => {
 
     expectList(response);
     expect(response.headers['cache-control']).toBe('no-store');
+  });
+});
+
+// F8 T036. Источник: specs/007-child-profiles/tasks.md T036; research.md, R-12 (S-2); spec.md US3,
+// FR-032, FR-033, SC-003; бриф AC-7; docs/permissions.md, «Вишлисты», столбцы «Член семьи»,
+// «admin», «Управляющий». Список взрослого без управления не содержит данных ребёнка; с заголовком
+// ребёнка — `404`. Список управляющего с заголовком Р — без данных Р2 (S-2).
+describe('F8 T036 L-1 GET /api/wishlists: данные детского профиля (FR-032, SC-003, AC-7)', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  const request = { method: 'GET' as const, url: '/api/wishlists' };
+
+  function idsOf(response: TestResponse): string[] {
+    expect(response.statusCode).toBe(200);
+
+    return response.json<{ wishlists: { id: string }[] }>().wishlists.map(({ id }) => id);
+  }
+
+  async function setup(): Promise<{
+    fixture: ChildIsolationFixture;
+    childId: string;
+    siblingId: string;
+  }> {
+    const fixture = await createChildIsolationFixture(ctx);
+    const child = await createWishlist(ctx, {
+      family: fixture.family,
+      profileId: fixture.child.profileId,
+      title: 'Данные Р',
+    });
+    const sibling = await createWishlist(ctx, {
+      family: fixture.family,
+      profileId: fixture.sibling.profileId,
+      title: 'Данные Р2',
+    });
+
+    return { fixture, childId: child.id, siblingId: sibling.id };
+  }
+
+  it.each(CHILD_ISOLATION_ACTORS)(
+    'F8 T036 AC-7, FR-032, permissions.md «Вишлисты» «%s» ❌: L-1 без заголовка — вишлисты детских профилей не видны; с заголовком ребёнка → 404, БД без изменений; управляющий с заголовком ребёнка — вишлисты ребёнка',
+    async (_cell, actor) => {
+      const { fixture, childId, siblingId } = await setup();
+
+      const own = await ctx.app.inject({ ...request, headers: { cookie: fixture.cookies[actor] } });
+      const ids = idsOf(own);
+
+      expect(ids).not.toContain(childId);
+      expect(ids).not.toContain(siblingId);
+      expect(own.body).not.toContain('Данные Р');
+
+      // Без заголовка список — свой (выше); с заголовком ребёнка без управления — 404.
+      await expectIsolated({
+        app: ctx.app,
+        db: ctx.db,
+        actorCookie: fixture.cookies[actor],
+        request: withSelectedProfile(request, fixture.child.profileId),
+      });
+
+      expect(idsOf(await injectAsManager(ctx.app, fixture, request))).toEqual([childId]);
+    },
+  );
+
+  it('F8 T036 S-2, FR-033: L-1, управляющий Р и Р2 — с заголовком Р вишлисты Р2 не видны; с заголовком Р2 — только вишлисты Р2', async () => {
+    const { fixture, childId, siblingId } = await setup();
+
+    expect(idsOf(await injectAsManager(ctx.app, fixture, request))).toEqual([childId]);
+    expect(
+      idsOf(await injectAsManager(ctx.app, fixture, request, fixture.sibling.profileId)),
+    ).toEqual([siblingId]);
   });
 });

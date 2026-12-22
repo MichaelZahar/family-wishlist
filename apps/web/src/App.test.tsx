@@ -497,3 +497,43 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
     expect(leaked).toEqual([]);
   });
 });
+
+// F8 T038. Источник: specs/007-child-profiles/tasks.md T038; spec.md US3 сценарий 7, FR-037;
+// quickstart.md, шаг 24. Маршруты выбранного профиля — под `RequireAuth`: без сессии переход на
+// `/login`, запросов W-, L-, EV- и CH-1 нет.
+describe('F8 T038 маршруты профиля без сессии', () => {
+  const CHILD_WISHLIST_ID = '00000000-0000-4000-8000-000000000c02';
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    `/profiles/${CHILD.id}/wishes`,
+    `/profiles/${CHILD.id}/wishlists/${CHILD_WISHLIST_ID}`,
+    `/profiles/${CHILD.id}/events`,
+  ])(
+    'F8 T038 FR-037, US3 сценарий 7: без сессии %s → /login, запросов W-, L-, EV-, CH-1 нет',
+    async (route) => {
+      const { fetchMock } = renderWithProviders(
+        <>
+          <AppRoutes />
+          <LocationProbe />
+        </>,
+        { route, me: null },
+      );
+
+      await expectPage('login.title');
+      await waitFor(() => {
+        expect(currentPath()).toBe('/login');
+      });
+      const leaked = allRequests(fetchMock).filter(({ url }) =>
+        ['/api/wishes', '/api/wishlists', '/api/events', '/api/family/children'].some((prefix) =>
+          url.pathname.startsWith(prefix),
+        ),
+      );
+      expect(leaked).toEqual([]);
+      expect(screen.queryByText(CHILD.displayName)).toBeNull();
+    },
+  );
+});
