@@ -123,7 +123,11 @@ ID и приоритеты — `docs/prd.md`, раздел 8.
 
 Выполнено в F5: единое правило для символов FR-043 в `title` и `store` на входе W-2 и W-4 (`docs/process-log.md`, F3, T054, S-3; `specs/006-wishlist-access/spec.md`, FR-043).
 
-Следующая задача вне фич: быстрый хеш пароля в тестах API — отдельный PR `chore/fast-test-hash`. Основание: шаг test в CI — 15 мин 22 с из-за scrypt Better Auth (`docs/process-log.md`, F5, сбой 8).
+Выполнено в F7: название семьи на входе E-1 и E-13 — управляющие символы ASCII отклоняются, символы FR-043 F5 удаляются (`specs/005-admin-panel/research.md`, R-17, R-19; ревью плана F7, S-4). F5 правило к названию семьи не применяла (R-18).
+
+Перенесено в F8: удаление управляющего детскими профилями — передача управления или запрет удаления (`specs/005-admin-panel/research.md`, R-14; ревью T035, I-3).
+
+Выполнено вне фич: быстрый хеш пароля в тестах API — PR #16 (`chore/fast-test-hash`). Основание: шаг test в CI — 15 мин 22 с из-за scrypt Better Auth (`docs/process-log.md`, F5, сбой 8).
 
 Будущая работа, фича не выбрана: видимый хост ссылки желания совпадает с реальным — `wishUrlSchema` отклоняет `%` и не-ASCII в authority, или `WishUrl` показывает хост в punycode (`specs/004-link-parsing/research.md`, R-28; ревью T091, S-1).
 

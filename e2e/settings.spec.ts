@@ -1,5 +1,6 @@
 import {
   expect,
+  expectAccountDeletionProcedure,
   expectFamilyPage,
   expectLoginPage,
   inviteMember,
@@ -13,13 +14,16 @@ import { readSharedFamily, SHARED_ADMIN_STATE } from './support/shared-family.ts
 
 // T070 · User Story 5 · quickstart.md, шаг 12 (AC-10, R-AUTH-09, FR-028, FR-029).
 // Язык меняет новый участник общей семьи: язык администратора общей сессии не трогается.
+// F7 T054 (specs/005-admin-panel, AC-20, FR-031): участник сценария и admin общей семьи видят
+// на «/settings» процедуру удаления аккаунта; действия самоудаления нет. Состояние общей семьи
+// не меняется (P-12).
 // Расход лимитов: 0 × E-1, 1 × E-10; входов по email участника — 1.
 
 const en = (key: string) => translate('en', key);
 
 test.use({ storageState: SHARED_ADMIN_STATE });
 
-test('AC-10: язык `en` применяется сразу и сохраняется после выхода и входа в новом контексте', async ({
+test('AC-10, F7 AC-20: язык `en` применяется сразу и сохраняется после выхода и входа в новом контексте; удаление аккаунта — по запросу к admin', async ({
   page,
   openContext,
 }) => {
@@ -29,6 +33,11 @@ test('AC-10: язык `en` применяется сразу и сохраняе
   // Окно Б: браузер русский, профиль создан с языком `ru`.
   const memberPage = await inviteMember(page, openContext, member, admin.familyName);
   await expect(memberPage.locator('html')).toHaveAttribute('lang', 'ru');
+
+  await test.step('F7 AC-20 (FR-031): участник на «/settings» видит процедуру удаления аккаунта; кнопки удаления нет', async () => {
+    await memberPage.goto('/settings');
+    await expectAccountDeletionProcedure(memberPage);
+  });
 
   await test.step('quickstart, шаг 12 (FR-028): «/settings» → язык `en` — интерфейс сразу на английском', async () => {
     await memberPage
@@ -99,5 +108,10 @@ test('AC-10: язык `en` применяется сразу и сохраняе
     await page.goto('/');
     await expectFamilyPage(page, admin.familyName);
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+  });
+
+  await test.step('F7 AC-20 (FR-031): admin общей семьи на «/settings» видит ту же процедуру; кнопки удаления нет', async () => {
+    await page.goto('/settings');
+    await expectAccountDeletionProcedure(page);
   });
 });

@@ -5,7 +5,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { App, AppRoutes } from './App';
 import i18n from './i18n';
 import { allRequests } from './test/page';
-import { jsonResponse, makeMe, renderWithProviders, stubFetch, translation } from './test/render';
+import {
+  errorResponse,
+  jsonResponse,
+  makeMe,
+  renderWithProviders,
+  stubFetch,
+  translation,
+} from './test/render';
 
 // Заголовок страницы-заглушки: `<h1>` с текстом ключа `<страница>.title` в локали ru.
 async function expectPage(titleKey: string) {
@@ -237,6 +244,53 @@ describe('AppRoutes', () => {
     renderWithProviders(<AppRoutes />, { route: '/no-such-page', me: null });
 
     await expectPage('login.title');
+  });
+});
+
+// F7 T014: глобальный 401 (specs/005-admin-panel/research.md, R-11; FR-012; US4 сценарий 5).
+// Участника удалили в другой вкладке: E-4 отвечает 401 — RequireAuth ведёт на /login.
+describe('F7 T014 R-11 глобальный 401', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function meRequests(fetchMock: Parameters<typeof allRequests>[0]) {
+    return allRequests(fetchMock).filter(
+      (request) => request.method === 'GET' && request.url.pathname === '/api/me',
+    );
+  }
+
+  it('F7 T014 R-11 FR-012 US4-5: вошедший на /, E-4 → 401 UNAUTHENTICATED — переход на /login, данных семьи на экране нет', async () => {
+    const me = makeMe({ role: 'admin' });
+    renderWithProviders(<AppRoutes />, {
+      route: '/',
+      me,
+      handlers: { 'GET /api/family/members': () => errorResponse(401, 'UNAUTHENTICATED') },
+    });
+
+    // FamilyPage рендерит свой <h1> до ответа E-4: ждём заголовок страницы входа по имени.
+    const loginTitle = translation('ru', 'login.title');
+    if (!loginTitle) throw new Error('В ru.json нет ключа login.title');
+    await screen.findByRole('heading', { level: 1, name: loginTitle });
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.queryByText(me.family.name)).toBeNull();
+    expect(screen.queryByText(me.profile.displayName)).toBeNull();
+    expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  // Страж цикла: fetchMe сам превращает 401 E-2 в null, глобальный обработчик его не видит.
+  // До F7 переход `/` → `/login` уже даёт 2 запроса E-2 (новый наблюдатель `me` в RequireGuest
+  // перезапрашивает устаревшие данные); F7 не добавляет запросов сверх этого.
+  it('F7 T014 R-11: E-2 → 401 без сессии — запросы /api/me не повторяются после перехода, цикла нет', async () => {
+    const { fetchMock } = renderWithProviders(<AppRoutes />, { route: '/', me: null });
+
+    await expectPage('login.title');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const settled = meRequests(fetchMock).length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(settled).toBeLessThanOrEqual(2);
+    expect(meRequests(fetchMock)).toHaveLength(settled);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { Me } from '@family-wishlist/shared';
+import type { Me, Member } from '@family-wishlist/shared';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -15,6 +15,7 @@ import {
   translation,
   type FetchMock,
 } from '../test/render';
+import { FamilyPage } from './FamilyPage';
 import { Layout } from './Layout';
 
 // T042 · User Story 2, B-2 `POST /api/auth/sign-out` (contracts/api.md, «Роуты Better Auth»,
@@ -397,5 +398,103 @@ describe('Layout: навигация F5', () => {
 
   it('F5 T022 N-UX-04: подпись nav.shared различается между ru и en', () => {
     expect(text('ru', 'nav.shared')).not.toBe(text('en', 'nav.shared'));
+  });
+});
+
+// F7 T023 · contracts/api.md F7, «Страницы web»: после смены своей роли (E-11) и после отказа
+// `403 FORBIDDEN` (актор снят с роли другим admin) — перезапрос E-2; ссылка «Приглашения»
+// исчезает без перезагрузки страницы (FR-004; research.md R-11). Данные вымышленные (C14).
+describe('Layout: смена своей роли (F7 US2)', () => {
+  const SELF: Member = {
+    profileId: ME.profile.id,
+    displayName: ME.profile.displayName,
+    role: 'admin',
+  };
+  const SECOND_ADMIN: Member = {
+    profileId: '00000000-0000-4000-8000-000000000014',
+    displayName: 'Галина',
+    role: 'admin',
+  };
+  const MEMBERS: Member[] = [SELF, SECOND_ADMIN];
+
+  function FamilyRoutes() {
+    return (
+      <Routes>
+        <Route path="/login" element={<p>{LOGIN}</p>} />
+        <Route element={<RequireAuth />}>
+          <Route element={<Layout />}>
+            <Route path="/" element={<FamilyPage />} />
+          </Route>
+        </Route>
+      </Routes>
+    );
+  }
+
+  // `respond` — ответ E-11; `me` на сервере после него — с ролью member в обоих случаях.
+  function renderFamilyLayout(respond: (role: Member['role']) => Response) {
+    let me: Me = ME;
+    let members = MEMBERS;
+    return renderWithProviders(<FamilyRoutes />, {
+      route: '/',
+      handlers: {
+        'GET /api/me': () => jsonResponse(200, me),
+        'GET /api/family/members': () => jsonResponse(200, { members }),
+        [`PUT /api/family/members/${SELF.profileId}/role`]: (init) => {
+          const { role } = JSON.parse(init?.body as string) as { role: Member['role'] };
+          me = { ...me, role: 'member' };
+          members = members.map((row) =>
+            row.profileId === SELF.profileId ? { ...row, role: 'member' } : row,
+          );
+          return respond(role);
+        },
+      },
+    });
+  }
+
+  async function findOwnRemoveAdmin(): Promise<HTMLButtonElement> {
+    const items = await screen.findAllByRole('listitem');
+    const own = items.find((item) => item.textContent.includes(SELF.displayName));
+    if (!own) throw new Error('Нет своей строки');
+    return within(own).getByRole<HTMLButtonElement>('button', {
+      name: text('ru', 'family.actions.removeAdmin'),
+    });
+  }
+
+  function invitationsLink(): HTMLElement | null {
+    return screen.queryByRole('link', { name: text('ru', 'nav.invitations') });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T023 AC-3, FR-004: admin снимает роль с себя — после ответа E-11 и перезапроса E-2 ссылка nav.invitations исчезает без перезагрузки', async () => {
+    renderFamilyLayout((role) => jsonResponse(200, { ...SELF, role }));
+
+    expect(await screen.findByRole('link', { name: text('ru', 'nav.invitations') })).toBeDefined();
+    fireEvent.click(await findOwnRemoveAdmin());
+
+    await waitFor(() => {
+      expect(invitationsLink()).toBeNull();
+    });
+    expect(
+      screen.queryByRole('button', { name: text('ru', 'family.actions.removeAdmin') }),
+    ).toBeNull();
+    expect(screen.queryByText(LOGIN)).toBeNull();
+  });
+
+  it('T023 contracts/api.md «Страницы web»: ответ 403 FORBIDDEN на E-11 — errors.forbidden, после перезапроса E-2 с role = "member" ссылка nav.invitations скрыта', async () => {
+    renderFamilyLayout(() => errorResponse(403, 'FORBIDDEN'));
+
+    expect(await screen.findByRole('link', { name: text('ru', 'nav.invitations') })).toBeDefined();
+    fireEvent.click(await findOwnRemoveAdmin());
+
+    await findAlert(text('ru', 'errors.forbidden'));
+    await waitFor(() => {
+      expect(invitationsLink()).toBeNull();
+    });
+    expect(
+      screen.queryByRole('button', { name: text('ru', 'family.actions.removeAdmin') }),
+    ).toBeNull();
   });
 });

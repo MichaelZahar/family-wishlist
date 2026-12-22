@@ -50,6 +50,13 @@
       "when": 1796675781229,
       "tag": "0006_fine_scourge",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796893492861,
+      "tag": "0007_next_forge",
+      "breakpoints": true
     }
   ]
 }

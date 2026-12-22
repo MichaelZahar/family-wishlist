@@ -36,6 +36,8 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   // F4: specs/003-wishlists/contracts/api.md, «Общие правила»; research.md, R-3.
   ['WISHLIST_LIMIT_REACHED', 409],
   ['EVENT_LIMIT_REACHED', 409],
+  // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок»; research.md, R-5.
+  ['LAST_ADMIN', 409],
 ];
 
 // Значения только для тестов (C14).
@@ -175,6 +177,29 @@ describe('T016 обработчик ошибок: AppError → конверт к
 // F4 T014: specs/003-wishlists/research.md, R-3. Проверке даты события и привязки нужны часы и БД,
 // поэтому обработчик бросает 400 VALIDATION_ERROR с fields, как ошибка схемы.
 const LIMIT_CODES = ['WISHLIST_LIMIT_REACHED', 'EVENT_LIMIT_REACHED'] as const;
+
+// F7 T011: specs/005-admin-panel/research.md, R-5 — D-19 «последний admin» (FR-006, FR-007).
+describe('F7 T011 R-5 код LAST_ADMIN', () => {
+  it('F7 T011 R-5: ERROR_STATUS.LAST_ADMIN — 409', () => {
+    expect(ERROR_STATUS.LAST_ADMIN).toBe(409);
+    expect(new AppError('LAST_ADMIN').statusCode).toBe(409);
+  });
+
+  it('F7 T011 R-5 FR-006: AppError(LAST_ADMIN) из обработчика → 409, конверт { error: { code, message } } без fields', async () => {
+    const app = buildTestApp();
+    app.delete('/api/boom', () => {
+      throw new AppError('LAST_ADMIN');
+    });
+
+    const response = await app.inject({ method: 'DELETE', url: '/api/boom' });
+    const body = response.json<ErrorEnvelope>();
+
+    expect(response.statusCode).toBe(409);
+    expect(errorEnvelopeSchema.safeParse(body).success).toBe(true);
+    expect(body).toEqual({ error: { code: 'LAST_ADMIN', message: 'LAST_ADMIN' } });
+    expect(body.error).not.toHaveProperty('fields');
+  });
+});
 
 describe('F4 T014 R-3 AppError с fields и коды лимитов', () => {
   it.each(LIMIT_CODES)('F4 T014 R-3 FR-004 FR-029 %s → ERROR_STATUS 409', (code) => {

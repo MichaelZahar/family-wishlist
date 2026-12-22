@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import {
   acceptInvitation,
@@ -19,6 +19,8 @@ import {
 } from './support/app.ts';
 
 // T057 · User Story 3 · quickstart.md, шаги 3–7 (AC-2…AC-5, R-AUTH-06, SC-003, SC-011).
+// F7 T043 (specs/005-admin-panel, research.md, R-10; C11): история заменяет список действующих
+// (FR-041) — использованное и отозванное приглашения остаются записями в своём состоянии.
 // Два контекста браузера: А — admin, Б — приглашённый.
 // Расход лимитов: 1 × E-1 (чистая семья: счётчики участников и приглашений), 1 × E-10.
 
@@ -46,6 +48,22 @@ function navigation(page: Page) {
 
 function invitationRows(page: Page) {
   return page.getByRole('main').getByRole('listitem');
+}
+
+// Состояние записи истории (FR-020): строка ровно с подписью состояния.
+function historyStatus(row: Locator, status: 'active' | 'used' | 'revoked') {
+  return row.getByText(t(`invitations.history.status.${status}`), { exact: true });
+}
+
+// Дата записи истории по подписи поля: `invitations.history.usedAt`, `revokedAt`.
+function historyTime(row: Locator, key: 'usedAt' | 'revokedAt') {
+  return row.locator('p', { hasText: t(`invitations.history.${key}`) }).getByRole('time');
+}
+
+async function expectRecentTime(time: Locator) {
+  await expect(time).toHaveCount(1);
+  const value = Date.parse((await time.getAttribute('datetime')) ?? '');
+  expect(Math.abs(Date.now() - value)).toBeLessThan(5 * 60 * 1000);
 }
 
 async function expectInvalidInvitation(page: Page) {
@@ -83,7 +101,8 @@ test('AC-2…AC-5, R-AUTH-06, SC-003, SC-011: приглашение созда�
       await expect(
         page.getByRole('heading', { level: 1, name: t('invitations.title') }),
       ).toBeVisible();
-      await expect(page.getByText(t('invitations.empty'), { exact: true })).toBeVisible();
+      // F7 FR-027: пустая история.
+      await expect(page.getByText(t('invitations.history.empty'), { exact: true })).toBeVisible();
 
       const link = await createInvitation(page);
       expect(await clicksSinceLoad(page)).toBeLessThanOrEqual(MAX_ACTIONS);
@@ -96,11 +115,12 @@ test('AC-2…AC-5, R-AUTH-06, SC-003, SC-011: приглашение созда�
         hasTokenInFragment: true,
       });
 
-      // В списке одно приглашение: дата создания и срок 7 дней (FR-006, FR-036).
+      // В истории одна запись «действует»: дата создания и срок 7 дней (FR-006, F7 FR-020).
       const rows = invitationRows(page);
       await expect(rows).toHaveCount(1);
-      await expect(rows).toContainText(t('invitations.createdAt'));
-      await expect(rows).toContainText(t('invitations.expiresAt'));
+      await expect(historyStatus(rows, 'active')).toBeVisible();
+      await expect(rows).toContainText(t('invitations.history.createdAt'));
+      await expect(rows).toContainText(t('invitations.history.expiresAt'));
       const times = rows.getByRole('time');
       await expect(times).toHaveCount(2);
       const createdAt = Date.parse((await times.nth(0).getAttribute('datetime')) ?? '');
@@ -153,7 +173,7 @@ test('AC-2…AC-5, R-AUTH-06, SC-003, SC-011: приглашение созда�
     expect(tokenLeaks()).toBe(0);
   });
 
-  await test.step('AC-3, FR-036: admin видит двух участников; использованное приглашение исчезло из списка', async () => {
+  await test.step('AC-3, F7 FR-020, FR-041: admin видит двух участников; использованное приглашение — запись «использовано» с именем вступившего', async () => {
     await page.goto('/');
     await expectFamilyPage(page, familyName);
     await expect(membersList(page)).toHaveCount(2);
@@ -162,8 +182,17 @@ test('AC-2…AC-5, R-AUTH-06, SC-003, SC-011: приглашение созда�
     );
 
     await page.goto('/invitations');
-    await expect(page.getByText(t('invitations.empty'), { exact: true })).toBeVisible();
-    await expect(invitationRows(page)).toHaveCount(0);
+    const rows = invitationRows(page);
+    await expect(rows).toHaveCount(1);
+    await expect(historyStatus(rows, 'used')).toBeVisible();
+    await expect(historyStatus(rows, 'active')).toHaveCount(0);
+    await expect(rows).toContainText(`${t('invitations.history.usedBy')} ${member.displayName}`);
+    await expectRecentTime(historyTime(rows, 'usedAt'));
+    // FR-025: отозвать можно только действующее.
+    await expect(
+      rows.getByRole('button', { name: t('invitations.revoke'), exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByText(t('invitations.history.empty'), { exact: true })).toHaveCount(0);
   });
 
   await test.step('quickstart, шаг 6 (AC-5, FR-037): member не видит пункт приглашений; раздел «/invitations» недоступен', async () => {
@@ -193,7 +222,10 @@ test('AC-2…AC-5, R-AUTH-06, SC-003, SC-011: приглашение созда�
       const link = await createInvitation(page);
       expect(describeSecretLink(link, baseURL).hasTokenInFragment).toBe(true);
       expect(secretToken(link) === secretToken(first)).toBe(false);
-      await expect(invitationRows(page)).toHaveCount(1);
+      // Новое приглашение — первым (F7 AC-13); использованное остаётся ниже.
+      await expect(invitationRows(page)).toHaveCount(2);
+      await expect(historyStatus(invitationRows(page).nth(0), 'active')).toBeVisible();
+      await expect(historyStatus(invitationRows(page).nth(1), 'used')).toBeVisible();
 
       await page.goto('/');
       await expectFamilyPage(page, familyName);
@@ -207,15 +239,25 @@ test('AC-2…AC-5, R-AUTH-06, SC-003, SC-011: приглашение созда�
       await expect(dialog).toBeVisible();
       await dialog.getByRole('button', { name: t('invitations.revokeConfirm.confirm') }).click();
 
-      // Приглашение исчезает из списка сразу.
+      // F7 FR-025: запись сразу в состоянии «отозвано» с датой отзыва; «Отозвать» у неё нет.
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByText(t('invitations.empty'), { exact: true })).toBeVisible();
-      await expect(invitationRows(page)).toHaveCount(0);
+      const expectRevoked = async () => {
+        const rows = invitationRows(page);
+        await expect(rows).toHaveCount(2);
+        await expect(historyStatus(rows.nth(0), 'revoked')).toBeVisible();
+        await expectRecentTime(historyTime(rows.nth(0), 'revokedAt'));
+        await expect(historyStatus(rows.nth(1), 'used')).toBeVisible();
+        await expect(historyStatus(rows, 'active')).toHaveCount(0);
+        await expect(
+          rows.getByRole('button', { name: t('invitations.revoke'), exact: true }),
+        ).toHaveCount(0);
+      };
+      await expectRevoked();
       expect(await clicksSinceLoad(page)).toBeLessThanOrEqual(MAX_ACTIONS);
 
       // Отзыв сохранён на сервере, а не только в кеше web.
       await page.reload();
-      await expect(page.getByText(t('invitations.empty'), { exact: true })).toBeVisible();
+      await expectRevoked();
 
       return link;
     });

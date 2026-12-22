@@ -58,7 +58,7 @@ const F5_ROUTES = [
   'GET /api/shared-wishlists',
   'GET /api/shared-wishlists/:wishlistId',
 ];
-// Роуты F1–F4 из находки S-1, D1: обход ДОЛЖЕН их содержать.
+// Роуты F1–F4 из находки S-1, D1, и роуты F7: обход ДОЛЖЕН их содержать.
 const MUST_COVER = [
   'GET /api/me',
   'PATCH /api/me',
@@ -81,6 +81,10 @@ const MUST_COVER = [
   'GET /api/events/:eventId',
   'PUT /api/events/:eventId',
   'DELETE /api/events/:eventId',
+  // F7 E-11…E-13: роуты появились после мержа F5 и F7.
+  'PUT /api/family/members/:profileId/role',
+  'DELETE /api/family/members/:profileId',
+  'PATCH /api/family',
 ];
 
 type Ids = {
@@ -90,7 +94,7 @@ type Ids = {
   profileId: string;
 };
 
-// Значения тела: каждое — допустимое тело хотя бы одного роута F1–F5. Подбирается по схеме тела
+// Значения тела: каждое — допустимое тело хотя бы одного роута F1–F5, F7. Подбирается по схеме тела
 // роута (`schema.body.safeParse`); новый роут с телом одной из этих форм обходится без правки.
 function bodyCandidates(ids: Ids): unknown[] {
   return [
@@ -100,6 +104,9 @@ function bodyCandidates(ids: Ids): unknown[] {
     { profileIds: [ids.profileId] },
     { type: 'birthday', title: 'Гостевое событие', date: '1990-06-15', yearly: true },
     { displayName: 'Гостевое имя' },
+    // F7 E-11, E-13.
+    { role: 'member' },
+    { name: 'Гостевая семья' },
     {},
   ];
 }

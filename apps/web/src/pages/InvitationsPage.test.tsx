@@ -1,9 +1,9 @@
 import {
   APP_INFO,
   invitationCreatedSchema,
-  invitationsResponseSchema,
-  type Invitation,
+  invitationHistoryResponseSchema,
   type InvitationCreated,
+  type InvitationHistoryItem,
   type Me,
 } from '@family-wishlist/shared';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -35,15 +35,21 @@ import {
   jsonResponse,
   makeMe,
   renderWithProviders,
+  translation,
   type FetchHandler,
   type FetchHandlers,
 } from '../test/render';
 import { InvitationsPage } from './InvitationsPage';
 import { Layout } from './Layout';
 
-// T050 · User Story 3: E-6 `GET /api/invitations`, E-7 `POST /api/invitations`,
+// T050 · User Story 3 F1: E-6 `GET /api/invitations`, E-7 `POST /api/invitations`,
 // E-8 `DELETE /api/invitations/:id` (contracts/api.md); `docs/permissions.md`, «Семья».
-// Данные вымышленные, токен — заведомо фиктивная строка (C14).
+// F7 T039 (specs/005-admin-panel/research.md, R-10, R-11; contracts/api.md, «Страницы web»,
+// «Ключи i18n»; FR-020, FR-023, FR-025…FR-027, FR-041; N-UX-05): E-6 возвращает историю
+// приглашений; список действующих F1 заменён историей. Ключи `invitations.empty`,
+// `invitations.listTitle`, `invitations.createdAt`, `invitations.expiresAt` заменены ключами
+// `invitations.history.*`; утверждения «строка исчезает» заменены записью в состоянии `revoked`
+// (C11). Данные вымышленные, токен — заведомо фиктивная строка (C14).
 
 const HOME = 'страница семьи';
 const LOGIN = 'страница входа';
@@ -54,17 +60,74 @@ const CREATE_ROUTE = `POST ${INVITATIONS_PATH}`;
 const ADMIN: Me = makeMe({ role: 'admin' });
 const MEMBER: Me = makeMe({ role: 'member' });
 
-// Новые первыми — порядок ответа E-6.
-const NEWER: Invitation = {
+type Status = InvitationHistoryItem['status'];
+
+// Записи истории всех четырёх состояний; новые первыми — порядок ответа E-6.
+const NEWER: InvitationHistoryItem = {
   id: '00000000-0000-4000-8000-000000000102',
+  status: 'active',
   createdAt: '2026-11-12T09:30:00.000Z',
   expiresAt: '2026-11-19T09:30:00.000Z',
+  createdByName: 'Анна',
+  usedAt: null,
+  revokedAt: null,
+  usedByName: null,
 };
-const OLDER: Invitation = {
+const USED: InvitationHistoryItem = {
+  id: '00000000-0000-4000-8000-000000000104',
+  status: 'used',
+  createdAt: '2026-11-11T08:00:00.000Z',
+  expiresAt: '2026-11-18T08:00:00.000Z',
+  createdByName: 'Галина',
+  usedAt: '2026-11-11T20:15:00.000Z',
+  revokedAt: null,
+  usedByName: 'Борис',
+};
+const OLDER: InvitationHistoryItem = {
   id: '00000000-0000-4000-8000-000000000101',
+  status: 'active',
   createdAt: '2026-11-10T18:00:00.000Z',
   expiresAt: '2026-11-17T18:00:00.000Z',
+  createdByName: 'Анна',
+  usedAt: null,
+  revokedAt: null,
+  usedByName: null,
 };
+const REVOKED: InvitationHistoryItem = {
+  id: '00000000-0000-4000-8000-000000000105',
+  status: 'revoked',
+  createdAt: '2026-11-05T07:45:00.000Z',
+  expiresAt: '2026-11-12T07:45:00.000Z',
+  // Автор удалён (FR-017, FR-023).
+  createdByName: null,
+  usedAt: null,
+  revokedAt: '2026-11-06T10:10:00.000Z',
+  usedByName: null,
+};
+const EXPIRED: InvitationHistoryItem = {
+  id: '00000000-0000-4000-8000-000000000106',
+  status: 'expired',
+  createdAt: '2026-10-01T12:00:00.000Z',
+  expiresAt: '2026-10-08T12:00:00.000Z',
+  createdByName: 'Анна',
+  usedAt: null,
+  revokedAt: null,
+  usedByName: null,
+};
+// Вступивший удалён (AC-15, FR-023).
+const USED_BY_DELETED: InvitationHistoryItem = {
+  id: '00000000-0000-4000-8000-000000000107',
+  status: 'used',
+  createdAt: '2026-09-20T06:30:00.000Z',
+  expiresAt: '2026-09-27T06:30:00.000Z',
+  createdByName: 'Анна',
+  usedAt: '2026-09-21T06:30:00.000Z',
+  revokedAt: null,
+  usedByName: null,
+};
+
+const DEFAULT_HISTORY = [NEWER, USED, OLDER, REVOKED, EXPIRED] as const;
+const ACTIVE_ITEMS = [NEWER, OLDER] as const;
 
 const FAKE_TOKEN = 'fake-invite-token-AAAAAAAAAAAAAAAAAAAAAAAAAA';
 const CREATED: InvitationCreated = invitationCreatedSchema.parse({
@@ -73,10 +136,24 @@ const CREATED: InvitationCreated = invitationCreatedSchema.parse({
   expiresAt: '2026-11-21T12:00:00.000Z',
   url: `http://localhost:5173/invite#${FAKE_TOKEN}`,
 });
-const CREATED_ROW: Invitation = {
+const CREATED_ROW: InvitationHistoryItem = {
   id: CREATED.id,
+  status: 'active',
   createdAt: CREATED.createdAt,
   expiresAt: CREATED.expiresAt,
+  createdByName: ADMIN.profile.displayName,
+  usedAt: null,
+  revokedAt: null,
+  usedByName: null,
+};
+// Момент отзыва на сервере-заглушке E-8.
+const REVOKED_AT = '2026-11-15T08:00:00.000Z';
+
+const STATUS_KEYS: Record<Status, string> = {
+  active: 'invitations.history.status.active',
+  used: 'invitations.history.status.used',
+  revoked: 'invitations.history.status.revoked',
+  expired: 'invitations.history.status.expired',
 };
 
 const KEYS = [
@@ -87,25 +164,47 @@ const KEYS = [
   'invitations.copy',
   'invitations.copied',
   'invitations.close',
-  'invitations.empty',
-  'invitations.createdAt',
-  'invitations.expiresAt',
   'invitations.revoke',
   'invitations.revokeConfirm.title',
   'invitations.revokeConfirm.confirm',
   'invitations.revokeConfirm.cancel',
+  'invitations.history.title',
+  'invitations.history.empty',
+  ...Object.values(STATUS_KEYS),
+  'invitations.history.createdBy',
+  'invitations.history.usedBy',
+  'invitations.history.createdAt',
+  'invitations.history.expiresAt',
+  'invitations.history.usedAt',
+  'invitations.history.revokedAt',
+  'invitations.history.deletedMember',
+  'invitations.history.loadMore',
 ] as const;
 
-function deletePath(invitation: Invitation): string {
+// R-10: ключи списка действующих F1 удалены из обеих локалей.
+const REMOVED_KEYS = [
+  'invitations.listTitle',
+  'invitations.empty',
+  'invitations.createdAt',
+  'invitations.expiresAt',
+] as const;
+
+function deletePath(invitation: InvitationHistoryItem): string {
   return `${INVITATIONS_PATH}/${invitation.id}`;
 }
 
-// Состояние сервера: список действующих приглашений меняется созданием и отзывом.
-function makeServer(initial: readonly Invitation[], overrides: FetchHandlers = {}) {
+// Состояние сервера: история меняется созданием и отзывом; одна страница, `nextCursor: null`.
+function makeServer(initial: readonly InvitationHistoryItem[], overrides: FetchHandlers = {}) {
   const state = { invitations: [...initial] };
   const handlers: FetchHandlers = {
     [LIST_ROUTE]: () =>
-      jsonResponse(200, invitationsResponseSchema.parse({ invitations: state.invitations })),
+      jsonResponse(
+        200,
+        invitationHistoryResponseSchema.parse({
+          invitations: state.invitations,
+          nextCursor: null,
+        }),
+      ),
     [CREATE_ROUTE]: () => {
       state.invitations = [CREATED_ROW, ...state.invitations];
       return jsonResponse(201, CREATED);
@@ -113,7 +212,11 @@ function makeServer(initial: readonly Invitation[], overrides: FetchHandlers = {
   };
   for (const invitation of [...initial, CREATED_ROW]) {
     handlers[`DELETE ${deletePath(invitation)}`] = () => {
-      state.invitations = state.invitations.filter((item) => item.id !== invitation.id);
+      state.invitations = state.invitations.map((item): InvitationHistoryItem =>
+        item.id === invitation.id && item.status === 'active'
+          ? { ...item, status: 'revoked', revokedAt: REVOKED_AT }
+          : item,
+      );
       return new Response(null, { status: 204 });
     };
   }
@@ -137,18 +240,21 @@ function TestRoutes() {
 interface RenderOptions {
   me?: Me;
   route?: string;
-  initial?: readonly Invitation[];
+  initial?: readonly InvitationHistoryItem[];
   handlers?: FetchHandlers;
 }
 
 function renderInvitations({
   me = ADMIN,
   route = '/invitations',
-  initial = [NEWER, OLDER],
+  initial = DEFAULT_HISTORY,
   handlers = {},
 }: RenderOptions = {}) {
   const server = makeServer(initial, handlers);
-  return { ...renderWithProviders(<TestRoutes />, { route, me, handlers: server.handlers }) };
+  return {
+    ...renderWithProviders(<TestRoutes />, { route, me, handlers: server.handlers }),
+    server,
+  };
 }
 
 async function findPage(language: Language): Promise<HTMLElement> {
@@ -156,7 +262,7 @@ async function findPage(language: Language): Promise<HTMLElement> {
   return screen.getByRole('main');
 }
 
-// Строки списка — только внутри `main`: навигация каркаса может быть списком.
+// Строки истории — только внутри `main`: навигация каркаса может быть списком.
 function rows(): HTMLElement[] {
   return within(screen.getByRole('main')).queryAllByRole('listitem');
 }
@@ -168,21 +274,25 @@ async function findRows(count: number): Promise<HTMLElement[]> {
   return rows();
 }
 
-// Строка приглашения: даты — элементы `<time dateTime="<ISO из ответа>">`.
+// Строка записи: даты — элементы `<time dateTime="<ISO из ответа>">`.
 function hasTime(row: HTMLElement, iso: string): boolean {
   return [...row.querySelectorAll('time')].some((time) => time.getAttribute('datetime') === iso);
 }
 
-function rowOf(invitation: Invitation): HTMLElement | undefined {
+function rowOf(invitation: InvitationHistoryItem): HTMLElement | undefined {
   return rows().find((row) => hasTime(row, invitation.createdAt));
 }
 
-async function findRow(invitation: Invitation): Promise<HTMLElement> {
+async function findRow(invitation: InvitationHistoryItem): Promise<HTMLElement> {
   return waitFor(() => {
     const row = rowOf(invitation);
-    if (!row) throw new Error(`Нет строки приглашения ${invitation.id}`);
+    if (!row) throw new Error(`Нет записи приглашения ${invitation.id}`);
     return row;
   });
+}
+
+function revokeButtonIn(row: HTMLElement, language: Language = 'ru'): HTMLElement | null {
+  return within(row).queryByRole('button', { name: text(language, 'invitations.revoke') });
 }
 
 function queryLink(language: Language): HTMLElement | null {
@@ -202,10 +312,18 @@ async function createInvitation(language: Language = 'ru'): Promise<HTMLInputEle
   return findLink(language);
 }
 
-async function openRevokeDialog(invitation: Invitation): Promise<HTMLElement> {
+async function openRevokeDialog(invitation: InvitationHistoryItem): Promise<HTMLElement> {
   const row = await findRow(invitation);
-  fireEvent.click(within(row).getByRole('button', { name: text('ru', 'invitations.revoke') }));
+  const button = revokeButtonIn(row);
+  if (!button) throw new Error(`Нет действия «Отозвать» у записи ${invitation.id}`);
+  fireEvent.click(button);
   return findDialog(text('ru', 'invitations.revokeConfirm.title'));
+}
+
+function confirmRevoke(dialog: HTMLElement): void {
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: text('ru', 'invitations.revokeConfirm.confirm') }),
+  );
 }
 
 // Очередь микрозадач и эффектов React отработала.
@@ -213,6 +331,56 @@ async function settle(): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+// Запись истории: состояние, автор, вступивший и даты по contracts/api.md, «Страницы web».
+function expectHistoryRow(
+  row: HTMLElement,
+  invitation: InvitationHistoryItem,
+  language: Language,
+): void {
+  const content = row.textContent;
+  const deleted = text(language, 'invitations.history.deletedMember');
+
+  expect(content, 'состояние').toContain(text(language, STATUS_KEYS[invitation.status]));
+  expect(content).toContain(text(language, 'invitations.history.createdBy'));
+  expect(content).toContain(invitation.createdByName ?? deleted);
+  expect(hasTime(row, invitation.createdAt), 'createdAt').toBe(true);
+  expect(hasTime(row, invitation.expiresAt), 'expiresAt').toBe(true);
+  expect(content).toContain(text(language, 'invitations.history.createdAt'));
+  expect(content).toContain(text(language, 'invitations.history.expiresAt'));
+
+  if (invitation.status === 'used') {
+    expect(content).toContain(text(language, 'invitations.history.usedBy'));
+    expect(content).toContain(invitation.usedByName ?? deleted);
+    expect(hasTime(row, invitation.usedAt), 'usedAt').toBe(true);
+    expect(content).toContain(text(language, 'invitations.history.usedAt'));
+  }
+  if (invitation.status === 'revoked') {
+    expect(hasTime(row, invitation.revokedAt), 'revokedAt').toBe(true);
+    expect(content).toContain(text(language, 'invitations.history.revokedAt'));
+  }
+  // Даты записи: создание и срок; у used — вступление, у revoked — отзыв. Пустых дат нет.
+  const dates = [...row.querySelectorAll('time')].map((time) => time.getAttribute('datetime'));
+  expect(dates.sort()).toEqual(
+    [invitation.createdAt, invitation.expiresAt, invitation.usedAt, invitation.revokedAt]
+      .filter((iso) => iso !== null)
+      .sort(),
+  );
+
+  // Даты показаны текстом, а не сырой строкой ISO.
+  for (const iso of [
+    invitation.createdAt,
+    invitation.expiresAt,
+    invitation.usedAt,
+    invitation.revokedAt,
+  ]) {
+    if (iso !== null) expect(content).not.toContain(iso);
+  }
+  // FR-025: «Отозвать» — только у действующего.
+  expect(revokeButtonIn(row, language) !== null, 'кнопка «Отозвать»').toBe(
+    invitation.status === 'active',
+  );
 }
 
 describe('InvitationsPage', () => {
@@ -225,15 +393,22 @@ describe('InvitationsPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('T050, FR-034, N-UX-04: ключи nav.invitations и invitations.* есть в ru и en и различаются', () => {
+  it('T050, T039, FR-034, N-UX-04: ключи nav.invitations и invitations.* (с историей) есть в ru и en и различаются', () => {
     for (const key of KEYS) {
       expect(text('ru', key), key).not.toBe(text('en', key));
     }
   });
 
+  it('T039 R-10, C15: ключи списка действующих F1 удалены из ru и en', () => {
+    for (const key of REMOVED_KEYS) {
+      expect(translation('ru', key), `ru ${key}`).toBeUndefined();
+      expect(translation('en', key), `en ${key}`).toBeUndefined();
+    }
+  });
+
   describe('права (permissions.md, «Семья»)', () => {
     it.each(['ru', 'en'] as const)(
-      'T050, SC-003: admin видит пункт меню nav.invitations (%s); переход открывает страницу и запрашивает E-6',
+      'T050, T039, SC-003: admin видит пункт меню nav.invitations (%s); переход открывает страницу и запрашивает E-6',
       async (language) => {
         await i18n.changeLanguage(language);
         const { fetchMock } = renderInvitations({ route: '/' });
@@ -246,8 +421,10 @@ describe('InvitationsPage', () => {
         fireEvent.click(link);
 
         await findPage(language);
-        await findRows(2);
+        await findRows(DEFAULT_HISTORY.length);
         expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(1);
+        // Первая страница — без курсора.
+        expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)[0]?.url.search).toBe('');
         expect(screen.queryByRole('alert')).toBeNull();
       },
     );
@@ -265,7 +442,7 @@ describe('InvitationsPage', () => {
         ).toBeNull();
         expect(rows()).toHaveLength(0);
         await settle();
-        // Ни списка, ни создания, ни отзыва: member запросов к приглашениям не делает.
+        // Ни истории, ни создания, ни отзыва: member запросов к приглашениям не делает.
         expect(
           allRequests(fetchMock).filter((request) =>
             request.url.pathname.startsWith(INVITATIONS_PATH),
@@ -276,7 +453,31 @@ describe('InvitationsPage', () => {
       },
     );
 
-    it('T050, FR-037: 403 FORBIDDEN от E-6 показывает errors.forbidden в role="alert" без списка', async () => {
+    // T033 · F7 US4 (specs/005-admin-panel: FR-034, FR-035; AC-18): история приглашений F7 — только
+    // admin; member на `/invitations` — как F1. Сервер вернул бы записи: страница их не запрашивает.
+    it.each(['ru', 'en'] as const)(
+      'T033 FR-034, FR-035, AC-18: member на /invitations — отказ errors.forbidden, истории нет, E-6 не запрашивается, действий с приглашениями нет (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const { fetchMock } = renderInvitations({ me: MEMBER });
+
+        await findAlert(text(language, 'errors.forbidden'));
+        await settle();
+        expect(rows()).toHaveLength(0);
+        for (const invitation of DEFAULT_HISTORY) {
+          expect(rowOf(invitation)).toBeUndefined();
+        }
+        expect(document.querySelectorAll('main time')).toHaveLength(0);
+        for (const key of ['invitations.create', 'invitations.revoke'] as const) {
+          expect(screen.queryByRole('button', { name: text(language, key) }), key).toBeNull();
+        }
+        expect(screen.queryByRole('link', { name: text(language, 'nav.invitations') })).toBeNull();
+        expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(0);
+        expect(writeRequests(fetchMock)).toEqual([]);
+      },
+    );
+
+    it('T050, FR-037: 403 FORBIDDEN от E-6 показывает errors.forbidden в role="alert" без истории', async () => {
       renderInvitations({ handlers: { [LIST_ROUTE]: () => errorResponse(403, 'FORBIDDEN') } });
 
       await findPage('ru');
@@ -286,55 +487,111 @@ describe('InvitationsPage', () => {
     });
   });
 
-  describe('список (E-6)', () => {
+  describe('история (E-6)', () => {
     it.each(['ru', 'en'] as const)(
-      'T050, US3-9, FR-036, FR-038: два действующих приглашения показаны с датой создания и сроком, в порядке ответа, без ссылок (%s)',
+      'T039 AC-13, US5 сценарий 1, FR-020, FR-023, FR-025, FR-026, N-UX-05: записи всех состояний в порядке ответа — заголовок invitations.history.title, состояние, автор, вступивший, даты; «Отозвать» только у active; без ссылок (%s)',
       async (language) => {
         await i18n.changeLanguage(language);
         const { fetchMock } = renderInvitations();
 
-        await findPage(language);
-        const [first, second] = await findRows(2);
-        for (const [row, invitation] of [
-          [first, NEWER],
-          [second, OLDER],
-        ] as const) {
-          expect(row).toBeDefined();
-          if (!row) continue;
-          expect(hasTime(row, invitation.createdAt), 'createdAt').toBe(true);
-          expect(hasTime(row, invitation.expiresAt), 'expiresAt').toBe(true);
-          expect(row.textContent).toContain(text(language, 'invitations.createdAt'));
-          expect(row.textContent).toContain(text(language, 'invitations.expiresAt'));
-          // Даты показаны текстом, а не сырой строкой ISO.
-          expect(row.textContent).not.toContain(invitation.createdAt);
-          expect(row.textContent).not.toContain(invitation.expiresAt);
-          expect(
-            within(row).getByRole('button', { name: text(language, 'invitations.revoke') }),
-          ).toBeDefined();
-        }
+        const main = await findPage(language);
+        expect(
+          within(main).getByRole('heading', { name: text(language, 'invitations.history.title') }),
+        ).toBeDefined();
+        const found = await findRows(DEFAULT_HISTORY.length);
+        DEFAULT_HISTORY.forEach((invitation, index) => {
+          const row = found[index];
+          expect(row, invitation.id).toBeDefined();
+          if (row) expectHistoryRow(row, invitation, language);
+        });
         expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(1);
         expect(writeRequests(fetchMock)).toEqual([]);
-        // FR-038: в списке нет ни ссылки, ни кнопки копирования.
+        // FR-024: в истории нет ни ссылки, ни кнопки копирования.
         expect(queryLink(language)).toBeNull();
         expect(
           screen.queryByRole('button', { name: text(language, 'invitations.copy') }),
         ).toBeNull();
         expectNotInMarkup('/invite#');
         expect(screen.queryByRole('alert')).toBeNull();
+        // `nextCursor: null` — кнопки «Показать ещё» нет.
+        expect(
+          screen.queryByRole('button', { name: text(language, 'invitations.history.loadMore') }),
+        ).toBeNull();
       },
     );
 
-    it('T050, FR-036: пустой список показывает invitations.empty и кнопку создания', async () => {
+    it.each(['ru', 'en'] as const)(
+      'T039 AC-15, FR-023: вступивший удалён (usedByName: null) — «удалённый участник» в записи used (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        renderInvitations({ initial: [USED_BY_DELETED] });
+
+        const row = await findRow(USED_BY_DELETED);
+        expectHistoryRow(row, USED_BY_DELETED, language);
+        expect(row.textContent).toContain(text(language, 'invitations.history.usedBy'));
+        expect(row.textContent).toContain(text(language, 'invitations.history.deletedMember'));
+      },
+    );
+
+    // Находка `/verify-spec` F7: формат даты по языку интерфейса. Эталон — опции `DateTime`
+    // (`components/DateTime.tsx`): `dateStyle: 'medium'`, `timeStyle: 'short'`.
+    it.each([
+      ['ru', 'en'],
+      ['en', 'ru'],
+    ] as const)(
+      'T039 FR-026, US5 сценарий 1, AC-13, SC-010, N-UX-05: даты записей (создано, действует до, использовано, отозвано) — текстом по языку %s, не по %s',
+      async (language, other) => {
+        const format = (lng: Language, iso: string) =>
+          new Intl.DateTimeFormat(lng, { dateStyle: 'medium', timeStyle: 'short' }).format(
+            new Date(iso),
+          );
+        await i18n.changeLanguage(language);
+        renderInvitations({ initial: [NEWER, USED, REVOKED] });
+        await findRows(3);
+
+        for (const invitation of [NEWER, USED, REVOKED]) {
+          const row = await findRow(invitation);
+          const isos = [
+            invitation.createdAt,
+            invitation.expiresAt,
+            invitation.usedAt,
+            invitation.revokedAt,
+          ].filter((iso) => iso !== null);
+
+          for (const iso of isos) {
+            const time = [...row.querySelectorAll('time')].find(
+              (element) => element.getAttribute('datetime') === iso,
+            );
+            const expected = format(language, iso);
+
+            expect(expected, `формат ${iso} различается между ru и en`).not.toBe(
+              format(other, iso),
+            );
+            expect(time?.textContent, `${invitation.status} ${iso}`).toBe(expected);
+          }
+        }
+      },
+    );
+
+    it('T039 AC-12, FR-023: автор удалён (createdByName: null) — «удалённый участник» в записи revoked', async () => {
+      renderInvitations({ initial: [REVOKED] });
+
+      const row = await findRow(REVOKED);
+      expectHistoryRow(row, REVOKED, 'ru');
+      expect(row.textContent).toContain(text('ru', 'invitations.history.deletedMember'));
+    });
+
+    it('T039 US5 сценарий 6, FR-027 (заменяет invitations.empty F1): истории нет — invitations.history.empty и кнопка создания', async () => {
       renderInvitations({ initial: [] });
 
       await findPage('ru');
-      expect(await screen.findByText(text('ru', 'invitations.empty'))).toBeDefined();
+      expect(await screen.findByText(text('ru', 'invitations.history.empty'))).toBeDefined();
       expect(rows()).toHaveLength(0);
       expect((await findButton(text('ru', 'invitations.create'))).disabled).toBe(false);
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
-    it('T050: пока запрос списка идёт — role="status" с app.loading, без строк и ошибки', async () => {
+    it('T050, T039: пока запрос истории идёт — role="status" с app.loading, без записей и ошибки', async () => {
       renderInvitations({ handlers: { [LIST_ROUTE]: () => new Promise<Response>(() => {}) } });
 
       const main = await findPage('ru');
@@ -342,7 +599,7 @@ describe('InvitationsPage', () => {
         expect(within(main).getByRole('status').textContent).toBe(text('ru', 'app.loading'));
       });
       expect(rows()).toHaveLength(0);
-      expect(screen.queryByText(text('ru', 'invitations.empty'))).toBeNull();
+      expect(screen.queryByText(text('ru', 'invitations.history.empty'))).toBeNull();
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
@@ -355,14 +612,133 @@ describe('InvitationsPage', () => {
         },
       ],
     ] satisfies [string, FetchHandler][])(
-      'T050: ошибка запроса списка (%s) показывает errors.generic в role="alert"',
+      'T050, T039: ошибка запроса истории (%s) показывает errors.generic в role="alert"',
       async (_name, handler) => {
         renderInvitations({ handlers: { [LIST_ROUTE]: handler } });
 
         await findPage('ru');
         await findAlert(text('ru', 'errors.generic'));
         expect(rows()).toHaveLength(0);
-        expect(screen.queryByText(text('ru', 'invitations.empty'))).toBeNull();
+        expect(screen.queryByText(text('ru', 'invitations.history.empty'))).toBeNull();
+      },
+    );
+  });
+
+  // AC-14, FR-022: «Показать ещё» по `nextCursor`; склейка страниц убирает повтор по `id`
+  // (contracts/api.md, «Страницы web»; research.md, R-11).
+  describe('страницы истории (AC-14, FR-022)', () => {
+    const CURSOR = 'next-page-cursor-1';
+    const FIRST_PAGE = [NEWER, USED, OLDER] as const;
+    // Вторая страница повторяет последнюю запись первой: показывается один раз.
+    const SECOND_PAGE = [OLDER, REVOKED, EXPIRED] as const;
+
+    const pages: FetchHandler = (_init, url) => {
+      const cursor = url?.searchParams.get('cursor') ?? null;
+      return jsonResponse(
+        200,
+        invitationHistoryResponseSchema.parse(
+          cursor === null
+            ? { invitations: FIRST_PAGE, nextCursor: CURSOR }
+            : cursor === CURSOR
+              ? { invitations: SECOND_PAGE, nextCursor: null }
+              : { invitations: [], nextCursor: null },
+        ),
+      );
+    };
+
+    it.each(['ru', 'en'] as const)(
+      'T039 AC-14, FR-022: nextCursor — кнопка invitations.history.loadMore; нажатие запрашивает E-6 с cursor, записи добавляются под загруженными без повтора по id; затем кнопки нет (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const { fetchMock } = renderInvitations({ handlers: { [LIST_ROUTE]: pages } });
+
+        await findRows(FIRST_PAGE.length);
+        const loadMore = await findButton(text(language, 'invitations.history.loadMore'));
+        expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(1);
+
+        fireEvent.click(loadMore);
+
+        const all = await findRows(5);
+        const requests = requestsTo(fetchMock, 'GET', INVITATIONS_PATH);
+        expect(requests).toHaveLength(2);
+        expect(requests[1]?.url.searchParams.get('cursor')).toBe(CURSOR);
+        expect([...requests[1]!.url.searchParams.keys()]).toEqual(['cursor']);
+        [NEWER, USED, OLDER, REVOKED, EXPIRED].forEach((invitation, index) => {
+          const row = all[index];
+          expect(row && hasTime(row, invitation.createdAt), invitation.id).toBe(true);
+        });
+        expect(rows().filter((row) => hasTime(row, OLDER.createdAt))).toHaveLength(1);
+        await waitFor(() => {
+          expect(
+            screen.queryByRole('button', {
+              name: text(language, 'invitations.history.loadMore'),
+            }),
+          ).toBeNull();
+        });
+        expect(writeRequests(fetchMock)).toEqual([]);
+      },
+    );
+
+    it('T039 FR-022: nextCursor: null — кнопки invitations.history.loadMore нет', async () => {
+      renderInvitations();
+
+      await findRows(DEFAULT_HISTORY.length);
+      await settle();
+      expect(
+        screen.queryByRole('button', { name: text('ru', 'invitations.history.loadMore') }),
+      ).toBeNull();
+    });
+
+    // Ревью T045, R-1: ошибка следующей страницы не скрывает загруженные записи; повтор — той же
+    // кнопкой (contracts/api.md, «Страницы web»; N-UX-05).
+    it.each([
+      ['500 INTERNAL_ERROR', () => errorResponse(500, 'INTERNAL_ERROR')],
+      [
+        'сетевая ошибка',
+        (): Response => {
+          throw new TypeError('Failed to fetch');
+        },
+      ],
+    ] satisfies [string, FetchHandler][])(
+      'T045 R-1, AC-14, FR-022: ошибка второй страницы (%s) — записи первой страницы остаются, errors.generic в role="alert", invitations.history.loadMore доступна и повтор догружает записи',
+      async (_name, failure) => {
+        let failNext = true;
+        const flaky: FetchHandler = (init, url) => {
+          if (url?.searchParams.get('cursor') === CURSOR && failNext) {
+            failNext = false;
+            return failure();
+          }
+          return pages(init, url);
+        };
+        const { fetchMock } = renderInvitations({ handlers: { [LIST_ROUTE]: flaky } });
+
+        await findRows(FIRST_PAGE.length);
+        fireEvent.click(await findButton(text('ru', 'invitations.history.loadMore')));
+
+        await findAlert(text('ru', 'errors.generic'));
+        await settle();
+        expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(2);
+        // Загруженные записи на месте, в прежнем порядке.
+        const kept = rows();
+        expect(kept).toHaveLength(FIRST_PAGE.length);
+        FIRST_PAGE.forEach((invitation, index) => {
+          const row = kept[index];
+          expect(row && hasTime(row, invitation.createdAt), invitation.id).toBe(true);
+        });
+        expect(screen.queryByText(text('ru', 'invitations.history.empty'))).toBeNull();
+        const retry = await findButton(text('ru', 'invitations.history.loadMore'));
+        expect(retry.disabled).toBe(false);
+
+        fireEvent.click(retry);
+
+        await findRows(5);
+        const requests = requestsTo(fetchMock, 'GET', INVITATIONS_PATH);
+        expect(requests).toHaveLength(3);
+        expect(requests[2]?.url.searchParams.get('cursor')).toBe(CURSOR);
+        await waitFor(() => {
+          expect(screen.queryByRole('alert')).toBeNull();
+        });
+        expect(writeRequests(fetchMock)).toEqual([]);
       },
     );
   });
@@ -375,7 +751,7 @@ describe('InvitationsPage', () => {
         const { fetchMock, queryClient } = renderInvitations();
 
         await findPage(language);
-        await findRows(2);
+        await findRows(DEFAULT_HISTORY.length);
         const link = await createInvitation(language);
 
         expect(link.value).toBe(CREATED.url);
@@ -391,15 +767,16 @@ describe('InvitationsPage', () => {
       },
     );
 
-    it('T050, FR-036, FR-038: после создания новое приглашение — первая строка списка; ссылка только в поле, не в строках', async () => {
-      renderInvitations();
+    it('T050, T039, FR-038: после создания история перезапрашивается — новое приглашение первой записью active; ссылка только в поле, не в записях', async () => {
+      const { fetchMock } = renderInvitations();
 
-      await findRows(2);
+      await findRows(DEFAULT_HISTORY.length);
       await createInvitation();
 
-      const [first] = await findRows(3);
-      expect(first && hasTime(first, CREATED.createdAt)).toBe(true);
-      expect(first && hasTime(first, CREATED.expiresAt)).toBe(true);
+      const [first] = await findRows(DEFAULT_HISTORY.length + 1);
+      expect(first).toBeDefined();
+      if (first) expectHistoryRow(first, CREATED_ROW, 'ru');
+      expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH).length).toBeGreaterThanOrEqual(2);
       for (const row of rows()) {
         expect(row.innerHTML).not.toContain(FAKE_TOKEN);
         expect(row.innerHTML).not.toContain('/invite#');
@@ -437,11 +814,11 @@ describe('InvitationsPage', () => {
       expect((await findLink('ru')).value).toBe(CREATED.url);
     });
 
-    it('T050, FR-038: закрытие убирает ссылку из разметки; приглашение остаётся в списке', async () => {
+    it('T050, T039, FR-038: закрытие убирает ссылку из разметки; приглашение остаётся в истории', async () => {
       const { queryClient } = renderInvitations();
 
       await createInvitation();
-      await findRows(3);
+      await findRows(DEFAULT_HISTORY.length + 1);
       fireEvent.click(await findButton(text('ru', 'invitations.close')));
 
       await waitFor(() => {
@@ -453,7 +830,7 @@ describe('InvitationsPage', () => {
       expectNotInMarkup('/invite#');
       expectNotPersisted(FAKE_TOKEN, queryClient);
       expect(await findRow(CREATED_ROW)).toBeDefined();
-      expect(rows()).toHaveLength(3);
+      expect(rows()).toHaveLength(DEFAULT_HISTORY.length + 1);
     });
 
     it('T050, FR-038: ссылка показывается один раз — после ухода со страницы и возврата её нет', async () => {
@@ -492,14 +869,14 @@ describe('InvitationsPage', () => {
       async (_name, key, handler) => {
         const { fetchMock } = renderInvitations({ handlers: { [CREATE_ROUTE]: handler } });
 
-        await findRows(2);
+        await findRows(DEFAULT_HISTORY.length);
         const create = await findButton(text('ru', 'invitations.create'));
         fireEvent.click(create);
 
         await findAlert(text('ru', key));
         expect(requestsTo(fetchMock, 'POST', INVITATIONS_PATH)).toHaveLength(1);
         expect(queryLink('ru')).toBeNull();
-        expect(rows()).toHaveLength(2);
+        expect(rows()).toHaveLength(DEFAULT_HISTORY.length);
         await waitFor(() => {
           expect(create.disabled).toBe(false);
         });
@@ -512,7 +889,7 @@ describe('InvitationsPage', () => {
         handlers: { [CREATE_ROUTE]: () => pending.promise },
       });
 
-      await findRows(2);
+      await findRows(DEFAULT_HISTORY.length);
       const create = await findButton(text('ru', 'invitations.create'));
       fireEvent.click(create);
 
@@ -532,7 +909,24 @@ describe('InvitationsPage', () => {
     });
   });
 
-  describe('отзыв (E-8)', () => {
+  describe('отзыв из истории (E-8, FR-025)', () => {
+    it('T039 FR-025: «Отозвать» есть только у записей active — у used, revoked, expired его нет', async () => {
+      renderInvitations();
+
+      await findRows(DEFAULT_HISTORY.length);
+      for (const invitation of DEFAULT_HISTORY) {
+        const row = await findRow(invitation);
+        expect(revokeButtonIn(row) !== null, invitation.status).toBe(
+          invitation.status === 'active',
+        );
+      }
+      expect(
+        within(screen.getByRole('main')).queryAllByRole('button', {
+          name: text('ru', 'invitations.revoke'),
+        }),
+      ).toHaveLength(ACTIVE_ITEMS.length);
+    });
+
     it('T050, US3-4, FR-011, SC-011: отзыв спрашивает подтверждение диалогом в разметке, без window.confirm и без запроса', async () => {
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
       const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
@@ -553,35 +947,35 @@ describe('InvitationsPage', () => {
       expect(confirm).not.toHaveBeenCalled();
       expect(alert).not.toHaveBeenCalled();
       expect(writeRequests(fetchMock)).toEqual([]);
-      expect(rows()).toHaveLength(2);
+      expect(rows()).toHaveLength(DEFAULT_HISTORY.length);
     });
 
-    it('T050, US3-4, FR-011, FR-036: подтверждение отправляет DELETE /api/invitations/:id без тела; строка исчезает, остальные на месте', async () => {
+    it('T050, T039, US5 сценарий 5, FR-025 (заменяет «строка исчезает» F1): подтверждение отправляет DELETE /api/invitations/:id без тела, затем перезапрос истории — запись revoked с датой отзыва, без «Отозвать»; остальные записи на месте', async () => {
       const { fetchMock } = renderInvitations();
 
       const dialog = await openRevokeDialog(OLDER);
-      fireEvent.click(
-        within(dialog).getByRole('button', {
-          name: text('ru', 'invitations.revokeConfirm.confirm'),
-        }),
-      );
+      confirmRevoke(dialog);
 
       await waitFor(() => {
-        expect(rowOf(OLDER)).toBeUndefined();
+        const row = rowOf(OLDER);
+        expect(row && hasTime(row, REVOKED_AT)).toBe(true);
       });
-      expect(rowOf(NEWER)).toBeDefined();
-      expect(rows()).toHaveLength(1);
+      const row = await findRow(OLDER);
+      expectHistoryRow(row, { ...OLDER, status: 'revoked', revokedAt: REVOKED_AT }, 'ru');
+      expect(rows()).toHaveLength(DEFAULT_HISTORY.length);
+      expectHistoryRow(await findRow(NEWER), NEWER, 'ru');
       const deleted = requestsTo(fetchMock, 'DELETE', deletePath(OLDER));
       expect(deleted).toHaveLength(1);
       expectNoBody(deleted[0]);
       expect(writeRequests(fetchMock)).toEqual([`DELETE ${deletePath(OLDER)}`]);
+      expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH).length).toBeGreaterThanOrEqual(2);
       await waitFor(() => {
         expect(queryDialog()).toBeNull();
       });
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
-    it('T050, US3-4: отмена закрывает диалог без запроса; приглашение остаётся в списке', async () => {
+    it('T050, US3-4: отмена закрывает диалог без запроса; приглашение остаётся active', async () => {
       const { fetchMock } = renderInvitations();
 
       const dialog = await openRevokeDialog(NEWER);
@@ -596,8 +990,8 @@ describe('InvitationsPage', () => {
       });
       await settle();
       expect(writeRequests(fetchMock)).toEqual([]);
-      expect(rowOf(NEWER)).toBeDefined();
-      expect(rows()).toHaveLength(2);
+      expectHistoryRow(await findRow(NEWER), NEWER, 'ru');
+      expect(rows()).toHaveLength(DEFAULT_HISTORY.length);
     });
 
     it.each([
@@ -624,16 +1018,61 @@ describe('InvitationsPage', () => {
         });
 
         const dialog = await openRevokeDialog(OLDER);
-        fireEvent.click(
-          within(dialog).getByRole('button', {
-            name: text('ru', 'invitations.revokeConfirm.confirm'),
-          }),
-        );
+        confirmRevoke(dialog);
 
         await findAlert(text('ru', key));
         expect(requestsTo(fetchMock, 'DELETE', deletePath(OLDER))).toHaveLength(1);
-        // Чужое приглашение не затронуто.
+        // Другая запись не затронута.
         expect(rowOf(NEWER)).toBeDefined();
+      },
+    );
+
+    // Ревью T045, R-1: перезапрос истории после отзыва не удался — записи не пропадают.
+    it.each([
+      ['500 INTERNAL_ERROR', () => errorResponse(500, 'INTERNAL_ERROR')],
+      [
+        'сетевая ошибка',
+        (): Response => {
+          throw new TypeError('Failed to fetch');
+        },
+      ],
+    ] satisfies [string, FetchHandler][])(
+      'T045 R-1, FR-025: перезапрос истории после отзыва завершился ошибкой (%s) — загруженные записи остаются, errors.generic в role="alert"',
+      async (_name, failure) => {
+        let listCalls = 0;
+        const server = makeServer(DEFAULT_HISTORY);
+        const listOk = server.handlers[LIST_ROUTE];
+        if (!listOk) throw new Error('Нет обработчика E-6');
+        const { fetchMock } = renderInvitations({
+          handlers: {
+            [LIST_ROUTE]: (init, url) => {
+              listCalls += 1;
+              return listCalls === 1 ? listOk(init, url) : failure();
+            },
+          },
+        });
+
+        const dialog = await openRevokeDialog(OLDER);
+        confirmRevoke(dialog);
+
+        await waitFor(() => {
+          expect(requestsTo(fetchMock, 'DELETE', deletePath(OLDER))).toHaveLength(1);
+        });
+        await waitFor(() => {
+          expect(requestsTo(fetchMock, 'GET', INVITATIONS_PATH)).toHaveLength(2);
+        });
+        await findAlert(text('ru', 'errors.generic'));
+        await settle();
+        const kept = rows();
+        expect(kept).toHaveLength(DEFAULT_HISTORY.length);
+        DEFAULT_HISTORY.forEach((invitation, index) => {
+          const row = kept[index];
+          expect(row && hasTime(row, invitation.createdAt), invitation.id).toBe(true);
+        });
+        expect(screen.queryByText(text('ru', 'invitations.history.empty'))).toBeNull();
+        await waitFor(() => {
+          expect(queryDialog()).toBeNull();
+        });
       },
     );
 

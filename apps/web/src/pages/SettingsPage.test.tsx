@@ -1,5 +1,5 @@
 import { displayNameSchema, meSchema, updateMeBodySchema, type Me } from '@family-wishlist/shared';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -7,6 +7,7 @@ import { RequireAuth } from '../auth/RequireAuth';
 import { meQueryKey } from '../auth/use-me';
 import i18n from '../i18n';
 import {
+  allRequests,
   deferredResponse,
   fieldErrorText,
   findAlert,
@@ -490,5 +491,100 @@ describe('SettingsPage F5 T061: невидимые символы в имени 
     await findStatus(text('ru', 'settings.saved'));
     expect(jsonBody(requestsTo(fetchMock, 'PATCH', ME_PATH)[0]).displayName).toBe('я'.repeat(80));
     expect(fieldErrorText(input)).toBeUndefined();
+  });
+});
+
+// F7 T068 · имена на входе (specs/005-admin-panel/spec.md FR-044; contracts/api.md, «Имена на
+// входе»; research.md R-19). E-3: поле проверяется `displayNameSchema` до запроса.
+describe('SettingsPage F7 T068: управляющие символы в имени (FR-044)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T068 FR-044: имя «Имя{U+001B}[31m» — errors.validation.invalid_format под полем, запроса E-3 нет', async () => {
+    const { fetchMock, queryClient, state } = renderSettings();
+
+    const { input } = await saveName('Имя\u001B[31m');
+
+    await waitFor(() => {
+      expect(fieldErrorText(input)).toBe(text('ru', 'errors.validation.invalid_format'));
+    });
+    expect(requestsTo(fetchMock, 'PATCH', ME_PATH)).toHaveLength(0);
+    expect(writeRequests(fetchMock)).toEqual([]);
+    expect(queryClient.getQueryData(meQueryKey)).toEqual(state.me);
+    expect(screen.queryByText(text('ru', 'settings.saved'))).toBeNull();
+  });
+});
+
+// T052 · F7 User Story 7 (specs/005-admin-panel: FR-031, N-PRV-07; бриф AC-20; contracts/api.md,
+// «Страницы web», «Ключи i18n»): на `/settings` у любого вошедшего — блок «Удаление аккаунта» с
+// процедурой через admin семьи, без действия самоудаления. Блок — ближайший общий контейнер
+// заголовка и текста. Данные вымышленные (C14).
+const DELETE_ACCOUNT_KEYS = [
+  'settings.deleteAccount.title',
+  'settings.deleteAccount.text',
+] as const;
+
+function deleteAccountBlock(language: Language): HTMLElement {
+  const heading = screen.getByRole('heading', {
+    name: text(language, 'settings.deleteAccount.title'),
+  });
+  const description = screen.getByText(text(language, 'settings.deleteAccount.text'));
+  let block: HTMLElement | null = heading.parentElement;
+  while (block && !block.contains(description)) block = block.parentElement;
+  if (!block) throw new Error('Нет общего блока заголовка и текста удаления аккаунта');
+  return block;
+}
+
+describe('SettingsPage: удаление аккаунта (F7 US7)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T052 FR-040, C15, N-UX-04: ключи settings.deleteAccount.* есть в ru и en и различаются', () => {
+    for (const key of DELETE_ACCOUNT_KEYS) {
+      expect(text('ru', key), key).not.toBe(text('en', key));
+    }
+  });
+
+  it.each([
+    ['member', 'ru'],
+    ['member', 'en'],
+    ['admin', 'ru'],
+    ['admin', 'en'],
+  ] as const)(
+    'T052 AC-20, FR-031, N-PRV-07, US7 сценарий 1: me — %s (%s): блок с заголовком settings.deleteAccount.title и текстом settings.deleteAccount.text, без кнопок и ссылок; запросов удаления нет',
+    async (role, language) => {
+      await i18n.changeLanguage(language);
+      const me: Me = { ...meWithLanguage(language), role };
+      const { fetchMock } = renderSettings(me);
+
+      await screen.findByRole('heading', { level: 1, name: text(language, 'settings.title') });
+      await screen.findByRole('heading', { name: text(language, 'settings.deleteAccount.title') });
+      const block = deleteAccountBlock(language);
+
+      expect(block.textContent).toContain(text(language, 'settings.deleteAccount.text'));
+      expect(within(block).queryAllByRole('button')).toHaveLength(0);
+      expect(within(block).queryAllByRole('link')).toHaveLength(0);
+      expect(block.querySelectorAll('button, a, input, select, textarea, form')).toHaveLength(0);
+      // Блок не содержит поля имени и кнопки сохранения формы настроек.
+      expect(block.contains(await findName(language))).toBe(false);
+      expect(block.contains(await findSave(language))).toBe(false);
+      // Действия самоудаления нет: страница не отправляет запросов удаления и записи.
+      expect(allRequests(fetchMock).filter((request) => request.method === 'DELETE')).toEqual([]);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('T052 FR-031: текст процедуры одинаков для member и admin', async () => {
+    const memberView = renderSettings({ ...meWithLanguage('ru'), role: 'member' });
+    await screen.findByRole('heading', { name: text('ru', 'settings.deleteAccount.title') });
+    const memberText = deleteAccountBlock('ru').textContent;
+    memberView.unmount();
+
+    renderSettings({ ...meWithLanguage('ru'), role: 'admin' });
+    await screen.findByRole('heading', { name: text('ru', 'settings.deleteAccount.title') });
+
+    expect(deleteAccountBlock('ru').textContent).toBe(memberText);
   });
 });

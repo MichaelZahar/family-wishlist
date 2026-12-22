@@ -31,19 +31,19 @@
 
 ## Типы
 
-| Тип                 | Поля                                                                                          |
-| ------------------- | --------------------------------------------------------------------------------------------- |
-| `Language`          | `"ru"` \| `"en"`                                                                              |
-| `Role`              | `"admin"` \| `"member"`                                                                       |
-| `Email`             | строка, формат email, ≤ 254 символа                                                           |
-| `Password`          | строка, 10…128 символов (FR-004)                                                              |
-| `DisplayName`       | строка, 1…80 символов после обрезки пробелов                                                  |
-| `FamilyName`        | строка, 1…80 символов после обрезки пробелов                                                  |
-| `Me`                | `{ user: { id, email }, profile: { id, displayName, language }, family: { id, name }, role }` |
-| `Member`            | `{ profileId, displayName, role }`                                                            |
-| `Invitation`        | `{ id, createdAt, expiresAt }` — без токена и ссылки (FR-038)                                 |
-| `InvitationCreated` | `Invitation` + `{ url }`; `url` = `<APP_URL>/invite#<token>`                                  |
-| `PasswordResetLink` | `{ url, expiresAt }`; `url` = `<APP_URL>/reset-password#<token>`                              |
+| Тип                 | Поля                                                                                                                                                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Language`          | `"ru"` \| `"en"`                                                                                                                                                                                                                                                                     |
+| `Role`              | `"admin"` \| `"member"`                                                                                                                                                                                                                                                              |
+| `Email`             | строка, формат email, ≤ 254 символа                                                                                                                                                                                                                                                  |
+| `Password`          | строка, 10…128 символов (FR-004)                                                                                                                                                                                                                                                     |
+| `DisplayName`       | строка, 1…80 символов после обрезки пробелов. С F5 — удаление невидимых символов до обрезки (`specs/006-wishlist-access/research.md`, R-16); с 2026-12-10 на входе E-1, E-3, E-10 — без управляющих символов ASCII (`invalid_format`): F7, `specs/005-admin-panel/research.md`, R-19 |
+| `FamilyName`        | строка, 1…80 символов после обрезки пробелов. На входе E-1 — также без управляющих символов ASCII U+0000…U+001F, U+007F (`invalid_format`): F7, `specs/005-admin-panel/research.md`, R-17 (2026-12-08). С 2026-12-10 на входе E-1 — удаление невидимых символов до обрезки: F7, R-19 |
+| `Me`                | `{ user: { id, email }, profile: { id, displayName, language }, family: { id, name }, role }`                                                                                                                                                                                        |
+| `Member`            | `{ profileId, displayName, role }`                                                                                                                                                                                                                                                   |
+| `Invitation`        | `{ id, createdAt, expiresAt }` — без токена и ссылки (FR-038)                                                                                                                                                                                                                        |
+| `InvitationCreated` | `Invitation` + `{ url }`; `url` = `<APP_URL>/invite#<token>`                                                                                                                                                                                                                         |
+| `PasswordResetLink` | `{ url, expiresAt }`; `url` = `<APP_URL>/reset-password#<token>`                                                                                                                                                                                                                     |
 
 - Идентификаторы (`id`, `profileId`) — UUID.
 - Даты — ISO 8601, UTC, с суффиксом `Z`.
@@ -54,18 +54,18 @@
 
 ## Собственные роуты
 
-| #    | Метод и путь                                     | Доступ     | Тело запроса                                             | Успех                                                                   | Ошибки                                                                             | Требования             |
-| ---- | ------------------------------------------------ | ---------- | -------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------- |
-| E-1  | `POST /register`                                 | Без сессии | `{ email, password, displayName, familyName, language }` | `201 Me` + cookie сессии                                                | `400`, `409 EMAIL_TAKEN`, `409 ALREADY_IN_FAMILY`, `429`                           | FR-001…005, FR-035     |
-| E-2  | `GET /me`                                        | Сессия     | —                                                        | `200 Me`                                                                | `401`                                                                              | FR-017                 |
-| E-3  | `PATCH /me`                                      | Сессия     | `{ displayName?, language? }`, хотя бы одно поле         | `200 Me`                                                                | `400`, `401`                                                                       | FR-027, FR-028         |
-| E-4  | `GET /family/members`                            | Сессия     | —                                                        | `200 { members: Member[] }`                                             | `401`                                                                              | FR-030                 |
-| E-5  | `POST /family/members/:profileId/password-reset` | admin      | —                                                        | `201 PasswordResetLink`                                                 | `401`, `403 FORBIDDEN`, `404`, `429`                                               | FR-021, FR-023, FR-024 |
-| E-6  | `GET /invitations`                               | admin      | —                                                        | `200 { invitations: Invitation[] }` — только действующие, новые первыми | `401`, `403`                                                                       | FR-036, FR-037         |
-| E-7  | `POST /invitations`                              | admin      | —                                                        | `201 InvitationCreated`                                                 | `401`, `403`, `429`                                                                | FR-006, FR-012, FR-038 |
-| E-8  | `DELETE /invitations/:id`                        | admin      | —                                                        | `204`                                                                   | `401`, `403`, `404`, `409 INVITATION_NOT_ACTIVE`                                   | FR-011, FR-012         |
-| E-9  | `POST /invitations/lookup`                       | Любой      | `{ token }`                                              | `200 { familyName }`                                                    | `400`, `409 ALREADY_IN_FAMILY`, `410 INVITATION_INVALID`, `429`                    | FR-009, FR-010         |
-| E-10 | `POST /invitations/accept`                       | Без сессии | `{ token, email, password, displayName, language }`      | `201 Me` + cookie сессии                                                | `400`, `409 EMAIL_TAKEN`, `409 ALREADY_IN_FAMILY`, `410 INVITATION_INVALID`, `429` | FR-007…010, FR-035     |
+| #    | Метод и путь                                     | Доступ     | Тело запроса                                             | Успех                                                                                                                                  | Ошибки                                                                             | Требования             |
+| ---- | ------------------------------------------------ | ---------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------- |
+| E-1  | `POST /register`                                 | Без сессии | `{ email, password, displayName, familyName, language }` | `201 Me` + cookie сессии                                                                                                               | `400`, `409 EMAIL_TAKEN`, `409 ALREADY_IN_FAMILY`, `429`                           | FR-001…005, FR-035     |
+| E-2  | `GET /me`                                        | Сессия     | —                                                        | `200 Me`                                                                                                                               | `401`                                                                              | FR-017                 |
+| E-3  | `PATCH /me`                                      | Сессия     | `{ displayName?, language? }`, хотя бы одно поле         | `200 Me`                                                                                                                               | `400`, `401`                                                                       | FR-027, FR-028         |
+| E-4  | `GET /family/members`                            | Сессия     | —                                                        | `200 { members: Member[] }`                                                                                                            | `401`                                                                              | FR-030                 |
+| E-5  | `POST /family/members/:profileId/password-reset` | admin      | —                                                        | `201 PasswordResetLink`                                                                                                                | `401`, `403 FORBIDDEN`, `404`, `429`                                               | FR-021, FR-023, FR-024 |
+| E-6  | `GET /invitations`                               | admin      | —                                                        | `200 { invitations: Invitation[] }` — только действующие, новые первыми. С F7 — история, `specs/005-admin-panel/contracts/api.md`, E-6 | `401`, `403`                                                                       | FR-036, FR-037         |
+| E-7  | `POST /invitations`                              | admin      | —                                                        | `201 InvitationCreated`                                                                                                                | `401`, `403`, `429`                                                                | FR-006, FR-012, FR-038 |
+| E-8  | `DELETE /invitations/:id`                        | admin      | —                                                        | `204`                                                                                                                                  | `401`, `403`, `404`, `409 INVITATION_NOT_ACTIVE`                                   | FR-011, FR-012         |
+| E-9  | `POST /invitations/lookup`                       | Любой      | `{ token }`                                              | `200 { familyName }`                                                                                                                   | `400`, `409 ALREADY_IN_FAMILY`, `410 INVITATION_INVALID`, `429`                    | FR-009, FR-010         |
+| E-10 | `POST /invitations/accept`                       | Без сессии | `{ token, email, password, displayName, language }`      | `201 Me` + cookie сессии                                                                                                               | `400`, `409 EMAIL_TAKEN`, `409 ALREADY_IN_FAMILY`, `410 INVITATION_INVALID`, `429` | FR-007…010, FR-035     |
 
 Уточнения:
 
@@ -157,15 +157,15 @@
 
 ## Страницы web
 
-| Путь                      | Доступ     | Назначение                                          | Сценарий спеки       |
-| ------------------------- | ---------- | --------------------------------------------------- | -------------------- |
-| `/register`               | Без сессии | Создание семьи                                      | User Story 1         |
-| `/login`                  | Без сессии | Вход                                                | User Story 2         |
-| `/invite#<token>`         | Любой      | Принятие приглашения или отказ                      | User Story 3         |
-| `/reset-password#<token>` | Любой      | Новый пароль                                        | User Story 4         |
-| `/`                       | Сессия     | Семья: список участников; для admin — ссылка сброса | User Story 4, FR-030 |
-| `/invitations`            | admin      | Создание, список, отзыв                             | User Story 3         |
-| `/settings`               | Сессия     | Имя и язык, выход                                   | User Story 5         |
+| Путь                      | Доступ     | Назначение                                                        | Сценарий спеки       |
+| ------------------------- | ---------- | ----------------------------------------------------------------- | -------------------- |
+| `/register`               | Без сессии | Создание семьи                                                    | User Story 1         |
+| `/login`                  | Без сессии | Вход                                                              | User Story 2         |
+| `/invite#<token>`         | Любой      | Принятие приглашения или отказ                                    | User Story 3         |
+| `/reset-password#<token>` | Любой      | Новый пароль                                                      | User Story 4         |
+| `/`                       | Сессия     | Семья: список участников; для admin — ссылка сброса               | User Story 4, FR-030 |
+| `/invitations`            | admin      | Создание, список, отзыв. С F7 — история вместо списка (FR-041 F7) | User Story 3         |
+| `/settings`               | Сессия     | Имя и язык, выход                                                 | User Story 5         |
 
 Защищённый путь без сессии перенаправляет на `/login`.
 

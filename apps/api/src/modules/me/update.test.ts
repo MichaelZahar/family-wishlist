@@ -5,7 +5,7 @@ import {
   type MembersResponse,
 } from '@family-wishlist/shared';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { member, organization, profile, user } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
@@ -713,4 +713,59 @@ describe('T065 E-3 PATCH /api/me', () => {
       },
     );
   });
+});
+
+// T067. Источник: specs/005-admin-panel/spec.md FR-044, SC-012, Edge Cases («ответа „ошибка
+// сервера“ нет»); contracts/api.md, «Имена на входе», «Примеры ошибок валидации» (E-3);
+// research.md R-19 (L-3: NUL в имени — `500` от Postgres `22021` и событие Sentry).
+describe('T067 E-3: управляющие символы в отображаемом имени (FR-044, R-19)', () => {
+  let ctx: TestApp;
+  const reportError = vi.fn<(error: unknown) => void>();
+
+  beforeAll(async () => {
+    ctx = await createTestApp({}, { reportError });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    reportError.mockClear();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it.each([
+    ['U+0000', 'a\u0000b'],
+    ['ESC-последовательность', 'Имя\u001B[31m'],
+  ])(
+    'T067 FR-044, SC-012: displayName %s → 400 [{ displayName, invalid_format }], не 500; имя не изменено, reportError не вызван',
+    async (_title, displayName) => {
+      const { admin } = await createFamily(ctx, { admin: { displayName: 'Анна' } });
+      const cookie = await sessionCookie(ctx, admin);
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject({
+        method: 'PATCH',
+        url: '/api/me',
+        headers: { origin: ctx.config.appUrl, cookie },
+        payload: { displayName },
+      });
+
+      expectEnvelope(response, 400, 'VALIDATION_ERROR');
+      expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+        { path: 'displayName', code: 'invalid_format' },
+      ]);
+      expect(reportError).not.toHaveBeenCalled();
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+
+      const [row] = await ctx.db
+        .select({ displayName: profile.displayName })
+        .from(profile)
+        .where(eq(profile.id, admin.profileId));
+
+      expect(row?.displayName).toBe('Анна');
+    },
+  );
 });

@@ -1,4 +1,5 @@
 import {
+  familyRenameInputSchema,
   membersResponseSchema,
   passwordResetLinkSchema,
   type Me,
@@ -10,16 +11,24 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { familyMembersQueryKey } from '../api/query-keys';
 import { RequireAuth } from '../auth/RequireAuth';
+import { meQueryKey } from '../auth/use-me';
 import i18n from '../i18n';
+import { fieldErrorKey } from '../i18n/error-message';
 import {
   deferredResponse,
   expectNoBody,
   expectNotInMarkup,
   expectNotPersisted,
+  fieldErrorText,
   findAlert,
   findButton,
+  findDialog,
+  findInput,
   findStatus,
+  jsonBody,
+  queryDialog,
   removeClipboard,
   requestsTo,
   stubClipboard,
@@ -456,5 +465,817 @@ describe('FamilyPage: ссылка сброса пароля', () => {
     pending.resolve(jsonResponse(201, RESET_LINK));
     expect((await findResetLink()).value).toBe(RESET_LINK.url);
     expect(writeRequests(fetchMock)).toHaveLength(1);
+  });
+});
+
+// F7 · Админ-панель: действия admin в строке участника (specs/005-admin-panel/contracts/api.md,
+// E-11 `PUT /api/family/members/:profileId/role`, E-12 `DELETE /api/family/members/:profileId`,
+// «Страницы web», «Ключи i18n»; research.md R-11). Сервер-заглушка хранит состав семьи и `me`:
+// перезапросы E-2 и E-4 после действия видят его новое состояние. Данные вымышленные (C14).
+
+const ACTION_KEYS = {
+  makeAdmin: 'family.actions.makeAdmin',
+  removeAdmin: 'family.actions.removeAdmin',
+  remove: 'family.actions.remove',
+} as const;
+
+const REMOVE_KEYS = [
+  'family.actions.remove',
+  'family.remove.confirmTitle',
+  'family.remove.confirmSelfTitle',
+  'family.remove.confirmText',
+  'family.remove.confirm',
+  'family.remove.cancel',
+] as const;
+
+const ADMIN_SELF: Member = {
+  profileId: ME.profile.id,
+  displayName: ME.profile.displayName,
+  role: 'admin',
+};
+const GALINA: Member = {
+  profileId: '00000000-0000-4000-8000-000000000014',
+  displayName: 'Галина',
+  role: 'admin',
+};
+const BORIS_MEMBER: Member = {
+  profileId: '00000000-0000-4000-8000-000000000012',
+  displayName: 'Борис',
+  role: 'member',
+};
+const VERA_MEMBER: Member = {
+  profileId: '00000000-0000-4000-8000-000000000013',
+  displayName: 'Вера',
+  role: 'member',
+};
+// Семья US1, US2: два admin (я и Галина) и member — у себя действия видны (FR-008 — T028).
+const TWO_ADMINS: Member[] = [ADMIN_SELF, GALINA, BORIS_MEMBER];
+
+interface PanelState {
+  members: Member[];
+  me: Me | null;
+}
+
+type MemberHandler = (
+  member: Member,
+  state: PanelState,
+  init: RequestInit | undefined,
+) => Response | Promise<Response>;
+
+interface PanelOptions {
+  members?: Member[];
+  me?: Me;
+  remove?: MemberHandler;
+  changeRole?: MemberHandler;
+}
+
+function removePath(member: Member): string {
+  return `/api/family/members/${member.profileId}`;
+}
+
+function rolePath(member: Member): string {
+  return `/api/family/members/${member.profileId}/role`;
+}
+
+// E-12 по умолчанию: участник удалён; себя — `me` больше нет (cookie недействительна).
+const removeOnServer: MemberHandler = (member, state) => {
+  state.members = state.members.filter((row) => row.profileId !== member.profileId);
+  if (state.me?.profile.id === member.profileId) state.me = null;
+  return new Response(null, { status: 204 });
+};
+
+// E-11 по умолчанию: роль из тела записана; своя — меняется и `me.role`.
+const changeRoleOnServer: MemberHandler = (member, state, init) => {
+  const { role } = JSON.parse(init?.body as string) as { role: Member['role'] };
+  const updated: Member = { ...member, role };
+  state.members = state.members.map((row) => (row.profileId === member.profileId ? updated : row));
+  if (state.me?.profile.id === member.profileId) state.me = { ...state.me, role };
+  return jsonResponse(200, updated);
+};
+
+function renderPanel({
+  members = TWO_ADMINS,
+  me = ME,
+  remove = removeOnServer,
+  changeRole = changeRoleOnServer,
+}: PanelOptions = {}) {
+  const state: PanelState = { members: [...members], me };
+  const handlers: FetchHandlers = {
+    'GET /api/me': () =>
+      state.me ? jsonResponse(200, state.me) : errorResponse(401, 'UNAUTHENTICATED'),
+    [MEMBERS_ROUTE]: () => jsonResponse(200, { members: state.members }),
+  };
+  for (const member of members) {
+    handlers[`DELETE ${removePath(member)}`] = (init) => remove(member, state, init);
+    handlers[`PUT ${rolePath(member)}`] = (init) => changeRole(member, state, init);
+    handlers[`POST ${resetPath(member)}`] = () => jsonResponse(201, RESET_LINK);
+  }
+  return { ...renderWithProviders(<TestRoutes />, { route: '/', handlers }), state };
+}
+
+function queryAction(item: HTMLElement, key: string): HTMLButtonElement | null {
+  return within(item).queryByRole<HTMLButtonElement>('button', { name: text('ru', key) });
+}
+
+async function findAction(member: Member, key: string): Promise<HTMLButtonElement> {
+  const item = await findMemberItem(member);
+  const button = queryAction(item, key);
+  if (!button) throw new Error(`Нет действия ${key} у ${member.displayName}`);
+  return button;
+}
+
+// Ключ с подстановкой `{{name}}` без типов i18next: тест пишется раньше ключа.
+function titleFor(key: string, name: string, language: Language = 'ru'): string {
+  return text(language, key).replace('{{name}}', name);
+}
+
+function meCalls(fetchMock: FetchMock): number {
+  return requestsTo(fetchMock, 'GET', '/api/me').length;
+}
+
+// Сообщение объявлено над списком участников (contracts/api.md, «Страницы web»).
+async function findAlertAboveList(message: string): Promise<void> {
+  const element = await findAlert(message);
+  const list = screen.queryByRole('list');
+  if (list) {
+    expect(element.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+}
+
+async function openRemoveDialog(member: Member) {
+  fireEvent.click(await findAction(member, ACTION_KEYS.remove));
+  return findDialog(titleFor('family.remove.confirmTitle', member.displayName));
+}
+
+function confirmIn(dialog: HTMLElement): void {
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: text('ru', 'family.remove.confirm') }),
+  );
+}
+
+function cancelIn(dialog: HTMLElement): void {
+  fireEvent.click(within(dialog).getByRole('button', { name: text('ru', 'family.remove.cancel') }));
+}
+
+describe('FamilyPage: удаление участника (F7 US1)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('T018 FR-040, C15: ключи удаления участника есть в ru и en; заголовок подставляет имя', () => {
+    for (const key of REMOVE_KEYS) {
+      expect(text('ru', key), key).toBeTruthy();
+      expect(text('en', key), key).toBeTruthy();
+    }
+    expect(text('ru', 'family.remove.confirmTitle')).toContain('{{name}}');
+    expect(text('en', 'family.remove.confirmTitle')).toContain('{{name}}');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T018 FR-010, FR-034, US1 сценарий 1: admin видит «Удалить» в строке каждого участника (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderPanel();
+
+      const items = await screen.findAllByRole('listitem');
+      expect(items).toHaveLength(TWO_ADMINS.length);
+      for (const item of items) {
+        const button = within(item).getByRole<HTMLButtonElement>('button', {
+          name: text(language, ACTION_KEYS.remove),
+        });
+        expect(button.disabled).toBe(false);
+      }
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(queryDialog()).toBeNull();
+    },
+  );
+
+  it('T018 FR-010, US1 сценарий 2: «Удалить» открывает диалог с именем участника и составом удаляемого; «Отмена» — запроса нет, участник в списке', async () => {
+    const { fetchMock } = renderPanel();
+
+    const dialog = await openRemoveDialog(BORIS_MEMBER);
+    expect(dialog.getAttribute('role')).toBe('alertdialog');
+    expect(within(dialog).getByText(text('ru', 'family.remove.confirmText'))).toBeDefined();
+
+    cancelIn(dialog);
+
+    await waitFor(() => {
+      expect(queryDialog()).toBeNull();
+    });
+    expect(writeRequests(fetchMock)).toEqual([]);
+    expect(await findMemberItem(BORIS_MEMBER)).toBeDefined();
+    expect(screen.getAllByRole('listitem')).toHaveLength(TWO_ADMINS.length);
+  });
+
+  it('T018 AC-7, FR-016, US1 сценарий 1: подтверждение — один DELETE /api/family/members/:profileId без тела, перезапрос E-4, участника нет в списке', async () => {
+    const { fetchMock } = renderPanel();
+
+    confirmIn(await openRemoveDialog(BORIS_MEMBER));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('listitem')).toHaveLength(TWO_ADMINS.length - 1);
+    });
+    expect(screen.queryByText(BORIS_MEMBER.displayName)).toBeNull();
+    const removed = requestsTo(fetchMock, 'DELETE', removePath(BORIS_MEMBER));
+    expect(removed).toHaveLength(1);
+    expectNoBody(removed[0]);
+    expect(writeRequests(fetchMock)).toEqual([`DELETE ${removePath(BORIS_MEMBER)}`]);
+    expect(membersCalls(fetchMock).length).toBeGreaterThanOrEqual(2);
+    expect(queryDialog()).toBeNull();
+  });
+
+  it('T018 FR-037: текст диалога один для любого участника — member и admin', async () => {
+    renderPanel();
+
+    const descriptions: string[] = [];
+    for (const member of [BORIS_MEMBER, GALINA]) {
+      const dialog = await openRemoveDialog(member);
+      descriptions.push(
+        within(dialog).getByText(text('ru', 'family.remove.confirmText')).textContent,
+      );
+      cancelIn(dialog);
+      await waitFor(() => {
+        expect(queryDialog()).toBeNull();
+      });
+    }
+    expect(descriptions[0]).toBe(descriptions[1]);
+  });
+
+  it('T018 AC-9, US1 сценарий 4: своя строка — заголовок confirmSelfTitle; после 204 — кэш очищен, me = null, язык браузера, переход на /login', async () => {
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['en-US', 'en']);
+    const { fetchMock, queryClient } = renderPanel();
+
+    fireEvent.click(await findAction(ADMIN_SELF, ACTION_KEYS.remove));
+    confirmIn(await findDialog(text('ru', 'family.remove.confirmSelfTitle')));
+
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    expect(requestsTo(fetchMock, 'DELETE', removePath(ADMIN_SELF))).toHaveLength(1);
+    await waitFor(() => {
+      expect(queryClient.getQueryData(meQueryKey) ?? null).toBeNull();
+    });
+    expect(queryClient.getQueryData(familyMembersQueryKey)).toBeUndefined();
+    await waitFor(() => {
+      expect(i18n.language).toBe('en');
+    });
+  });
+
+  it('T018 Edge Cases: ответ 404 (участник уже удалён) — errors.notFound и перезапрос E-4', async () => {
+    const { fetchMock } = renderPanel({
+      remove: (member, state) => {
+        state.members = state.members.filter((row) => row.profileId !== member.profileId);
+        return errorResponse(404, 'NOT_FOUND');
+      },
+    });
+
+    confirmIn(await openRemoveDialog(BORIS_MEMBER));
+
+    await findAlertAboveList(text('ru', 'errors.notFound'));
+    await waitFor(() => {
+      expect(membersCalls(fetchMock).length).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByText(BORIS_MEMBER.displayName)).toBeNull();
+    });
+  });
+
+  it('T018 contracts/api.md «Страницы web»: ответ 403 FORBIDDEN (актор снят с роли в другой вкладке) — errors.forbidden, перезапрос E-2 и E-4, диалог закрыт, действия admin скрыты', async () => {
+    const { fetchMock } = renderPanel({
+      remove: (_member, state) => {
+        if (state.me) state.me = { ...state.me, role: 'member' };
+        return errorResponse(403, 'FORBIDDEN');
+      },
+    });
+
+    await findMemberItem(BORIS_MEMBER);
+    const meBefore = meCalls(fetchMock);
+    const membersBefore = membersCalls(fetchMock).length;
+    confirmIn(await openRemoveDialog(BORIS_MEMBER));
+
+    await findAlertAboveList(text('ru', 'errors.forbidden'));
+    await waitFor(() => {
+      expect(meCalls(fetchMock)).toBeGreaterThan(meBefore);
+      expect(membersCalls(fetchMock).length).toBeGreaterThan(membersBefore);
+    });
+    expect(queryDialog()).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: text('ru', ACTION_KEYS.remove) })).toBeNull();
+    });
+  });
+
+  it('T018 FR-034: me — member: кнопок удаления нет ни в одной строке', async () => {
+    const { fetchMock } = renderPanel({ me: MEMBER_ME });
+
+    expect(await screen.findAllByRole('listitem')).toHaveLength(TWO_ADMINS.length);
+    expect(screen.queryByRole('button', { name: text('ru', ACTION_KEYS.remove) })).toBeNull();
+    expect(writeRequests(fetchMock)).toEqual([]);
+  });
+});
+
+describe('FamilyPage: смена роли (F7 US2)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T023 FR-040, C15, N-UX-04: ключи family.actions.makeAdmin и removeAdmin есть в ru и en и различаются', () => {
+    for (const key of [ACTION_KEYS.makeAdmin, ACTION_KEYS.removeAdmin]) {
+      expect(text('ru', key), key).not.toBe(text('en', key));
+    }
+    expect(text('ru', ACTION_KEYS.makeAdmin)).not.toBe(text('ru', ACTION_KEYS.removeAdmin));
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T023 FR-001, FR-034: admin видит «Назначить администратором» в строке member и «Снять роль администратора» в строке admin (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderPanel();
+
+      for (const member of TWO_ADMINS) {
+        const item = await findMemberItem(member);
+        const make = within(item).queryByRole('button', {
+          name: text(language, ACTION_KEYS.makeAdmin),
+        });
+        const drop = within(item).queryByRole('button', {
+          name: text(language, ACTION_KEYS.removeAdmin),
+        });
+        if (member.role === 'member') {
+          expect(make, member.displayName).not.toBeNull();
+          expect(drop, member.displayName).toBeNull();
+        } else {
+          expect(make, member.displayName).toBeNull();
+          expect(drop, member.displayName).not.toBeNull();
+        }
+      }
+    },
+  );
+
+  it('T023 AC-1, FR-001, R-11: «Назначить администратором» без диалога — один PUT …/role с телом { role: "admin" }, перезапрос E-4, подпись роли меняется', async () => {
+    const { fetchMock } = renderPanel();
+
+    fireEvent.click(await findAction(BORIS_MEMBER, ACTION_KEYS.makeAdmin));
+
+    expect(queryDialog()).toBeNull();
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'PUT', rolePath(BORIS_MEMBER))).toHaveLength(1);
+    });
+    expect(jsonBody(requestsTo(fetchMock, 'PUT', rolePath(BORIS_MEMBER))[0])).toEqual({
+      role: 'admin',
+    });
+    expect(writeRequests(fetchMock)).toEqual([`PUT ${rolePath(BORIS_MEMBER)}`]);
+    await waitFor(async () => {
+      const item = await findMemberItem(BORIS_MEMBER);
+      expect(within(item).getByText(text('ru', ROLE_KEYS.admin))).toBeDefined();
+      expect(queryAction(item, ACTION_KEYS.removeAdmin)).not.toBeNull();
+    });
+    expect(membersCalls(fetchMock).length).toBeGreaterThanOrEqual(2);
+    expect(queryDialog()).toBeNull();
+  });
+
+  it('T023 AC-2, FR-001: «Снять роль администратора» у другого admin — PUT { role: "member" }, подпись роли меняется', async () => {
+    const { fetchMock } = renderPanel();
+
+    fireEvent.click(await findAction(GALINA, ACTION_KEYS.removeAdmin));
+
+    await waitFor(async () => {
+      const item = await findMemberItem(GALINA);
+      expect(within(item).getByText(text('ru', ROLE_KEYS.member))).toBeDefined();
+    });
+    expect(jsonBody(requestsTo(fetchMock, 'PUT', rolePath(GALINA))[0])).toEqual({
+      role: 'member',
+    });
+  });
+
+  it('T023 AC-3, FR-004: снятие роли с себя — перезапрос E-2; после ответа me.role = "member" действия admin исчезают без перезагрузки', async () => {
+    const { fetchMock } = renderPanel();
+
+    await findMemberItem(ADMIN_SELF);
+    const meBefore = meCalls(fetchMock);
+    fireEvent.click(await findAction(ADMIN_SELF, ACTION_KEYS.removeAdmin));
+
+    await waitFor(() => {
+      expect(meCalls(fetchMock)).toBeGreaterThan(meBefore);
+    });
+    await waitFor(() => {
+      for (const key of [...Object.values(ACTION_KEYS), 'family.reset.action']) {
+        expect(screen.queryByRole('button', { name: text('ru', key) }), key).toBeNull();
+      }
+    });
+    expect(jsonBody(requestsTo(fetchMock, 'PUT', rolePath(ADMIN_SELF))[0])).toEqual({
+      role: 'member',
+    });
+    expect(screen.getAllByRole('listitem')).toHaveLength(TWO_ADMINS.length);
+  });
+
+  it('T023 Edge Cases: ответ 404 — errors.notFound и перезапрос E-4', async () => {
+    const { fetchMock } = renderPanel({
+      changeRole: (member, state) => {
+        state.members = state.members.filter((row) => row.profileId !== member.profileId);
+        return errorResponse(404, 'NOT_FOUND');
+      },
+    });
+
+    fireEvent.click(await findAction(BORIS_MEMBER, ACTION_KEYS.makeAdmin));
+
+    await findAlertAboveList(text('ru', 'errors.notFound'));
+    await waitFor(() => {
+      expect(membersCalls(fetchMock).length).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByText(BORIS_MEMBER.displayName)).toBeNull();
+    });
+  });
+
+  it('T023 contracts/api.md «Страницы web»: ответ 403 FORBIDDEN (актор снят с роли другим admin) — errors.forbidden, перезапрос E-2 и E-4, действия admin скрыты', async () => {
+    const { fetchMock } = renderPanel({
+      changeRole: (_member, state) => {
+        if (state.me) state.me = { ...state.me, role: 'member' };
+        return errorResponse(403, 'FORBIDDEN');
+      },
+    });
+
+    await findMemberItem(BORIS_MEMBER);
+    const meBefore = meCalls(fetchMock);
+    const membersBefore = membersCalls(fetchMock).length;
+    fireEvent.click(await findAction(BORIS_MEMBER, ACTION_KEYS.makeAdmin));
+
+    await findAlertAboveList(text('ru', 'errors.forbidden'));
+    await waitFor(() => {
+      expect(meCalls(fetchMock)).toBeGreaterThan(meBefore);
+      expect(membersCalls(fetchMock).length).toBeGreaterThan(membersBefore);
+    });
+    await waitFor(() => {
+      for (const key of Object.values(ACTION_KEYS)) {
+        expect(screen.queryByRole('button', { name: text('ru', key) }), key).toBeNull();
+      }
+    });
+  });
+
+  it('T023: во время запроса кнопка недоступна — повторного PUT нет', async () => {
+    const pending = deferredResponse();
+    const { fetchMock } = renderPanel({ changeRole: () => pending.promise });
+
+    const button = await findAction(BORIS_MEMBER, ACTION_KEYS.makeAdmin);
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'PUT', rolePath(BORIS_MEMBER))).toHaveLength(1);
+    });
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(writeRequests(fetchMock)).toHaveLength(1);
+
+    pending.resolve(jsonResponse(200, { ...BORIS_MEMBER, role: 'admin' }));
+    await waitFor(() => {
+      expect(membersCalls(fetchMock).length).toBeGreaterThanOrEqual(2);
+    });
+    expect(writeRequests(fetchMock)).toHaveLength(1);
+  });
+
+  it('T023 FR-034: me — member: кнопок смены роли нет', async () => {
+    renderPanel({ me: MEMBER_ME });
+
+    expect(await screen.findAllByRole('listitem')).toHaveLength(TWO_ADMINS.length);
+    for (const key of [ACTION_KEYS.makeAdmin, ACTION_KEYS.removeAdmin]) {
+      expect(screen.queryByRole('button', { name: text('ru', key) }), key).toBeNull();
+    }
+  });
+});
+
+describe('FamilyPage: последний admin (F7 US3)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T028 FR-008, US3 сценарий 3: единственный admin — в своей строке нет «Снять роль администратора» и «Удалить», в строках других участников действия есть', async () => {
+    renderPanel({ members: [ADMIN_SELF, BORIS_MEMBER, VERA_MEMBER] });
+
+    const own = await findMemberItem(ADMIN_SELF);
+    expect(queryAction(own, ACTION_KEYS.removeAdmin)).toBeNull();
+    expect(queryAction(own, ACTION_KEYS.remove)).toBeNull();
+    for (const member of [BORIS_MEMBER, VERA_MEMBER]) {
+      const item = await findMemberItem(member);
+      expect(queryAction(item, ACTION_KEYS.makeAdmin), member.displayName).not.toBeNull();
+      expect(queryAction(item, ACTION_KEYS.remove), member.displayName).not.toBeNull();
+    }
+  });
+
+  it('T028 FR-008: два admin — в своей строке оба действия есть', async () => {
+    renderPanel();
+
+    const own = await findMemberItem(ADMIN_SELF);
+    expect(queryAction(own, ACTION_KEYS.removeAdmin)).not.toBeNull();
+    expect(queryAction(own, ACTION_KEYS.remove)).not.toBeNull();
+  });
+
+  it('T028 FR-006, contracts/api.md «Страницы web»: ответ 409 LAST_ADMIN на E-11 — errors.lastAdmin над списком, перезапрос E-4', async () => {
+    const { fetchMock } = renderPanel({
+      changeRole: (_member, state) => {
+        // Второго admin сняли в другой вкладке: я — единственный admin.
+        state.members = state.members.map((row) =>
+          row.profileId === GALINA.profileId ? { ...row, role: 'member' } : row,
+        );
+        return errorResponse(409, 'LAST_ADMIN');
+      },
+    });
+
+    await findMemberItem(ADMIN_SELF);
+    const membersBefore = membersCalls(fetchMock).length;
+    fireEvent.click(await findAction(ADMIN_SELF, ACTION_KEYS.removeAdmin));
+
+    await findAlertAboveList(text('ru', 'errors.lastAdmin'));
+    await waitFor(() => {
+      expect(membersCalls(fetchMock).length).toBeGreaterThan(membersBefore);
+    });
+    // После перезапроса я — единственный admin: своих действий нет (FR-008).
+    await waitFor(() => {
+      const own = screen
+        .getAllByRole('listitem')
+        .find((item) => item.textContent.includes(ADMIN_SELF.displayName));
+      expect(own).toBeDefined();
+      if (!own) return;
+      expect(queryAction(own, ACTION_KEYS.removeAdmin)).toBeNull();
+      expect(queryAction(own, ACTION_KEYS.remove)).toBeNull();
+    });
+  });
+
+  it('T028 FR-006: ответ 409 LAST_ADMIN на E-12 — errors.lastAdmin над списком, перезапрос E-4, диалог удаления закрыт', async () => {
+    const { fetchMock } = renderPanel({ remove: () => errorResponse(409, 'LAST_ADMIN') });
+
+    await findMemberItem(ADMIN_SELF);
+    const membersBefore = membersCalls(fetchMock).length;
+    fireEvent.click(await findAction(ADMIN_SELF, ACTION_KEYS.remove));
+    confirmIn(await findDialog(text('ru', 'family.remove.confirmSelfTitle')));
+
+    await findAlertAboveList(text('ru', 'errors.lastAdmin'));
+    await waitFor(() => {
+      expect(membersCalls(fetchMock).length).toBeGreaterThan(membersBefore);
+    });
+    expect(queryDialog()).toBeNull();
+    expect(screen.queryByText(LOGIN)).toBeNull();
+  });
+
+  it.each([
+    ['E-11', 'removeAdmin'],
+    ['E-12', 'remove'],
+  ] as const)(
+    'T028 AC-6, contracts/api.md «Страницы web»: ответ 403 FORBIDDEN проигравшего гонки на %s — errors.forbidden, перезапрос E-2 и E-4, диалог закрыт',
+    async (_route, action) => {
+      const demoteMe: MemberHandler = (_member, state) => {
+        if (state.me) state.me = { ...state.me, role: 'member' };
+        state.members = state.members.map((row) =>
+          row.profileId === ADMIN_SELF.profileId ? { ...row, role: 'member' } : row,
+        );
+        return errorResponse(403, 'FORBIDDEN');
+      };
+      const { fetchMock } = renderPanel({ remove: demoteMe, changeRole: demoteMe });
+
+      await findMemberItem(GALINA);
+      const meBefore = meCalls(fetchMock);
+      const membersBefore = membersCalls(fetchMock).length;
+      if (action === 'remove') {
+        confirmIn(await openRemoveDialog(GALINA));
+      } else {
+        fireEvent.click(await findAction(GALINA, ACTION_KEYS.removeAdmin));
+      }
+
+      await findAlertAboveList(text('ru', 'errors.forbidden'));
+      await waitFor(() => {
+        expect(meCalls(fetchMock)).toBeGreaterThan(meBefore);
+        expect(membersCalls(fetchMock).length).toBeGreaterThan(membersBefore);
+      });
+      expect(queryDialog()).toBeNull();
+    },
+  );
+});
+
+// T033 · US4: member не видит действий admin (FR-034, FR-035; AC-18; docs/permissions.md,
+// «Семья»). Семья — два admin и member, `me` — этот member: его строка входит в список.
+describe('FamilyPage: права member (F7 US4)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T033 FR-034, FR-035, AC-18: me — member — ни в одной строке, включая свою, нет «Назначить администратором», «Снять роль администратора», «Удалить» и ссылки сброса пароля (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderPanel({ me: MEMBER_ME });
+
+      const items = await screen.findAllByRole('listitem');
+      expect(items).toHaveLength(TWO_ADMINS.length);
+      // Своя строка member в списке есть: проверка охватывает и её.
+      expect(MEMBER_ME.profile.id).toBe(BORIS_MEMBER.profileId);
+      expect(await findMemberItem(BORIS_MEMBER)).toBeDefined();
+
+      for (const item of items) {
+        for (const key of [...Object.values(ACTION_KEYS), 'family.reset.action']) {
+          expect(
+            within(item).queryByRole('button', { name: text(language, key) }),
+            `${key} в строке ${item.textContent}`,
+          ).toBeNull();
+        }
+        expect(within(item).queryAllByRole('button'), item.textContent).toHaveLength(0);
+      }
+      expect(queryDialog()).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+});
+
+// T048 · F7 US6: переименование семьи (specs/005-admin-panel: FR-028…FR-030, FR-034; contracts/api.md,
+// «Страницы web», «Ошибки полей формы», «Ключи i18n»; research.md, R-7, R-11, R-17). Форма — на `/`
+// только для admin; проверка `familyRenameInputSchema` до запроса; после `200` — перезапрос E-2.
+// Сервер-заглушка E-13 применяет схему контракта и меняет `me.family.name`. Данные вымышленные (C14).
+
+const RENAME_PATH = '/api/family';
+const RENAME_ROUTE = `PATCH ${RENAME_PATH}`;
+const RENAME_KEYS = [
+  'family.rename.label',
+  'family.rename.save',
+  'family.rename.saved',
+  'family.rename.errors.nameRequired',
+] as const;
+
+interface RenameState {
+  me: Me;
+}
+
+function renderRename(me: Me = ME, rename?: (state: RenameState, init?: RequestInit) => Response) {
+  const state: RenameState = { me };
+  const applyRename = (current: RenameState, init?: RequestInit): Response => {
+    const { name } = familyRenameInputSchema.parse(JSON.parse(init?.body as string));
+    current.me = { ...current.me, family: { ...current.me.family, name } };
+    return jsonResponse(200, current.me.family);
+  };
+  const handlers: FetchHandlers = {
+    'GET /api/me': () => jsonResponse(200, state.me),
+    [MEMBERS_ROUTE]: () => jsonResponse(200, { members: TWO_ADMINS }),
+    [RENAME_ROUTE]: (init) => (rename ?? applyRename)(state, init),
+  };
+  return { ...renderWithProviders(<TestRoutes />, { route: '/', handlers }), state };
+}
+
+async function findRenameInput(language: Language = 'ru'): Promise<HTMLInputElement> {
+  return findInput(text(language, 'family.rename.label'));
+}
+
+async function submitRename(value: string): Promise<HTMLInputElement> {
+  const input = await findRenameInput();
+  fireEvent.change(input, { target: { value } });
+  fireEvent.click(await findButton(text('ru', 'family.rename.save')));
+  return input;
+}
+
+describe('FamilyPage: переименование семьи (F7 US6)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('T048 FR-040, C15, N-UX-04: ключи family.rename.* есть в ru и en и различаются', () => {
+    for (const key of RENAME_KEYS) {
+      expect(text('ru', key), key).not.toBe(text('en', key));
+    }
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T048 FR-028, R-11: me — admin: поле с подписью family.rename.label заполнено me.family.name, кнопка family.rename.save; открытие страницы ничего не отправляет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRename();
+
+      const input = await findRenameInput(language);
+      expect(input.value).toBe(ME.family.name);
+      expect(input.getAttribute('aria-invalid')).not.toBe('true');
+      expect((await findButton(text(language, 'family.rename.save'))).disabled).toBe(false);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(screen.queryByText(text(language, 'family.rename.saved'))).toBeNull();
+    },
+  );
+
+  it('T048 AC-16, FR-028, FR-030: пробелы по краям обрезаются до запроса — один PATCH /api/family с телом { name }; после 200 — family.rename.saved, перезапрос E-2, новое название на странице', async () => {
+    const { fetchMock } = renderRename();
+    await findRenameInput();
+    await screen.findAllByRole('listitem');
+    const meBefore = requestsTo(fetchMock, 'GET', '/api/me').length;
+
+    await submitRename('  Семья Новая  ');
+
+    await findStatus(text('ru', 'family.rename.saved'));
+    const sent = requestsTo(fetchMock, 'PATCH', RENAME_PATH);
+    expect(sent).toHaveLength(1);
+    expect(jsonBody(sent[0])).toEqual({ name: 'Семья Новая' });
+    expect(writeRequests(fetchMock)).toEqual([RENAME_ROUTE]);
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/me').length).toBeGreaterThan(meBefore);
+    });
+    expect(await screen.findByText('Семья Новая')).toBeDefined();
+    expect(screen.queryByText(ME.family.name)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['только пробелы', 'family.rename.errors.nameRequired', '   '],
+    ['пустое', 'family.rename.errors.nameRequired', ''],
+    ['81 символ', 'errors.validation.too_big', 'Я'.repeat(81)],
+    ['управляющий символ U+0000', fieldErrorKey('invalid_format'), 'a\u0000b'],
+  ])(
+    'T048 AC-17, FR-029, R-17, «Ошибки полей формы»: %s → %s под полем, запроса нет',
+    async (_title, key, value) => {
+      const { fetchMock } = renderRename();
+
+      const input = await submitRename(value);
+
+      await waitFor(() => {
+        expect(fieldErrorText(input)).toBe(text('ru', key));
+      });
+      expect(requestsTo(fetchMock, 'PATCH', RENAME_PATH)).toHaveLength(0);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(screen.queryByText(text('ru', 'family.rename.saved'))).toBeNull();
+    },
+  );
+
+  it.each([
+    ['too_small', 'family.rename.errors.nameRequired'],
+    ['too_big', 'errors.validation.too_big'],
+    ['invalid_format', fieldErrorKey('invalid_format')],
+    ['invalid_type', fieldErrorKey('invalid_type')],
+  ])(
+    'T048 contracts/api.md «Ошибки полей формы»: ответ 400 с fields [{ name, %s }] → %s под полем',
+    async (code, key) => {
+      const { fetchMock } = renderRename(ME, () =>
+        errorResponse(400, 'VALIDATION_ERROR', [{ path: 'name', code }]),
+      );
+
+      const input = await submitRename('Семья Новая');
+
+      await waitFor(() => {
+        expect(fieldErrorText(input)).toBe(text('ru', key));
+      });
+      expect(requestsTo(fetchMock, 'PATCH', RENAME_PATH)).toHaveLength(1);
+      expect(screen.queryByText(text('ru', 'family.rename.saved'))).toBeNull();
+    },
+  );
+
+  it.each(['ru', 'en'] as const)(
+    'T048 FR-034: me — member: формы переименования нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRename(MEMBER_ME);
+
+      await findPageTitle(language);
+      await screen.findAllByRole('listitem');
+      expect(screen.queryByLabelText(text(language, 'family.rename.label'))).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: text(language, 'family.rename.save') }),
+      ).toBeNull();
+      expect(screen.queryAllByRole('textbox')).toHaveLength(0);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      // Название семьи member видит.
+      expect(screen.getByText(MEMBER_ME.family.name)).toBeDefined();
+    },
+  );
+});
+
+// F7 T068 · имена на входе (specs/005-admin-panel/spec.md US6 сценарии 3, 4, FR-043, Edge Cases;
+// contracts/api.md, «Имена на входе», «Ошибки полей формы»; research.md R-19). E-13: форма
+// проверяется `familyRenameInputSchema` до запроса; в теле — название после удаления и обрезки.
+describe('FamilyPage: переименование семьи, невидимые и управляющие символы (F7 T068, FR-043)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    [
+      'US6 сценарий 4: только U+200B U+2060 и пробел',
+      'family.rename.errors.nameRequired',
+      '\u200B\u2060 ',
+    ],
+    [
+      'R-19, Edge Cases: U+200B U+0000 — нулевой символ остаётся',
+      fieldErrorKey('invalid_format'),
+      '\u200B\u0000',
+    ],
+  ])('T068 FR-043, %s → %s под полем, запроса E-13 нет', async (_title, key, value) => {
+    const { fetchMock } = renderRename();
+
+    const input = await submitRename(value);
+
+    await waitFor(() => {
+      expect(fieldErrorText(input)).toBe(text('ru', key));
+    });
+    expect(requestsTo(fetchMock, 'PATCH', RENAME_PATH)).toHaveLength(0);
+    expect(writeRequests(fetchMock)).toEqual([]);
+    expect(screen.queryByText(text('ru', 'family.rename.saved'))).toBeNull();
+  });
+
+  it('T068 FR-043, US6 сценарий 3: «Семья{U+200B}» уходит в E-13 как { "name": "Семья" }', async () => {
+    const { fetchMock } = renderRename();
+
+    await submitRename('Семья\u200B');
+
+    await findStatus(text('ru', 'family.rename.saved'));
+    const sent = requestsTo(fetchMock, 'PATCH', RENAME_PATH);
+    expect(sent).toHaveLength(1);
+    expect(jsonBody(sent[0])).toEqual({ name: 'Семья' });
   });
 });

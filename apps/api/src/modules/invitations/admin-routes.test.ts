@@ -1,9 +1,10 @@
 import {
   errorEnvelopeSchema,
   invitationCreatedSchema,
-  invitationsResponseSchema,
+  invitationHistoryResponseSchema,
   type InvitationCreated,
-  type InvitationsResponse,
+  type InvitationHistoryItem,
+  type InvitationHistoryResponse,
   type MembersResponse,
 } from '@family-wishlist/shared';
 import { eq } from 'drizzle-orm';
@@ -34,6 +35,11 @@ import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 // contracts/api.md E-6, E-7, E-8, типы `Invitation` и `InvitationCreated`, «Общие правила»,
 // «Уточнения»; research.md R-2, R-3, R-7; data-model.md, `family_invitation` (состояния,
 // переходы, I-4, I-5); docs/permissions.md, «Семья» (N-SEC-01); docs/nfr.md N-SEC-02, N-SEC-06.
+// F7 T037 (specs/005-admin-panel/research.md, R-10; FR-041, C11): E-6 возвращает историю
+// приглашений вместо списка действующих. Каждое утверждение F1 «в списке только действующие» /
+// «исчезло из списка» заменено утверждением о записи истории в состоянии `used`, `revoked`,
+// `expired`; форма ответа — `invitationHistoryResponseSchema`. Проверки member → 403, E-7, E-8 —
+// без изменений.
 
 const MINUTE_MS = 60_000;
 const HOUR_SECONDS = 3600;
@@ -53,7 +59,17 @@ const NON_UUID_IDS = [
 const LONG_ID = 'a'.repeat(300);
 // R-2: 32 байта в base64url.
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-const INVITATION_KEYS = ['createdAt', 'expiresAt', 'id'];
+// Элемент истории E-6 (F7 contracts/api.md, «Типы», `InvitationHistoryItem`).
+const HISTORY_ITEM_KEYS = [
+  'createdAt',
+  'createdByName',
+  'expiresAt',
+  'id',
+  'revokedAt',
+  'status',
+  'usedAt',
+  'usedByName',
+];
 const CREATED_KEYS = ['createdAt', 'expiresAt', 'id', 'url'];
 // Фиктивный пароль только для тестов (C14).
 const PASSWORD = 'invitee-password-01';
@@ -142,19 +158,35 @@ function expectCreated(response: TestResponse): InvitationCreated {
   return body;
 }
 
-function expectList(response: TestResponse): InvitationsResponse {
+// F7 T037: ответ E-6 — история (`InvitationHistoryResponse`), а не список действующих F1.
+function expectList(response: TestResponse): InvitationHistoryResponse {
   expect(response.statusCode).toBe(200);
-  expect(invitationsResponseSchema.safeParse(response.json<unknown>()).success).toBe(true);
+  expect(invitationHistoryResponseSchema.safeParse(response.json<unknown>()).success).toBe(true);
 
-  const body = response.json<InvitationsResponse>();
+  const body = response.json<InvitationHistoryResponse>();
 
-  expect(Object.keys(body)).toEqual(['invitations']);
+  expect(Object.keys(body).sort()).toEqual(['invitations', 'nextCursor']);
   for (const item of body.invitations) {
-    // FR-038: в списке нет ни токена, ни ссылки.
-    expect(Object.keys(item).sort()).toEqual(INVITATION_KEYS);
+    // FR-038 F1, FR-024 F7: в записи истории нет ни токена, ни ссылки.
+    expect(Object.keys(item).sort()).toEqual(HISTORY_ITEM_KEYS);
   }
 
   return body;
+}
+
+// Состояние записи истории по id (F7 R-8).
+function statusOf(body: InvitationHistoryResponse, id: string): InvitationHistoryItem['status'] {
+  const item = body.invitations.find((candidate) => candidate.id === id);
+
+  expect(item, `нет записи ${id} в истории`).toBeDefined();
+  return item!.status;
+}
+
+function historyItem(body: InvitationHistoryResponse, id: string): InvitationHistoryItem {
+  const item = body.invitations.find((candidate) => candidate.id === id);
+
+  expect(item, `нет записи ${id} в истории`).toBeDefined();
+  return item!;
 }
 
 // Токен — фрагмент ссылки (R-3).
@@ -173,7 +205,7 @@ function toItem(invitation: TestInvitation): Item {
   };
 }
 
-function itemsOf(body: InvitationsResponse): Item[] {
+function itemsOf(body: InvitationHistoryResponse): Item[] {
   return body.invitations.map(({ id, createdAt, expiresAt }) => ({
     id,
     createdAt: Date.parse(createdAt),
@@ -396,8 +428,8 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
     );
   });
 
-  describe('E-6 GET /api/invitations — список действующих (FR-036…FR-038)', () => {
-    it('T048 US3 сценарий 9, permissions «Видеть список действующих приглашений» — admin ✅: 200, оба приглашения с датой создания и сроком, новые первыми', async () => {
+  describe('E-6 GET /api/invitations — история приглашений (FR-036…FR-038 F1; FR-041 F7)', () => {
+    it('T048 T037 US3 сценарий 9, permissions «Видеть историю приглашений» — admin ✅: 200, приглашения с датой создания и сроком, новые первыми', async () => {
       const { family, admin } = await createFamily(ctx);
       const now = Date.now();
       const older = await createInvitation(ctx, family, admin, {
@@ -415,25 +447,27 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
       expect(itemsOf(body)).toEqual([toItem(newest), toItem(middle), toItem(older)]);
     });
 
-    it('T048 FR-036: в списке только действующие — использованное, отозванное и истёкшее не входят', async () => {
+    it('T048 T037 FR-041 (заменяет FR-036 F1): в истории все приглашения — действующее active, использованное used, отозванное revoked, истёкшее expired', async () => {
       const { family, admin } = await createFamily(ctx);
       const joined = await addMember(ctx, family);
       const active = await createInvitation(ctx, family, admin);
-      const hidden = [
-        await createInvitation(ctx, family, admin, { state: 'expired' }),
-        await createInvitation(ctx, family, admin, { state: 'used', usedBy: joined }),
-        await createInvitation(ctx, family, admin, { state: 'revoked' }),
-      ];
+      const expired = await createInvitation(ctx, family, admin, { state: 'expired' });
+      const used = await createInvitation(ctx, family, admin, { state: 'used', usedBy: joined });
+      const revoked = await createInvitation(ctx, family, admin, { state: 'revoked' });
 
       const response = await list(ctx, { cookie: await sessionCookie(ctx, admin) });
+      const body = expectList(response);
 
-      expect(itemsOf(expectList(response))).toEqual([toItem(active)]);
-      for (const invitation of hidden) {
-        expect(response.body).not.toContain(invitation.id);
-      }
+      expect(itemsOf(body).sort((x, y) => x.id.localeCompare(y.id))).toEqual(
+        [active, expired, used, revoked].map(toItem).sort((x, y) => x.id.localeCompare(y.id)),
+      );
+      expect(statusOf(body, active.id)).toBe('active');
+      expect(statusOf(body, used.id)).toBe('used');
+      expect(statusOf(body, revoked.id)).toBe('revoked');
+      expect(statusOf(body, expired.id)).toBe('expired');
     });
 
-    it('T048 FR-036, Edge Cases: граница срока — истекающее через минуту в списке, истёкшее секунду назад — нет', async () => {
+    it('T048 T037 FR-041, FR-021 F7, Edge Cases: граница срока — истекающее через минуту — active, истёкшее секунду назад — expired', async () => {
       const { family, admin } = await createFamily(ctx);
       const now = Date.now();
       const alive = await createInvitation(ctx, family, admin, {
@@ -444,9 +478,11 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
       });
 
       const response = await list(ctx, { cookie: await sessionCookie(ctx, admin) });
+      const body = expectList(response);
 
-      expect(itemsOf(expectList(response))).toEqual([toItem(alive)]);
-      expect(response.body).not.toContain(expired.id);
+      expect(itemsOf(body)).toEqual([toItem(alive), toItem(expired)]);
+      expect(statusOf(body, alive.id)).toBe('active');
+      expect(statusOf(body, expired.id)).toBe('expired');
     });
 
     it('T048 FR-038, C14, I-4: в списке нет токена, его хеша, ссылки и идентификаторов семьи и автора', async () => {
@@ -476,7 +512,7 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
       expect(response.body).not.toMatch(/url|token|hash|invite#|\/invite/i);
     });
 
-    it('T048 FR-036: созданное через E-7 приглашение появляется в списке с теми же id, createdAt и expiresAt; последнее созданное — первым', async () => {
+    it('T048 T037 FR-041: созданное через E-7 приглашение появляется в истории с теми же id, createdAt и expiresAt; последнее созданное — первым', async () => {
       const { admin } = await createFamily(ctx);
       const cookie = await sessionCookie(ctx, admin);
 
@@ -494,15 +530,16 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
       );
     });
 
-    it('T048 FR-036: приглашений нет → 200 { invitations: [] }', async () => {
+    it('T048 T037 FR-041, FR-027 F7: приглашений нет → 200 { invitations: [], nextCursor: null }', async () => {
       const { admin } = await createFamily(ctx);
 
       const response = await list(ctx, { cookie: await sessionCookie(ctx, admin) });
 
       expect(itemsOf(expectList(response))).toEqual([]);
+      expect(response.json<unknown>()).toEqual({ invitations: [], nextCursor: null });
     });
 
-    it('T048 Edge Cases, FR-036: принятое приглашение исчезает из списка', async () => {
+    it('T048 T037 Edge Cases, FR-041 (заменяет «принятое исчезает» F1): принятое приглашение остаётся в истории в состоянии used с именем вступившего', async () => {
       const { family, admin } = await createFamily(ctx);
       const cookie = await sessionCookie(ctx, admin);
       const kept = await createInvitation(ctx, family, admin, {
@@ -513,10 +550,18 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
       expect(expectList(await list(ctx, { cookie })).invitations).toHaveLength(2);
       expect((await accept(ctx, taken.token)).statusCode).toBe(201);
 
-      expect(itemsOf(expectList(await list(ctx, { cookie })))).toEqual([toItem(kept)]);
+      const body = expectList(await list(ctx, { cookie }));
+
+      expect(itemsOf(body)).toEqual([toItem(taken), toItem(kept)]);
+      expect(historyItem(body, taken.id)).toMatchObject({
+        status: 'used',
+        usedByName: 'Приглашённый',
+        revokedAt: null,
+      });
+      expect(statusOf(body, kept.id)).toBe('active');
     });
 
-    it('T048 US3 сценарий 10, FR-037, permissions «Видеть список действующих приглашений» — member ❌: 403 FORBIDDEN, приглашений в ответе нет', async () => {
+    it('T048 US3 сценарий 10, FR-037, permissions «Видеть историю приглашений» — member ❌: 403 FORBIDDEN, приглашений в ответе нет', async () => {
       const { family, admin } = await createFamily(ctx);
       const member = await addMember(ctx, family);
       const invitation = await createInvitation(ctx, family, admin);
@@ -575,7 +620,7 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
       expect(response.body).not.toContain(ofB.id);
     });
 
-    it('T048 FR-036: чтение списка не меняет приглашения', async () => {
+    it('T048 T037 FR-041: чтение истории не меняет приглашения', async () => {
       const { family, admin } = await createFamily(ctx);
       const cookie = await sessionCookie(ctx, admin);
 
@@ -590,7 +635,7 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
   });
 
   describe('E-8 DELETE /api/invitations/:id — отзыв (FR-011)', () => {
-    it('T048 US3 сценарий 4, FR-011, permissions «отозвать приглашение» — admin ✅: 204 без тела, revoked_at заполнен, приглашение исчезает из списка', async () => {
+    it('T048 T037 US3 сценарий 4, FR-011, permissions «Отозвать приглашение из истории» — admin ✅: 204 без тела, revoked_at заполнен, в истории приглашение revoked', async () => {
       const { family, admin } = await createFamily(ctx);
       const cookie = await sessionCookie(ctx, admin);
       const kept = await createInvitation(ctx, family, admin, {
@@ -616,7 +661,14 @@ describe('T048 E-6, E-7, E-8 приглашения: роуты admin', () => {
         expiresAt: target.expiresAt,
       });
       expect((await rowOf(ctx, kept.id))[0]).toMatchObject({ revokedAt: null, usedAt: null });
-      expect(itemsOf(expectList(await list(ctx, { cookie })))).toEqual([toItem(kept)]);
+      const body = expectList(await list(ctx, { cookie }));
+
+      expect(itemsOf(body)).toEqual([toItem(target), toItem(kept)]);
+      expect(historyItem(body, target.id)).toMatchObject({
+        status: 'revoked',
+        revokedAt: row!.revokedAt!.toISOString(),
+      });
+      expect(statusOf(body, kept.id)).toBe('active');
     });
 
     it('T048 FR-011, N-SEC-06: отозванная ссылка перестаёт работать сразу — E-9 и E-10 → 410, аккаунт не создан', async () => {

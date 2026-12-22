@@ -5,19 +5,26 @@ import {
   type MembersResponse,
   type PasswordResetLink,
 } from '@family-wishlist/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 
 import { apiFetch } from '../api/client';
+import { useChangeRole, useRemoveMember } from '../api/family';
 import { familyMembersQueryKey } from '../api/query-keys';
+import { endSession } from '../auth/session-cache';
 import { useMe } from '../auth/use-me';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DateTime } from '../components/DateTime';
 import { SecretLinkPanel } from '../components/SecretLinkPanel';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+import { FamilyRenameForm } from './FamilyRenameForm';
 
 // FR-030, E-4 `GET /api/family/members`; User Story 4, E-5
 // `POST /api/family/members/:profileId/password-reset` (contracts/api.md).
+// F7: E-11 смена роли, E-12 удаление участника (specs/005-admin-panel/contracts/api.md,
+// «Страницы web»; research.md, R-11).
 
 async function fetchMembers(): Promise<MembersResponse> {
   return membersResponseSchema.parse(await apiFetch<unknown>('/api/family/members'));
@@ -42,7 +49,78 @@ export function FamilyPage() {
   // Кнопка, выпустившая ссылку: на неё возвращается фокус после закрытия панели.
   const issuedBy = useRef<HTMLButtonElement | null>(null);
 
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const changeRole = useChangeRole();
+  const removeMember = useRemoveMember();
+  // Участник, удаление которого ждёт подтверждения (FR-010).
+  const [removing, setRemoving] = useState<Member | null>(null);
+  // Ошибка E-11 или E-12 — над списком (contracts/api.md F7, «Страницы web»).
+  const [actionError, setActionError] = useState<ErrorMessageKey | null>(null);
+  // Защита от повторного E-11 или E-12 до перерисовки кнопки.
+  const actionInFlight = useRef(false);
+  // Строка удалённого участника исчезает вместе с кнопкой, открывшей диалог: фокус — на заголовок.
+  const membersHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterDialog = useRef<HTMLElement | null>(null);
+
   const isAdmin = me?.role === 'admin';
+  const actionBusy = changeRole.isPending || removeMember.isPending;
+  // FR-008: единственный admin не видит у себя «Снять роль администратора» и «Удалить».
+  // Число admin — по ответу E-4, свой профиль — `Me.profile.id`.
+  const adminCount = members.data?.members.filter((member) => member.role === 'admin').length ?? 0;
+
+  function canDropSelf(member: Member): boolean {
+    return member.profileId !== me?.profile.id || adminCount > 1;
+  }
+
+  function startAction(): boolean {
+    if (actionInFlight.current) return false;
+    actionInFlight.current = true;
+    setActionError(null);
+    return true;
+  }
+
+  function finishAction(error?: unknown) {
+    actionInFlight.current = false;
+    if (error !== undefined) setActionError(errorMessageKey(error));
+  }
+
+  // E-11 без подтверждения: действие обратимо (R-11).
+  function handleChangeRole(member: Member) {
+    if (!startAction()) return;
+    changeRole.mutate(
+      { profileId: member.profileId, role: member.role === 'admin' ? 'member' : 'admin' },
+      {
+        onSuccess: () => {
+          finishAction();
+        },
+        onError: (error) => {
+          finishAction(error);
+        },
+      },
+    );
+  }
+
+  function handleRemove(member: Member) {
+    if (!startAction()) return;
+    const self = member.profileId === me?.profile.id;
+    removeMember.mutate(member.profileId, {
+      onSuccess: () => {
+        if (self) {
+          // AC-9: как выход B-2 F1 — кэш, `me` = null, язык браузера, `/login`.
+          void endSession(queryClient).then(() => navigate('/login', { replace: true }));
+          return;
+        }
+        actionInFlight.current = false;
+        focusAfterDialog.current = membersHeading.current;
+        setRemoving(null);
+      },
+      onError: (error) => {
+        finishAction(error);
+        setRemoving(null);
+      },
+    });
+  }
 
   async function handleIssue(member: Member, button: HTMLButtonElement) {
     if (inFlight.current) return;
@@ -69,11 +147,20 @@ export function FamilyPage() {
     <main className="page">
       <h1>{t('family.title')}</h1>
       {me && <p className="family-name">{me.family.name}</p>}
-      <h2>{t('family.membersTitle')}</h2>
+      {/* F7 US6: переименование — только admin (FR-034). */}
+      {me && isAdmin && <FamilyRenameForm currentName={me.family.name} />}
+      <h2 ref={membersHeading} tabIndex={-1}>
+        {t('family.membersTitle')}
+      </h2>
       {members.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {members.status === 'error' && (
         <p role="alert" className="form-error">
           {t('errors.generic')}
+        </p>
+      )}
+      {actionError && (
+        <p role="alert" className="form-error">
+          {t(actionError)}
         </p>
       )}
       {members.status === 'success' && (
@@ -89,16 +176,56 @@ export function FamilyPage() {
                   <span className="member-role">{t(`family.roles.${member.role}`)}</span>
                 </div>
                 {isAdmin && (
-                  <button
-                    type="button"
-                    disabled={issuing}
-                    aria-describedby={nameId}
-                    onClick={(event) => {
-                      void handleIssue(member, event.currentTarget);
-                    }}
-                  >
-                    {t('family.reset.action')}
-                  </button>
+                  <div className="button-row member-actions">
+                    {member.role === 'member' && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        aria-describedby={nameId}
+                        onClick={() => {
+                          handleChangeRole(member);
+                        }}
+                      >
+                        {t('family.actions.makeAdmin')}
+                      </button>
+                    )}
+                    {member.role === 'admin' && canDropSelf(member) && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        aria-describedby={nameId}
+                        onClick={() => {
+                          handleChangeRole(member);
+                        }}
+                      >
+                        {t('family.actions.removeAdmin')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={issuing}
+                      aria-describedby={nameId}
+                      onClick={(event) => {
+                        void handleIssue(member, event.currentTarget);
+                      }}
+                    >
+                      {t('family.reset.action')}
+                    </button>
+                    {canDropSelf(member) && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        aria-describedby={nameId}
+                        onClick={() => {
+                          focusAfterDialog.current = null;
+                          setActionError(null);
+                          setRemoving(member);
+                        }}
+                      >
+                        {t('family.actions.remove')}
+                      </button>
+                    )}
+                  </div>
                 )}
               </li>
             );
@@ -109,6 +236,27 @@ export function FamilyPage() {
         <p role="alert" className="form-error">
           {t(resetError)}
         </p>
+      )}
+      {removing && (
+        <ConfirmDialog
+          title={
+            removing.profileId === me?.profile.id
+              ? t('family.remove.confirmSelfTitle')
+              : t('family.remove.confirmTitle', { name: removing.displayName })
+          }
+          confirmLabel={t('family.remove.confirm')}
+          cancelLabel={t('family.remove.cancel')}
+          busy={removeMember.isPending}
+          restoreFocusTo={focusAfterDialog}
+          onConfirm={() => {
+            handleRemove(removing);
+          }}
+          onCancel={() => {
+            if (!removeMember.isPending) setRemoving(null);
+          }}
+        >
+          <p>{t('family.remove.confirmText')}</p>
+        </ConfirmDialog>
       )}
       {resetLink && (
         <SecretLinkPanel

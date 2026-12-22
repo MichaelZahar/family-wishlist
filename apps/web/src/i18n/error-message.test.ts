@@ -24,6 +24,8 @@ const KEY_BY_CODE: Record<ErrorCode, string> = {
   // F4: specs/003-wishlists/contracts/api.md, «Коды ошибок конверта».
   WISHLIST_LIMIT_REACHED: 'errors.wishlistLimitReached',
   EVENT_LIMIT_REACHED: 'errors.eventLimitReached',
+  // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок».
+  LAST_ADMIN: 'errors.lastAdmin',
 };
 
 const FIELD_CODES_WITH_OWN_KEY = ['too_small', 'too_big', 'invalid_format'] as const;
@@ -69,6 +71,21 @@ describe('errorMessageKey', () => {
       expect(errorMessageKey(await apiErrorFor(status, code))).toBe(key);
     },
   );
+
+  it('F7 T013 «Коды ошибок»: ApiError 409 LAST_ADMIN → ключ errors.lastAdmin', async () => {
+    expect(errorMessageKey(await apiErrorFor(409, 'LAST_ADMIN'))).toBe('errors.lastAdmin');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F7 T013 C15: ключ errors.lastAdmin есть в локали %s и не пуст',
+    (language) => {
+      expect(translation(language, 'errors.lastAdmin')?.trim()).toBeTruthy();
+    },
+  );
+
+  it('F7 T013 C15: тексты errors.lastAdmin в ru и en различаются', () => {
+    expect(translation('ru', 'errors.lastAdmin')).not.toBe(translation('en', 'errors.lastAdmin'));
+  });
 
   it('T024: ApiError с кодом UNKNOWN → errors.generic', async () => {
     vi.stubGlobal(

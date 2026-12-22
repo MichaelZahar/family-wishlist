@@ -1064,3 +1064,54 @@ describe('F5 T059 E-1: невидимые символы в отображаем
     },
   );
 });
+
+// T067. Источник: specs/005-admin-panel/spec.md FR-043, FR-044, SC-012, Edge Cases;
+// contracts/api.md, «Имена на входе», «Примеры ошибок валидации» (E-1); research.md R-19.
+describe('T067 E-1: невидимые символы в названии семьи и управляющие в имени (FR-043, FR-044)', () => {
+  let ctx: TestApp;
+  const reportError = vi.fn<(error: unknown) => void>();
+
+  beforeAll(async () => {
+    ctx = await createTestApp({}, { reportError });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    reportError.mockClear();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it('T067 FR-043: familyName "Семья U+200B" → 201, название "Семья" в Me и в БД', async () => {
+    const me = expectCreated(await register(ctx, validBody({ familyName: 'Семья\u200B' })));
+
+    expect(me.family.name).toBe('Семья');
+    const [familyRow] = await ctx.db.select().from(organization);
+    expect(familyRow?.name).toBe('Семья');
+  });
+
+  it('T067 FR-043, contracts «Примеры ошибок валидации»: familyName "U+FEFF U+200B" → 400 [{ familyName, too_small }], ничего не создано', async () => {
+    const response = await register(ctx, validBody({ familyName: '\uFEFF\u200B' }));
+
+    expectEnvelope(response, 400, 'VALIDATION_ERROR');
+    expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+      { path: 'familyName', code: 'too_small' },
+    ]);
+    expect(await rowCounts(ctx.db)).toEqual(EMPTY_DB);
+  });
+
+  it('T067 FR-044, SC-012: displayName "a U+0000 b" → 400 [{ displayName, invalid_format }], не 500; пользователя, семьи и профиля нет, reportError не вызван', async () => {
+    const response = await register(ctx, validBody({ displayName: 'a\u0000b' }));
+
+    expectEnvelope(response, 400, 'VALIDATION_ERROR');
+    expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+      { path: 'displayName', code: 'invalid_format' },
+    ]);
+    expect(setCookies(response)).toEqual([]);
+    expect(await rowCounts(ctx.db)).toEqual(EMPTY_DB);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+});

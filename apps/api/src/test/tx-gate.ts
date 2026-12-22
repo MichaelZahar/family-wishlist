@@ -18,6 +18,9 @@ export type TxGatePoint = 'first-query' | 'commit';
 export type TxGate = {
   // Транзакция остановлена в точке.
   readonly paused: Promise<void>;
+  // Соединение остановленной транзакции: держатель блокировок для `waitUntilBlockedBy`
+  // (`lock-wait.ts`). Запрос через него идёт внутри остановленной транзакции, мимо паузы.
+  readonly client: Promise<pg.PoolClient>;
   // Продолжить остановленную транзакцию.
   release(): void;
   // Снять подмену: `connect` пула и `query` обёрнутых соединений — исходные.
@@ -44,11 +47,12 @@ export function pauseTransaction(
   const wrapped: { client: pg.PoolClient; query: Query }[] = [];
 
   let armed = true;
-  let markPaused!: () => void;
+  let markPaused!: (client: pg.PoolClient) => void;
   let release!: () => void;
-  const paused = new Promise<void>((resolve) => {
+  const pausedClient = new Promise<pg.PoolClient>((resolve) => {
     markPaused = resolve;
   });
+  const paused = pausedClient.then(() => undefined);
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -73,7 +77,7 @@ export function pauseTransaction(
         inTx = false;
         if (pause) {
           armed = false;
-          markPaused();
+          markPaused(client);
           return gate.then(run);
         }
         return run();
@@ -83,7 +87,7 @@ export function pauseTransaction(
         matched = true;
         if (at === 'first-query' && first) {
           armed = false;
-          markPaused();
+          markPaused(client);
           return gate.then(run);
         }
       }
@@ -102,6 +106,7 @@ export function pauseTransaction(
 
   return {
     paused,
+    client: pausedClient,
     release,
     restore() {
       release();

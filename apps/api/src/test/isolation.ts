@@ -85,6 +85,10 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
   },
   // F5 SH-2 · specs/006-wishlist-access/tasks.md T021, T026.
   { route: 'GET /api/shared-wishlists/:wishlistId', test: 'modules/shared-wishlists/get.test.ts' },
+  // F7 E-11 · specs/005-admin-panel/tasks.md T022, T024.
+  { route: 'PUT /api/family/members/:profileId/role', test: 'modules/family/role.test.ts' },
+  // F7 E-12 · specs/005-admin-panel/tasks.md T017, T019.
+  { route: 'DELETE /api/family/members/:profileId', test: 'modules/family/remove.test.ts' },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

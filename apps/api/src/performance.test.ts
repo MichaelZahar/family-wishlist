@@ -2,11 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 import {
+  EVENT_LIMIT,
+  INVITATION_HISTORY_PAGE_SIZE,
   SHARED_WISHLISTS_PAGE_SIZE,
   WISH_POOL_PAGE_SIZE,
   WISHLIST_LIMIT,
   WISHLIST_WISHES_PAGE_SIZE,
   type EventsResponse,
+  type InvitationHistoryResponse,
+  type MembersResponse,
   type ShareLinkCreated,
   type SharedWishlistPage,
   type SharedWishlistsResponse,
@@ -36,6 +40,7 @@ import {
   addMember,
   createFamily,
   createInvitation,
+  INVITATION_TTL_MS,
   resetDb,
   sessionCookie,
   type TestFamily,
@@ -1874,6 +1879,378 @@ describe('F5 T069 время ответа доступа L-11…L-15, «Откр
           ),
         );
       expect(active?.value).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F7 T056. Источник: specs/005-admin-panel/tasks.md T056; research.md R-16; spec.md SC-009;
+// docs/nfr.md N-PERF-01 (чтение p95 ≤ 300 мс, запись ≤ 500 мс). Масштаб: 10 семей по 30 участников
+// и 300 приглашений; в каждой семье 5 admin — акторы замеров, 5 участников — цели E-12 (у каждого
+// 500 желаний, 50 вишлистов по 50 желаний, 50 событий), 5 участников — цели E-11. Профили и
+// приглашения — фабриками, данные целей E-12 — пачками многострочных INSERT вне замера, затем
+// `ANALYZE`. Методика — как у T077: 50 одновременных запросов через `app.inject`, p95 — метод
+// ближайшего ранга. E-11, E-12, E-13 одной семьи идут по очереди под блокировкой строки семьи
+// (R-4, R-7): по 5 запросов на семью ждут друг друга, ожидание входит в замер. Цели замеров
+// не пересекаются: порядок тестов не важен.
+
+const ADMIN_FAMILIES = 10;
+const ADMIN_MEMBERS_PER_FAMILY = 30;
+const ADMIN_INVITATIONS_PER_FAMILY = 300;
+const ADMINS_PER_FAMILY = CONCURRENT / ADMIN_FAMILIES;
+const REMOVED_WISHES = 500;
+const REMOVED_ITEMS_PER_WISHLIST = 50;
+const ADMIN_BASE_MS = Date.parse('2026-03-01T00:00:00.000Z');
+// Фиктивный пароль только для тестов (C14).
+const ADMIN_PASSWORD = 'perf-admin-password-0001';
+
+type AdminFamily = {
+  family: TestFamily;
+  admins: { user: TestUser; cookie: string }[];
+  removeTargets: TestUser[];
+  roleTargets: TestUser[];
+};
+
+describe('F7 T056 время ответа панели администратора E-4, E-6, E-11…E-13 (R-16, SC-009; N-PERF-01)', () => {
+  let ctx: TestApp;
+  const families: AdminFamily[] = [];
+  // Участников, удалённых замером E-12, в каждой семье: E-4 сверяет число записей.
+  let removedPerFamily = 0;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    const wishRows: (typeof wish.$inferInsert)[] = [];
+    const wishlistRows: (typeof wishlist.$inferInsert)[] = [];
+    const itemRows: (typeof wishlistItem.$inferInsert)[] = [];
+    const eventRows: (typeof event.$inferInsert)[] = [];
+
+    for (let index = 0; index < ADMIN_FAMILIES; index += 1) {
+      const { family, admin } = await createFamily(ctx, { admin: { password: ADMIN_PASSWORD } });
+      const admins = [admin];
+      const removeTargets: TestUser[] = [];
+      const roleTargets: TestUser[] = [];
+      const others: TestUser[] = [];
+
+      for (let seat = 1; seat < ADMINS_PER_FAMILY; seat += 1) {
+        admins.push(await addMember(ctx, family, { password: ADMIN_PASSWORD, role: 'admin' }));
+      }
+      for (let seat = 0; seat < ADMINS_PER_FAMILY; seat += 1) {
+        removeTargets.push(await addMember(ctx, family, { password: ADMIN_PASSWORD }));
+        roleTargets.push(await addMember(ctx, family, { password: ADMIN_PASSWORD }));
+      }
+      while (
+        admins.length + removeTargets.length + roleTargets.length + others.length <
+        ADMIN_MEMBERS_PER_FAMILY
+      ) {
+        others.push(await addMember(ctx, family, { password: ADMIN_PASSWORD }));
+      }
+      // История: 300 приглашений всех четырёх состояний от admin семьи, разное время создания.
+      const states = ['active', 'used', 'revoked', 'expired'] as const;
+      for (let number = 0; number < ADMIN_INVITATIONS_PER_FAMILY; number += 1) {
+        const state = states[number % states.length] ?? 'active';
+        const ageMs = (number + 1) * 60_000 + (state === 'expired' ? INVITATION_TTL_MS : 0);
+
+        await createInvitation(ctx, family, admins[number % admins.length] ?? admin, {
+          state,
+          createdAt: new Date(Date.now() - ageMs),
+          ...(state === 'used' ? { usedBy: others[number % others.length] ?? admin } : {}),
+        });
+      }
+
+      // Цели E-12: 500 желаний, 50 вишлистов по 50 желаний (вишлист i — событие i), 50 событий.
+      for (const target of removeTargets) {
+        const wishIds = Array.from({ length: REMOVED_WISHES }, () => randomUUID());
+        const events = Array.from({ length: EVENT_LIMIT }, () => randomUUID());
+
+        wishIds.forEach((id, number) => {
+          wishRows.push({ id, ...wishRow(family, target.profileId, number) });
+        });
+        events.forEach((id, number) => {
+          eventRows.push({
+            id,
+            familyId: family.id,
+            profileId: target.profileId,
+            type: 'custom',
+            title: `Perf admin event ${number}`,
+            date: '2099-06-15',
+            yearly: false,
+            createdAt: new Date(ADMIN_BASE_MS + number * 60_000),
+          });
+        });
+        for (let number = 0; number < WISHLIST_LIMIT; number += 1) {
+          const id = randomUUID();
+          const offset =
+            (number % (REMOVED_WISHES / REMOVED_ITEMS_PER_WISHLIST)) * REMOVED_ITEMS_PER_WISHLIST;
+
+          wishlistRows.push({
+            id,
+            familyId: family.id,
+            ownerProfileId: target.profileId,
+            title: `Perf admin wishlist ${number}`,
+            eventId: events[number] ?? null,
+            createdAt: new Date(ADMIN_BASE_MS + number * 60_000),
+          });
+          wishIds.slice(offset, offset + REMOVED_ITEMS_PER_WISHLIST).forEach((wishId, position) => {
+            itemRows.push({ wishlistId: id, wishId, familyId: family.id, position: position + 1 });
+          });
+        }
+      }
+
+      families.push({
+        family,
+        admins: await Promise.all(
+          admins.map(async (user) => ({ user, cookie: await sessionCookie(ctx, user) })),
+        ),
+        removeTargets,
+        roleTargets,
+      });
+    }
+    const profilesMs = performance.now() - startedAt;
+
+    const insertStartedAt = performance.now();
+    const insertAll = async <T>(rows: T[], insert: (batch: T[]) => Promise<unknown>) => {
+      for (let offset = 0; offset < rows.length; offset += LIST_INSERT_BATCH) {
+        await insert(rows.slice(offset, offset + LIST_INSERT_BATCH));
+      }
+    };
+    await insertAll(wishRows, (batch) => ctx.db.insert(wish).values(batch));
+    await insertAll(eventRows, (batch) => ctx.db.insert(event).values(batch));
+    await insertAll(wishlistRows, (batch) => ctx.db.insert(wishlist).values(batch));
+    await insertAll(itemRows, (batch) => ctx.db.insert(wishlistItem).values(batch));
+    for (const table of ['wish', 'event', 'wishlist', 'wishlist_item', 'family_invitation']) {
+      await ctx.db.execute(sql`ANALYZE ${sql.identifier(table)}`);
+    }
+    const insertMs = performance.now() - insertStartedAt;
+
+    const [items] = await ctx.db.select({ value: count() }).from(wishlistItem);
+    expect(items?.value).toBe(
+      ADMIN_FAMILIES * ADMINS_PER_FAMILY * WISHLIST_LIMIT * REMOVED_ITEMS_PER_WISHLIST,
+    );
+
+    console.info(
+      `T056 заполнение: ${ADMIN_FAMILIES * ADMIN_MEMBERS_PER_FAMILY} профилей и ` +
+        `${ADMIN_FAMILIES * ADMIN_INVITATIONS_PER_FAMILY} приглашений за ${Math.round(profilesMs)} мс; ` +
+        `${wishRows.length} желаний, ${wishlistRows.length} вишлистов, ${itemRows.length} строк состава, ` +
+        `${eventRows.length} событий пачками по ${LIST_INSERT_BATCH} и ANALYZE за ${Math.round(insertMs)} мс`,
+    );
+
+    // Прогрев вне замера — отдельной семьёй: соединения пула, кэш сессий, планы запросов.
+    const warmUp = await createFamily(ctx, { admin: { password: ADMIN_PASSWORD } });
+    const warmMember = await addMember(ctx, warmUp.family, { password: ADMIN_PASSWORD });
+    const warmRemoved = await addMember(ctx, warmUp.family, { password: ADMIN_PASSWORD });
+    const warmCookie = await sessionCookie(ctx, warmUp.admin);
+    await createInvitation(ctx, warmUp.family, warmUp.admin);
+    const warm = async (
+      method: 'GET' | 'PUT' | 'PATCH' | 'DELETE',
+      url: string,
+      status: number,
+      payload?: object,
+    ) => {
+      expect((await request(warmCookie, method, url, payload)).statusCode).toBe(status);
+    };
+    await warm('GET', '/api/invitations', 200);
+    await warm('GET', '/api/family/members', 200);
+    await warm('PUT', `/api/family/members/${warmMember.profileId}/role`, 200, { role: 'admin' });
+    await warm('PATCH', '/api/family', 200, { name: 'Perf warm-up' });
+    await warm('DELETE', `/api/family/members/${warmRemoved.profileId}`, 204);
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function request(
+    cookie: string,
+    method: 'GET' | 'PUT' | 'PATCH' | 'DELETE',
+    url: string,
+    payload?: object,
+  ): Promise<TestResponse> {
+    return ctx.app.inject({
+      method,
+      url,
+      headers: { cookie, ...(method === 'GET' ? {} : { origin: ctx.config.appUrl }) },
+      ...(payload === undefined ? {} : { payload }),
+    });
+  }
+
+  // 50 акторов: 5 admin каждой из 10 семей; `target` — цель актора в его семье.
+  function actors() {
+    return families.flatMap((family) =>
+      family.admins.map((admin, seat) => ({ family, cookie: admin.cookie, seat })),
+    );
+  }
+
+  // Замер: 50 одновременных запросов, все со статусом `status`, p95 ≤ `limit`.
+  async function measure(
+    title: string,
+    requests: (() => Promise<TestResponse>)[],
+    status: number,
+    limit: number,
+  ): Promise<TestResponse[]> {
+    expect(requests).toHaveLength(CONCURRENT);
+    const results = await Promise.all(
+      requests.map(async (send) => {
+        const startedAt = performance.now();
+        const response = await send();
+
+        return {
+          response,
+          sample: { status: response.statusCode, ms: performance.now() - startedAt },
+        };
+      }),
+    );
+    const samples = results.map((result) => result.sample);
+    const result = summary(samples);
+
+    // Числа замера — в вывод прогона для `docs/process-log.md`. Данных пользователей нет.
+    console.info(`T056 ${title}: ${JSON.stringify(result)} мс (порог p95 ${limit})`);
+    expect(samples.map((sample) => sample.status)).toEqual(Array(CONCURRENT).fill(status));
+    expect(result.p95).toBeLessThanOrEqual(limit);
+
+    return results.map((item) => item.response);
+  }
+
+  it(
+    'T056 SC-009, N-PERF-01: 50 одновременных E-6 GET /api/invitations, первая страница истории из 300 — все 200 по 50 записей, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'E-6 первая страница',
+        actors().map((actor) => () => request(actor.cookie, 'GET', '/api/invitations')),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        const page = response.json<InvitationHistoryResponse>();
+
+        expect(page.invitations).toHaveLength(INVITATION_HISTORY_PAGE_SIZE);
+        expect(page.nextCursor).not.toBeNull();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T056 SC-009, N-PERF-01: 50 одновременных E-6 GET /api/invitations?cursor=, вторая страница — все 200 по 50 записей, p95 ≤ 300 мс',
+    async () => {
+      const list = actors();
+      const cursors = await Promise.all(
+        list.map(async (actor) => {
+          const response = await request(actor.cookie, 'GET', '/api/invitations');
+
+          expect(response.statusCode).toBe(200);
+          return response.json<InvitationHistoryResponse>().nextCursor ?? '';
+        }),
+      );
+
+      const responses = await measure(
+        'E-6 вторая страница',
+        list.map(
+          (actor, index) => () =>
+            request(
+              actor.cookie,
+              'GET',
+              `/api/invitations?cursor=${encodeURIComponent(cursors[index] ?? '')}`,
+            ),
+        ),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<InvitationHistoryResponse>().invitations).toHaveLength(
+          INVITATION_HISTORY_PAGE_SIZE,
+        );
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T056 SC-009, N-PERF-01: 50 одновременных E-4 GET /api/family/members в семьях по 30 участников — все 200, p95 ≤ 300 мс',
+    async () => {
+      const expected = ADMIN_MEMBERS_PER_FAMILY - removedPerFamily;
+      const responses = await measure(
+        'E-4 участники семьи',
+        actors().map((actor) => () => request(actor.cookie, 'GET', '/api/family/members')),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<MembersResponse>().members).toHaveLength(expected);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T056 SC-009, N-PERF-01: 50 одновременных E-11 PUT /api/family/members/:profileId/role member → admin, по 5 на семью — все 200, p95 ≤ 500 мс',
+    async () => {
+      await measure(
+        'E-11 смена роли',
+        actors().map((actor) => () => {
+          const target = actor.family.roleTargets[actor.seat];
+          if (!target) throw new Error('T056: нет цели E-11');
+          return request(actor.cookie, 'PUT', `/api/family/members/${target.profileId}/role`, {
+            role: 'admin',
+          });
+        }),
+        200,
+        WRITE_P95_LIMIT_MS,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T056 SC-009, N-PERF-01: 50 одновременных E-13 PATCH /api/family, по 5 на семью — все 200, p95 ≤ 500 мс',
+    async () => {
+      await measure(
+        'E-13 переименование семьи',
+        actors().map(
+          (actor) => () =>
+            request(actor.cookie, 'PATCH', '/api/family', { name: `Perf family ${actor.seat}` }),
+        ),
+        200,
+        WRITE_P95_LIMIT_MS,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T056 SC-009, N-PERF-01: 50 одновременных E-12 DELETE /api/family/members/:profileId участника с 500 желаниями, 50 вишлистами по 50 желаний и 50 событиями, по 5 на семью — все 204, данные удалены, p95 ≤ 500 мс',
+    async () => {
+      const list = actors();
+      const targets = list.map((actor) => {
+        const target = actor.family.removeTargets[actor.seat];
+        if (!target) throw new Error('T056: нет цели E-12');
+        return target;
+      });
+
+      await measure(
+        'E-12 удаление участника с данными',
+        list.map(
+          (actor, index) => () =>
+            request(actor.cookie, 'DELETE', `/api/family/members/${targets[index]?.profileId}`),
+        ),
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+      removedPerFamily = ADMINS_PER_FAMILY;
+
+      const [items] = await ctx.db.select({ value: count() }).from(wishlistItem);
+      const [wishes] = await ctx.db.select({ value: count() }).from(wish);
+      const [events] = await ctx.db.select({ value: count() }).from(event);
+
+      expect(items?.value).toBe(0);
+      expect(wishes?.value).toBe(0);
+      expect(events?.value).toBe(0);
     },
     TEST_TIMEOUT_MS,
   );

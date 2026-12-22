@@ -4,7 +4,6 @@ import {
   expect,
   expectFamilyPage,
   expectLoginPage,
-  inviteMember,
   membersList,
   registerFamily,
   signOut,
@@ -15,12 +14,16 @@ import {
   uniqueFamilyName,
   type Account,
 } from './support/app.ts';
-import { readSharedFamily, SHARED_ADMIN_STATE } from './support/shared-family.ts';
+import { readSharedFamily } from './support/shared-family.ts';
 
 // T043 · User Story 2 · quickstart.md, шаги 8–9 (AC-6, AC-7).
-// AC-6 — новый участник общей семьи прогона: общую сессию admin сценарий не завершает.
+// AC-6 — участник общей семьи прогона с пустым пулом (`emptyPoolMember`): вход в новом контексте,
+// своя сессия; сохранённую сессию `SHARED_EMPTY_POOL_STATE` сценарий не завершает и данных не
+// создаёт. Не `member`: по его email входят wishes, wishlists и existing-email — с AC-6 было бы
+// 6 входов на ключ «адрес + email» при лимите 5 в минуту (FR-019); по email `emptyPoolMember`
+// другие сценарии не входят.
 // AC-7 — отдельная семья: счётчик лимита входа не делится с другими сценариями.
-// Расход лимитов: 1 × E-1, 1 × E-10; входов по email участника AC-6 — 2 (лимит 5 в минуту).
+// Расход лимитов: 1 × E-1 (AC-7), 0 × E-10; входов по email участника AC-6 — 3 (лимит 5 в минуту).
 
 // FR-019: 5 попыток входа в минуту на пару «адрес + email»; шестая — превышение лимита.
 const SIGN_IN_LIMIT = 5;
@@ -36,15 +39,15 @@ async function expectOwnFamilyPage(page: Page, member: Account, familyName: stri
 test('AC-6: после выхода «/» ведёт на /login; вход тем же email и паролем открывает свою семью; cookie сессии — HttpOnly и SameSite=Lax', async ({
   openContext,
 }) => {
-  const { admin } = readSharedFamily();
+  const { admin, emptyPoolMember: values } = readSharedFamily();
   const familyName = admin.familyName;
-  const values = uniqueAccount('login-member');
 
-  // Данные готовятся через UI (quickstart.md, «Правила e2e»): admin общей семьи приглашает
-  // участника; дальше сценарий идёт в окне участника.
-  const adminPage = await (await openContext({ storageState: SHARED_ADMIN_STATE })).newPage();
-  const page = await inviteMember(adminPage, openContext, values, familyName);
+  // Участник общей семьи входит в новом контексте: сессия своя, выход завершает только её.
+  const page = await (await openContext()).newPage();
   const context = page.context();
+  await page.goto('/login');
+  await expectLoginPage(page);
+  expect(await submitLogin(page, values.email, values.password)).toBe(200);
   await expectOwnFamilyPage(page, values, familyName);
 
   await test.step('quickstart, шаг 8: выход → гость на /login, «/» недоступна', async () => {

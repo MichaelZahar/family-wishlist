@@ -19,6 +19,7 @@ import { hashToken } from '../modules/invitations/token.js';
 import {
   addMember,
   addToWishlist,
+  createChildProfile,
   createEvent,
   createFamily,
   createInvitation,
@@ -547,5 +548,121 @@ describe('T013 тестовые фабрики', () => {
 
     // Схема на месте: после очистки фабрика снова работает.
     await expect(createFamily(ctx)).resolves.toBeDefined();
+  });
+
+  // F7 T008: помощники specs/005-admin-panel/tasks.md T008, plan.md «test/factories.ts».
+
+  it('F7 T008 addMember: role по умолчанию — member, прежние поля UserOptions сохраняются', async () => {
+    const { family } = await createFamily(ctx);
+    const added = await addMember(ctx, family, { displayName: 'Пётр', language: 'en' });
+
+    const [memberRow] = await ctx.db.select().from(member).where(eq(member.userId, added.userId));
+
+    expect(memberRow).toMatchObject({ organizationId: family.id, role: 'member' });
+    expect(added).toMatchObject({ role: 'member', displayName: 'Пётр', language: 'en' });
+  });
+
+  it('F7 T008 addMember: role admin — второй admin семьи; TestUser.role совпадает с ролью в member', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const second = await addMember(ctx, family, { role: 'admin', displayName: 'Вера' });
+
+    const rows = await ctx.db
+      .select({ userId: member.userId, role: member.role })
+      .from(member)
+      .where(eq(member.organizationId, family.id));
+    const profiles = await ctx.db.select().from(profile).where(eq(profile.userId, second.userId));
+
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { userId: admin.userId, role: 'admin' },
+        { userId: second.userId, role: 'admin' },
+      ]),
+    );
+    expect(rows).toHaveLength(2);
+    expect(second.role).toBe('admin');
+    expect(profiles).toEqual([
+      expect.objectContaining({ id: second.profileId, familyId: family.id, displayName: 'Вера' }),
+    ]);
+  });
+
+  it('F7 T008 createInvitation: createdBy = null пишет created_by_profile_id = NULL (автор удалён)', async () => {
+    const { family } = await createFamily(ctx);
+
+    const invitation = await createInvitation(ctx, family, null);
+    const [row] = await ctx.db
+      .select()
+      .from(familyInvitation)
+      .where(eq(familyInvitation.id, invitation.id));
+
+    expect(row).toMatchObject({ familyId: family.id, createdByProfileId: null });
+  });
+
+  it('F7 T008 createInvitation: usedAt и revokedAt переопределяют даты состояния', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const joined = await addMember(ctx, family);
+    const usedAt = new Date('2026-12-01T08:00:00.000Z');
+    const revokedAt = new Date('2026-12-02T09:30:00.000Z');
+
+    const used = await createInvitation(ctx, family, admin, {
+      state: 'used',
+      usedBy: joined,
+      usedAt,
+    });
+    const revoked = await createInvitation(ctx, family, admin, { state: 'revoked', revokedAt });
+    const rows = await ctx.db.select().from(familyInvitation);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+
+    expect(byId.get(used.id)).toMatchObject({
+      usedAt,
+      usedByProfileId: joined.profileId,
+      revokedAt: null,
+    });
+    expect(byId.get(revoked.id)).toMatchObject({ usedAt: null, revokedAt });
+  });
+
+  it('F7 T008 createInvitation: без usedAt и revokedAt даты состояния прежние', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const before = Date.now();
+
+    const used = await createInvitation(ctx, family, admin, { state: 'used' });
+    const revoked = await createInvitation(ctx, family, admin, { state: 'revoked' });
+    const active = await createInvitation(ctx, family, admin);
+    const rows = await ctx.db.select().from(familyInvitation);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+
+    expect(byId.get(used.id)!.usedAt!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(byId.get(revoked.id)!.revokedAt!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(byId.get(active.id)).toMatchObject({ usedAt: null, revokedAt: null });
+  });
+
+  it('F7 T008 createChildProfile: профиль без user_id с managed_by_profile_id в семье; участником не становится (FR-033)', async () => {
+    const { family, admin } = await createFamily(ctx);
+
+    const child = await createChildProfile(ctx, family, admin, 'Ребёнок');
+    const profiles = await ctx.db.select().from(profile).where(eq(profile.id, child.profileId));
+    const members = await ctx.db.select().from(member).where(eq(member.organizationId, family.id));
+
+    expect(profiles).toEqual([
+      expect.objectContaining({
+        id: child.profileId,
+        familyId: family.id,
+        userId: null,
+        managedByProfileId: admin.profileId,
+        displayName: 'Ребёнок',
+      }),
+    ]);
+    expect(child.displayName).toBe('Ребёнок');
+    expect(members).toHaveLength(1);
+  });
+
+  it('F7 T008 createChildProfile: без displayName — имя по умолчанию, два вызова — разные профили', async () => {
+    const { family, admin } = await createFamily(ctx);
+
+    const first = await createChildProfile(ctx, family, admin);
+    const second = await createChildProfile(ctx, family, admin);
+
+    expect(first.profileId).not.toBe(second.profileId);
+    expect(first.displayName).not.toBe(second.displayName);
+    expect(first.displayName.length).toBeGreaterThan(0);
   });
 });

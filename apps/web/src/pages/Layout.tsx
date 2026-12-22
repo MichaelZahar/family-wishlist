@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useNavigate } from 'react-router';
 
 import { authClient } from '../api/auth-client';
-import { meQueryKey, useMe } from '../auth/use-me';
-import i18n, { detectLanguage } from '../i18n';
+import { endSession } from '../auth/session-cache';
+import { useMe } from '../auth/use-me';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 
 // Общий каркас страниц с сессией. Mobile-first, от 360 px (N-UX-01).
@@ -40,12 +40,8 @@ export function Layout() {
         showSignOutError(error);
         return;
       }
-      // Данные семьи не остаются гостю; `me` — «сессии нет».
-      queryClient.clear();
-      queryClient.setQueryData(meQueryKey, null);
-      // FR-029: гостю — язык браузера. Страницы с сессией размонтируются раньше, чем
-      // `useLanguageSync` увидит выход, поэтому язык переключается здесь.
-      await i18n.changeLanguage(detectLanguage());
+      // Кэш, `me` = null, язык браузера (FR-029) — общий код с удалением себя (F7, R-11).
+      await endSession(queryClient);
       await navigate('/login', { replace: true });
     } catch (error) {
       // Сетевую ошибку `authClient` бросает.

@@ -2,7 +2,7 @@ import {
   meSchema,
   type ErrorEnvelope,
   type InvitationCreated,
-  type InvitationsResponse,
+  type InvitationHistoryResponse,
   type Me,
   type MembersResponse,
 } from '@family-wishlist/shared';
@@ -680,7 +680,9 @@ describe('T049 E-10 POST /api/invitations/accept', () => {
       }
     });
 
-    it('T049 US3 Independent Test: admin создаёт приглашение через E-7, приглашённый принимает его по токену из ссылки; приглашение исчезает из списка E-6', async () => {
+    // F7 T037 (specs/005-admin-panel/research.md, R-10; FR-041, C11): «исчезает из списка E-6»
+    // заменено записью истории в состоянии `used` с именем вступившего.
+    it('T049 T037 US3 Independent Test: admin создаёт приглашение через E-7, приглашённый принимает его по токену из ссылки; в истории E-6 приглашение used с именем вступившего', async () => {
       const { family, admin } = await createFamily(ctx);
       const cookie = await sessionCookie(ctx, admin);
       const created = await post(ctx, '/api/invitations', undefined, { cookie });
@@ -692,7 +694,11 @@ describe('T049 E-10 POST /api/invitations/accept', () => {
       const listed = await get(ctx, '/api/invitations', cookie);
 
       expect(me).toMatchObject({ family: { id: family.id }, role: 'member' });
-      expect(listed.json<InvitationsResponse>()).toEqual({ invitations: [] });
+      expect(listed.statusCode).toBe(200);
+      expect(listed.json<InvitationHistoryResponse>()).toMatchObject({
+        invitations: [{ id, status: 'used', usedByName: me.profile.displayName, revokedAt: null }],
+        nextCursor: null,
+      });
       expect((await invitationRow(ctx, id))[0]).toMatchObject({
         usedByProfileId: me.profile.id,
       });
@@ -1612,6 +1618,57 @@ describe('F5 T059 E-10: невидимые символы в отображае�
         { path: 'displayName', code: 'too_small' },
       ]);
       expect(await dbSnapshot(ctx.db)).toEqual(before);
+      expect((await lookup(ctx, { token: invitation.token })).statusCode).toBe(200);
+    },
+  );
+});
+
+// T067. Источник: specs/005-admin-panel/spec.md FR-044, SC-012, Edge Cases; contracts/api.md,
+// «Имена на входе», «Примеры ошибок валидации» (E-10); research.md R-19.
+describe('T067 E-10: управляющие символы в отображаемом имени (FR-044, R-19)', () => {
+  let ctx: TestApp;
+  const reportError = vi.fn<(error: unknown) => void>();
+
+  beforeAll(async () => {
+    ctx = await createTestApp({}, { reportError });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    reportError.mockClear();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it.each([
+    ['перевод строки внутри', 'Имя\nФамилия'],
+    ['U+0000', 'a\u0000b'],
+  ])(
+    'T067 FR-044, SC-012: displayName %s → 400 [{ displayName, invalid_format }], не 500; приглашение не использовано, аккаунта нет',
+    async (_title, displayName) => {
+      const { invitation } = await setup(ctx);
+      const before = await dbSnapshot(ctx.db);
+      const body = acceptBody(invitation.token, { displayName });
+
+      const response = await accept(ctx, body);
+
+      expectEnvelope(response, 400, 'VALIDATION_ERROR');
+      expect(response.json<ErrorEnvelope>().error.fields).toEqual([
+        { path: 'displayName', code: 'invalid_format' },
+      ]);
+      expect(reportError).not.toHaveBeenCalled();
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+      expect(
+        await ctx.db
+          .select()
+          .from(user)
+          .where(eq(user.email, String(body.email))),
+      ).toEqual([]);
+      const [row] = await invitationRow(ctx, invitation.id);
+      expect(row?.usedAt).toBeNull();
       expect((await lookup(ctx, { token: invitation.token })).statusCode).toBe(200);
     },
   );
