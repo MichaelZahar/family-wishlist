@@ -65,16 +65,16 @@ description: 'Task list for F15 · Напоминания'
 
 **⚠️ CRITICAL**: user stories не начинаются, пока фаза не завершена
 
-- [ ] T003 [P] Написать тест `packages/shared/src/reminders/schemas.test.ts` по `contracts/api.md`, «Типы», «Ошибки валидации», «Схемы `packages/shared`»: `today` и `occurrenceDate` обязательны, `2027-02-29` → `invalid_format`, 1899-12-31 → `too_small`, 2101-01-01 → `too_big`, границы принимаются; `daysLeft` — целое 0…14; `wishlists` ≥ 1; `occurrenceDate` ответа 2101-01-05 допустима; лишние поля отбрасываются. Тест падает
-- [ ] T004 Создать `packages/shared/src/reminders/schemas.ts` и экспорт в `packages/shared/src/index.ts`: `remindersQuerySchema`, `reminderSchema`, `remindersResponseSchema`, `hideReminderInputSchema` и типы — строго по `contracts/api.md`. Кодов ошибок не добавлять. Тест T003 зелёный
+- [ ] T003 [P] Написать тест `packages/shared/src/reminders/schemas.test.ts` по `contracts/api.md`, «Типы», «Ошибки валидации», «Схемы `packages/shared`» (R-4, R-7, FR-012, FR-013, FR-029, N-SEC-03): `today` и `occurrenceDate` обязательны, `2027-02-29` → `invalid_format`, 1899-12-31 → `too_small`, 2101-01-01 → `too_big`, границы принимаются; `daysLeft` — целое 0…14; `wishlists` ≥ 1; `occurrenceDate` ответа 2101-01-05 допустима; лишние поля отбрасываются. Тест падает
+- [ ] T004 Создать `packages/shared/src/reminders/schemas.ts` и экспорт в `packages/shared/src/index.ts`: `remindersQuerySchema`, `reminderSchema`, `remindersResponseSchema`, `hideReminderInputSchema` и типы — строго по `contracts/api.md` (R-4, R-7, FR-012, FR-029, N-SEC-03, ADR-001). Кодов ошибок не добавлять. Тест T003 зелёный
 - [ ] T005 [P] Написать тест `apps/api/src/modules/events/occurrence.test.ts` (R-3, SC-002, FR-001, FR-003, FR-004, FR-008…FR-010): шесть строк таблицы R-3; для разового, ежегодного, перехода через границу года, 29 февраля в високосный и невисокосный год и даты в будущем году — каждый день от 15-го до наступления и день после; границы 15/14, 4/3, 0/−1; `occurrenceInYear('2000-02-29', 2027)` → `2027-02-28`. Тест падает
-- [ ] T006 Создать `apps/api/src/modules/events/occurrence.ts`: `occurrenceInYear`, `nextOccurrence`, `daysBetween`, `reminderFor` по R-3 — чистые функции, даты строками, `Date.UTC`, без чтения часов. Тест T005 зелёный
+- [ ] T006 Создать `apps/api/src/modules/events/occurrence.ts`: `occurrenceInYear`, `nextOccurrence`, `daysBetween`, `reminderFor` по R-3 (FR-001, FR-003, FR-004, FR-008…FR-010) — чистые функции, даты строками, `Date.UTC`, без чтения часов. Тест T005 зелёный
 - [ ] T007 [P] Дополнить тест `apps/api/src/authz/policy.test.ts` по `docs/permissions.md`, «События и напоминания» (R-6, FR-025, FR-032): `reminder.view` и `reminder.hide` — `true` для `member` и `admin`, `false` для гостя; `assertCan` гостя бросает `FORBIDDEN`. Тест падает
-- [ ] T008 Добавить `reminder.view` и `reminder.hide` в `Action` и `PERMISSIONS` `apps/api/src/authz/policy.ts` со значением `['member', 'admin']`. Тест T007 зелёный
-- [ ] T009 [P] Написать тест `apps/api/src/db/schema/hidden-reminder.test.ts` (прямые вставки Drizzle; `data-model.md`, I-1, I-2, FR-024, D-20, D-26): повтор ключа отклонён; строки с другим `offset_days` или `occurrence_date` допустимы; `offset_days` 7 отклонён; событие или получатель другой семьи отклонены; удаление события, получателя, владельца события и семьи удаляет строку, чужие строки остаются; `hidden_at` заполняется сам. Тест падает
+- [ ] T008 Добавить `reminder.view` и `reminder.hide` в `Action` и `PERMISSIONS` `apps/api/src/authz/policy.ts` со значением `['member', 'admin']` (R-6, FR-025, FR-032, N-SEC-01). Тест T007 зелёный
+- [ ] T009 [P] Написать тест `apps/api/src/db/schema/hidden-reminder.test.ts` (прямые вставки Drizzle; `data-model.md`, I-1, I-2, FR-022, FR-024, D-20, D-26): повтор ключа отклонён; строки с другим `offset_days` или `occurrence_date` допустимы; `offset_days` 7 отклонён; событие или получатель другой семьи отклонены; удаление события, получателя, владельца события и семьи удаляет строку, чужие строки остаются; `hidden_at` заполняется сам. Тест падает
 - [ ] T010 Добавить `UNIQUE (id, family_id)` в `apps/api/src/db/schema/event.ts` и сгенерировать первую миграцию в `apps/api/drizzle` (`pnpm db:generate`; R-15). Проверить SQL: только `ADD CONSTRAINT … UNIQUE`
 - [ ] T011 Создать `apps/api/src/db/schema/hidden-reminder.ts`, экспорт в `apps/api/src/db/schema/index.ts` и вторую миграцию в `apps/api/drizzle`. Поля дословно по `data-model.md`: `event_id` `uuid` NOT NULL; `occurrence_date` `date` NOT NULL, строка `YYYY-MM-DD` в Drizzle, как `event.date`; `recipient_profile_id` `uuid` NOT NULL; `offset_days` `smallint` NOT NULL, `CHECK (offset_days IN (14, 3))`; `family_id` `uuid` NOT NULL (C5); `hidden_at` `timestamptz(3)` NOT NULL, `DEFAULT now()`. Ограничения: PK `(event_id, occurrence_date, recipient_profile_id, offset_days)`; FK `(event_id, family_id)` → `event (id, family_id)`, `CASCADE`; FK `(recipient_profile_id, family_id)` → `profile (id, family_id)`, `CASCADE`; FK `family_id` → `organization (id)`, `CASCADE`. Индекс `hidden_reminder_recipient_idx (family_id, recipient_profile_id, occurrence_date)`. Проверить: SQL только добавляет (N-BAK-03); `pnpm db:migrate` проходит на пустой БД и на БД с данными `main`; миграции `main` не пропущены (P-28). Тест T009 зелёный
-- [ ] T012 Дополнить `apps/api/src/test/factories.ts` и `apps/api/src/test/factories.test.ts`: `hideReminder(ctx, { event, recipient, occurrenceDate, offsetDays })`; фабрики события и вишлиста принимают детский профиль владельцем (если F8 этого не дала). `resetDb` новую таблицу очищает сам
+- [ ] T012 Дополнить `apps/api/src/test/factories.ts` и `apps/api/src/test/factories.test.ts`: `hideReminder(ctx, { event, recipient, occurrenceDate, offsetDays })` (R-2, D-26); фабрики события и вишлиста принимают детский профиль владельцем (R-13, D-13; если F8 этого не дала). `resetDb` новую таблицу очищает сам
 
 **Checkpoint**: обе миграции применены; `pnpm lint && pnpm typecheck && pnpm test` — код 0
 
@@ -90,23 +90,23 @@ US1 без US2 не выпускается: права и состав отве�
 
 ### Tests for User Story 1
 
-- [ ] T013 [P] [US1] Написать тест `apps/api/src/modules/reminders/list.test.ts` для RM-1 (US1.1–US1.5; FR-001, FR-003, FR-004, FR-012, FR-013, FR-016): 14, 4, 3 и 0 дней — напоминание с верным `daysLeft`; 15 дней и прошедшее разовое — `{ "reminders": [] }`; порядок по `occurrenceDate`, затем `eventId`; напоминание о вишлисте дальше первых 50 SH-1; пустой вишлист напоминает; `400` по таблице «Ошибки валидации»; без сессии — `401`. Тест падает
-- [ ] T014 [P] [US1] Написать тест `apps/api/src/modules/reminders/forbidden.test.ts` для RM-1 (C19: мок `assertCan` → `403` без обращения к репозиторию) и дополнить `apps/api/src/modules/public/guest-column.test.ts`: `GET /api/reminders` в перечне обязательных, запрос с `today` → `401` (FR-032, R-12). Тесты падают
+- [ ] T013 [P] [US1] Написать тест `apps/api/src/modules/reminders/list.test.ts` для RM-1 (US1.1–US1.5; FR-001, FR-003, FR-004, FR-012, FR-013, FR-016, FR-032): 14, 4, 3 и 0 дней — напоминание с верным `daysLeft`; 15 дней и прошедшее разовое — `{ "reminders": [] }`; порядок по `occurrenceDate`, затем `eventId`; напоминание о вишлисте дальше первых 50 SH-1; пустой вишлист напоминает; `400` по таблице «Ошибки валидации»; без сессии — `401`. Тест падает
+- [ ] T014 [P] [US1] Написать тест `apps/api/src/modules/reminders/forbidden.test.ts` для RM-1 (C19: мок `assertCan` → `403` без обращения к репозиторию) и дополнить `apps/api/src/modules/public/guest-column.test.ts`: `GET /api/reminders` в перечне обязательных, запрос с `today` → `401` (FR-032, SC-004, R-12). Тесты падают
 - [ ] T015 [P] [US1] Дополнить `apps/api/src/logging.test.ts`: RM-1 отвечает `200`, вывод не содержит имён, названий события и вишлиста, email и cookie (R-10, N-PRV-03). Тест падает: роута нет
 - [ ] T016 [P] [US1] Написать тест `apps/web/src/api/reminders.test.tsx` (R-9, FR-011, FR-005): `today` — дата устройства в момент запроса (`vi.useFakeTimers({ toFake: ['Date'] })`), после смены даты и возврата фокуса уходит новая; два потребителя — один запрос; ключ `['reminders']`; `enabled: false` запроса не отправляет. Тест падает
 - [ ] T017 [P] [US1] Написать тест `apps/web/src/components/RemindersBlock.test.tsx` и дополнить `apps/web/src/pages/SharedListPage.test.tsx` заглушкой RM-1 (FR-012…FR-016, FR-018, N-UX-05): блок между `h1` и списком; название, дата, дни, имя владельца, ссылки `/shared/:wishlistId`, несколько вишлистов — несколько ссылок; разовое — полная дата, ежегодное — день и месяц без «ежегодно», 2027-02-28 → «28 февраля» (US3.2); `daysLeft` 0 — «сегодня»; имена и названия в `<bdi>`; пусто и загрузка — блока нет; ошибка RM-1 — `role="alert"`, список работает. Тесты падают
-- [ ] T018 [P] [US1] Дополнить `apps/web/src/pages/Layout.test.tsx`; добавить заглушку RM-1 в `apps/web/src/App.test.tsx` и `apps/web/src/pages/InvitationsPage.test.tsx` (FR-017, FR-035, R-11, R-12): 2 напоминания — доступное имя ссылки «Открытые мне, 2 напоминания»; 0 и ошибка — имя прежнее, счётчика нет; без `me` запрос не уходит. Прежние утверждения не ослабляются (C11). Новые тесты падают
-- [ ] T019 [P] [US1] Написать тест `apps/web/src/i18n/reminders.test.ts` (FR-034, AC-16): `ru` — через 1 день, 3 дня, 14 дней и 1 напоминание, 2 напоминания, 5 напоминаний; `en` — in 1 day, in 3 days, in 14 days и 1 reminder, 2 reminders; все ключи `contracts/api.md`, «Ключи i18n», есть в обеих локалях. Тест падает
+- [ ] T018 [P] [US1] Дополнить `apps/web/src/pages/Layout.test.tsx`; добавить заглушку RM-1 в `apps/web/src/App.test.tsx` и `apps/web/src/pages/InvitationsPage.test.tsx` (FR-017, FR-035, SC-006, R-11, R-12): 2 напоминания — доступное имя ссылки «Открытые мне, 2 напоминания»; 0 и ошибка — имя прежнее, счётчика нет; без `me` запрос не уходит. Прежние утверждения не ослабляются (C11). Новые тесты падают
+- [ ] T019 [P] [US1] Написать тест `apps/web/src/i18n/reminders.test.ts` (FR-013, FR-034, SC-011, AC-16): `ru` — через 1 день, 3 дня, 14 дней и 1 напоминание, 2 напоминания, 5 напоминаний; `en` — in 1 day, in 3 days, in 14 days и 1 reminder, 2 reminders; все ключи `contracts/api.md`, «Ключи i18n», есть в обеих локалях. Тест падает
 
 ### Implementation for User Story 1
 
 - [ ] T020 [US1] Создать `apps/api/src/modules/reminders/repository.ts`: выборка основания первым аргументом `RecipientScope` по условиям R-6 (`wishlist_share` ⋈ `wishlist` ⋈ `profile` владельца ⋈ `event`, одна `family_id`, событие владельца вишлиста, владелец ≠ актор), порядок вишлистов — `created_at`, `wishlist_id` по убыванию; расчёт `reminderFor`, группировка по событию, сортировка (R-7). Без предела и страниц (RK-4)
 - [ ] T021 [US1] Создать `apps/api/src/modules/reminders/routes.ts` с RM-1 `GET /api/reminders` (`remindersQuerySchema`, `remindersResponseSchema`, `reminder.view`, `recipientOf`) и подключить в `apps/api/src/app.ts`. Тесты T013–T015 зелёные
-- [ ] T022 [P] [US1] Добавить ключи `reminders.*` таблицы `contracts/api.md` в `apps/web/src/i18n/locales/ru.json` и `apps/web/src/i18n/locales/en.json`, `_one`, `_few`, `_many`, `_other` в обеих. Тест T019 и `apps/web/src/i18n/index.test.ts` зелёные
+- [ ] T022 [P] [US1] Добавить ключи `reminders.*` таблицы `contracts/api.md` в `apps/web/src/i18n/locales/ru.json` и `apps/web/src/i18n/locales/en.json`, `_one`, `_few`, `_many`, `_other` в обеих (FR-034, SC-011). Тест T019 и `apps/web/src/i18n/index.test.ts` зелёные
 - [ ] T023 [US1] Создать `apps/web/src/api/reminders.ts` с `useReminders` и ключ в `apps/web/src/api/query-keys.ts` (R-9): `queryFn` берёт `localToday()` и хранит `{ today, reminders }`. Тест T016 зелёный
 - [ ] T024 [US1] Создать `apps/web/src/components/RemindersBlock.tsx`, подключить в `apps/web/src/pages/SharedListPage.tsx`, стили — `apps/web/src/styles.css` (`section`, `h2`, `formatEventDate`; R-11). Искать e2e-локаторы `/shared`, которые захватит блок (P-21). Тест T017 зелёный
 - [ ] T025 [US1] Добавить счётчик в `apps/web/src/pages/Layout.tsx` и класс визуально скрытого текста в `apps/web/src/styles.css` (R-11); `enabled` — при загруженном `me`. Тест T018 зелёный
-- [ ] T026 [US1] Создать `e2e/reminders.spec.ts` с комментарием «Расход лимитов» и сценарием US1 (R-14, SC-001): событие через 14 дней — счётчик на `/wishes` и `/shared`, напоминание, переход в вишлист за ≤ 2 действия; событие сегодня — «сегодня»; через 15 дней — нет. Прогнать также `e2e/access.spec.ts`: локаторы `nav.shared` и `rows.first()` работают (R-12)
+- [ ] T026 [US1] Создать `e2e/reminders.spec.ts` с комментарием «Расход лимитов» и сценарием US1 (R-14, FR-012, FR-017, SC-001): событие через 14 дней — счётчик на `/wishes` и `/shared`, напоминание, переход в вишлист за ≤ 2 действия; событие сегодня — «сегодня»; через 15 дней — нет. Прогнать также `e2e/access.spec.ts`: локаторы `nav.shared` и `rows.first()` работают (R-12)
 
 **Checkpoint**: US1 работает; C1 — код 0
 
@@ -129,10 +129,10 @@ US2 проверяет права на RM-1. Сценарии про скрыт�
 
 ### Tests for User Story 2
 
-- [ ] T027 [P] [US2] Написать тест `apps/api/src/modules/reminders/access.test.ts` (US2.1–US2.3, US2.5 в части чтения; FR-002, FR-025, FR-026, SC-004, D-27): вишлист без события, личный, открытый только по ссылке — напоминания нет ни у кого; вишлист открыт Б — напоминание у Б, нет у владельца, участника В и admin; после открытия admin — есть и у admin
-- [ ] T028 [P] [US2] Написать тест `apps/api/src/modules/reminders/isolation.test.ts` — изоляция семей RM-1 (S-4, AC-14, US2.4 в части чтения, N-SEC-02): в обеих семьях близкие события и открытые вишлисты; ответ каждого получателя содержит только данные своей семьи, БД без изменений (`dbSnapshot`). `route-coverage.test.ts` отсутствие этого теста не заметит
+- [ ] T027 [P] [US2] Написать тест `apps/api/src/modules/reminders/access.test.ts` (US2.1–US2.3, US2.5 в части чтения; FR-002, FR-025, FR-026, SC-004, D-27): вишлист без события, личный, открытый только по ссылке — напоминания нет ни у кого; вишлист открыт Б — напоминание у Б, нет у владельца, участника В и admin; после открытия admin — есть и у admin; вишлист открыт и Б, и по ссылке — напоминание только у Б
+- [ ] T028 [P] [US2] Написать тест `apps/api/src/modules/reminders/isolation.test.ts` — изоляция семей RM-1 (S-4, AC-14, US2.4 в части чтения, SC-004, N-SEC-02): в обеих семьях близкие события и открытые вишлисты; ответ каждого получателя содержит только данные своей семьи, БД без изменений (`dbSnapshot`). `route-coverage.test.ts` отсутствие этого теста не заметит
 - [ ] T029 [P] [US2] Написать тест `apps/api/src/modules/reminders/privacy.test.ts` (US2.6; FR-029, FR-030, SC-007, AC-15): набор ключей ответа равен типу `Reminder`; нет других получателей, признака ссылки, других событий владельца, неоткрытых вишлистов, полей брони. В файле — пометка: F6 повторяет с забронированным желанием
-- [ ] T030 [P] [US2] Написать тест `apps/api/src/modules/reminders/child-profile.test.ts` (US2.7, AC-13, FR-026, FR-031, R-6): вишлист ребёнка «Маша» открыт В — имя «Маша», имени управляющего в ответе нет; у управляющего Б напоминания нет; CH-4 на получателя В — его напоминание исчезает; RM-1 с `X-Profile-Id` совпадает с ответом без заголовка
+- [ ] T030 [P] [US2] Написать тест `apps/api/src/modules/reminders/child-profile.test.ts` (US2.7, AC-13, FR-026, FR-031, SC-004, R-6): вишлист ребёнка «Маша» открыт В — имя «Маша», имени управляющего в ответе нет; у управляющего Б напоминания нет; CH-4 на получателя В — его напоминание исчезает; RM-1 с `X-Profile-Id` совпадает с ответом без заголовка
 - [ ] T031 [P] [US2] Дополнить `apps/web/src/App.test.tsx` и `apps/web/src/pages/GuestWishlistPage.test.tsx` (S-4, N-SEC-02, US2.8, FR-032): после выхода и входа другого пользователя в той же вкладке прежних напоминаний и счётчика нет; ответ RM-1, начатый до выхода, их не возвращает; `401` RM-1 ведёт на `/login`; `/s` запроса RM-1 не отправляет
 
 ### Подтверждение падения (P-8, P-10)
@@ -155,8 +155,8 @@ US2 проверяет права на RM-1. Сценарии про скрыт�
 
 **Independent Test**: события 1990-01-05, 2000-02-29, 2028-06-01 и 1990-06-15 дают напоминания за 14 дней до ожидаемых наступлений и только тогда
 
-- [ ] T036 [US3] Написать тест `apps/api/src/modules/reminders/calendar.test.ts` на RM-1 (US3.1–US3.6; FR-008…FR-011, AC-11, AC-12, AC-17, AC-18): граница года и следующий год; 2027-02-14 → `2027-02-28`, 2028-02-15 → `2028-02-29`; дата в будущем году до неё не напоминает; `today` 2027-03-01 и 2027-02-28 в один момент дают разные ответы; день после ежегодного наступления — нет; `today` далеко от часов сервера принимается (R-4)
-- [ ] T037 [US3] Дополнить `e2e/reminders.spec.ts` сценарием US3: `page.clock.setFixedTime` — 2027-02-14 → «28 февраля», «через 14 дней»; второй контекст с датой на день раньше — напоминания нет. `page.clock` в проекте первый: если вход или запросы не работают со сдвинутой датой — вернуть вопрос оркестратору, а не ослаблять сценарий
+- [ ] T036 [US3] Написать тест `apps/api/src/modules/reminders/calendar.test.ts` на RM-1 (US3.1–US3.6; FR-008…FR-011, SC-002, AC-11, AC-12, AC-17, AC-18): граница года и следующий год; 2027-02-14 → `2027-02-28`, 2028-02-15 → `2028-02-29`; дата в будущем году до неё не напоминает; `today` 2027-03-01 и 2027-02-28 в один момент дают разные ответы; день после ежегодного наступления — нет; `today` далеко от часов сервера принимается (R-4)
+- [ ] T037 [US3] Дополнить `e2e/reminders.spec.ts` сценарием US3 (FR-011, FR-014): `page.clock.setFixedTime` — 2027-02-14 → «28 февраля», «через 14 дней»; второй контекст с датой на день раньше — напоминания нет. `page.clock` в проекте первый: если вход или запросы не работают со сдвинутой датой — вернуть вопрос оркестратору, а не ослаблять сценарий
 - [ ] T038 [US3] По запросу `test-engineer` временно сломать `apps/api/src/modules/events/occurrence.ts` (29 февраля → 1 марта; без перехода года; без нижней границы `date`) и `apps/api/src/modules/reminders/routes.ts` (дата сервера вместо `today`). Тест T036 падает; откат, `git diff` пуст
 
 **Checkpoint**: US3 проверена; C1 — код 0
@@ -170,7 +170,7 @@ US2 проверяет права на RM-1. Сценарии про скрыт�
 **Independent Test**: вишлист открыт за 10 дней — получатель сразу видит «через 10 дней»; доступ отозван — на следующем запросе напоминания нет
 
 - [ ] T039 [US4] Написать тест `apps/api/src/modules/reminders/freshness.test.ts` через роуты продукта (US4.1–US4.5; FR-005…FR-007, FR-018, SC-003, N-SEC-06, AC-6…AC-8): L-12 за 10 дней; привязка к событию через 2 дня; отзыв L-13, удаление вишлиста L-5, отвязка L-4, удаление события EV-5 — каждый убирает напоминание в той же сессии; EV-4 на +30 дней и смена «ежегодное»; новые названия события, вишлиста и имя владельца
-- [ ] T040 [US4] Дополнить `e2e/reminders.spec.ts` сценарием US4: открытие вишлиста за 10 дней → «через 10 дней» после обновления; отзыв доступа → блока и счётчика нет
+- [ ] T040 [US4] Дополнить `e2e/reminders.spec.ts` сценарием US4 (FR-005, FR-006): открытие вишлиста за 10 дней → «через 10 дней» после обновления; отзыв доступа → блока и счётчика нет
 - [ ] T041 [US4] По запросу `test-engineer` временно сломать `apps/api/src/modules/reminders/repository.ts` (ответ из кэша в памяти процесса). Тест T039 падает; откат, `git diff` пуст
 
 **Checkpoint**: US4 проверена; C1 — код 0
@@ -185,23 +185,23 @@ US2 проверяет права на RM-1. Сценарии про скрыт�
 
 ### Tests for User Story 5
 
-- [ ] T042 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide.test.ts` (US5.1–US5.4, US5.6, US2.5; FR-019, FR-020, FR-022, FR-024, FR-027, FR-033, SC-005): `204`, напоминания нет в RM-1 из двух сессий; повтор и два одновременных — `204`, одна строка; срок 3 показан после скрытия 14; `today` показанного списка скрывает его срок после полуночи; перенос даты и следующее ежегодное наступление показывают новое; доступ отозван и открыт снова — остаётся скрытым; вишлист остаётся в SH-1; удаление события и получателя удаляет строку. Одинаковый `404`: владелец, участник В, несуществующее, неверный `:eventId`, `today` вне срока, чужая `occurrenceDate` после EV-4. `400` по таблице; чужой `Origin` — `403`, БД без изменений. Тест падает
-- [ ] T043 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-isolation.test.ts` (US2.4, AC-14, N-SEC-02): `expectIsolated` для RM-2 с актором другой семьи; у получателя напоминание осталось, и сам он скрывает его с `204`. Без этой проверки тест прошёл бы до реализации: отсутствующий роут тоже отвечает `404`. Тест падает
-- [ ] T044 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-limit.test.ts` (S-1, R-8, N-SEC-07): 60 запросов — не `429`; 61-й — `429 RATE_LIMITED` с `Retry-After`, строки нет; у другого пользователя `204`; порядок `403 ORIGIN_NOT_ALLOWED` → `400` → `429` → `401` → `403 FORBIDDEN` → `404`; `400` лимит не расходует; RM-1 не ограничен. Тест падает
-- [ ] T045 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-race.test.ts` (S-2, R-5, P-23; `tx-gate.ts`, `lock-wait.ts`, `settings-probe.ts`): RM-2 одновременно с EV-5, E-12 получателя и E-12 владельца — `204` с каскадом или `404`, не ошибка FK; блокируется профиль получателя, а не владельца; удаление события удерживается дольше 5 с — `500`, строки нет; внутри транзакции `lock_timeout` 5 с, `statement_timeout` после блокировки — значение соединения; EV-4 RM-2 не задерживает. Тест падает
-- [ ] T046 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-privacy.test.ts` (S-4, US5.1, US5.5; FR-023, FR-028, AC-9): скрытие Б не меняет ответ RM-1 у В о том же событии; ответы владельца EV-1, EV-3, L-3, L-11 до и после RM-2 одинаковы. Тест падает
+- [ ] T042 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide.test.ts` (US5.1–US5.4, US5.6, US2.5; FR-003, FR-019, FR-020, FR-022, FR-024, FR-025, FR-027, FR-033, SC-005; `docs/permissions.md`, «Скрыть своё напоминание», N-SEC-01): `204`, напоминания нет в RM-1 из двух сессий; повтор и два одновременных — `204`, одна строка; срок 3 показан после скрытия 14; `today` показанного списка скрывает его срок после полуночи; перенос даты и следующее ежегодное наступление показывают новое; доступ отозван и открыт снова — остаётся скрытым; событие перенесено и возвращено на прежнюю дату — скрытое остаётся скрытым; изменено только название события — скрытое не возвращается; admin с открытым ему вишлистом — `204`; вишлист остаётся в SH-1; удаление события и получателя удаляет строку. Одинаковый `404`: владелец, управляющий владельца-ребёнка (F8), участник В, admin без доступа, несуществующее, неверный `:eventId`, `today` вне срока, чужая `occurrenceDate` после EV-4. `400` по таблице; чужой `Origin` — `403`, БД без изменений. Тест падает
+- [ ] T043 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-isolation.test.ts` (US2.4, FR-027, AC-14, N-SEC-02): `expectIsolated` для RM-2 с актором другой семьи; у получателя напоминание осталось, и сам он скрывает его с `204`. Без этой проверки тест прошёл бы до реализации: отсутствующий роут тоже отвечает `404`. Тест падает
+- [ ] T044 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-limit.test.ts` (S-1, R-8, FR-033, FR-036, N-SEC-07): 60 запросов — не `429`; 61-й — `429 RATE_LIMITED` с `Retry-After`, строки нет; у другого пользователя `204`; порядок `403 ORIGIN_NOT_ALLOWED` → `400` → `429` → `401` → `403 FORBIDDEN` → `404`; `400` лимит не расходует; RM-1 не ограничен. Тест падает
+- [ ] T045 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-race.test.ts` (S-2, R-5, FR-024, P-23; `tx-gate.ts`, `lock-wait.ts`, `settings-probe.ts`): RM-2 одновременно с EV-5, E-12 получателя и E-12 владельца — `204` с каскадом или `404`, не ошибка FK; блокируется профиль получателя, а не владельца; удаление события удерживается дольше 5 с — `500`, строки нет; внутри транзакции `lock_timeout` 5 с, `statement_timeout` после блокировки — значение соединения; EV-4 RM-2 не задерживает. Тест падает
+- [ ] T046 [P] [US5] Написать тест `apps/api/src/modules/reminders/hide-privacy.test.ts` (S-4, US5.1, US5.5; FR-023, FR-028, SC-005, SC-007, AC-9): скрытие Б не меняет ответ RM-1 у В о том же событии; ответы владельца EV-1, EV-3, L-3, L-11 до и после RM-2 одинаковы. Тест падает
 - [ ] T047 [P] [US5] Дополнить для RM-2 `apps/api/src/modules/reminders/forbidden.test.ts` (C19), `apps/api/src/modules/public/guest-column.test.ts` (кандидат тела, `401`; FR-032) и `apps/api/src/logging.test.ts` (R-10). Тесты падают
-- [ ] T048 [P] [US5] Дополнить `apps/web/src/api/reminders.test.tsx` (R-5, R-9): RM-2 отправляет `today` полученного списка, а не текущую дату; `204` — строка удалена из кэша, RM-1 запрошен снова; ответ RM-1, начатый до скрытия, строку не возвращает; `404` — только обновление. Тест падает
-- [ ] T049 [P] [US5] Дополнить `apps/web/src/components/RemindersBlock.test.tsx` (US5.1; FR-019, FR-035, R-11): «Скрыть» — одно нажатие без диалога; доступное имя «Скрыть: {название}»; повторное нажатие до ответа второго запроса не отправляет; фокус — на `h2`, после последнего — на `h1`; `404` — без сообщения; `429` и `500` — `role="alert"`, напоминание остаётся. Тест падает
+- [ ] T048 [P] [US5] Дополнить `apps/web/src/api/reminders.test.tsx` (R-5, R-9, FR-019): RM-2 отправляет `today` полученного списка, а не текущую дату; `204` — строка удалена из кэша, RM-1 запрошен снова; ответ RM-1, начатый до скрытия, строку не возвращает; `404` — только обновление. Тест падает
+- [ ] T049 [P] [US5] Дополнить `apps/web/src/components/RemindersBlock.test.tsx` (US5.1; FR-019, FR-035, FR-036, R-11): «Скрыть» — одно нажатие без диалога; доступное имя «Скрыть: {название}»; повторное нажатие до ответа второго запроса не отправляет; фокус — на `h2`, после последнего — на `h1`; `404` — без сообщения; `429` и `500` — `role="alert"`, напоминание остаётся. Тест падает
 
 ### Implementation for User Story 5
 
 - [ ] T050 [US5] Дополнить `apps/api/src/modules/reminders/repository.ts` скрытием (R-5): транзакция — `applyLockLimits`, выборка с основанием `FOR KEY SHARE OF` событие и профиль получателя, `restoreStatementTimeout`; `reminderFor(event, today)`, сверка `occurrenceDate`; вставка `ON CONFLICT DO NOTHING`. Условие основания — `exists(db.select()…)` (P-20)
 - [ ] T051 [US5] Исключить скрытые напоминания из RM-1 в `apps/api/src/modules/reminders/repository.ts`: второй запрос по `hidden_reminder_recipient_idx` с наступлением `today…today + 14` (R-7)
-- [ ] T052 [US5] Добавить RM-2 `POST /api/reminders/:eventId/hide` в `apps/api/src/modules/reminders/routes.ts`: `reminder.hide`, `limitByUser(60, '1 minute')` с хранилищем 100 000 записей (`apps/api/src/plugins/rate-limit.ts`, R-8); запись в `ISOLATION_COVERED_ROUTES` `apps/api/src/test/isolation.ts` с файлом T043. Тесты T042–T047 и `route-coverage.test.ts` зелёные
+- [ ] T052 [US5] Добавить RM-2 `POST /api/reminders/:eventId/hide` в `apps/api/src/modules/reminders/routes.ts`: `reminder.hide`, `limitByUser(60, '1 minute')` с хранилищем 100 000 записей (`apps/api/src/plugins/rate-limit.ts`, R-8, FR-036); запись в `ISOLATION_COVERED_ROUTES` `apps/api/src/test/isolation.ts` с файлом T043. Тесты T042–T047 и `route-coverage.test.ts` зелёные
 - [ ] T053 [US5] Добавить `useHideReminder` в `apps/web/src/api/reminders.ts` (R-9). Тест T048 зелёный
 - [ ] T054 [US5] Добавить «Скрыть», управление фокусом и ошибку в `apps/web/src/components/RemindersBlock.tsx`, `apps/web/src/pages/SharedListPage.tsx` (фокус на `h1`) и `apps/web/src/styles.css`. Тест T049 зелёный
-- [ ] T055 [US5] Дополнить `e2e/reminders.spec.ts` сценарием US5: скрытие за 14 дней — нет в двух контекстах `parseMember2`, вишлист в списке; `page.clock` за 3 дня — напоминание снова есть. Не больше 5 × RM-2 на файл
+- [ ] T055 [US5] Дополнить `e2e/reminders.spec.ts` сценарием US5 (FR-019, FR-020, SC-005): скрытие за 14 дней — нет в двух контекстах `parseMember2`, вишлист в списке; `page.clock` за 3 дня — напоминание снова есть. Не больше 5 × RM-2 на файл
 
 **Checkpoint**: US5 работает; US2.4 и US2.5 закрыты полностью; C1 — код 0
 
@@ -215,8 +215,8 @@ US2 проверяет права на RM-1. Сценарии про скрыт�
 
 US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после US5.
 
-- [ ] T056 [US6] Написать тест `apps/api/src/modules/reminders/multiple-wishlists.test.ts` (US6.1–US6.4; FR-015, FR-021, SC-006, AC-10): два из трёх открыты — один элемент, два вишлиста, открытые последними первыми, третьего нет; отзыв одного оставляет второй; скрыто за 14 дней и открыт третий — нет, за 3 дня — три вишлиста; скрыто за 3 дня и открыт третий — нет, в SH-1 он есть
-- [ ] T057 [US6] Дополнить `e2e/reminders.spec.ts` сценарием US6: два вишлиста — одно напоминание, две ссылки, счётчик 1; название третьего не показано
+- [ ] T056 [US6] Написать тест `apps/api/src/modules/reminders/multiple-wishlists.test.ts` (US6.1–US6.4; FR-015, FR-021, FR-029, SC-006, AC-10): два из трёх открыты — один элемент, два вишлиста, открытые последними первыми, третьего нет; отзыв одного оставляет второй; скрыто за 14 дней и открыт третий — нет, за 3 дня — три вишлиста; скрыто за 3 дня и открыт третий — нет, в SH-1 он есть
+- [ ] T057 [US6] Дополнить `e2e/reminders.spec.ts` сценарием US6 (FR-015, SC-006): два вишлиста — одно напоминание, две ссылки, счётчик 1; название третьего не показано
 - [ ] T058 [US6] По запросу `test-engineer` временно сломать `apps/api/src/modules/reminders/repository.ts` (без группировки по событию; скрытие сравнивается со временем открытия вишлиста). Тест T056 падает; откат, `git diff` пуст
 
 **Checkpoint**: все user stories работают; C1 — код 0
@@ -229,8 +229,8 @@ US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после 
 
 - [ ] T059 Добавить проверку доступности в `e2e/reminders.spec.ts` (SC-010, FR-035, N-UX-02): `/shared` с напоминаниями — 0 нарушений WCAG 2.1 AA; «Скрыть» и ссылки доступны с клавиатуры
 - [ ] T060 Добавить проверку 360 px в `e2e/reminders.spec.ts` для `ru` и `en` (SC-009, N-UX-01, P-18): названия из 200 символов, счётчик и переключатель профиля F8 — без горизонтальной прокрутки; «Скрыть» не уже содержимого, в одну строку, не пересекает текст
-- [ ] T061 [P] Дополнить `apps/api/src/performance.test.ts` замером RM-1 и RM-2 (SC-008, N-PERF-01, R-7): 30 профилей, 120 открытых получателю вишлистов с близкими событиями, 50 одновременных запросов разных пользователей; p95 RM-1 ≤ 300 мс, RM-2 ≤ 500 мс
-- [ ] T062 Запустить `RUN_PERF=1 pnpm vitest run --project api performance` (`apps/api/src/performance.test.ts`), числа — в отчёт. Порог превышен — вопрос оркестратору: сужение `event.date ≤ today + 14` (R-7)
+- [ ] T061 [P] Дополнить `apps/api/src/performance.test.ts` замером RM-1 и RM-2 (SC-008, N-PERF-01, R-7): не меньше двух семей по 30 профилей, у получателей по 120 открытых вишлистов с близкими событиями, 50 одновременных запросов 50 разных пользователей; p95 RM-1 ≤ 300 мс, RM-2 ≤ 500 мс. RM-2 — не больше 60 запросов в минуту на пользователя вместе с прогревом, каждый ответ — `204`: иначе измеряется `429` (R-8)
+- [ ] T062 Запустить `RUN_PERF=1 pnpm vitest run --project api performance` (`apps/api/src/performance.test.ts`; SC-008, N-PERF-01), числа — в отчёт. Порог превышен — вопрос оркестратору: сужение `event.date ≤ today + 14` (R-7)
 - [ ] T063 Получить код 0 от `pnpm lint && pnpm typecheck && pnpm test` (C1)
 - [ ] T064 Проверить, что порты 3010 и 5183 свободны (P-19); получить код 0 от `pnpm format:check && pnpm build && pnpm e2e` (C1a). Фактический расход лимитов сверить с R-14
 - [ ] T065 [P] Обновить `docs/domain-model.md`: сущность Reminder вычисляется, хранится только скрытие `hidden_reminder` (R-1, R-2); статусы F15 в `docs/plan.md` и `docs/README.md`
@@ -290,58 +290,59 @@ US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после 
 
 ## Покрытие требований
 
-| Требование | Задачи                           |
-| ---------- | -------------------------------- |
-| FR-001     | T005, T006, T013                 |
-| FR-002     | T027                             |
-| FR-003     | T005, T006, T013, T042           |
-| FR-004     | T005, T013                       |
-| FR-005     | T016, T039                       |
-| FR-006     | T039, T040                       |
-| FR-007     | T039                             |
-| FR-008     | T005, T036                       |
-| FR-009     | T005, T036                       |
-| FR-010     | T005, T036                       |
-| FR-011     | T016, T036, T037                 |
-| FR-012     | T013, T017, T026                 |
-| FR-013     | T013, T017, T019                 |
-| FR-014     | T017, T037                       |
-| FR-015     | T056, T057                       |
-| FR-016     | T013, T017                       |
-| FR-017     | T018, T026                       |
-| FR-018     | T017, T039                       |
-| FR-019     | T042, T048, T049, T055           |
-| FR-020     | T042, T055                       |
-| FR-021     | T056                             |
-| FR-022     | T009, T042                       |
-| FR-023     | T046                             |
-| FR-024     | T009, T042, T045                 |
-| FR-025     | T007, T027, T042                 |
-| FR-026     | T027, T030                       |
-| FR-027     | T042, T043                       |
-| FR-028     | T046                             |
-| FR-029     | T029, T056                       |
-| FR-030     | T029; с бронью — F6 (AC-15)      |
-| FR-031     | T030                             |
-| FR-032     | T007, T013, T014, T031, T047     |
-| FR-033     | T042, T044                       |
-| FR-034     | T019, T022                       |
-| FR-035     | T018, T049, T059                 |
-| SC-001     | T026                             |
-| SC-002     | T005, T036                       |
-| SC-003     | T039                             |
-| SC-004     | T014, T027, T028, T030           |
-| SC-005     | T042, T046, T055                 |
-| SC-006     | T018, T056, T057                 |
-| SC-007     | T029, T046; данные о бронях — F6 |
-| SC-008     | T061, T062                       |
-| SC-009     | T060                             |
-| SC-010     | T059                             |
-| SC-011     | T019, T022, `i18n/index.test.ts` |
+| Требование | Задачи                             |
+| ---------- | ---------------------------------- |
+| FR-001     | T005, T006, T013                   |
+| FR-002     | T027                               |
+| FR-003     | T005, T006, T013, T042             |
+| FR-004     | T005, T006, T013                   |
+| FR-005     | T016, T039, T040                   |
+| FR-006     | T039, T040                         |
+| FR-007     | T039                               |
+| FR-008     | T005, T006, T036                   |
+| FR-009     | T005, T006, T036                   |
+| FR-010     | T005, T006, T036                   |
+| FR-011     | T016, T036, T037                   |
+| FR-012     | T003, T004, T013, T017, T026       |
+| FR-013     | T003, T013, T017, T019             |
+| FR-014     | T017, T037                         |
+| FR-015     | T017, T056, T057                   |
+| FR-016     | T013, T017                         |
+| FR-017     | T018, T026                         |
+| FR-018     | T017, T039                         |
+| FR-019     | T042, T048, T049, T055             |
+| FR-020     | T042, T055                         |
+| FR-021     | T056                               |
+| FR-022     | T009, T042                         |
+| FR-023     | T046                               |
+| FR-024     | T009, T042, T045                   |
+| FR-025     | T007, T008, T027, T042             |
+| FR-026     | T027, T030                         |
+| FR-027     | T042, T043                         |
+| FR-028     | T046                               |
+| FR-029     | T003, T004, T029, T056             |
+| FR-030     | T029; с бронью — F6 (AC-15)        |
+| FR-031     | T030                               |
+| FR-032     | T007, T008, T013, T014, T031, T047 |
+| FR-033     | T042, T044                         |
+| FR-034     | T019, T022                         |
+| FR-035     | T018, T049, T059                   |
+| FR-036     | T044, T049, T052                   |
+| SC-001     | T026                               |
+| SC-002     | T005, T036                         |
+| SC-003     | T039                               |
+| SC-004     | T014, T027, T028, T030             |
+| SC-005     | T042, T046, T055                   |
+| SC-006     | T018, T056, T057                   |
+| SC-007     | T029, T046; данные о бронях — F6   |
+| SC-008     | T061, T062                         |
+| SC-009     | T060                               |
+| SC-010     | T059                               |
+| SC-011     | T019, T022; `i18n/index.test.ts`   |
 
 | Находка ревью или ограничение | Задачи                |
 | ----------------------------- | --------------------- |
-| S-1, лимит RM-2               | T044, T052            |
+| S-1, лимит RM-2               | T044, T049, T052      |
 | S-2, предел ожидания          | T001 (11), T045, T050 |
 | S-3, объём ответа             | T001 (9), T061, T062  |
 | S-4, приватность              | T028, T031, T046      |
