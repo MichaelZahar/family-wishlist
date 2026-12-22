@@ -361,8 +361,9 @@ test.describe.serial('F7 админ-панель: роли и удаление �
         'family.actions.remove',
         'family.reset.action',
       ]) {
+        // Только строки участников: «Удалить» строки детского профиля F8 — тот же текст (P-21).
         await expect(
-          pageA.getByRole('main').getByRole('button', { name: t(key), exact: true }),
+          membersList(pageA).getByRole('button', { name: t(key), exact: true }),
           key,
         ).toHaveCount(0);
       }

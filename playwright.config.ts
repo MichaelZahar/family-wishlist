@@ -26,7 +26,31 @@ export default defineConfig({
     // Общая семья прогона: одна регистрация вместо регистрации в каждом сценарии (FR-020,
     // лимит E-1 — 10 в час на адрес). См. `e2e/support/shared-family.ts`.
     { name: 'setup', testMatch: /.*\.setup\.ts/, use: { ...devices['Desktop Chrome'] } },
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, dependencies: ['setup'] },
+    // F5 `access.spec.ts` US6 (шаг 18 quickstart.md F5) временно переименовывает `accessOwner`;
+    // `children.spec.ts` F8 (US5, US6) ищет его по имени — он новый управляющий В (F8 R-14).
+    // Порядок между файлами гарантирует только зависимость проектов: `children` идёт после
+    // `access` и параллельно с `chromium`. `access.spec.ts` — проект целиком: его сценарии
+    // US1…US5 проверяют имя `accessOwner` и полагаются на порядок внутри файла (один воркер).
+    // Зависимость запускается и при запуске одного файла: `children.spec.ts` тянет `setup`
+    // и `access.spec.ts`.
+    {
+      name: 'access',
+      testMatch: /access\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['setup'],
+    },
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['setup'],
+      testIgnore: [/access\.spec\.ts/, /children\.spec\.ts/],
+    },
+    {
+      name: 'children',
+      testMatch: /children\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['access'],
+    },
   ],
   webServer: {
     command: 'pnpm dev',

@@ -71,6 +71,59 @@ export async function deleteChildViaApi(page: Page, profileId: string): Promise<
   });
 }
 
+// CH-3 `PATCH /api/family/children/:profileId` → `200 ChildProfile` (FR-029). Управляющий
+// переименовывает своего ребёнка без UI (у member действия в интерфейсе — US8). Заголовок
+// `X-Profile-Id` CH-3 игнорирует (contracts/api.md, «Выбранный профиль»): запрос без него.
+export async function renameChildViaApi(
+  page: Page,
+  profileId: string,
+  displayName: string,
+): Promise<CreatedChild> {
+  const result = await page.evaluate(
+    async ({ id, name }) => {
+      const response = await fetch(`/api/family/children/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName: name }),
+      });
+      if (response.status !== 200) {
+        return { status: response.status, body: await response.text(), renamed: null };
+      }
+      const child = (await response.json()) as CreatedChild;
+      return {
+        status: 200,
+        body: null,
+        renamed: {
+          id: child.id,
+          displayName: child.displayName,
+          manager: { profileId: child.manager.profileId, displayName: child.manager.displayName },
+        },
+      };
+    },
+    { id: profileId, name: displayName },
+  );
+  expect(
+    { status: result.status, body: result.body },
+    'ответ CH-3 `PATCH /api/family/children/:profileId`',
+  ).toEqual({ status: 200, body: null });
+  if (!result.renamed) throw new Error('CH-3 не вернул детский профиль');
+  return result.renamed;
+}
+
+// Очистка семьи прогона (R-14): CH-5 без проверки исхода сценария — `204` (удалён) или `404`
+// (уже удалён сценарием). Иной ответ — ошибка: детский профиль остался бы в общей семье.
+export async function deleteChildIfPresentViaApi(page: Page, profileId: string): Promise<void> {
+  const status = await page.evaluate(async (id) => {
+    const response = await fetch(`/api/family/children/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    return response.status;
+  }, profileId);
+  expect([204, 404], 'ответ CH-5 очистки').toContain(status);
+}
+
 // Адрес страницы выбранного профиля (R-11, FR-041): `profilePath(id, 'wishes')` →
 // `/profiles/<id>/wishes`. `path` — путь своего профиля F2–F4, с ведущим `/` или без.
 export function profilePath(profileId: string, path: string): string {
