@@ -1,0 +1,52 @@
+import {
+  childProfileSchema,
+  childProfilesResponseSchema,
+  type ChildProfile,
+  type ChildProfileCreateInput,
+  type ChildProfilesResponse,
+} from '@family-wishlist/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { meQueryKey } from '../auth/use-me';
+import { ApiError, apiFetch } from './client';
+import { childProfilesQueryKey } from './query-keys';
+
+// Детские профили семьи (specs/007-child-profiles/contracts/api.md, CH-1, CH-2, «Страницы web»;
+// research.md, R-11).
+
+const CHILDREN_PATH = '/api/family/children';
+
+// CH-1: все детские профили семьи, порядок — как в ответе.
+async function fetchChildProfiles(): Promise<ChildProfilesResponse> {
+  return childProfilesResponseSchema.parse(await apiFetch<unknown>(CHILDREN_PATH));
+}
+
+export function useChildProfiles() {
+  return useQuery({ queryKey: childProfilesQueryKey, queryFn: fetchChildProfiles });
+}
+
+// CH-2: тело — ровно `ChildProfileCreateInput`; проверку схемой делает вызывающий.
+async function createChildProfile(body: ChildProfileCreateInput): Promise<ChildProfile> {
+  return childProfileSchema.parse(await apiFetch<unknown>(CHILDREN_PATH, { method: 'POST', body }));
+}
+
+// После `201` — перезапрос CH-1. `404` (управляющий устарел) — перезапрос CH-1; `403` (актор снят
+// с роли) — перезапрос E-2 и CH-1, форма скрывается без перезагрузки.
+export function useCreateChildProfile() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createChildProfile,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
+    },
+    onError: (error) => {
+      if (!(error instanceof ApiError)) return;
+      if (error.code === 'FORBIDDEN') {
+        void queryClient.invalidateQueries({ queryKey: meQueryKey });
+        void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
+      } else if (error.code === 'NOT_FOUND') {
+        void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
+      }
+    },
+  });
+}

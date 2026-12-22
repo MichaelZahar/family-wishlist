@@ -1,13 +1,15 @@
 import {
   familySchema,
   memberSchema,
+  membersResponseSchema,
   type Family,
   type FamilyRenameInput,
   type Me,
   type Member,
+  type MembersResponse,
   type RoleInput,
 } from '@family-wishlist/shared';
-import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { meQueryKey } from '../auth/use-me';
 import { ApiError, apiFetch } from './client';
@@ -15,6 +17,15 @@ import { familyMembersQueryKey } from './query-keys';
 
 // Действия admin над участником (specs/005-admin-panel/contracts/api.md, E-11, E-12,
 // «Страницы web»; research.md, R-11).
+
+// E-4: участники семьи. Общий кэш страницы семьи и выбора управляющего F8 (CH-2).
+async function fetchMembers(): Promise<MembersResponse> {
+  return membersResponseSchema.parse(await apiFetch<unknown>('/api/family/members'));
+}
+
+export function useFamilyMembers({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: familyMembersQueryKey, queryFn: fetchMembers, enabled });
+}
 
 // `profileId` уходит как есть: формат проверяет API, ответ — `404`.
 function memberPath(profileId: string): string {

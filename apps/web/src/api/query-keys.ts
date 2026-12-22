@@ -24,3 +24,5 @@ export const sharedWishlistsQueryKey = ['shared'] as const;
 export const sharedWishlistQueryKey = (wishlistId: string) => ['shared', wishlistId] as const;
 // Гостевой просмотр G-1 (F5, R-17): ключ без токена — токен не попадает в кэш запросов (R-15).
 export const publicWishlistQueryKey = ['public-wishlist'] as const;
+// Детские профили семьи (F8 CH-1, specs/007-child-profiles/research.md, R-11).
+export const childProfilesQueryKey = ['family', 'children'] as const;

@@ -81,6 +81,20 @@
       "errors": {
         "nameRequired": "Введите название семьи."
       }
+    },
+    "children": {
+      "title": "Детские профили",
+      "empty": "Детских профилей нет.",
+      "managerName": "Управляющий: {{name}}",
+      "create": {
+        "title": "Добавить детский профиль",
+        "name": "Имя",
+        "manager": "Управляющий",
+        "submit": "Добавить"
+      },
+      "errors": {
+        "nameRequired": "Введите имя."
+      }
     }
   },
   "invitations": {

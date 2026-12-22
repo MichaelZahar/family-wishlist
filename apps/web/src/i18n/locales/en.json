@@ -81,6 +81,20 @@
       "errors": {
         "nameRequired": "Enter a family name."
       }
+    },
+    "children": {
+      "title": "Child profiles",
+      "empty": "There are no child profiles.",
+      "managerName": "Manager: {{name}}",
+      "create": {
+        "title": "Add a child profile",
+        "name": "Name",
+        "manager": "Manager",
+        "submit": "Add"
+      },
+      "errors": {
+        "nameRequired": "Enter a name."
+      }
     }
   },
   "invitations": {

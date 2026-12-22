@@ -130,8 +130,8 @@ async function findChildrenList(language: Language = 'ru'): Promise<HTMLElement>
   return screen.findByRole('list', { name: text(language, 'family.children.title') });
 }
 
-async function findRows(count: number): Promise<HTMLElement[]> {
-  const list = await findChildrenList();
+async function findRows(count: number, language: Language = 'ru'): Promise<HTMLElement[]> {
+  const list = await findChildrenList(language);
   return waitFor(() => {
     const rows = within(list).getAllByRole('listitem');
     expect(rows).toHaveLength(count);
@@ -256,7 +256,7 @@ describe('FamilyChildren: список детских профилей (F8 T024,
       await i18n.changeLanguage(language);
       const { fetchMock } = renderChildren({ me: MEMBER_ME, children: [VASYA] });
 
-      await findRows(1);
+      await findRows(1, language);
       expect(screen.queryByLabelText(text(language, 'family.children.create.name'))).toBeNull();
       expect(
         screen.queryByRole('combobox', { name: text(language, 'family.children.create.manager') }),
