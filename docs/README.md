@@ -6,9 +6,9 @@
 | [domain-model.md](domain-model.md) | Сущности, связи, инварианты D-…, жизненный цикл | Готово |
 | [permissions.md](permissions.md) | Матрица прав по субъектам и действиям | Готово |
 | [nfr.md](nfr.md) | Безопасность, приватность, производительность, бэкапы, i18n | Готово |
-| [adr.md](adr.md) | ADR-001…009 | ADR-001…009 приняты |
+| [adr.md](adr.md) | ADR-001…010 | ADR-001…010 приняты |
 | [plan.md](plan.md) | Фазы, development flow, роли агентов, порядок фич | Снимок 2026-12-24 |
-| [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 2.0.0 |
+| [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 2.0.1 |
 | [briefs/F1-auth-family.md](briefs/F1-auth-family.md) | Brief F1: auth и семья, R-AUTH-…, AC-1…10 | Утверждён |
 | [briefs/F2-wish-pool.md](briefs/F2-wish-pool.md) | Brief F2: пул желаний, R-WSH-01, AC-1…8 | Утверждён |
 | [briefs/F3-link-parsing.md](briefs/F3-link-parsing.md) | Brief F3: разбор ссылок, R-WSH-02…03, AC-1…16 | Утверждён |
