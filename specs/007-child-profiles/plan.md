@@ -233,7 +233,7 @@ e2e/
 | 10  | User Story 5: L-12 без управляющего (R-7), AC-10, FR-022; блок «Доступ» без управляющего; e2e US5                                                                                                                                                                 | 9          |
 | 11  | User Story 6: CH-4 (D-25, гонка L-12 и CH-4), E-12 `409 MANAGES_CHILD_PROFILE` (гонка с CH-4), AC-9; UI смены управляющего, подсказка о ссылках (FR-043) и отказ E-12; e2e US6 с разбором ссылки у `accessOwner` и шаги в `admin-panel.spec.ts`                   | 5, 10      |
 | 12  | `security-reviewer` по US6: E-12 и блокировки (гейт 3)                                                                                                                                                                                                            | 11         |
-| 13  | User Story 7: CH-3, CH-5 (каскад D-24), `ConfirmDialog`; e2e US7, удаление ребёнка в `admin-panel.spec.ts`                                                                                                                                                        | 5          |
+| 13  | User Story 7: CH-3, CH-5 (каскад D-24), `ConfirmDialog`; e2e US7                                                                                                                                                                                                  | 5          |
 | 14  | User Story 8: блок для member, действия по ролям; e2e US8                                                                                                                                                                                                         | 5, 13      |
 | 15  | Polish: a11y, 360 px, производительность, `CLAUDE.md` (бюджет G-1, правило управляющих e2e, модуль `children`); ручной проход `quickstart.md` владельцем (P-14); финальное ревью `security-reviewer`, затем `reviewer`; `/verify-spec`; `docs/process-log.md`; PR | 6–14       |
 
@@ -246,7 +246,7 @@ e2e/
 
 ## Зависимость от F7
 
-Реализация F8 — после merge F7 (`specs/005-admin-panel`, ветка `005-admin-panel`) в `main` и rebase F8 (✅ Q-75). Ожидаемые точки стыка и конфликта — `research.md`, R-18:
+Реализация F8 — после merge F7 (`specs/005-admin-panel`, PR #17) в `main` и rebase F8 (✅ Q-75; выполнено в T001, последняя миграция `main` — `0007_next_forge`). Ожидаемые точки стыка и конфликта — `research.md`, R-18:
 
 - `packages/shared/src/auth/errors.ts` и тест числа кодов: F7 15 → 16, F8 16 → 18.
 - `apps/api/src/authz/policy.ts`: действия F7 и F8 в одной таблице; замена `ownPool`, `ownProfile`.
