@@ -2,6 +2,7 @@ import type { WishlistAccess } from '@family-wishlist/shared';
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 
 import type { ProfileScope } from '../../authz/policy.js';
+import { lockSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { member, profile, shareLink, wishlist, wishlistShare } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
@@ -64,9 +65,11 @@ async function getAccess(
 }
 
 // L-12 (R-8, S-9), одна транзакция:
+// 0. в области ребёнка управление сверяется под блокировкой строки ребёнка (F8 R-7,
+//    lockSelectedProfile, authz); управление снято — 404, ничего не создано;
 // 1. строка вишлиста области FOR KEY SHARE — L-5 не удалит вишлист до вставки (иначе FK → 500);
 // 2. допустимые получатели: взрослый профиль семьи актора, не владелец, с участием в семье
-//    (строка member); найдено меньше различных profileIds — 404, ничего не создано (FR-005, AC-9);
+//    (строка member), не управляющий в области ребёнка (F8 D-25); найдено меньше различных profileIds — 404, ничего не создано (FR-005, AC-9);
 // 3. вставка без изменения существующих доступов: created_at сохраняется (FR-004).
 // Вишлист вне области — false. Недопустимый получатель — исключение `AppError('NOT_FOUND')`,
 // транзакция откатывается. true — все получатели допустимы, доступы созданы или уже были.
@@ -79,6 +82,8 @@ async function shareWishlist(
   const ids = [...new Set(profileIds)];
 
   return db.transaction(async (tx) => {
+    await lockSelectedProfile(tx, scope);
+
     const [locked] = await tx
       .select({ id: wishlist.id })
       .from(wishlist)
@@ -94,6 +99,7 @@ async function shareWishlist(
           eq(profile.familyId, scope.familyId),
           inArray(profile.id, ids),
           ne(profile.id, scope.profileId),
+          scope.managerProfileId === null ? undefined : ne(profile.id, scope.managerProfileId),
           isNotNull(profile.userId),
           exists(
             tx

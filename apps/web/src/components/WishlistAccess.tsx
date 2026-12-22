@@ -199,6 +199,8 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
 
   const recipients = access.data?.recipients ?? [];
   const recipientIds = new Set(recipients.map((recipient) => recipient.profileId));
+  // Исключается вошедший (`Me.profile.id`): на своём вишлисте — владелец (F5 FR-002), на вишлисте
+  // выбранного ребёнка — управляющий (F8 R-11, FR-020). Детей E-4 не отдаёт.
   const ownerId = me.data?.profile.id;
   const candidates = (members.data?.members ?? []).filter(
     (member) => member.profileId !== ownerId && !recipientIds.has(member.profileId),
