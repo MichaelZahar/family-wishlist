@@ -5,11 +5,13 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { useUpdateWishlist, useWishlist } from '../api/wishlists';
 import { WishlistForm } from '../components/WishlistForm';
 import { errorMessageKey } from '../i18n/error-message';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 4, L-3 `GET` и L-4 `PUT /api/wishlists/:wishlistId` (specs/003-wishlists/contracts/api.md,
 // «Страницы web»; FR-022, FR-023; R-19). После сохранения — страница вишлиста.
 export function WishlistEditPage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const navigate = useNavigate();
   const { wishlistId = '' } = useParams();
   const query = useWishlist(wishlistId);
@@ -18,7 +20,7 @@ export function WishlistEditPage() {
   // Отказ API возвращается в форму: ошибки полей — под полями, прочее — над формой.
   async function handleSubmit(input: WishlistInput) {
     await updateWishlist.mutateAsync({ wishlistId, input });
-    await navigate(`/wishlists/${encodeURIComponent(wishlistId)}`);
+    await navigate(profilePath(`/wishlists/${encodeURIComponent(wishlistId)}`));
   }
 
   return (
@@ -31,7 +33,7 @@ export function WishlistEditPage() {
             {t(errorMessageKey(query.error))}
           </p>
           <p className="form-footer">
-            <Link to="/wishlists">{t('wishlists.view.backToList')}</Link>
+            <Link to={profilePath('/wishlists')}>{t('wishlists.view.backToList')}</Link>
           </p>
         </>
       )}

@@ -12,6 +12,16 @@ import {
   type FetchHandler,
   type FetchMock,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  expectNoProfileLabel,
+  expectProfileHeader,
+  findProfileLabel,
+  MANAGER,
+} from '../test/profiles';
 import { PoolPage } from './PoolPage';
 
 // T020 · User Story 1, W-1 `GET /api/wishes` (FR-013, FR-014, FR-019, SC-002; contracts/api.md,
@@ -556,5 +566,104 @@ describe('PoolPage F3 T055: миниатюра и магазин', () => {
     // Без ссылки, цены и магазина в элементе — только название.
     expect(legacy.textContent.trim()).toBe('Желание до F3');
     expect(legacy.textContent).not.toContain('null');
+  });
+});
+
+// F8 T033 · пул выбранного профиля (specs/007-child-profiles/research.md, R-11; contracts/api.md,
+// «Страницы web»; spec.md FR-009, FR-012, FR-041; US2 сценарии 1, 2, 5, 10). Под
+// `/profiles/:profileId` (`ProfileRoute`) каждый W-1 несёт `X-Profile-Id`, ссылки сохраняют префикс.
+// Данные вымышленные (C14).
+describe('F8 T033 PoolPage: выбранный профиль', () => {
+  function ProfileRoutes() {
+    return (
+      <Routes>
+        <Route path="/wishes" element={<PoolPage />} />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route path="wishes" element={<PoolPage />} />
+          <Route path="wishes/new" element={<p>{NEW_WISH}</p>} />
+          <Route path="wishes/:wishId" element={<p>{WISH_PAGE}</p>} />
+        </Route>
+      </Routes>
+    );
+  }
+
+  function renderProfilePool(
+    route: string,
+    pool: FetchHandler = () => jsonResponse(200, POOL),
+    children = [CHILD],
+  ) {
+    return renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: { [CHILDREN_ROUTE]: childrenHandler(...children), [POOL_ROUTE]: pool },
+    });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T033 FR-012, US2 сценарий 1: пул ребёнка — W-1 с X-Profile-Id ребёнка, желания показаны', async () => {
+    const { fetchMock } = renderProfilePool(`/profiles/${CHILD.id}/wishes`);
+
+    expect(await screen.findByText('Наушники')).toBeDefined();
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+
+  it('F8 T033 FR-041: ссылки пула ребёнка — «Добавить» и желание — с префиксом /profiles/<ребёнок>', async () => {
+    renderProfilePool(`/profiles/${CHILD.id}/wishes`);
+
+    const create = await screen.findByRole('link', { name: text('ru', 'wishes.pool.create') });
+    expect(create.getAttribute('href')).toBe(`/profiles/${CHILD.id}/wishes/new`);
+    const wish = await screen.findByRole('link', { name: 'Наушники' });
+    expect(wish.getAttribute('href')).toBe(`/profiles/${CHILD.id}/wishes/${CONCRETE_ID}`);
+
+    fireEvent.click(wish);
+    expect(await screen.findByText(WISH_PAGE)).toBeDefined();
+  });
+
+  it('F8 T033 FR-012: «Показать ещё» в пуле ребёнка — W-1 с cursor и X-Profile-Id', async () => {
+    const { fetchMock } = renderProfilePool(`/profiles/${CHILD.id}/wishes`, () => {
+      const input = (globalThis.fetch as FetchMock).mock.calls.at(-1)?.[0];
+      const cursor = input === undefined ? null : urlOf(input).searchParams.get('cursor');
+      return jsonResponse(
+        200,
+        cursor === null ? page(['Первое'], CURSOR_1) : page(['Второе'], null),
+      );
+    });
+
+    fireEvent.click(await findButton(text('ru', 'wishes.pool.loadMore')));
+
+    expect(await screen.findByText('Второе')).toBeDefined();
+    expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toHaveLength(2);
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+
+  it('F8 T033 FR-009, US2 сценарий 2: в пуле ребёнка — метка с его именем', async () => {
+    renderProfilePool(`/profiles/${CHILD.id}/wishes`);
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+  });
+
+  it('F8 T033 FR-011, FR-009, US2 сценарий 10: свой пул управляющего — W-1 без X-Profile-Id, ссылки без префикса, метка с его именем', async () => {
+    const { fetchMock } = renderProfilePool('/wishes');
+
+    expect(await screen.findByText('Наушники')).toBeDefined();
+    expectProfileHeader(fetchMock, null);
+    const create = await screen.findByRole('link', { name: text('ru', 'wishes.pool.create') });
+    expect(create.getAttribute('href')).toBe('/wishes/new');
+    await findProfileLabel(text('ru', 'profiles.label'), MANAGER.profile.displayName);
+  });
+
+  it('F8 T033 FR-009, US2 сценарий 5, I1: без управляемых детей метки нет, пул как в F2', async () => {
+    const { fetchMock } = renderProfilePool('/wishes', () => jsonResponse(200, POOL), []);
+
+    expect(await screen.findByText('Наушники')).toBeDefined();
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/family/children').length).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectNoProfileLabel(text('ru', 'profiles.label'));
+    expectProfileHeader(fetchMock, null);
   });
 });

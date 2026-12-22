@@ -1,7 +1,9 @@
+import { SELECTED_PROFILE_HEADER } from '@family-wishlist/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { errorResponse, jsonResponse, makeMe } from '../test/render';
 import { ApiError, apiFetch } from './client';
+import { parseLink } from './link-parse';
 
 type FetchArgs = [input: RequestInfo | URL, init?: RequestInit];
 
@@ -223,5 +225,81 @@ describe('apiFetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(error).not.toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ name: 'AbortError' });
+  });
+});
+
+// F8 T030 · выбранный профиль в запросе (specs/007-child-profiles/research.md, R-2, R-11;
+// contracts/api.md, «Выбранный профиль»): поле `ApiFetchInit.profileId` → заголовок
+// `SELECTED_PROFILE_HEADER` (`x-profile-id`). Без поля заголовка нет: свой профиль (FR-011).
+// W-6 заголовок не читает и не получает (FR-017). Данные вымышленные (C14).
+describe('F8 T030 apiFetch: выбранный профиль', () => {
+  const CHILD_ID = '00000000-0000-4000-8000-000000000901';
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('F8 T030 R-2: GET с profileId отправляет X-Profile-Id со значением profileId, без Content-Type', async () => {
+    const fetchMock = stubFetchOnce(jsonResponse(200, { wishes: [], nextCursor: null }));
+
+    await apiFetch('/api/wishes', { profileId: CHILD_ID });
+
+    const { input, init } = onlyCall(fetchMock);
+    expect(input).toBe('/api/wishes');
+    expect(init.credentials).toBe('include');
+    const headers = new Headers(init.headers);
+    expect(headers.get(SELECTED_PROFILE_HEADER)).toBe(CHILD_ID);
+    expect(headers.has('Content-Type')).toBe(false);
+    expect(init.body ?? null).toBeNull();
+  });
+
+  it('F8 T030 R-2: POST с телом и profileId отправляет и Content-Type, и X-Profile-Id', async () => {
+    const body = { title: 'Книга' };
+    const fetchMock = stubFetchOnce(jsonResponse(201, { id: 'w' }));
+
+    await apiFetch('/api/wishes', { method: 'POST', body, profileId: CHILD_ID });
+
+    const { init } = onlyCall(fetchMock);
+    const headers = new Headers(init.headers);
+    expect(headers.get('Content-Type')).toBe('application/json');
+    expect(headers.get(SELECTED_PROFILE_HEADER)).toBe(CHILD_ID);
+    expect(init.body).toBe(JSON.stringify(body));
+  });
+
+  it('F8 T030 R-2: DELETE без тела с profileId — X-Profile-Id без Content-Type', async () => {
+    const fetchMock = stubFetchOnce(new Response(null, { status: 204 }));
+
+    await apiFetch('/api/wishes/00000000-0000-4000-8000-000000000010', {
+      method: 'DELETE',
+      profileId: CHILD_ID,
+    });
+
+    const { init } = onlyCall(fetchMock);
+    const headers = new Headers(init.headers);
+    expect(headers.get(SELECTED_PROFILE_HEADER)).toBe(CHILD_ID);
+    expect(headers.has('Content-Type')).toBe(false);
+    expect(init.body ?? null).toBeNull();
+  });
+
+  it.each([
+    ['без поля profileId', {}],
+    ['profileId: undefined', { profileId: undefined }],
+  ])('F8 T030 FR-011: %s — заголовка X-Profile-Id нет', async (_title, extra) => {
+    const fetchMock = stubFetchOnce(jsonResponse(200, { id: 'w' }));
+
+    await apiFetch('/api/wishes', { method: 'POST', body: { title: 'Книга' }, ...extra });
+
+    const { init } = onlyCall(fetchMock);
+    expect(new Headers(init.headers).has(SELECTED_PROFILE_HEADER)).toBe(false);
+  });
+
+  it('F8 T030 R-2, FR-017: parseLink (W-6) заголовок X-Profile-Id не отправляет', async () => {
+    const fetchMock = stubFetchOnce(jsonResponse(200, { status: 'failed' }));
+
+    await parseLink('https://www.shop.test/item/1');
+
+    const { input, init } = onlyCall(fetchMock);
+    expect(input).toBe('/api/wishes/parse');
+    expect(new Headers(init.headers).has(SELECTED_PROFILE_HEADER)).toBe(false);
   });
 });

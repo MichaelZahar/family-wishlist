@@ -1,8 +1,9 @@
-import type { Me, Member } from '@family-wishlist/shared';
+import { APP_INFO, type Me, type Member } from '@family-wishlist/shared';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { AppRoutes } from '../App';
 import { RequireAuth } from '../auth/RequireAuth';
 import { RequireGuest } from '../auth/RequireGuest';
 import { meQueryKey } from '../auth/use-me';
@@ -15,6 +16,21 @@ import {
   translation,
   type FetchMock,
 } from '../test/render';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_PATH,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileLabel,
+  expectProfileHeader,
+  findProfileLabel,
+  FOREIGN_CHILD,
+  MANAGER,
+  requestCount,
+  SECOND_CHILD,
+} from '../test/profiles';
 import { FamilyPage } from './FamilyPage';
 import { Layout } from './Layout';
 
@@ -498,5 +514,247 @@ describe('Layout: смена своей роли (F7 US2)', () => {
     expect(
       screen.queryByRole('button', { name: text('ru', 'family.actions.removeAdmin') }),
     ).toBeNull();
+  });
+});
+
+// F8 T032 · переключатель и метка профиля в каркасе (specs/007-child-profiles/research.md, R-11,
+// R-17; contracts/api.md, «Страницы web»; spec.md FR-008…FR-010, FR-040, SC-002; US2 сценарии 2, 3,
+// 5; решение владельца 2026-12-22 — страницы без выбранного профиля свои, «Семья» → «Пул» ведёт
+// в свой пул). Приложение целиком: `AppRoutes` + адрес `MemoryRouter`. Данные вымышленные (C14).
+describe('F8 T032 Layout: выбранный профиль', () => {
+  const EMPTY_PAGE = { wishes: [], nextCursor: null };
+  const handlers = {
+    [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
+    'GET /api/wishes': () => jsonResponse(200, EMPTY_PAGE),
+    'GET /api/wishlists': () => jsonResponse(200, { wishlists: [] }),
+    'GET /api/events': () => jsonResponse(200, { events: [] }),
+    'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+    'GET /api/family/members': () =>
+      jsonResponse(200, {
+        members: [
+          {
+            profileId: MANAGER.profile.id,
+            displayName: MANAGER.profile.displayName,
+            role: 'member',
+          },
+        ],
+      }),
+  };
+
+  function renderApp(route: string, me: Me = MANAGER, extra = {}) {
+    return renderWithProviders(
+      <>
+        <AppRoutes />
+        <LocationProbe />
+      </>,
+      { route, me, handlers: { ...handlers, ...extra } },
+    );
+  }
+
+  async function findSwitcher(language: Language = 'ru'): Promise<HTMLSelectElement> {
+    const select = await screen.findByRole('combobox', {
+      name: text(language, 'profiles.switcher.label'),
+    });
+    return select as HTMLSelectElement;
+  }
+
+  function navigation(language: Language = 'ru'): HTMLElement {
+    return screen.getByRole('navigation', { name: text(language, 'nav.label') });
+  }
+
+  function navHref(key: string): string | null {
+    return within(navigation())
+      .getByRole('link', { name: text('ru', key) })
+      .getAttribute('href');
+  }
+
+  async function waitForChildren(fetchMock: FetchMock) {
+    await waitFor(() => {
+      expect(requestCount(fetchMock, 'GET', CHILDREN_PATH)).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T032 FR-008, R-11: переключатель — в шапке, вне <nav>', async () => {
+    renderApp('/wishes');
+
+    const select = await findSwitcher();
+    expect(select.closest('nav')).toBeNull();
+    expect(select.closest('header')).not.toBeNull();
+    expect(within(navigation()).queryByRole('combobox')).toBeNull();
+  });
+
+  it('F8 T032 FR-008, US2 сценарий 5: без управляемых детей — переключателя и метки нет, навигация как в F2', async () => {
+    const { fetchMock } = renderApp('/wishes', MANAGER, {
+      [CHILDREN_ROUTE]: childrenHandler(FOREIGN_CHILD),
+    });
+
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.pool.title') });
+    await waitForChildren(fetchMock);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expectNoProfileLabel(text('ru', 'profiles.label'));
+    expect(navHref('nav.wishes')).toBe('/wishes');
+    expectProfileHeader(fetchMock, null);
+  });
+
+  it('F8 T032 FR-010: на странице ребёнка «Пул», «Вишлисты», «События» — с префиксом; «Открытые мне», «Семья», «Настройки», «Приглашения» — без', async () => {
+    const admin: Me = { ...MANAGER, role: 'admin' };
+    renderApp(`/profiles/${CHILD.id}/wishes`, admin);
+
+    await findSwitcher();
+    await waitFor(() => {
+      expect(navHref('nav.wishes')).toBe(`/profiles/${CHILD.id}/wishes`);
+    });
+    expect(navHref('nav.wishlists')).toBe(`/profiles/${CHILD.id}/wishlists`);
+    expect(navHref('nav.events')).toBe(`/profiles/${CHILD.id}/events`);
+    expect(navHref('nav.shared')).toBe('/shared');
+    expect(navHref('nav.settings')).toBe('/settings');
+    expect(navHref('nav.invitations')).toBe('/invitations');
+    expect(
+      within(navigation()).getByRole('link', { name: APP_INFO.name }).getAttribute('href'),
+    ).toBe('/');
+  });
+
+  it('F8 T032 FR-011: на своей странице управляющего пункты навигации — без префикса', async () => {
+    renderApp('/wishlists');
+
+    await findSwitcher();
+    expect(navHref('nav.wishes')).toBe('/wishes');
+    expect(navHref('nav.wishlists')).toBe('/wishlists');
+    expect(navHref('nav.events')).toBe('/events');
+  });
+
+  it('F8 T032 US2 сценарий 3, решение владельца 2026-12-22: со страницы ребёнка «Семья» → свои данные; затем «Пул» ведёт в свой пул', async () => {
+    const { fetchMock } = renderApp(`/profiles/${CHILD.id}/wishes`);
+
+    await findSwitcher();
+    fireEvent.click(within(navigation()).getByRole('link', { name: APP_INFO.name }));
+    await waitFor(() => {
+      expect(currentPath()).toBe('/');
+    });
+    expect(navHref('nav.wishes')).toBe('/wishes');
+
+    fetchMock.mockClear();
+    fireEvent.click(within(navigation()).getByRole('link', { name: text('ru', 'nav.wishes') }));
+    await waitFor(() => {
+      expect(currentPath()).toBe('/wishes');
+    });
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.pool.title') });
+    await waitFor(() => {
+      expect(requestCount(fetchMock, 'GET', '/api/wishes')).toBeGreaterThan(0);
+    });
+    expectProfileHeader(fetchMock, null);
+  });
+
+  it('F8 T032 US2 сценарий 3, FR-010: со страницы ребёнка «Открытые мне» — свой SH-1 без X-Profile-Id', async () => {
+    const { fetchMock } = renderApp(`/profiles/${CHILD.id}/wishes`);
+
+    await findSwitcher();
+    fireEvent.click(within(navigation()).getByRole('link', { name: text('ru', 'nav.shared') }));
+
+    await waitFor(() => {
+      expect(currentPath()).toBe('/shared');
+    });
+    await waitFor(() => {
+      expect(requestCount(fetchMock, 'GET', '/api/shared-wishlists')).toBeGreaterThan(0);
+    });
+    for (const call of fetchMock.mock.calls) {
+      const url = new URL(
+        typeof call[0] === 'string' ? call[0] : call[0] instanceof URL ? call[0].href : call[0].url,
+        'http://localhost',
+      );
+      if (url.pathname !== '/api/shared-wishlists') continue;
+      expect(new Headers(call[1]?.headers).has('x-profile-id')).toBe(false);
+    }
+  });
+
+  it('F8 T032 US2 сценарий 2: выбор ребёнка в переключателе — пул ребёнка с меткой и заголовком X-Profile-Id', async () => {
+    const { fetchMock } = renderApp('/wishes');
+
+    fireEvent.change(await findSwitcher(), { target: { value: CHILD.id } });
+
+    await waitFor(() => {
+      expect(currentPath()).toBe(`/profiles/${CHILD.id}/wishes`);
+    });
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+    await waitFor(() => {
+      const scoped = fetchMock.mock.calls.filter(([, init]) =>
+        new Headers(init?.headers).has('x-profile-id'),
+      );
+      expect(scoped.length).toBeGreaterThan(0);
+    });
+  });
+
+  it.each([
+    ['/wishes', `/profiles/${CHILD.id}/wishes`, 'wishes.pool.title'],
+    ['/wishlists', `/profiles/${CHILD.id}/wishlists`, 'wishlists.list.title'],
+    ['/events', `/profiles/${CHILD.id}/events`, 'events.list.title'],
+  ])(
+    'F8 T032 R-17: после выбора профиля на %s фокус — на заголовке h1 новой страницы',
+    async (route, target, titleKey) => {
+      renderApp(route);
+
+      const select = await findSwitcher();
+      select.focus();
+      fireEvent.change(select, { target: { value: CHILD.id } });
+
+      await waitFor(() => {
+        expect(currentPath()).toBe(target);
+      });
+      const heading = await screen.findByRole('heading', { level: 1, name: text('ru', titleKey) });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(heading);
+      });
+    },
+  );
+
+  it('F8 T032 R-17: после выбора своего профиля фокус — на заголовке h1', async () => {
+    renderApp(`/profiles/${CHILD.id}/wishlists`);
+
+    const select = await findSwitcher();
+    const own = within(select).getAllByRole('option')[0] as HTMLOptionElement;
+    select.focus();
+    fireEvent.change(select, { target: { value: own.value } });
+
+    await waitFor(() => {
+      expect(currentPath()).toBe('/wishlists');
+    });
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: text('ru', 'wishlists.list.title'),
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+  });
+
+  it.each([
+    ['/wishes', 'wishes.pool.title'],
+    ['/wishlists', 'wishlists.list.title'],
+    ['/events', 'events.list.title'],
+  ])(
+    'F8 T032 FR-009, US2 сценарий 10: управляющий на своей странице %s — метка с его именем',
+    async (route, titleKey) => {
+      renderApp(route);
+
+      await screen.findByRole('heading', { level: 1, name: text('ru', titleKey) });
+      await findProfileLabel(text('ru', 'profiles.label'), MANAGER.profile.displayName);
+    },
+  );
+
+  it('F8 T032 FR-040: при выбранном ребёнке язык интерфейса — язык Me вошедшего (en)', async () => {
+    const english: Me = { ...MANAGER, profile: { ...MANAGER.profile, language: 'en' } };
+    renderApp(`/profiles/${CHILD.id}/wishes`, english);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: text('en', 'wishes.pool.title') }),
+    ).toBeDefined();
+    await findSwitcher('en');
+    await findProfileLabel(text('en', 'profiles.label'), CHILD.displayName);
+    expect(navigation('en')).toBeDefined();
   });
 });

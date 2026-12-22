@@ -1,10 +1,20 @@
 import { APP_INFO } from '@family-wishlist/shared';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { App, AppRoutes } from './App';
 import i18n from './i18n';
-import { allRequests } from './test/page';
+import { allRequests, text } from './test/page';
+import { LocationProbe } from './test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileHeaderOutsideScope,
+  expectProfileHeader,
+  MANAGER,
+} from './test/profiles';
 import {
   errorResponse,
   jsonResponse,
@@ -349,5 +359,141 @@ describe('App', () => {
 
     await expectPage('login.title');
     expect(window.location.pathname).toBe('/login');
+  });
+});
+
+// F8 T031 · маршруты выбранного профиля (specs/007-child-profiles/research.md, R-11;
+// contracts/api.md, «Страницы web»; spec.md FR-011, FR-041; US2 сценарии 4, 7). Адреса под
+// `/profiles/:profileId` открывают те же страницы F2–F4, что и адреса своего профиля; каждый запрос
+// W-, L-, EV- со страницы ребёнка несёт `X-Profile-Id`, со своей страницы — нет.
+describe('F8 T031 маршруты /profiles/:profileId/…', () => {
+  const CHILD_WISHLIST_ID = '00000000-0000-4000-8000-000000000c01';
+  const CHILD_WISHLIST = {
+    id: CHILD_WISHLIST_ID,
+    title: 'Подарки Маше',
+    event: null,
+    createdAt: '2026-12-05T10:00:00.000Z',
+    isOpen: false,
+  };
+  const EMPTY_PAGE = { wishes: [], nextCursor: null };
+
+  const handlers = {
+    [CHILDREN_ROUTE]: childrenHandler(CHILD),
+    'GET /api/family/members': () =>
+      jsonResponse(200, {
+        members: [
+          {
+            profileId: MANAGER.profile.id,
+            displayName: MANAGER.profile.displayName,
+            role: 'member',
+          },
+        ],
+      }),
+    'GET /api/wishes': () => jsonResponse(200, EMPTY_PAGE),
+    [`GET /api/wishes/${WISH_ID}`]: () => jsonResponse(200, WISH),
+    [`GET /api/wishes/${WISH_ID}/wishlists`]: () => jsonResponse(200, { wishlistIds: [] }),
+    'GET /api/wishlists': () => jsonResponse(200, { wishlists: [CHILD_WISHLIST] }),
+    [`GET /api/wishlists/${CHILD_WISHLIST_ID}`]: () => jsonResponse(200, CHILD_WISHLIST),
+    [`GET /api/wishlists/${CHILD_WISHLIST_ID}/wishes`]: () => jsonResponse(200, EMPTY_PAGE),
+    [`GET /api/wishlists/${CHILD_WISHLIST_ID}/pool`]: () => jsonResponse(200, EMPTY_PAGE),
+    [`GET /api/wishlists/${CHILD_WISHLIST_ID}/access`]: () =>
+      jsonResponse(200, { recipients: [], link: { active: false } }),
+    'GET /api/events': () => jsonResponse(200, { events: [EVENT] }),
+    [`GET /api/events/${EVENT_ID}`]: () => jsonResponse(200, EVENT),
+  };
+
+  // Путь своего профиля и заголовок `<h1>` страницы: ключ локали или строка данных.
+  const PAGES: [path: string, title: () => string][] = [
+    ['/wishes', () => text('ru', 'wishes.pool.title')],
+    ['/wishes/new', () => text('ru', 'wishes.new.title')],
+    [`/wishes/${WISH_ID}`, () => WISH.title],
+    [`/wishes/${WISH_ID}/edit`, () => text('ru', 'wishes.edit.title')],
+    ['/wishlists', () => text('ru', 'wishlists.list.title')],
+    ['/wishlists/new', () => text('ru', 'wishlists.new.title')],
+    [`/wishlists/${CHILD_WISHLIST_ID}`, () => CHILD_WISHLIST.title],
+    [`/wishlists/${CHILD_WISHLIST_ID}/add`, () => text('ru', 'wishlists.add.title')],
+    [`/wishlists/${CHILD_WISHLIST_ID}/edit`, () => text('ru', 'wishlists.edit.title')],
+    ['/events', () => text('ru', 'events.list.title')],
+    ['/events/new', () => text('ru', 'events.new.title')],
+    [`/events/${EVENT_ID}/edit`, () => text('ru', 'events.edit.title')],
+  ];
+
+  // Страницы создания запросов W-, L-, EV- до отправки формы не делают.
+  const WITHOUT_REQUESTS = new Set(['/wishes/new', '/events/new']);
+
+  function renderRoute(route: string) {
+    return renderWithProviders(
+      <>
+        <AppRoutes />
+        <LocationProbe />
+      </>,
+      { route, me: MANAGER, handlers },
+    );
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(PAGES)(
+    'F8 T031 FR-041, US2 сценарий 7: /profiles/<ребёнок>%s открывает ту же страницу; запросы W-, L-, EV- — с X-Profile-Id ребёнка',
+    async (path, title) => {
+      const { fetchMock } = renderRoute(`/profiles/${CHILD.id}${path}`);
+
+      expect(await screen.findByRole('heading', { level: 1, name: title() })).toBeDefined();
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+      expect(currentPath()).toBe(`/profiles/${CHILD.id}${path}`);
+      if (!WITHOUT_REQUESTS.has(path)) expectProfileHeader(fetchMock, CHILD.id);
+      expectNoProfileHeaderOutsideScope(fetchMock);
+    },
+  );
+
+  it.each(PAGES)(
+    'F8 T031 FR-011, US2 сценарий 4: %s без префикса — свой профиль, X-Profile-Id нет',
+    async (path, title) => {
+      const { fetchMock } = renderRoute(path);
+
+      expect(await screen.findByRole('heading', { level: 1, name: title() })).toBeDefined();
+      expect(currentPath()).toBe(path);
+      if (!WITHOUT_REQUESTS.has(path)) expectProfileHeader(fetchMock, null);
+      expectNoProfileHeaderOutsideScope(fetchMock);
+    },
+  );
+
+  it('F8 T031 R-11: /profiles/<ребёнок> → /profiles/<ребёнок>/wishes', async () => {
+    const { fetchMock } = renderRoute(`/profiles/${CHILD.id}`);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.pool.title') }),
+    ).toBeDefined();
+    expect(currentPath()).toBe(`/profiles/${CHILD.id}/wishes`);
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+
+  it('F8 T031 R-11: /profiles/<свой id>/wishlists → /wishlists без X-Profile-Id', async () => {
+    const { fetchMock } = renderRoute(`/profiles/${MANAGER.profile.id}/wishlists`);
+
+    await waitFor(() => {
+      expect(currentPath()).toBe('/wishlists');
+    });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: text('ru', 'wishlists.list.title') }),
+    ).toBeDefined();
+    expectProfileHeader(fetchMock, null);
+  });
+
+  it('F8 T031 US2 сценарий 4, FR-030 F2: без сессии /profiles/<ребёнок>/wishes ведёт на /login, запросов W-, CH-1 нет', async () => {
+    const { fetchMock } = renderWithProviders(<AppRoutes />, {
+      route: `/profiles/${CHILD.id}/wishes`,
+      me: null,
+    });
+
+    await expectPage('login.title');
+    const leaked = allRequests(fetchMock).filter(
+      (request) =>
+        request.url.pathname.startsWith('/api/wishes') ||
+        request.url.pathname.startsWith('/api/family/children'),
+    );
+    expect(leaked).toEqual([]);
   });
 });

@@ -47,8 +47,8 @@ function renderCreate(create: FetchHandler) {
     handlers: { [CREATE_ROUTE]: create },
   });
   // Загруженные ранее списки: после EV-2 они устарели (R-19).
-  result.queryClient.setQueryData(eventsQueryKey, CACHED);
-  result.queryClient.setQueryData(wishlistsQueryKey, { wishlists: [] });
+  result.queryClient.setQueryData(eventsQueryKey(undefined), CACHED);
+  result.queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [] });
   return result;
 }
 
@@ -101,13 +101,13 @@ describe('EventCreatePage', () => {
 
   it("F4 T064 R-19: успешное создание ведёт на /events и инвалидирует ['events'] и ['wishlists']", async () => {
     const { queryClient } = renderCreate(() => jsonResponse(201, CREATED));
-    expect(queryClient.getQueryState(eventsQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(false);
 
     await fillAndSubmit();
 
     expect(await screen.findByText(LIST_PAGE)).toBeDefined();
-    expect(queryClient.getQueryState(eventsQueryKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(wishlistsQueryKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(true);
   });
 
   it('F4 T064 AC-17: 400 { date, custom } — events.form.errors.datePast под датой, переход не выполняется', async () => {
@@ -121,7 +121,7 @@ describe('EventCreatePage', () => {
       expect(fieldErrorText(date)).toBe(text('ru', 'events.form.errors.datePast'));
     });
     expect(screen.queryByText(LIST_PAGE)).toBeNull();
-    expect(queryClient.getQueryState(eventsQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
   it('F4 T064 FR-029, D-17: 409 EVENT_LIMIT_REACHED — errors.eventLimitReached над формой, переход не выполняется', async () => {

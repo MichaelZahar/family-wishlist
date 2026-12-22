@@ -4,18 +4,20 @@ import { useNavigate } from 'react-router';
 
 import { useCreateEvent } from '../api/events';
 import { EventForm } from '../components/EventForm';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 5, EV-2 `POST /api/events` (specs/003-wishlists/contracts/api.md, «Страницы web»;
 // FR-028, FR-029; R-19). После создания — список событий.
 export function EventCreatePage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const navigate = useNavigate();
   const createEvent = useCreateEvent();
 
   // Отказ API возвращается в форму: ошибки полей — под полями, прочее — над формой.
   async function handleSubmit(input: EventInput) {
     await createEvent.mutateAsync(input);
-    await navigate('/events');
+    await navigate(profilePath('/events'));
   }
 
   return (

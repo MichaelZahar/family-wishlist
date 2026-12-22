@@ -9,7 +9,11 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { familyMembersQueryKey } from '../api/query-keys';
+import {
+  familyMembersQueryKey,
+  wishlistAccessQueryKey,
+  wishlistsQueryKey,
+} from '../api/query-keys';
 import { meQueryKey } from '../auth/use-me';
 import i18n from '../i18n';
 import {
@@ -42,8 +46,9 @@ import { WishlistAccess } from './WishlistAccess';
 const WISHLIST_ID = '00000000-0000-4000-8000-000000000601';
 const ACCESS_PATH = `/api/wishlists/${WISHLIST_ID}/access`;
 const SHARES_PATH = `/api/wishlists/${WISHLIST_ID}/shares`;
-const ACCESS_KEY = ['wishlists', WISHLIST_ID, 'access'] as const;
-const WISHLISTS_KEY = ['wishlists'] as const;
+// Ключи кэша — константы query-keys.ts своего профиля (F8 R-11, R-13; tasks.md T033).
+const ACCESS_KEY = wishlistAccessQueryKey(undefined, WISHLIST_ID);
+const WISHLISTS_KEY = wishlistsQueryKey(undefined);
 
 const ME: Me = makeMe({ role: 'member' });
 const BORIS = '00000000-0000-4000-8000-000000000612';

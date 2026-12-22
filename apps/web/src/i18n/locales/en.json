@@ -13,6 +13,14 @@
     "settings": "Settings",
     "signOut": "Sign out"
   },
+  "profiles": {
+    "switcher": {
+      "label": "Profile",
+      "own": "{{name}} (me)"
+    },
+    "label": "Profile: {{name}}",
+    "unavailable": "This profile is unavailable. Your profile is open."
+  },
   "register": {
     "title": "Create a family",
     "email": "Email address",

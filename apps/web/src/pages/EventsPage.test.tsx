@@ -204,7 +204,7 @@ describe('EventsPage', () => {
       const result = renderEvents(LIST, {
         [`DELETE ${DELETE_PATH}`]: () => new Response(null, { status: 204 }),
       });
-      result.queryClient.setQueryData(wishlistsQueryKey, { wishlists: [] });
+      result.queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [] });
       return result;
     }
 
@@ -264,8 +264,8 @@ describe('EventsPage', () => {
       expectNoBody(requestsTo(fetchMock, 'DELETE', DELETE_PATH)[0]);
       expect(writeRequests(fetchMock)).toEqual([`DELETE ${DELETE_PATH}`]);
       await waitFor(() => {
-        expect(invalidates(invalidate, eventsQueryKey)).toBe(true);
-        expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+        expect(invalidates(invalidate, eventsQueryKey(undefined))).toBe(true);
+        expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
       });
       await waitFor(() => {
         expect(queryDialog()).toBeNull();

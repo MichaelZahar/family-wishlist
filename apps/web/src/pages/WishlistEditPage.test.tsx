@@ -57,7 +57,7 @@ function renderEdit(wishlistId: string, { get, put }: { get: FetchHandler; put?:
     },
   });
   // Загруженный ранее список: после L-4 он устарел (R-19).
-  result.queryClient.setQueryData(wishlistsQueryKey, { wishlists: [WISHLIST] });
+  result.queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
   return result;
 }
 
@@ -150,7 +150,7 @@ describe('WishlistEditPage', () => {
     save();
 
     expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
-    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+    expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
   });
 
   it('F4 T055 AC-15, FR-006: 400 VALIDATION_ERROR с fields — ошибка под полем, перехода и инвалидации нет', async () => {
@@ -168,7 +168,7 @@ describe('WishlistEditPage', () => {
     });
     expect(requestsTo(fetchMock, 'PUT', WISHLIST_PATH)).toHaveLength(1);
     expect(screen.queryByText(WISHLIST_PAGE)).toBeNull();
-    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(false);
+    expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(false);
   });
 
   it('F4 T055 FR-005: название из пробелов — ошибка wishlists.form.errors.titleRequired до запроса', async () => {

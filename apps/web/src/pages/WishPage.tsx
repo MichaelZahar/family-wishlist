@@ -10,6 +10,8 @@ import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { WishWishlists } from '../components/WishWishlists';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+import { ProfileLabel } from '../profiles/ProfileLabel';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 2, W-3 `GET /api/wishes/:wishId` (contracts/api.md, «Страницы web»; FR-015, FR-029,
 // FR-030). Чужое, удалённое и несуществующее желание — один отказ без данных желания.
@@ -18,6 +20,7 @@ import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 // (specs/004-link-parsing/research.md, R-22).
 export function WishPage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const navigate = useNavigate();
   const { wishId = '' } = useParams();
   const query = useWish(wishId);
@@ -38,7 +41,7 @@ export function WishPage() {
       else setDeleteError(errorMessageKey(error));
       return;
     }
-    await navigate('/wishes');
+    await navigate(profilePath('/wishes'));
   }
 
   if (gone) return <WishNotAvailable messageKey="errors.notFound" />;
@@ -59,6 +62,7 @@ export function WishPage() {
   return (
     <main className="page">
       <h1>{wish.title}</h1>
+      <ProfileLabel />
       {wish.imageUrl !== null && (
         <WishImage
           src={wish.imageUrl}
@@ -86,7 +90,9 @@ export function WishPage() {
         </p>
       )}
       <div className="button-row">
-        <Link to={`/wishes/${encodeURIComponent(wish.id)}/edit`}>{t('wishes.view.edit')}</Link>
+        <Link to={profilePath(`/wishes/${encodeURIComponent(wish.id)}/edit`)}>
+          {t('wishes.view.edit')}
+        </Link>
         <button
           type="button"
           className="button-danger"
@@ -106,7 +112,7 @@ export function WishPage() {
       {/* F4: блок «Вишлисты» (specs/003-wishlists/contracts/api.md, «Страницы web»). */}
       <WishWishlists wishId={wish.id} />
       <p className="form-footer">
-        <Link to="/wishes">{t('wishes.view.backToPool')}</Link>
+        <Link to={profilePath('/wishes')}>{t('wishes.view.backToPool')}</Link>
       </p>
       {confirming && (
         <ConfirmDialog
@@ -131,13 +137,14 @@ export function WishPage() {
 // Отказ W-3 или W-5 без данных желания и действий над ним (FR-029).
 function WishNotAvailable({ messageKey }: { messageKey: ErrorMessageKey }) {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   return (
     <main className="page">
       <p role="alert" className="form-error">
         {t(messageKey)}
       </p>
       <p className="form-footer">
-        <Link to="/wishes">{t('wishes.view.backToPool')}</Link>
+        <Link to={profilePath('/wishes')}>{t('wishes.view.backToPool')}</Link>
       </p>
     </main>
   );

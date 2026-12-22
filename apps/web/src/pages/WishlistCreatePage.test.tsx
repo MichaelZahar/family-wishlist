@@ -54,7 +54,7 @@ function renderCreate(create: FetchHandler) {
       'GET /api/events': () => jsonResponse(200, { events: [] }),
     },
   });
-  result.queryClient.setQueryData(wishlistsQueryKey, CACHED_LIST);
+  result.queryClient.setQueryData(wishlistsQueryKey(undefined), CACHED_LIST);
   return result;
 }
 
@@ -91,12 +91,12 @@ describe('WishlistCreatePage', () => {
 
   it("F4 T030 R-19: успешное создание ведёт на /wishlists/:wishlistId и инвалидирует ['wishlists']", async () => {
     const { queryClient } = renderCreate(() => jsonResponse(201, CREATED));
-    expect(queryClient.getQueryState(wishlistsQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
 
     await fillAndSubmit();
 
     expect(await screen.findByText(`страница вишлиста ${CREATED_ID}`)).toBeDefined();
-    expect(queryClient.getQueryState(wishlistsQueryKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(true);
   });
 
   it('F4 T030 AC-15, FR-006: 400 VALIDATION_ERROR с fields — ошибка под полем, переход не выполняется', async () => {
@@ -111,6 +111,6 @@ describe('WishlistCreatePage', () => {
     });
     expect(requestsTo(fetchMock, 'POST', '/api/wishlists')).toHaveLength(1);
     expect(screen.queryByText(`страница вишлиста ${CREATED_ID}`)).toBeNull();
-    expect(queryClient.getQueryState(wishlistsQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 });

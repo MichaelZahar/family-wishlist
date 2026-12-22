@@ -107,8 +107,8 @@ function renderAdd(pages: Record<string, WishlistPoolResponse | (() => Promise<R
       [`POST ${ADD_PATH}`]: () => new Response(null, { status: 204 }),
     },
   });
-  result.queryClient.setQueryData(wishlistWishesQueryKey(WISHLIST_ID), CACHED_PAGES);
-  result.queryClient.setQueryData(wishlistPoolQueryKey(WISHLIST_ID), CACHED_PAGES);
+  result.queryClient.setQueryData(wishlistWishesQueryKey(undefined, WISHLIST_ID), CACHED_PAGES);
+  result.queryClient.setQueryData(wishlistPoolQueryKey(undefined, WISHLIST_ID), CACHED_PAGES);
   return result;
 }
 
@@ -201,10 +201,12 @@ describe('WishlistAddPage', () => {
     const body = jsonBody(posts[0]);
     expect(Object.keys(body)).toEqual(['wishIds']);
     expect([...(body.wishIds as string[])].sort()).toEqual([idOf(1), idOf(3)].sort());
-    expect(queryClient.getQueryState(wishlistWishesQueryKey(WISHLIST_ID))?.isInvalidated).toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(wishlistPoolQueryKey(WISHLIST_ID))?.isInvalidated).toBe(true);
+    expect(
+      queryClient.getQueryState(wishlistWishesQueryKey(undefined, WISHLIST_ID))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(wishlistPoolQueryKey(undefined, WISHLIST_ID))?.isInvalidated,
+    ).toBe(true);
   });
 
   it('F4 T032 FR-008: снятая отметка в запрос не попадает', async () => {

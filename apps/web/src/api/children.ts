@@ -21,8 +21,9 @@ async function fetchChildProfiles(): Promise<ChildProfilesResponse> {
   return childProfilesResponseSchema.parse(await apiFetch<unknown>(CHILDREN_PATH));
 }
 
-export function useChildProfiles() {
-  return useQuery({ queryKey: childProfilesQueryKey, queryFn: fetchChildProfiles });
+// `enabled: false` — запроса нет (сессии нет: переключатель и метка профиля не запрашивают CH-1).
+export function useChildProfiles({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: childProfilesQueryKey, queryFn: fetchChildProfiles, enabled });
 }
 
 // CH-2: тело — ровно `ChildProfileCreateInput`; проверку схемой делает вызывающий.

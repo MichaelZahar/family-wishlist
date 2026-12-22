@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { mergePages, useAddWishes, useWishlist, useWishlistPool } from '../api/wishlists';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { WishlistNotAvailable } from './WishlistPage';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // L-7 принимает 1…50 `wishIds` (specs/003-wishlists/contracts/api.md, «Типы», `AddWishesInput`).
 const SELECTION_LIMIT = 50;
@@ -14,13 +15,14 @@ const SELECTION_LIMIT = 50;
 // уходят одним L-7; после него — переход на вишлист.
 export function WishlistAddPage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const navigate = useNavigate();
   const { wishlistId = '' } = useParams();
   const wishlist = useWishlist(wishlistId);
   const pool = useWishlistPool(wishlistId);
   const addWishes = useAddWishes(wishlistId);
   const wishes = mergePages(pool.data?.pages);
-  const wishlistPath = `/wishlists/${encodeURIComponent(wishlistId)}`;
+  const wishlistPath = profilePath(`/wishlists/${encodeURIComponent(wishlistId)}`);
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [submitError, setSubmitError] = useState<ErrorMessageKey | null>(null);

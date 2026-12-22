@@ -4,12 +4,14 @@ import { Link } from 'react-router';
 
 import { useToggleWishInWishlist, useWishlists, useWishWishlists } from '../api/wishlists';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // Блок «Вишлисты» на странице желания (specs/003-wishlists/contracts/api.md, «Страницы web»;
 // FR-009, SC-002; research.md, R-14): флажок на каждый вишлист L-1, отмечены вишлисты из L-10.
 // Отметка — L-7 с одним желанием, снятие — L-8.
 export function WishWishlists({ wishId }: { wishId: string }) {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const wishlists = useWishlists();
   const membership = useWishWishlists(wishId);
   const toggle = useToggleWishInWishlist(wishId);
@@ -47,7 +49,7 @@ export function WishWishlists({ wishId }: { wishId: string }) {
         <>
           <p>{t('wishlists.wishBlock.empty')}</p>
           <p className="form-footer">
-            <Link to="/wishlists/new">{t('wishlists.list.create')}</Link>
+            <Link to={profilePath('/wishlists/new')}>{t('wishlists.list.create')}</Link>
           </p>
         </>
       )}

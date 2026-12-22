@@ -13,6 +13,14 @@
     "settings": "Настройки",
     "signOut": "Выйти"
   },
+  "profiles": {
+    "switcher": {
+      "label": "Профиль",
+      "own": "{{name}} (я)"
+    },
+    "label": "Профиль: {{name}}",
+    "unavailable": "Профиль недоступен. Открыт ваш профиль."
+  },
   "register": {
     "title": "Создание семьи",
     "email": "Email",

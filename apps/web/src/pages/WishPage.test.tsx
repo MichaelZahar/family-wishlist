@@ -28,6 +28,19 @@ import {
   renderWithProviders,
   type FetchHandler,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileLabel,
+  expectProfileHeader,
+  findProfileLabel,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { WishPage } from './WishPage';
 
 // T032 · User Story 2, W-3 `GET /api/wishes/:wishId` (FR-015, FR-029, FR-030; contracts/api.md,
@@ -130,7 +143,7 @@ function renderWithDelete(remove: FetchHandler) {
       ...wishlistHandlers(CONCRETE_ID, [WISHLIST_ID]),
     },
   });
-  result.queryClient.setQueryData(wishesQueryKey, CACHED_POOL);
+  result.queryClient.setQueryData(wishesQueryKey(undefined), CACHED_POOL);
   return result;
 }
 
@@ -187,7 +200,8 @@ describe('WishPage', () => {
   });
 
   // F4 T048: кроме W-3 страница запрашивает L-1 и L-10 блока «Вишлисты» (R-14), по одному разу.
-  it('T032, FR-015, W-3, F4 T048 R-14: запрос — GET /api/wishes/:wishId с wishId из пути, один; кроме него — только L-1 и L-10', async () => {
+  // F8 R-11: метка профиля читает E-2 `GET /api/me` (управляет ли вошедший детьми) — он в списке явно.
+  it('T032, FR-015, W-3, F4 T048 R-14, F8 R-11: запрос — GET /api/wishes/:wishId с wishId из пути, один; кроме него — только L-1, L-10 и E-2', async () => {
     const { fetchMock } = renderWish(CONCRETE_ID, () => jsonResponse(200, CONCRETE));
 
     await findWishTitle(CONCRETE.title);
@@ -201,6 +215,7 @@ describe('WishPage', () => {
           `GET /api/wishes/${CONCRETE_ID}`,
           'GET /api/wishlists',
           `GET /api/wishes/${CONCRETE_ID}/wishlists`,
+          'GET /api/me',
         ].sort(),
       );
     });
@@ -210,7 +225,7 @@ describe('WishPage', () => {
     const { queryClient } = renderWish(CONCRETE_ID, () => jsonResponse(200, CONCRETE));
 
     await findWishTitle(CONCRETE.title);
-    expect(queryClient.getQueryData(wishQueryKey(CONCRETE_ID))).toEqual(CONCRETE);
+    expect(queryClient.getQueryData(wishQueryKey(undefined, CONCRETE_ID))).toEqual(CONCRETE);
   });
 
   it('T032, FR-015: показаны название (заголовок h1) и описание', async () => {
@@ -317,13 +332,13 @@ describe('WishPage', () => {
     expect(writeRequests(fetchMock)).toEqual([]);
     expect(document.activeElement).toBe(trigger);
     expect(screen.getByRole('heading', { level: 1, name: CONCRETE.title })).toBeDefined();
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
   it("T042, AC-5, FR-023, R-15: подтверждение отправляет DELETE без тела, инвалидирует ['wishes'] и ведёт на /wishes", async () => {
     const { fetchMock, queryClient } = renderWithDelete(noContent);
     const { dialog } = await openDeleteDialog();
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
 
     fireEvent.click(
       within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
@@ -334,7 +349,7 @@ describe('WishPage', () => {
     expect(deletes).toHaveLength(1);
     expectNoBody(deletes[0]);
     expect(writeRequests(fetchMock)).toEqual([`DELETE /api/wishes/${CONCRETE_ID}`]);
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(true);
   });
 
   it('T042, FR-024: 404 при удалении — текст errors.notFound, перехода на /wishes нет', async () => {
@@ -371,14 +386,14 @@ describe('WishPage', () => {
     const { queryClient } = renderWithDelete(noContent);
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const { dialog } = await openDeleteDialog();
-    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(false);
+    expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(false);
 
     fireEvent.click(
       within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
     );
 
     expect(await screen.findByText(POOL_PAGE)).toBeDefined();
-    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+    expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
   });
 
   // R-5 (ревью T058). Источник: spec.md Edge Cases («удаляет желание в одной вкладке …»),
@@ -397,7 +412,7 @@ describe('WishPage', () => {
         ...wishlistHandlers(CONCRETE_ID),
       },
     });
-    queryClient.setQueryData(wishesQueryKey, CACHED_POOL);
+    queryClient.setQueryData(wishesQueryKey(undefined), CACHED_POOL);
     const { dialog } = await openDeleteDialog();
     // Другая вкладка удалила желание.
     deleted = true;
@@ -418,13 +433,13 @@ describe('WishPage', () => {
     expect(screen.getByRole('link', { name: text('ru', 'wishes.view.backToPool') })).toBeDefined();
 
     // Кэш `['wishes', wishId]`: удалён, без данных или помечен устаревшим.
-    const wishState = queryClient.getQueryState(wishQueryKey(CONCRETE_ID));
+    const wishState = queryClient.getQueryState(wishQueryKey(undefined, CONCRETE_ID));
     expect(
       wishState === undefined || wishState.data === undefined || wishState.isInvalidated,
       'данные удалённого желания остались свежими в кэше',
     ).toBe(true);
     // Пул: удалён или помечен устаревшим.
-    const poolState = queryClient.getQueryState(wishesQueryKey);
+    const poolState = queryClient.getQueryState(wishesQueryKey(undefined));
     expect(
       poolState === undefined || poolState.isInvalidated,
       'пул с удалённым желанием остался свежим в кэше',
@@ -576,5 +591,116 @@ describe('WishPage F3 T056: картинка и магазин', () => {
     expect(document.querySelectorAll('img')).toHaveLength(0);
     expect(placeholdersIn(document.body)).toHaveLength(0);
     expect(document.body.textContent).not.toContain(text('ru', 'wishes.view.store'));
+  });
+});
+
+// F8 T033 · желание выбранного профиля (specs/007-child-profiles/research.md, R-11; contracts/api.md,
+// «Страницы web»; spec.md FR-009, FR-012, FR-041; US2 сценарии 1, 7). Под `/profiles/:profileId`
+// (`ProfileRoute`) W-3, W-5, L-1, L-10 несут `X-Profile-Id`; ссылки и переход после удаления
+// сохраняют префикс; удаление инвалидирует пул ребёнка, не свой. Данные вымышленные (C14).
+describe('F8 T033 WishPage: выбранный профиль', () => {
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/wishes" element={<p>{POOL_PAGE}</p>} />
+          <Route path="/wishes/:wishId" element={<WishPage />} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishes" element={<p>{POOL_PAGE}</p>} />
+            <Route path="wishes/:wishId" element={<WishPage />} />
+            <Route path="wishes/:wishId/edit" element={<p>{EDIT_PAGE}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileWish(route: string, children = [CHILD]) {
+    const result = renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(...children),
+        [`GET /api/wishes/${CONCRETE_ID}`]: () => jsonResponse(200, CONCRETE),
+        [`DELETE /api/wishes/${CONCRETE_ID}`]: noContent,
+        ...wishlistHandlers(CONCRETE_ID, [WISHLIST_ID]),
+      },
+    });
+    result.queryClient.setQueryData(wishesQueryKey(undefined), CACHED_POOL);
+    result.queryClient.setQueryData(wishesQueryKey(CHILD.id), CACHED_POOL);
+    return result;
+  }
+
+  const CHILD_WISH = `/profiles/${CHILD.id}/wishes/${CONCRETE_ID}`;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T033 US2 сценарий 7, FR-041: желание ребёнка по адресу с префиксом — W-3, L-1, L-10 с X-Profile-Id; ответ в кэше под ключом ребёнка', async () => {
+    const { fetchMock, queryClient } = renderProfileWish(CHILD_WISH);
+
+    expect(await screen.findByRole('heading', { level: 1, name: CONCRETE.title })).toBeDefined();
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', `/api/wishes/${CONCRETE_ID}/wishlists`)).toHaveLength(1);
+    });
+    expectProfileHeader(fetchMock, CHILD.id);
+    expect(queryClient.getQueryData(wishQueryKey(CHILD.id, CONCRETE_ID))).toEqual(CONCRETE);
+    expect(queryClient.getQueryData(wishQueryKey(undefined, CONCRETE_ID))).toBeUndefined();
+  });
+
+  it('F8 T033 FR-041: ссылки «Изменить» и «К пулу» — с префиксом ребёнка', async () => {
+    renderProfileWish(CHILD_WISH);
+
+    await screen.findByRole('heading', { level: 1, name: CONCRETE.title });
+    expect(
+      screen.getByRole('link', { name: text('ru', 'wishes.view.edit') }).getAttribute('href'),
+    ).toBe(`/profiles/${CHILD.id}/wishes/${CONCRETE_ID}/edit`);
+    expect(
+      screen.getByRole('link', { name: text('ru', 'wishes.view.backToPool') }).getAttribute('href'),
+    ).toBe(`/profiles/${CHILD.id}/wishes`);
+  });
+
+  it('F8 T033 FR-012, US2 сценарий 1: удаление — W-5 с X-Profile-Id; переход в пул ребёнка; инвалидирован пул ребёнка, свой — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileWish(CHILD_WISH);
+    const { dialog } = await openDeleteDialog();
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishes.delete.confirm') }),
+    );
+
+    expect(await screen.findByText(POOL_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`/profiles/${CHILD.id}/wishes`);
+    expect(profileHeaderOf(requestsTo(fetchMock, 'DELETE', `/api/wishes/${CONCRETE_ID}`)[0])).toBe(
+      CHILD.id,
+    );
+    expect(queryClient.getQueryState(wishesQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T033 FR-009: на странице желания ребёнка — метка с его именем', async () => {
+    renderProfileWish(CHILD_WISH);
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+  });
+
+  it('F8 T033 FR-011: своё желание — запросы без X-Profile-Id, ссылки без префикса', async () => {
+    const { fetchMock } = renderProfileWish(`/wishes/${CONCRETE_ID}`);
+
+    await screen.findByRole('heading', { level: 1, name: CONCRETE.title });
+    expectProfileHeader(fetchMock, null);
+    expect(
+      screen.getByRole('link', { name: text('ru', 'wishes.view.edit') }).getAttribute('href'),
+    ).toBe(`/wishes/${CONCRETE_ID}/edit`);
+    await findProfileLabel(text('ru', 'profiles.label'), MANAGER.profile.displayName);
+  });
+
+  it('F8 T033 FR-009, I1: без управляемых детей метки на странице желания нет', async () => {
+    renderProfileWish(`/wishes/${CONCRETE_ID}`, []);
+
+    await screen.findByRole('heading', { level: 1, name: CONCRETE.title });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectNoProfileLabel(text('ru', 'profiles.label'));
   });
 });

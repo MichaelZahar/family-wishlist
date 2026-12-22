@@ -381,8 +381,8 @@ describe('WishlistPage', () => {
       expectNoBody(requestsTo(fetchMock, 'DELETE', path)[0]);
       expect(writeRequests(fetchMock)).toEqual([`DELETE ${path}`]);
       await waitFor(() => {
-        expect(invalidates(invalidate, wishlistWishesQueryKey(WISHLIST_ID))).toBe(true);
-        expect(invalidates(invalidate, wishWishlistsQueryKey(CONCRETE_ID))).toBe(true);
+        expect(invalidates(invalidate, wishlistWishesQueryKey(undefined, WISHLIST_ID))).toBe(true);
+        expect(invalidates(invalidate, wishWishlistsQueryKey(undefined, CONCRETE_ID))).toBe(true);
       });
       await waitFor(() => {
         expect(screen.queryByRole('link', { name: 'Наушники' })).toBeNull();
@@ -403,7 +403,7 @@ describe('WishlistPage', () => {
         [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
         [`DELETE ${DELETE_PATH}`]: () => new Response(null, { status: 204 }),
       });
-      result.queryClient.setQueryData(wishlistsQueryKey, { wishlists: [WISHLIST] });
+      result.queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
       return result;
     }
 
@@ -459,7 +459,7 @@ describe('WishlistPage', () => {
       expect(writeRequests(fetchMock)).toEqual([]);
       expect(document.activeElement).toBe(trigger);
       expect(screen.getByRole('heading', { level: 1, name: WISHLIST.title })).toBeDefined();
-      expect(queryClient.getQueryState(wishlistsQueryKey)?.isInvalidated).toBe(false);
+      expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
     });
 
     it("F4 T055 AC-6, FR-024, R-19: подтверждение отправляет DELETE /api/wishlists/:id без тела, инвалидирует ['wishlists'] и ведёт на /wishlists", async () => {
@@ -476,7 +476,7 @@ describe('WishlistPage', () => {
       expect(deletes).toHaveLength(1);
       expectNoBody(deletes[0]);
       expect(writeRequests(fetchMock)).toEqual([`DELETE ${DELETE_PATH}`]);
-      expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+      expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
     });
   });
 

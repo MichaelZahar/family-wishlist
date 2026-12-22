@@ -123,8 +123,8 @@ describe('WishWishlists', () => {
     });
     expect(checkboxOf('На Новый год').checked).toBe(false);
     await waitFor(() => {
-      expect(invalidates(invalidate, wishWishlistsQueryKey(WISH_ID))).toBe(true);
-      expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+      expect(invalidates(invalidate, wishWishlistsQueryKey(undefined, WISH_ID))).toBe(true);
+      expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
     });
   });
 
@@ -151,8 +151,8 @@ describe('WishWishlists', () => {
     });
     expect(checkboxOf('На день рождения').checked).toBe(true);
     await waitFor(() => {
-      expect(invalidates(invalidate, wishWishlistsQueryKey(WISH_ID))).toBe(true);
-      expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+      expect(invalidates(invalidate, wishWishlistsQueryKey(undefined, WISH_ID))).toBe(true);
+      expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
     });
   });
 

@@ -17,6 +17,8 @@ import { WishlistAccess } from '../components/WishlistAccess';
 import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+import { ProfileLabel } from '../profiles/ProfileLabel';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 1, L-3 `GET /api/wishlists/:wishlistId`, L-6 `GET /api/wishlists/:wishlistId/wishes`
 // (specs/003-wishlists/contracts/api.md, «Страницы web»; FR-013, FR-017…FR-019, FR-021).
@@ -28,13 +30,14 @@ import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 export function WishlistPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { profilePath } = useSelectedProfile();
   const { wishlistId = '' } = useParams();
   const wishlist = useWishlist(wishlistId);
   const wishesQuery = useWishlistWishes(wishlistId);
   const removeWish = useRemoveWish(wishlistId);
   const deleteWishlist = useDeleteWishlist();
   const wishes = mergePages(wishesQuery.data?.pages);
-  const basePath = `/wishlists/${encodeURIComponent(wishlistId)}`;
+  const basePath = profilePath(`/wishlists/${encodeURIComponent(wishlistId)}`);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ErrorMessageKey | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -66,7 +69,7 @@ export function WishlistPage() {
         return;
       }
     }
-    await navigate('/wishlists');
+    await navigate(profilePath('/wishlists'));
   }
 
   if (wishlist.status === 'pending') {
@@ -84,6 +87,7 @@ export function WishlistPage() {
   return (
     <main className="page">
       <h1>{wishlist.data.title}</h1>
+      <ProfileLabel />
       {/* Событие вишлиста: название и дата (FR-003, FR-038). */}
       {wishlist.data.event && (
         <p className="item-line">
@@ -131,7 +135,10 @@ export function WishlistPage() {
                 className="wish-image-thumbnail"
               />
               <div className="wish-info">
-                <Link to={`/wishes/${encodeURIComponent(wish.id)}`} className="wish-title">
+                <Link
+                  to={profilePath(`/wishes/${encodeURIComponent(wish.id)}`)}
+                  className="wish-title"
+                >
                   {wish.title}
                 </Link>
                 {wish.store !== null && <p className="item-line wish-store">{wish.store}</p>}
@@ -176,7 +183,7 @@ export function WishlistPage() {
       {/* F5: блок «Доступ» — получатели и открытие участникам (specs/006-wishlist-access). */}
       <WishlistAccess wishlistId={wishlistId} />
       <p className="form-footer">
-        <Link to="/wishlists">{t('wishlists.view.backToList')}</Link>
+        <Link to={profilePath('/wishlists')}>{t('wishlists.view.backToList')}</Link>
       </p>
       {confirming && (
         <ConfirmDialog
@@ -201,13 +208,14 @@ export function WishlistPage() {
 // Отказ L-3 без данных вишлиста и действий над ним (FR-040…FR-042).
 export function WishlistNotAvailable({ messageKey }: { messageKey: ErrorMessageKey }) {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   return (
     <main className="page">
       <p role="alert" className="form-error">
         {t(messageKey)}
       </p>
       <p className="form-footer">
-        <Link to="/wishlists">{t('wishlists.view.backToList')}</Link>
+        <Link to={profilePath('/wishlists')}>{t('wishlists.view.backToList')}</Link>
       </p>
     </main>
   );

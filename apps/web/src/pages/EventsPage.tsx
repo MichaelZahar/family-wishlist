@@ -8,12 +8,15 @@ import { useDeleteEvent, useEvents } from '../api/events';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EventDate } from '../components/EventDate';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+import { ProfileLabel } from '../profiles/ProfileLabel';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 5, EV-1 `GET /api/events`, EV-5 `DELETE /api/events/:eventId`
 // (specs/003-wishlists/contracts/api.md, «Страницы web»; FR-028, FR-037, FR-038). Порядок — порядок
 // ответа: новые первыми. Удаление — с подтверждением; вишлисты события остаются без события.
 export function EventsPage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const query = useEvents();
   const deleteEvent = useDeleteEvent();
   const events = query.data?.events ?? [];
@@ -46,8 +49,9 @@ export function EventsPage() {
       <h1 ref={headingRef} tabIndex={-1}>
         {t('events.list.title')}
       </h1>
+      <ProfileLabel />
       <p className="form-footer">
-        <Link to="/events/new">{t('events.list.create')}</Link>
+        <Link to={profilePath('/events/new')}>{t('events.list.create')}</Link>
       </p>
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {query.status === 'error' && (
@@ -73,7 +77,7 @@ export function EventsPage() {
                 </p>
               </div>
               <div className="button-row">
-                <Link to={`/events/${encodeURIComponent(event.id)}/edit`}>
+                <Link to={profilePath(`/events/${encodeURIComponent(event.id)}/edit`)}>
                   {t('events.list.edit')}
                 </Link>
                 <button
