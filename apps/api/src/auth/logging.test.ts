@@ -118,7 +118,13 @@ describe('S-1 логгер Better Auth: в console и логгер прилож�
       debug: forward('debug'),
     };
 
-    const auth = createAuth({ db, config: ctx.config, logger });
+    // Хешер — как у фабрики: иначе пароль созданных ею пользователей не подойдёт.
+    const auth = createAuth({
+      db,
+      config: ctx.config,
+      logger,
+      ...(ctx.passwordHasher ? { passwordHasher: ctx.passwordHasher } : {}),
+    });
 
     const app = await buildApp(
       { db, auth, config: ctx.config },
@@ -388,8 +394,17 @@ describe('S-1 логгер Better Auth: в console и логгер прилож�
         payload: { email: admin.email, password: OTHER_PASSWORD },
       });
 
+      // Верный пароль через тот же экземпляр входит: 401 выше — именно из-за пароля.
+      const right = await logged.app.inject({
+        method: 'POST',
+        url: '/api/auth/sign-in/email',
+        headers: { origin: ctx.config.appUrl },
+        payload: { email: admin.email, password: LEAK_PASSWORD },
+      });
+
       expect(taken.statusCode).toBe(409);
       expect(wrong.statusCode).toBe(401);
+      expect(right.statusCode).toBe(200);
 
       expectNoSecrets(logged, [LEAK_EMAIL, LEAK_NAME, LEAK_PASSWORD, OTHER_PASSWORD]);
       expectConsoleUntouched();

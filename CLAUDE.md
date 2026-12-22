@@ -102,6 +102,7 @@
 - Файлы — рядом с кодом: `src/**/*.test.ts`, в web также `*.test.tsx`.
 - Проекты Vitest заданы в корневом `vitest.config.ts`: `shared`, `api` и `scripts` — окружение `node`, `web` — `jsdom` + Testing Library.
 - API тестируется через `createTestApp(options, overrides)` (`apps/api/src/test/app.ts`) и `app.inject()` без запуска сервера; внутри — `createTestDb()`, `createAuth()`, `buildApp({ db, auth, config })`.
+- Тесты API хешируют пароль быстрой заглушкой `src/test/fast-password-hash.ts`; scrypt Better Auth — опция `realPasswordHash: true` у `createTestApp` (в `overrides`) и `createTestContext`. Тест-страж — `apps/api/src/auth/password-hash.test.ts`.
 - `overrides.config` — частичный `Config` поверх тестового; прочие поля `overrides` — зависимости `buildApp` (например `reportError`, `resolveHost` — DNS для разбора ссылок).
 - Проект `api` идёт с `fileParallelism: false`: файлы делят одну тестовую БД, `resetDb` делает TRUNCATE.
 - Тесты API НЕ ДОЛЖНЫ запускаться двумя агентами одновременно в одном worktree: БД общая.
@@ -182,7 +183,7 @@
 - F4 «Вишлисты» (`specs/003-wishlists`) реализована и смержена (PR #10). Запись о процессе — `docs/process-log.md`.
 - F3 «Разбор ссылок» (`specs/004-link-parsing`) реализована и смержена (PR #12). Запись о процессе — `docs/process-log.md`. ADR-008 (CSP `img-src`) принят. Миграция F3 — `0004_mushy_havok`, после миграций F4.
 - F5 «Доступ к вишлисту» (`specs/006-wishlist-access`) реализована и смержена (PR #14). Запись о процессе — `docs/process-log.md`. ADR-009 (токен во фрагменте и заголовке) принят. Миграции F5 — `0005_next_amazoness`, `0006_fine_scourge`, после `0004_mushy_havok`.
-- F7 «Админ-панель» (`specs/005-admin-panel`) реализуется в ветке `005-admin-panel`: не смержена, PR нет. Миграция F7 — `0007_next_forge`, после миграций F5.
+- F7 «Админ-панель» (`specs/005-admin-panel`) реализована в ветке `005-admin-panel`; PR открывается, не смержена. Миграция F7 — `0007_next_forge`, после миграций F5. AC-12 F5 проверяется через E-12 (`specs/005-admin-panel/research.md`, R-18).
 
 | Не настроено                                      | Когда                                    |
 | ------------------------------------------------- | ---------------------------------------- |
