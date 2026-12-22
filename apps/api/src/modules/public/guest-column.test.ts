@@ -86,6 +86,9 @@ const MUST_COVER = [
   'DELETE /api/family/members/:profileId',
   'PATCH /api/family',
 ];
+// F8 CH-1, CH-2 (specs/007-child-profiles/tasks.md T023; research.md R-13; FR-037): обход ДОЛЖЕН их
+// содержать.
+const F8_ROUTES = ['GET /api/family/children', 'POST /api/family/children'];
 
 type Ids = {
   wishlistId: string;
@@ -104,6 +107,8 @@ function bodyCandidates(ids: Ids): unknown[] {
     { profileIds: [ids.profileId] },
     { type: 'birthday', title: 'Гостевое событие', date: '1990-06-15', yearly: true },
     { displayName: 'Гостевое имя' },
+    // F8 CH-2 `{ displayName, managerProfileId }` (T023, R-13): расширение обхода, не ослабление.
+    { displayName: 'Гостевой ребёнок', managerProfileId: ids.profileId },
     // F7 E-11, E-13.
     { role: 'member' },
     { name: 'Гостевая семья' },
@@ -255,5 +260,21 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
       remoteAddress: '203.0.113.181',
     });
     expect(page.statusCode).toBe(200);
+  });
+
+  it('F8 T023 FR-037, R-13: обход содержит CH-1, CH-2; каждый с Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F8_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((candidate) => F8_ROUTES.includes(routeKey(candidate)))) {
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(guestRequest(route, ids, token));
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
   });
 });

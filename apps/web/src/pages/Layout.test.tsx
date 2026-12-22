@@ -439,6 +439,8 @@ describe('Layout: смена своей роли (F7 US2)', () => {
       handlers: {
         'GET /api/me': () => jsonResponse(200, me),
         'GET /api/family/members': () => jsonResponse(200, { members }),
+        // F8 T024 (P-21): блок «Детские профили» FamilyPage запрашивает CH-1.
+        'GET /api/family/children': () => jsonResponse(200, { children: [] }),
         [`PUT /api/family/members/${SELF.profileId}/role`]: (init) => {
           const { role } = JSON.parse(init?.body as string) as { role: Member['role'] };
           me = { ...me, role: 'member' };
