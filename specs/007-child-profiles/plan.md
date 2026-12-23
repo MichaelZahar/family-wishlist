@@ -206,7 +206,7 @@ e2e/
 ├── shared-family.setup.ts       # + 2 постоянных детских профиля через CH-2
 ├── support/
 │   ├── app.ts                   # membersList — только список участников, подпись family.membersTitle (R-13)
-│   ├── children.ts              # createChildViaApi, deleteChildViaApi, profilePath
+│   ├── children.ts              # createChildViaApi, renameChildViaApi, deleteChildIfPresentViaApi, profilePath, createChildInUi, changeChildManagerInUi, childrenBlock, childrenList, childRow, profileSwitcher, profileLabel, waitForChildren, routeChildName, trackChildWrites
 │   └── shared-family.ts         # + идентификаторы постоянных детских профилей
 ├── a11y.spec.ts                 # + переключатель, страницы ребёнка, блок «Детские профили» (R-17)
 └── mobile.spec.ts               # + те же экраны при 360 px, геометрия строки (P-18)
@@ -251,7 +251,7 @@ e2e/
 - `packages/shared/src/auth/errors.ts` и тест числа кодов: F7 15 → 16, F8 16 → 18.
 - `apps/api/src/authz/policy.ts`: действия F7 и F8 в одной таблице; замена `ownPool`, `ownProfile`.
 - `apps/api/src/modules/family/membership.ts`: шаг R-CHD-06 в `removeMember` F7.
-- `apps/api/src/modules/family/lock-limits.ts`: `lockFamily`, `reloadActor` — используются CH-2, CH-4, CH-5.
+- `apps/api/src/modules/family/lock-limits.ts`: `lockFamily`, `reloadActor` — используются CH-2, CH-4, CH-5; пределы ожидания блокировки и `Tx` перенесены в `apps/api/src/db/lock-limits.ts` (T039-2).
 - `apps/api/src/test/factories.ts` (`createChildProfile` F7), `isolation.ts`, `guest-column.test.ts` — записи обеих фич.
 - `apps/web/src/pages/FamilyPage.tsx`, локали, `error-message.ts` — блоки и ключи обеих фич.
 - `e2e/admin-panel.spec.ts` F7 — шаги R-CHD-06; `e2e/support/app.ts` — `membersList`.

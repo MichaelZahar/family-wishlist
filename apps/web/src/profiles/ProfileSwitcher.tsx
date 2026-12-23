@@ -36,7 +36,7 @@ export function ProfileSwitcher() {
   const location = useLocation();
   const { me, managed } = useManagedProfiles();
   const selectId = useId();
-  // Ключ перехода, после которого фокус уходит на `h1`.
+  // Флаг: следующий переход переводит фокус на `h1`.
   const focusPending = useRef(false);
 
   const { profileId, path } = parseProfilePath(location.pathname);

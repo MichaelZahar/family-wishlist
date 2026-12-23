@@ -1,16 +1,13 @@
 import {
-  membersResponseSchema,
   shareLinkCreatedSchema,
   wishlistAccessSchema,
-  type MembersResponse,
   type ShareLinkCreated,
   type WishlistAccess,
 } from '@family-wishlist/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiFetch } from './client';
 import { useProfileApi, type ProfileRequest } from './profile-api';
-import { familyMembersQueryKey, wishlistAccessQueryKey, wishlistsQueryKey } from './query-keys';
+import { wishlistAccessQueryKey, wishlistsQueryKey } from './query-keys';
 
 // Доступ к вишлисту: получатели, открытие участникам и ссылка для гостя
 // (specs/006-wishlist-access/contracts/api.md, L-11, L-12, L-14, L-15; research.md, R-9, R-17).
@@ -23,10 +20,6 @@ function accessPath(wishlistId: string): string {
 
 async function fetchAccess(request: ProfileRequest, wishlistId: string): Promise<WishlistAccess> {
   return wishlistAccessSchema.parse(await request<unknown>(`${accessPath(wishlistId)}/access`));
-}
-
-async function fetchMembers(): Promise<MembersResponse> {
-  return membersResponseSchema.parse(await apiFetch<unknown>('/api/family/members'));
 }
 
 // L-12: без тела ответа, `204`. Тело — ровно `{ profileIds }`.
@@ -71,11 +64,6 @@ export function useWishlistAccess(wishlistId: string) {
     queryKey: wishlistAccessQueryKey(profileId, wishlistId),
     queryFn: () => fetchAccess(request, wishlistId),
   });
-}
-
-// E-4: взрослые семьи — кандидаты на открытие доступа.
-export function useFamilyMembers() {
-  return useQuery({ queryKey: familyMembersQueryKey, queryFn: fetchMembers });
 }
 
 // L-12: после открытия устарели `isOpen` вишлистов и блок «Доступ» (R-17). `404` — участник уже не

@@ -119,7 +119,7 @@
       "delete": {
         "action": "Delete",
         "confirmTitle": "Delete the child profile {{name}}?",
-        "confirmText": "The child profile's wishes, wishlists and events will be deleted, and links to its wishlists will stop working. They cannot be restored.",
+        "confirmText": "The child profile’s wishes, wishlists and events will be deleted, and links to its wishlists will stop working. They cannot be restored.",
         "confirm": "Delete child profile",
         "cancel": "Cancel"
       }

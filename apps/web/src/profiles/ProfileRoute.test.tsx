@@ -261,6 +261,25 @@ describe('F8 T031 ProfileRoute в приложении: пул ребёнка, �
     );
   });
 
+  it('F8 T075-R3: 500 CH-1 на странице ребёнка — путь остаётся, errors.generic в role="alert", без profiles.unavailable, кэш ребёнка не удалён', async () => {
+    const { queryClient } = renderApp(`/profiles/${CHILD.id}/wishes`, {
+      [CHILDREN_ROUTE]: () => errorResponse(500, 'INTERNAL_ERROR'),
+    });
+    queryClient.setQueryData(wishesQueryKey(CHILD.id), {
+      pages: [CHILD_POOL],
+      pageParams: [null],
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(text('ru', 'errors.generic'));
+    expect(currentPath()).toBe(`/profiles/${CHILD.id}/wishes`);
+    expect(screen.queryByText(text('ru', 'profiles.unavailable'))).toBeNull();
+    expect(queryClient.getQueryData(wishesQueryKey(CHILD.id))).toBeDefined();
+    expect(
+      queryClient.getQueryCache().findAll({ queryKey: profileQueryKey(CHILD.id) }),
+    ).not.toEqual([]);
+  });
+
   it('F8 T031 Edge Cases: 404 W-3 (желание удалено), управление не снято → перезапрос CH-1, профиль ребёнка остаётся', async () => {
     const { fetchMock } = renderApp(`/profiles/${CHILD.id}/wishes/${WISH_ID}`, {
       [CHILDREN_ROUTE]: childrenHandler(CHILD),

@@ -603,11 +603,7 @@ export function FamilyChildren() {
             if (!removeChild.isPending) setDeleting(null);
           }}
         >
-          <p>
-            {t('family.children.delete.confirmText', {
-              name: stripInvisible(deleting.displayName),
-            })}
-          </p>
+          <p>{t('family.children.delete.confirmText')}</p>
         </ConfirmDialog>
       )}
     </section>

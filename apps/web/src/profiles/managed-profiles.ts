@@ -11,6 +11,8 @@ export interface ManagedProfiles {
   // `undefined` — CH-1 ещё не получен или сессии нет.
   managed: ChildProfile[] | undefined;
   isError: boolean;
+  // Ошибка CH-1; `null` — ошибки нет.
+  error: Error | null;
 }
 
 export function useManagedProfiles(): ManagedProfiles {
@@ -20,5 +22,5 @@ export function useManagedProfiles(): ManagedProfiles {
     me && children.data
       ? children.data.children.filter((child) => child.manager.profileId === me.profile.id)
       : undefined;
-  return { me, managed, isError: children.isError };
+  return { me, managed, isError: children.isError, error: children.error };
 }

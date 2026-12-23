@@ -56,22 +56,6 @@ export async function createChildViaApi(page: Page, request: ChildRequest): Prom
   return result.created;
 }
 
-// CH-5 `DELETE /api/family/children/:profileId` → `204` (роут — F8 T061).
-export async function deleteChildViaApi(page: Page, profileId: string): Promise<void> {
-  const result = await page.evaluate(async (id) => {
-    const response = await fetch(`/api/family/children/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    });
-    const body = response.status === 204 ? null : await response.text();
-    return { status: response.status, body };
-  }, profileId);
-  expect(result, 'ответ CH-5 `DELETE /api/family/children/:profileId`').toEqual({
-    status: 204,
-    body: null,
-  });
-}
-
 // CH-3 `PATCH /api/family/children/:profileId` → `200 ChildProfile` (FR-029). Управляющий
 // переименовывает своего ребёнка без UI (у member действия в интерфейсе — US8). Заголовок
 // `X-Profile-Id` CH-3 игнорирует (contracts/api.md, «Выбранный профиль»): запрос без него.

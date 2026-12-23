@@ -1,8 +1,8 @@
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useFamilyMembers } from '../api/family';
 import {
-  useFamilyMembers,
   useIssueLink,
   useRevokeLink,
   useShareWishlist,

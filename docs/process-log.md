@@ -1369,3 +1369,17 @@ T070, последняя полная цепочка C1 и C1a, на `ce17eb2` �
 | --- | --- | --- |
 | T056-1 | LOW, процесс. Находки T039 не были записаны в `docs/process-log.md` | ✅ Закрыто этой записью |
 | T056-2 | INFO. Гонка (a) в `apps/api/src/modules/children/manager.test.ts` ждёт любую блокировку (`waitForLockWaitOrSettle`), а не держателя L-12. Ложного прохода нет | Закрыта: гонка (a) проверяет держателя — `waitUntilBlockedBy(ctx, await gate.client)`, как гонка (b) |
+
+Финальное ревью (T075), `security-reviewer`, затем `reviewer`, дифф `origin/main...HEAD`. `security-reviewer`: BLOCKER, HIGH, MEDIUM и LOW нет, 1 INFO. `reviewer`: BLOCKER, HIGH и MEDIUM нет, 4 LOW, 4 NIT.
+
+| # | Находка | Решение |
+| --- | --- | --- |
+| T075-1 | INFO, `security-reviewer`. CH-3 в `apps/api/src/modules/children/repository.ts` сравнивает `managed_by_profile_id` с `scope.managerProfileId`: применяет область `ChildScope`, созданную `childProfilesOf` в `authz`; C12 не нарушен, но формулировка D1 этот случай не называла | ✅ Закрыта: D1 в `tasks.md` и R-3 в `research.md` — «кроме применения области `ChildScope` (CH-3), созданной `childProfilesOf` в `authz`» |
+| T075-R1 | LOW. `CLAUDE.md`, `plan.md`, `research.md` после T039-2 называли пределы ожидания блокировки частью `modules/family/lock-limits.ts` | ✅ Закрыта: `CLAUDE.md` — `apps/api/src/db/lock-limits.ts` (`LOCK_TIMEOUT`, `LOCK_STATEMENT_TIMEOUT`, `applyLockLimits`, `restoreStatementTimeout`, `Tx`); `plan.md`, `research.md` ссылаются на перенос T039-2 |
+| T075-R2 | LOW. `useFamilyMembers` в `apps/web/src/api/family.ts` дублировал хук F5 в `apps/web/src/api/wishlist-access.ts` (тот же ключ и `fetchMembers`); параметр `enabled` не использовался | ✅ Закрыта: T075, правка web — один хук в `apps/web/src/api/family.ts` |
+| T075-R3 | LOW. Ошибка первой загрузки CH-1 на странице `/profiles/:profileId/…` вела к `profiles.unavailable` и удалению кэша ребёнка, хотя управление не снято | ✅ Закрыта: T075, правка web. Решение оркестратора (C16): кроме `401` — страница остаётся, кэш не удаляется, `errors.generic`; `profiles.unavailable` — только при загруженном CH-1 без ребёнка или `404` W-1, W-3. Спека — `contracts/api.md`, «Страницы web»; `research.md`, R-11 |
+| T075-R4 | LOW. `CLAUDE.md` и `plan.md` перечисляли помощники `e2e/support/children.ts` не по файлу; `deleteChildViaApi` не используется | ✅ Закрыта: `deleteChildViaApi` удаляет `test-engineer`; `CLAUDE.md` и `plan.md` перечисляют фактические помощники |
+| T075-R5 | NIT. Строка `apps/web/src/test` в `CLAUDE.md` без файлов F8 | ✅ Закрыта: добавлены `profiles.ts`, `location.tsx` |
+| T075-R6 | NIT. Комментарий к `focusPending` в `apps/web/src/profiles/ProfileSwitcher.tsx` описывал ключ, а не флаг | ✅ Закрыта: T075, правка web |
+| T075-R7 | NIT. В `family.children.delete.confirmText` передавался `name`, а в локалях нет `{{name}}`; в `en.json` — прямой апостроф | ✅ Закрыта: T075, правка web |
+| T075-R8 | NIT. Приём «`SLOT` + `split` + `<bdi>`» в трёх копиях: `OwnerName.tsx`, `FamilyChildren.tsx`, `ProfileLabel.tsx` | Принята как есть: конституция VI, вынести при четвёртой копии |
