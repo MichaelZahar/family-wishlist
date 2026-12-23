@@ -51,10 +51,11 @@ import {
 // admin общей семьи создаёт временный детский профиль с управляющим `parseMember2` (Б); блоки
 // US2…US7 (T035, T043, T048, T055, T063) ведут его дальше и удаляют в конце; с US6 (T055)
 // управляющий — `accessOwner`. admin и `member` общей семьи управляющими не становятся.
-// Постоянные детские профили — из `shared-family.setup.ts`.
+// Постоянные детские профили — из `shared-family.setup.ts`; US8 (T066) — отдельный тест вне
+// цепочки, только их строки на «Семья».
 //
 // Расход лимитов (файл): 0 × E-1, 0 × E-10, 1 × W-6 (`accessOwner`, US6), 1 × L-14 (`parseMember2`,
-// US5), ≤ 3 × G-1 (US5, US6, US7); у CH-1…CH-5 лимита нет. Временный детский профиль удаляет US7
+// US5), ≤ 3 × G-1 (US5, US6, US7); US8 (T066) — 0; у CH-1…CH-5 лимита нет. Временный детский профиль удаляет US7
 // (T063); упал раньше — `afterAll` (очистка семьи прогона: ≤ 20 детских профилей при повторе CI).
 
 const CHILDREN_API = '/api/family/children';
@@ -1448,5 +1449,93 @@ test.describe.serial('F8 детские профили: временный пр�
     } finally {
       await context.close();
     }
+  });
+});
+
+// T066 · US8 — шаг 19 quickstart.md (R-14). Вне `describe.serial`: проверяет постоянные детские
+// профили T028, их не меняет. Временный детский профиль цепочки может существовать одновременно —
+// проверки по имени постоянных детей, без счёта строк и без утверждения «только» (I3). Кнопки
+// ищутся внутри строки по точному имени; ничего не нажимается. Расход лимитов: 0 × E-1, 0 × E-10,
+// 0 × W-6, 0 × L-14, 0 × G-1.
+test('US8 шаг 19 (AC-15, FR-028, US8 сценарии 1, 3): parseMember1 видит постоянных детей с именами управляющих без «Изменить имя»; parseMember2 — «Изменить имя» только у своего ребёнка, без смены управляющего и удаления; admin — все действия у строк постоянных детей; в списке участников детей нет', async ({
+  openContext,
+}) => {
+  const { admin, accessOwner, accessOwnerChild, parseMember2, parseMember2Child } =
+    readSharedFamily();
+  const permanent = [
+    { child: accessOwnerChild, managerName: accessOwner.displayName },
+    { child: parseMember2Child, managerName: parseMember2.displayName },
+  ];
+  const actionNames = {
+    rename: t('family.children.rename.action'),
+    manager: t('family.children.manager.action'),
+    remove: t('family.children.delete.action'),
+  };
+
+  async function openAs(storageState: string, ownName: string): Promise<Page> {
+    const page = await (await openContext({ storageState })).newPage();
+    await openFamilyPage(page);
+    await expect(childrenList(page)).toBeVisible();
+    for (const { child, managerName } of permanent) {
+      const row = childRow(page, child.displayName);
+      await expect(row, `строка ${child.displayName}`).toHaveCount(1);
+      await expect(row.getByText(managerLabel(managerName), { exact: true })).toBeVisible();
+    }
+    // AC-15: список участников загружен (строка самой сессии), детей в нём нет.
+    const members = membersList(page);
+    await expect(members.filter({ has: page.getByText(ownName, { exact: true }) })).toHaveCount(1);
+    for (const { child } of permanent) {
+      await expect(
+        members.filter({ has: page.getByText(child.displayName, { exact: true }) }),
+        `${child.displayName} в списке участников`,
+      ).toHaveCount(0);
+    }
+    return page;
+  }
+
+  function action(page: Page, childName: string, name: string): Locator {
+    return childRow(page, childName).getByRole('button', { name, exact: true });
+  }
+
+  await test.step('parseMember1 (US8 сценарий 1, 3): постоянные дети с управляющими; действий изменения нет, формы создания нет', async () => {
+    const { parseMember1 } = readSharedFamily();
+    const page = await openAs(SHARED_PARSE_MEMBER_1_STATE, parseMember1.displayName);
+    for (const { child } of permanent) {
+      for (const name of Object.values(actionNames)) {
+        await expect(
+          action(page, child.displayName, name),
+          `«${name}» у ${child.displayName}`,
+        ).toHaveCount(0);
+      }
+    }
+    await expect(childCreateForm(page).submit).toHaveCount(0);
+  });
+
+  await test.step('parseMember2 (US8 сценарий 3): «Изменить имя» у своего постоянного ребёнка, у ребёнка accessOwner — нет; смены управляющего и удаления нет', async () => {
+    const page = await openAs(SHARED_PARSE_MEMBER_2_STATE, parseMember2.displayName);
+    await expect(action(page, parseMember2Child.displayName, actionNames.rename)).toBeVisible();
+    await expect(action(page, accessOwnerChild.displayName, actionNames.rename)).toHaveCount(0);
+    for (const { child } of permanent) {
+      for (const name of [actionNames.manager, actionNames.remove]) {
+        await expect(
+          action(page, child.displayName, name),
+          `«${name}» у ${child.displayName}`,
+        ).toHaveCount(0);
+      }
+    }
+    await expect(childCreateForm(page).submit).toHaveCount(0);
+  });
+
+  await test.step('admin (US8 сценарий 1, permissions.md «Семья»): у строк постоянных детей — «Изменить имя», «Сменить управляющего», «Удалить»; форма создания есть', async () => {
+    const page = await openAs(SHARED_ADMIN_STATE, admin.displayName);
+    for (const { child } of permanent) {
+      for (const name of Object.values(actionNames)) {
+        await expect(
+          action(page, child.displayName, name),
+          `«${name}» у ${child.displayName}`,
+        ).toBeVisible();
+      }
+    }
+    await expect(childCreateForm(page).submit).toBeVisible();
   });
 });
