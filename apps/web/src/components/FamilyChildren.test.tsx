@@ -979,3 +979,228 @@ describe('FamilyChildren: изменение имени и удаление (F8 
     });
   });
 });
+
+// F8 T064 · US8, действия по ролям (FR-028; US8 сценарии 1…3; docs/permissions.md, «Семья»; Edge
+// Cases — управляющий снят с роли admin). member видит все детские профили с управляющими;
+// создания, смены управляющего и удаления у member нет ни в одной строке; «Изменить имя» — только в
+// строках детей с `manager.profileId` = `Me.profile.id`. admin — все три действия в каждой строке,
+// в том числе у ребёнка, которым управляет сам. Пустой список — `family.children.empty`; форма
+// создания только у admin. Данные вымышленные (C14).
+describe('FamilyChildren: действия по ролям (F8 T064, FR-028, US8)', () => {
+  const ACTION_KEYS = [
+    'family.children.rename.action',
+    'family.children.manager.action',
+    'family.children.delete.action',
+  ] as const;
+
+  // Ребёнок под управлением Веры: для member Бориса — чужой.
+  const LIZA = child('00000000-0000-4000-8000-000000000723', 'Лиза', VERA);
+
+  function childPath(childId: string): string {
+    return `${CHILDREN_PATH}/${childId}`;
+  }
+
+  function renderRoles({
+    me = MEMBER_ME,
+    children = [VASYA, ANYA, LIZA],
+  }: { me?: Me; children?: ChildProfile[] } = {}) {
+    const state: ServerState = { me, children: [...children] };
+    const handlers: Record<string, FetchHandler> = {
+      'GET /api/me': () => jsonResponse(200, state.me),
+      [`GET ${MEMBERS_PATH}`]: () => jsonResponse(200, MEMBERS),
+      [`GET ${CHILDREN_PATH}`]: () =>
+        jsonResponse(200, childProfilesResponseSchema.parse({ children: state.children })),
+    };
+    for (const row of children) {
+      handlers[`PATCH ${childPath(row.id)}`] = (init) => {
+        const { displayName } = JSON.parse(init?.body as string) as { displayName: string };
+        const updated = { ...row, displayName };
+        state.children = state.children.map((item) => (item.id === row.id ? updated : item));
+        return jsonResponse(200, updated);
+      };
+    }
+    return { ...renderWithProviders(<FamilyChildren />, { route: '/', handlers }), state };
+  }
+
+  function rowOf(rows: HTMLElement[], name: string): HTMLElement {
+    const row = rows.find((item) => within(item).queryByText(name) !== null);
+    if (!row) throw new Error(`Нет строки ребёнка ${name}`);
+    return row;
+  }
+
+  function queryAction(row: HTMLElement, key: string, language: Language = 'ru') {
+    return within(row).queryByRole<HTMLButtonElement>('button', { name: text(language, key) });
+  }
+
+  async function findAction(
+    row: HTMLElement,
+    key: string,
+    language: Language = 'ru',
+  ): Promise<HTMLButtonElement> {
+    return waitFor(() => {
+      const button = queryAction(row, key, language);
+      if (!button) throw new Error(`Нет действия ${key} в строке`);
+      return button;
+    });
+  }
+
+  // Действия зависят от E-2: ждём ответ E-2 и перерисовку, затем проверяем отсутствие.
+  async function settleMe(fetchMock: Parameters<typeof requestsTo>[0]): Promise<void> {
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/me').length).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T064 FR-028, AC-15, US8 сценарий 1: member видит все детские профили с управляющими, в том числе чужих (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRoles();
+
+      const rows = await findRows(3, language);
+      for (const [name, manager] of [
+        ['Вася', 'Борис'],
+        ['Аня', ME.profile.displayName],
+        ['Лиза', 'Вера'],
+      ] as const) {
+        expect(visibleText(rowOf(rows, name).textContent)).toContain(
+          withName('family.children.managerName', manager, language),
+        );
+      }
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it.each(['ru', 'en'] as const)(
+    'T064 FR-003, FR-029, permissions.md «Семья», US8 сценарий 3: member — «Сменить управляющего» и «Удалить» нет ни в одной строке, в том числе у своего ребёнка; «Изменить имя» у чужих детей нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRoles();
+
+      const rows = await findRows(3, language);
+      await settleMe(fetchMock);
+      for (const row of rows) {
+        expect(queryAction(row, 'family.children.manager.action', language)).toBeNull();
+        expect(queryAction(row, 'family.children.delete.action', language)).toBeNull();
+      }
+      for (const name of ['Аня', 'Лиза']) {
+        expect(
+          queryAction(rowOf(rows, name), 'family.children.rename.action', language),
+        ).toBeNull();
+      }
+      expect(
+        screen.queryByRole('combobox', { name: text(language, 'family.children.manager.select') }),
+      ).toBeNull();
+      expect(queryDialog()).toBeNull();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('T064 FR-029, permissions.md «Семья»: member без своих детей — ни одного действия в строках', async () => {
+    const { fetchMock } = renderRoles({ children: [ANYA, LIZA] });
+
+    const rows = await findRows(2);
+    await settleMe(fetchMock);
+    for (const row of rows) {
+      for (const key of ACTION_KEYS) {
+        expect(queryAction(row, key), key).toBeNull();
+      }
+      expect(within(row).queryAllByRole('button')).toHaveLength(0);
+    }
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T064 FR-029, US8 сценарий 3: member-управляющий — «Изменить имя» в строке своего ребёнка, без «Сменить управляющего» и «Удалить» (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderRoles();
+
+      const rows = await findRows(3, language);
+      const own = rowOf(rows, 'Вася');
+      expect(await findAction(own, 'family.children.rename.action', language)).toBeDefined();
+      expect(queryAction(own, 'family.children.manager.action', language)).toBeNull();
+      expect(queryAction(own, 'family.children.delete.action', language)).toBeNull();
+    },
+  );
+
+  it('T064 FR-029, AC-13, Edge Cases (управляющий снят с роли admin): member-управляющий «Сохранить» → один PATCH /api/family/children/:id с { displayName }; перезапрос CH-1, в строке новое имя', async () => {
+    const { fetchMock } = renderRoles();
+    const rows = await findRows(3);
+    const before = childrenCalls(fetchMock);
+
+    const own = rowOf(rows, 'Вася');
+    fireEvent.click(await findAction(own, 'family.children.rename.action'));
+    const input = await waitFor(() => {
+      const field = within(own).getByLabelText(text('ru', 'family.children.rename.name'));
+      expect(field).toBeInstanceOf(HTMLInputElement);
+      return field as HTMLInputElement;
+    });
+    fireEvent.change(input, { target: { value: 'Василий' } });
+    fireEvent.click(
+      within(own).getByRole('button', { name: text('ru', 'family.children.rename.save') }),
+    );
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'PATCH', childPath(VASYA.id))).toHaveLength(1);
+    });
+    expect(jsonBody(requestsTo(fetchMock, 'PATCH', childPath(VASYA.id))[0])).toEqual({
+      displayName: 'Василий',
+    });
+    expect(writeRequests(fetchMock)).toEqual([`PATCH ${childPath(VASYA.id)}`]);
+    await waitFor(() => {
+      expect(childrenCalls(fetchMock)).toBeGreaterThan(before);
+    });
+    await waitFor(async () => {
+      expect(within(await findChildrenList()).getByText('Василий')).toBeDefined();
+    });
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T064 FR-023, FR-029, FR-030, permissions.md «Семья»: admin — все три действия в каждой строке, в том числе у ребёнка, которым управляет сам (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderRoles({ me: ME });
+
+      for (const row of await findRows(3, language)) {
+        for (const key of ACTION_KEYS) {
+          expect(await findAction(row, key, language), key).toBeDefined();
+        }
+      }
+    },
+  );
+
+  it.each(['ru', 'en'] as const)(
+    'T064 FR-028, FR-003, US8 сценарий 2: детских профилей нет — member видит family.children.empty, формы создания нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRoles({ children: [] });
+
+      expect(await screen.findByText(text(language, 'family.children.empty'))).toBeDefined();
+      await settleMe(fetchMock);
+      expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+      expect(screen.queryByLabelText(text(language, 'family.children.create.name'))).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: text(language, 'family.children.create.submit') }),
+      ).toBeNull();
+      expect(screen.queryByText(text(language, 'family.children.create.title'))).toBeNull();
+    },
+  );
+
+  it.each(['ru', 'en'] as const)(
+    'T064 FR-028, FR-001, US8 сценарий 2: детских профилей нет — admin видит family.children.empty и форму создания (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderRoles({ me: ME, children: [] });
+
+      expect(await screen.findByText(text(language, 'family.children.empty'))).toBeDefined();
+      expect(await screen.findByText(text(language, 'family.children.create.title'))).toBeDefined();
+      expect(await findInput(text(language, 'family.children.create.name'))).toBeDefined();
+      expect(await findButton(text(language, 'family.children.create.submit'))).toBeDefined();
+    },
+  );
+});

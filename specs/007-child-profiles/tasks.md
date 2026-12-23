@@ -292,11 +292,11 @@ US4…US8 выполняются волнами «тесты → реализа�
 
 ### Tests for User Story 8
 
-- [ ] T064 [P] [US8] Дополнить тест `apps/web/src/components/FamilyChildren.test.tsx` (FR-028; US8 сценарии 1…3; `docs/permissions.md`, «Семья»): member видит все детские профили с управляющими; создания, смены управляющего и удаления нет; «Изменить имя» — только у детей с `manager.profileId` = `Me.profile.id`; admin — все действия у каждого ребёнка; пустой список — `family.children.empty`, у admin форма создания, у member — нет. Тест падает
+- [x] T064 [P] [US8] Дополнить тест `apps/web/src/components/FamilyChildren.test.tsx` (FR-028; US8 сценарии 1…3; `docs/permissions.md`, «Семья»): member видит все детские профили с управляющими; создания, смены управляющего и удаления нет; «Изменить имя» — только у детей с `manager.profileId` = `Me.profile.id`; admin — все действия у каждого ребёнка; пустой список — `family.children.empty`, у admin форма создания, у member — нет. Тест падает
 
 ### Implementation for User Story 8
 
-- [ ] T065 [US8] Реализовать действия по ролям в `apps/web/src/components/FamilyChildren.tsx`: «Изменить имя» у управляющего-member для своих детей; остальные действия — только admin (по `Me.role`). Тест T064 зелёный
+- [x] T065 [US8] Реализовать действия по ролям в `apps/web/src/components/FamilyChildren.tsx`: «Изменить имя» у управляющего-member для своих детей; остальные действия — только admin (по `Me.role`). Тест T064 зелёный
 - [ ] T066 [US8] e2e US8 (R-14) — шаг 19 `quickstart.md`, отдельный тест `e2e/children.spec.ts` вне `describe.serial`; временный ребёнок цепочки может существовать одновременно, поэтому проверки — по имени постоянных детей T028, без счёта строк и без утверждения «только» (`/speckit-analyze`, I3): `parseMember1` на «Семья» видит постоянных детей с именами управляющих, у строки каждого из них «Изменить имя» нет; `parseMember2` — у строки своего постоянного ребёнка «Изменить имя» есть, без нажатия, у строки постоянного ребёнка `accessOwner` — нет; admin — все действия у строк постоянных детей; `membersList` детских профилей не содержит (AC-15). Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1
 
 **Checkpoint**: AC-15 проходит; все user stories работают

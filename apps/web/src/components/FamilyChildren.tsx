@@ -32,7 +32,9 @@ import { FormField } from './FormField';
 // Управляющий выбирается из участников E-4, в том числе сам admin (FR-001). US6: admin в строке
 // ребёнка — «Сменить управляющего» (CH-4, FR-023); после `200` — `manager.linksKept` (FR-043).
 // US7: admin — «Изменить имя» (CH-3, FR-029) и «Удалить» через `ConfirmDialog` (CH-5, FR-030).
-// Изменение имени у member-управляющего — US8.
+// US8: member видит все детские профили; «Изменить имя» — в строках детей, которыми управляет
+// (`manager.profileId` = `Me.profile.id`, FR-029); смена управляющего, удаление и создание — только
+// admin (по `Me.role`, FR-003, FR-023, FR-030). Права проверяет сервер; UI скрывает недоступное.
 
 // Разделитель шаблона: в переводах и отображаемых именах его нет.
 const SLOT = '\u0000';
@@ -265,6 +267,7 @@ type EditKind = 'rename' | 'manager';
 function ChildRow({
   child,
   isAdmin,
+  canRename,
   editing,
   onEdit,
   onDone,
@@ -273,6 +276,7 @@ function ChildRow({
 }: {
   child: ChildProfile;
   isAdmin: boolean;
+  canRename: boolean;
   editing: EditKind | null;
   onEdit: (kind: EditKind) => void;
   onDone: (changed: boolean) => void;
@@ -301,40 +305,46 @@ function ChildRow({
         </bdi>
         <ManagerName name={child.manager.displayName} />
       </div>
-      {isAdmin && !editing && (
+      {(canRename || isAdmin) && !editing && (
         <div className="button-row member-actions">
-          <button
-            ref={renameAction}
-            type="button"
-            aria-describedby={nameId}
-            onClick={() => {
-              onEdit('rename');
-            }}
-          >
-            {t('family.children.rename.action')}
-          </button>
-          <button
-            ref={managerAction}
-            type="button"
-            aria-describedby={nameId}
-            onClick={() => {
-              onEdit('manager');
-            }}
-          >
-            {t('family.children.manager.action')}
-          </button>
-          <button
-            type="button"
-            aria-describedby={nameId}
-            onClick={(event) => {
-              onDelete(event.currentTarget);
-            }}
-          >
-            {t('family.children.delete.action')}
-          </button>
+          {canRename && (
+            <button
+              ref={renameAction}
+              type="button"
+              aria-describedby={nameId}
+              onClick={() => {
+                onEdit('rename');
+              }}
+            >
+              {t('family.children.rename.action')}
+            </button>
+          )}
+          {isAdmin && (
+            <>
+              <button
+                ref={managerAction}
+                type="button"
+                aria-describedby={nameId}
+                onClick={() => {
+                  onEdit('manager');
+                }}
+              >
+                {t('family.children.manager.action')}
+              </button>
+              <button
+                type="button"
+                aria-describedby={nameId}
+                onClick={(event) => {
+                  onDelete(event.currentTarget);
+                }}
+              >
+                {t('family.children.delete.action')}
+              </button>
+            </>
+          )}
         </div>
       )}
-      {isAdmin && editing === 'rename' && (
+      {canRename && editing === 'rename' && (
         <RenameForm
           child={child}
           onDone={() => {
@@ -550,22 +560,30 @@ export function FamilyChildren() {
           <p>{t('family.children.empty')}</p>
         ) : (
           <ul className="item-list" aria-labelledby={headingId}>
-            {children.data.children.map((child) => (
-              <ChildRow
-                key={child.id}
-                child={child}
-                isAdmin={isAdmin}
-                editing={isAdmin && editing?.childId === child.id ? editing.kind : null}
-                onEdit={(kind) => {
-                  startEdit(child.id, kind);
-                }}
-                onDone={finishEdit}
-                onError={failEdit}
-                onDelete={(opener) => {
-                  startDelete(child, opener);
-                }}
-              />
-            ))}
+            {children.data.children.map((child) => {
+              // admin — у каждого ребёнка; member — только у детей, которыми управляет (FR-029).
+              const canRename =
+                isAdmin || (me != null && child.manager.profileId === me.profile.id);
+              const editKind = editing?.childId === child.id ? editing.kind : null;
+              const allowed = editKind === 'rename' ? canRename : isAdmin;
+              return (
+                <ChildRow
+                  key={child.id}
+                  child={child}
+                  isAdmin={isAdmin}
+                  canRename={canRename}
+                  editing={allowed ? editKind : null}
+                  onEdit={(kind) => {
+                    startEdit(child.id, kind);
+                  }}
+                  onDone={finishEdit}
+                  onError={failEdit}
+                  onDelete={(opener) => {
+                    startDelete(child, opener);
+                  }}
+                />
+              );
+            })}
           </ul>
         ))}
       {isAdmin && <CreateChildForm />}
