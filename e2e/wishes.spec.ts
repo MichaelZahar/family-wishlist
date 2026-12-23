@@ -206,9 +206,12 @@ test.describe('US2: свой пул и чужое желание', () => {
       await openCreateForm(adminPage);
       await submitWishForm(adminPage, adminWish);
       await expect(adminPage).toHaveURL('/wishes');
-      const adminLink = poolItems(adminPage)
-        .first()
-        .getByRole('link', { name: adminWish.title, exact: true });
+      // Только наличие: пул admin общей семьи меняют параллельные сценарии. Порядок «новое
+      // первым» (AC-2) проверяет US1 на своей семье (C11, решение владельца 2026-12-23).
+      const adminLink = poolItems(adminPage).getByRole('link', {
+        name: adminWish.title,
+        exact: true,
+      });
       await expect(adminLink).toBeVisible();
       adminWishPath = (await adminLink.getAttribute('href')) ?? '';
       expect(adminWishPath).toMatch(/^\/wishes\/[0-9a-f-]{36}$/);
