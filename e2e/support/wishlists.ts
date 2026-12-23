@@ -75,22 +75,28 @@ export async function listWishlistsViaApi(page: Page): Promise<CreatedWishlist[]
 }
 
 // L-7: желания добавляются пакетами ≤ 50 (`AddWishesInput`); новые — в конце, в порядке пула.
-export async function addWishesViaApi(page: Page, wishlistId: string, wishIds: readonly string[]) {
+// `options.profileId` — вишлист и желания детского профиля актора (`X-Profile-Id`, F8).
+export async function addWishesViaApi(
+  page: Page,
+  wishlistId: string,
+  wishIds: readonly string[],
+  options: ProfileScopeOptions = {},
+) {
   const statuses = await page.evaluate(
-    async ({ id, ids }) => {
+    async ({ id, ids, scope }) => {
       const result: number[] = [];
       for (let start = 0; start < ids.length; start += 50) {
         const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}/wishes`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...scope },
           body: JSON.stringify({ wishIds: ids.slice(start, start + 50) }),
         });
         result.push(response.status);
       }
       return result;
     },
-    { id: wishlistId, ids: [...wishIds] },
+    { id: wishlistId, ids: [...wishIds], scope: profileHeaders(options) },
   );
   expect(statuses, 'ответы L-7 `POST /api/wishlists/:wishlistId/wishes`').toEqual(
     statuses.map(() => 204),
@@ -99,20 +105,26 @@ export async function addWishesViaApi(page: Page, wishlistId: string, wishIds: r
 }
 
 // L-5: очистка в конце сценария. `404` — вишлист уже удалён сценарием (через UI) или не создан.
-export async function deleteWishlistsViaApi(page: Page, wishlistIds: readonly string[]) {
+// `options.profileId` — вишлисты детского профиля актора (`X-Profile-Id`, F8).
+export async function deleteWishlistsViaApi(
+  page: Page,
+  wishlistIds: readonly string[],
+  options: ProfileScopeOptions = {},
+) {
   const statuses = await page.evaluate(
-    async (ids) => {
+    async ({ ids, scope }) => {
       const result: number[] = [];
       for (const id of ids) {
         const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}`, {
           method: 'DELETE',
           credentials: 'include',
+          headers: scope,
         });
         result.push(response.status);
       }
       return result;
     },
-    [...wishlistIds],
+    { ids: [...wishlistIds], scope: profileHeaders(options) },
   );
   for (const status of statuses) {
     expect([204, 404], 'ответ L-5 `DELETE /api/wishlists/:wishlistId`').toContain(status);

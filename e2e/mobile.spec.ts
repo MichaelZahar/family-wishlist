@@ -15,6 +15,16 @@ import {
   uniqueSuffix,
   type SecretLink,
 } from './support/app.ts';
+import {
+  childrenBlock,
+  childRow,
+  profileLabel,
+  profilePath,
+  profileSwitcher,
+  routeChildName,
+  trackChildWrites,
+  waitForChildren,
+} from './support/children.ts';
 import { translate, type Language } from './support/i18n.ts';
 import {
   readSharedFamily,
@@ -1092,3 +1102,215 @@ async function expectDescriptionToggleFits(
   ).toBe(LONG_DESCRIPTION_LENGTH);
   await expectRowButtonFits(row, titleText, tr('shared.wish.hideDescription'));
 }
+
+// F8 T070 · R-17, SC-011, N-UX-01, P-18 (specs/007-child-profiles): экраны T069 при 360 px на `ru`
+// и `en`. Имя ребёнка из 80 символов (предел FR-006) с длинным словом без пробелов — подмена
+// ответа CH-1 (`routeChildName`) для постоянного `accessOwnerChild`: постоянных детей сценарии не
+// переименовывают, а временный ребёнок у любого участника общей семьи меняет то, что проверяют
+// другие сценарии: варианты переключателя `accessOwner` и `parseMember2` (`children.spec.ts` US2,
+// US6, US7), отсутствие переключателя у admin, `parseMember1`, `emptyPoolMember` (US2 шаг 1);
+// `member` и admin детьми не управляют (R-14). Язык — подмена E-2 (`routeProfileLanguage`).
+const LONG_CHILD_NAME = `Анастасия ${'Длинноеимяребёнкабезпробелов'.repeat(4)}`.slice(0, 80);
+
+// Шапка с переключателем при 360 px: переключатель и метка в пределах окна, подпись метки
+// не обрезана, навигация видна; горизонтальной прокрутки нет.
+async function expectSwitcherAndLabelFit(page: Page, language: Language, name: string) {
+  const tr = (key: string) => translate(language, key);
+  const viewport = page.viewportSize()?.width ?? MOBILE_VIEWPORT.width;
+  const select = profileSwitcher(page, language);
+  const label = profileLabel(page, name, tr('profiles.label'));
+  await expect(select).toBeVisible();
+  await expect(label).toBeVisible();
+  await expect(page.getByRole('navigation', { name: tr('nav.label') })).toBeVisible();
+  for (const [element, what] of [
+    [select, 'переключатель'],
+    [label, 'метка профиля'],
+    [page.getByRole('banner'), 'шапка'],
+  ] as const) {
+    const box = await element.boundingBox();
+    if (!box) throw new Error(`${what} скрыт`);
+    expect(box.x, `${what} не выходит за левый край окна`).toBeGreaterThanOrEqual(-0.5);
+    expect(box.x + box.width, `${what} не выходит за правый край окна`).toBeLessThanOrEqual(
+      viewport + 0.5,
+    );
+  }
+  const overflow = await label.evaluate((element) => {
+    const box = element as unknown as { scrollWidth: number; clientWidth: number };
+    return { scrollWidth: box.scrollWidth, clientWidth: box.clientWidth };
+  });
+  expect(overflow.scrollWidth, 'метка профиля не обрезана').toBeLessThanOrEqual(
+    overflow.clientWidth,
+  );
+  await expectNoHorizontalScroll(page);
+}
+
+test.describe('F8: управляющий постоянного детского профиля', () => {
+  // Пул и вишлист `accessOwnerChild` по позиции никто не проверяет; желание и вишлист сценария —
+  // с `uniqueSuffix`, удаляются в `finally` (W-5, L-5 с `X-Profile-Id`). Имя `accessOwner`
+  // не проверяется: `access.spec.ts` US6 временно меняет его в другом воркере.
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1.
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  for (const language of ['ru', 'en'] as const) {
+    test(`F8 T070 SC-011, N-UX-01 (${language}): пул и вишлист постоянного ребёнка при 360 px — переключатель и метка с именем 80 символов не ломают шапку, без горизонтальной прокрутки`, async ({
+      page,
+    }) => {
+      const tr = (key: string) => translate(language, key);
+      const { accessOwnerChild: child } = readSharedFamily();
+      const scope = { profileId: child.id };
+      const run = uniqueSuffix();
+      await routeProfileLanguage(page, language);
+      await routeChildName(page, child.id, LONG_CHILD_NAME);
+      await page.goto('/');
+      const wish = await createWishViaApi(page, longWish(run), scope);
+      let wishlistId: string | undefined;
+      try {
+        const wishlist = await createWishlistViaApi(
+          page,
+          longTitle('360 px вишлист ребёнка', run),
+          undefined,
+          scope,
+        );
+        wishlistId = wishlist.id;
+        await addWishesViaApi(page, wishlist.id, [wish.id], scope);
+
+        const children = waitForChildren(page);
+        await page.goto(profilePath(child.id, 'wishes'));
+        expect((await children).status(), 'ответ CH-1').toBe(200);
+        await expect(page.locator('html')).toHaveAttribute('lang', language);
+        await expect(
+          page.getByRole('heading', { level: 1, name: tr('wishes.pool.title') }),
+        ).toBeVisible();
+        await expect(profileSwitcher(page, language)).toHaveValue(child.id);
+        await expect(
+          profileSwitcher(page, language).locator('option', { hasText: LONG_CHILD_NAME }),
+        ).toHaveCount(1);
+        await expect(
+          poolItems(page).getByRole('link', { name: wish.title, exact: true }),
+        ).toBeVisible();
+        await expectSwitcherAndLabelFit(page, language, LONG_CHILD_NAME);
+
+        await page.goto(profilePath(child.id, `wishlists/${wishlist.id}`));
+        await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+        await expect(profileSwitcher(page, language)).toHaveValue(child.id);
+        // Строка желания вишлиста — с «Исключить» в языке страницы (`wishlistWishItems` — `ru`).
+        await expect(
+          listItems(page)
+            .filter({
+              has: page.getByRole('button', { name: tr('wishlists.view.removeWish'), exact: true }),
+            })
+            .filter({ hasText: wish.title }),
+        ).toHaveCount(1);
+        await expectSwitcherAndLabelFit(page, language, LONG_CHILD_NAME);
+      } finally {
+        if (wishlistId !== undefined) await deleteWishlistsViaApi(page, [wishlistId], scope);
+        await deleteWishesViaApi(page, [wish.id], scope);
+      }
+    });
+  }
+});
+
+test.describe('F8: admin общей семьи', () => {
+  // Блок «Детские профили» на «Семья»: строка `accessOwnerChild` с именем 80 символов (подмена
+  // CH-1), формы создания, изменения имени и смены управляющего, диалог удаления — открыты
+  // и закрыты без отправки (CH-2…CH-5 не отправляются). Строка — по точному имени: в блоке есть
+  // временные дети `children.spec.ts` (R-14).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1.
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  for (const language of ['ru', 'en'] as const) {
+    test(`F8 T070 SC-011, N-UX-01, P-18 (${language}): «/» при 360 px — строка ребёнка с именем 80 символов: «Изменить имя», «Сменить управляющего», «Удалить» в одну строку и не уже содержимого; формы создания, изменения имени, смены управляющего и диалог удаления — без горизонтальной прокрутки`, async ({
+      page,
+    }) => {
+      const tr = (key: string) => translate(language, key);
+      const { accessOwnerChild: child } = readSharedFamily();
+      const writes = trackChildWrites(page);
+      await routeProfileLanguage(page, language);
+      await routeChildName(page, child.id, LONG_CHILD_NAME);
+      const children = waitForChildren(page);
+      await page.goto('/');
+      expect((await children).status(), 'ответ CH-1').toBe(200);
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      await expect(page.getByRole('heading', { level: 1, name: tr('family.title') })).toBeVisible();
+
+      const block = childrenBlock(page, language);
+      const row = childRow(page, LONG_CHILD_NAME, language);
+      await expect(row).toHaveCount(1);
+      const actions = [
+        'family.children.rename.action',
+        'family.children.manager.action',
+        'family.children.delete.action',
+      ];
+      for (const key of actions) await expectButtonFits(row, tr(key));
+      await expectNoHorizontalScroll(page);
+
+      await test.step('форма создания с именем 80 символов', async () => {
+        const form = block
+          .locator('form')
+          .filter({ has: page.getByRole('heading', { name: tr('family.children.create.title') }) });
+        await expect(form).toHaveCount(1);
+        const name = form.getByLabel(tr('family.children.create.name'), { exact: true });
+        await name.fill(LONG_CHILD_NAME);
+        await expect(
+          form.getByLabel(tr('family.children.create.manager'), { exact: true }),
+        ).toBeVisible();
+        await expectButtonFits(form, tr('family.children.create.submit'));
+        await expectNoHorizontalScroll(page);
+        await name.fill('');
+      });
+
+      await test.step('форма изменения имени открыта и отменена', async () => {
+        await row
+          .getByRole('button', { name: tr('family.children.rename.action'), exact: true })
+          .click();
+        const input = row.getByLabel(tr('family.children.rename.name'), { exact: true });
+        await expect(input).toHaveValue(LONG_CHILD_NAME);
+        for (const key of ['family.children.rename.save', 'family.children.rename.cancel']) {
+          await expectButtonFits(row, tr(key));
+        }
+        await expectNoHorizontalScroll(page);
+        await row
+          .getByRole('button', { name: tr('family.children.rename.cancel'), exact: true })
+          .click();
+        await expect(input).toHaveCount(0);
+      });
+
+      await test.step('форма смены управляющего открыта и отменена', async () => {
+        await row
+          .getByRole('button', { name: tr('family.children.manager.action'), exact: true })
+          .click();
+        const select = row.getByLabel(tr('family.children.manager.select'), { exact: true });
+        await expect(select).toBeFocused();
+        for (const key of ['family.children.manager.save', 'family.children.manager.cancel']) {
+          await expectButtonFits(row, tr(key));
+        }
+        await expectNoHorizontalScroll(page);
+        await row
+          .getByRole('button', { name: tr('family.children.manager.cancel'), exact: true })
+          .click();
+        await expect(select).toHaveCount(0);
+      });
+
+      await test.step('диалог удаления открыт и отменён', async () => {
+        await row
+          .getByRole('button', { name: tr('family.children.delete.action'), exact: true })
+          .click();
+        const dialog = page.getByRole('alertdialog', {
+          name: tr('family.children.delete.confirmTitle').replace('{{name}}', LONG_CHILD_NAME),
+        });
+        await expect(dialog).toBeVisible();
+        for (const key of ['family.children.delete.confirm', 'family.children.delete.cancel']) {
+          await expectButtonFits(dialog, tr(key));
+        }
+        await expectNoHorizontalScroll(page);
+        await dialog
+          .getByRole('button', { name: tr('family.children.delete.cancel'), exact: true })
+          .click();
+        await expect(dialog).toHaveCount(0);
+      });
+
+      await expect(childRow(page, LONG_CHILD_NAME, language)).toHaveCount(1);
+      expect(writes, 'CH-2…CH-5 не отправлены').toEqual([]);
+    });
+  }
+});

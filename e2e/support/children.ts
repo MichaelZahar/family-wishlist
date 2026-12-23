@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { t } from './app.ts';
+import { LANGUAGE, t } from './app.ts';
+import { translate, type Language } from './i18n.ts';
 
 // Детские профили F8 без UI (specs/007-child-profiles/contracts/api.md, CH-2, CH-5; research.md,
 // R-13, R-14). Запрос `fetch` из контекста страницы несёт её cookie сессии и заголовок `Origin`
@@ -133,24 +134,30 @@ export function profilePath(profileId: string, path: string): string {
 }
 
 // Блок «Детские профили» на «Семья» (F8 T027): секция с заголовком `family.children.title`.
-export function childrenBlock(page: Page): Locator {
+// `language` — язык интерфейса страницы (T070, `en`).
+export function childrenBlock(page: Page, language: Language = LANGUAGE): Locator {
   return page
     .getByRole('main')
     .locator('section')
-    .filter({ has: page.getByRole('heading', { level: 2, name: t('family.children.title') }) });
+    .filter({
+      has: page.getByRole('heading', {
+        level: 2,
+        name: translate(language, 'family.children.title'),
+      }),
+    });
 }
 
 // Список детских профилей: `<ul>` с подписью заголовка блока; строки участников не входят.
-export function childrenList(page: Page): Locator {
+export function childrenList(page: Page, language: Language = LANGUAGE): Locator {
   return page
     .getByRole('main')
-    .getByRole('list', { name: t('family.children.title'), exact: true });
+    .getByRole('list', { name: translate(language, 'family.children.title'), exact: true });
 }
 
 // Строка ребёнка — по точному имени. При открытой форме смены управляющего в строке есть
 // `<option>` с именами участников: имя участника в строке искать через `managerLabel`.
-export function childRow(page: Page, displayName: string): Locator {
-  return childrenList(page)
+export function childRow(page: Page, displayName: string, language: Language = LANGUAGE): Locator {
+  return childrenList(page, language)
     .getByRole('listitem')
     .filter({ has: page.getByText(displayName, { exact: true }) });
 }
@@ -223,4 +230,62 @@ export async function changeChildManagerInUi(
   ).toBeVisible();
   await expect(select).toHaveCount(0);
   await expect(row.getByText(managerLabel(managerName), { exact: true })).toBeVisible();
+}
+
+// F8 T069, T070 (R-17): переключатель профиля в шапке (`<header>`, вне `<nav>`; R-11, FR-008).
+export function profileSwitcher(page: Page, language: Language = LANGUAGE): Locator {
+  return page
+    .getByRole('banner')
+    .getByRole('combobox', { name: translate(language, 'profiles.switcher.label'), exact: true });
+}
+
+// Метка «Профиль: <имя>» в `main` (FR-009); `label` — шаблон `profiles.label` в языке страницы.
+export function profileLabel(page: Page, name: string, label = t('profiles.label')): Locator {
+  return page.getByRole('main').getByText(label.replace('{{name}}', name), { exact: true });
+}
+
+// CH-1 `GET /api/family/children` открыт и получен: переключатель, метка и блок «Детские
+// профили» уже отрисованы. Возвращает ожидание до `goto`, чтобы не пропустить ответ.
+export function waitForChildren(page: Page) {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === '/api/family/children',
+  );
+}
+
+// F8 T070 (R-17, SC-011): имя детского профиля `childId` в ответах CH-1 страницы подменяется
+// на `displayName` (до 80 символов, FR-006). Постоянные детские профили НЕ ДОЛЖНЫ
+// переименовываться (`shared-family.ts`), а временный ребёнок у `accessOwner` или `parseMember2`
+// изменил бы варианты переключателя, которые проверяет `children.spec.ts` (US2, US6, US7).
+// Запросы CH-2…CH-5 подмена не трогает.
+export async function routeChildName(page: Page, childId: string, displayName: string) {
+  await page.route('**/api/family/children', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    if (response.status() !== 200) {
+      await route.fulfill({ response });
+      return;
+    }
+    const body = (await response.json()) as { children: { id: string; displayName: string }[] };
+    const children = body.children.map((child) =>
+      child.id === childId ? { ...child, displayName } : child,
+    );
+    await route.fulfill({ response, json: { ...body, children } });
+  });
+}
+
+// Запросы CH-2…CH-5 страницы: сценарии T069, T070 их не отправляют (состояние не меняется).
+export function trackChildWrites(page: Page): string[] {
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (request.method() !== 'GET' && pathname.startsWith('/api/family/children')) {
+      writes.push(`${request.method()} ${pathname}`);
+    }
+  });
+  return writes;
 }

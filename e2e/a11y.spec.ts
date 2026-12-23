@@ -14,6 +14,15 @@ import {
   type SecretLink,
 } from './support/app.ts';
 import {
+  childrenBlock,
+  childRow,
+  profileLabel,
+  profilePath,
+  profileSwitcher,
+  trackChildWrites,
+  waitForChildren,
+} from './support/children.ts';
+import {
   readSharedFamily,
   SHARED_ACCESS_OWNER_STATE,
   SHARED_ADMIN_STATE,
@@ -42,6 +51,7 @@ import {
   deleteWishlistsViaApi,
   listItems,
   longDescription,
+  wishlistWishItems,
   type WishlistFixture,
 } from './support/wishlists.ts';
 
@@ -907,6 +917,154 @@ test.describe('F5: владелец вишлистов, получатель и 
     } finally {
       await deleteWishlistFixture(page, fixture);
     }
+  });
+});
+
+// F8 T069 · R-17, SC-012, N-UX-02 (specs/007-child-profiles): переключатель профиля, пул
+// и вишлист постоянного детского профиля `accessOwnerChild` с меткой, клавиатурный выбор профиля.
+// От `accessOwner` (R-14): `member` и admin общей семьи детьми не управляют. Пул и вишлисты
+// ребёнка по позиции никто не проверяет: желание и вишлист сценария ищутся по названию
+// с `uniqueSuffix` и удаляются в `finally` (W-5, L-5 с `X-Profile-Id`). Имя `accessOwner`
+// не проверяется: `access.spec.ts` US6 временно меняет его в другом воркере.
+// Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1.
+test.describe('F8: управляющий постоянного детского профиля', () => {
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  test('F8 T069 SC-012, N-UX-02: шапка с переключателем, пул и вишлист постоянного ребёнка accessOwner с меткой — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const { accessOwnerChild: child } = readSharedFamily();
+    const scope = { profileId: child.id };
+    const run = uniqueSuffix();
+    await page.goto('/');
+    const wish = await createWishViaApi(page, { title: `a11y желание ребёнка ${run}` }, scope);
+    let wishlistId: string | undefined;
+    try {
+      const wishlist = await createWishlistViaApi(
+        page,
+        `a11y вишлист ребёнка ${run}`,
+        undefined,
+        scope,
+      );
+      wishlistId = wishlist.id;
+      await addWishesViaApi(page, wishlist.id, [wish.id], scope);
+
+      const children = waitForChildren(page);
+      await page.goto(profilePath(child.id, 'wishes'));
+      expect((await children).status(), 'ответ CH-1').toBe(200);
+      await expect(
+        page.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+      ).toBeVisible();
+      await expect(profileSwitcher(page)).toHaveValue(child.id);
+      await expect(profileLabel(page, child.displayName)).toBeVisible();
+      await expect(
+        poolItems(page).getByRole('link', { name: wish.title, exact: true }),
+      ).toBeVisible();
+      await expectNoBlockingViolations(page);
+
+      await page.goto(profilePath(child.id, `wishlists/${wishlist.id}`));
+      await expect(page.getByRole('heading', { level: 1, name: wishlist.title })).toBeVisible();
+      await expect(profileSwitcher(page)).toHaveValue(child.id);
+      await expect(profileLabel(page, child.displayName)).toBeVisible();
+      await expect(wishlistWishItems(page).filter({ hasText: wish.title })).toHaveCount(1);
+      await expectNoBlockingViolations(page);
+    } finally {
+      if (wishlistId !== undefined) await deleteWishlistsViaApi(page, [wishlistId], scope);
+      await deleteWishesViaApi(page, [wish.id], scope);
+    }
+  });
+
+  test('F8 T069 SC-012, N-UX-02 (R-17): переключатель достижим `Tab`, ребёнок выбирается стрелкой и `Enter`; после смены фокус на заголовке страницы', async ({
+    page,
+  }) => {
+    const { accessOwnerChild: child } = readSharedFamily();
+    const children = waitForChildren(page);
+    await page.goto('/wishes');
+    expect((await children).status(), 'ответ CH-1').toBe(200);
+    await expect(
+      page.getByRole('heading', { level: 1, name: t('wishes.pool.title') }),
+    ).toBeVisible();
+    const select = profileSwitcher(page);
+    await expect(select).toBeVisible();
+    const ownId = await select.inputValue();
+    expect(ownId, 'выбран свой профиль').not.toBe(child.id);
+
+    // Порядок `Tab` — от начала документа; переключатель — в шапке, до `main`.
+    await page.locator('body').focus();
+    let reached = false;
+    for (let step = 0; step < 30 && !reached; step += 1) {
+      await page.keyboard.press('Tab');
+      reached = await select.evaluate((element) => {
+        const scope = globalThis as unknown as { document: { activeElement: unknown } };
+        return scope.document.activeElement === element;
+      });
+    }
+    expect(reached, 'переключатель достижим `Tab`').toBe(true);
+
+    // Постоянный ребёнок создан в `setup` первым у `accessOwner`: следующий после своего
+    // профиля вариант в порядке CH-1 (`created_at`).
+    if (process.platform === 'darwin') {
+      // Chromium на macOS открывает по стрелке нативное меню `<select>`, клавиши Playwright
+      // до него не доходят. Стрелки и `Enter` проверяются в CI (Linux); здесь — тот же выбор
+      // из сфокусированного переключателя и фокус после смены профиля.
+      test.info().annotations.push({
+        type: 'platform',
+        description: 'macOS: выбор стрелками не эмулируется, проверяется в CI (Linux)',
+      });
+      await select.selectOption(child.id);
+    } else {
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+    }
+    await expect(page).toHaveURL(new RegExp(`${profilePath(child.id, 'wishes')}$`));
+    await expect(select).toHaveValue(child.id);
+    const heading = page.getByRole('heading', { level: 1, name: t('wishes.pool.title') });
+    await expect(heading).toBeFocused();
+    await expect(profileLabel(page, child.displayName)).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+});
+
+// F8 T069 · R-17, SC-012, N-UX-02: страница семьи с блоком «Детские профили» у admin, диалог
+// удаления постоянного ребёнка открыт и отменён: CH-5 не отправлен, строка на месте. Строка
+// ищется по точному имени: блок содержит временных детей `children.spec.ts` (R-14).
+// Расход лимитов: 0 × E-1, 0 × E-10, 0 × W-6, 0 × L-14, 0 × G-1.
+test.describe('F8: admin общей семьи', () => {
+  test.use({ storageState: SHARED_ADMIN_STATE });
+
+  test('F8 T069 SC-012, N-UX-02: «/» с блоком «Детские профили»; диалог удаления ребёнка открыт и отменён, состояние не меняется — без нарушений serious и critical', async ({
+    page,
+  }) => {
+    const { admin, accessOwnerChild: child } = readSharedFamily();
+    const writes = trackChildWrites(page);
+    const children = waitForChildren(page);
+    await page.goto('/');
+    expect((await children).status(), 'ответ CH-1').toBe(200);
+    await expectFamilyPage(page, admin.familyName);
+    const row = childRow(page, child.displayName);
+    await expect(row).toHaveCount(1);
+    await expect(
+      childrenBlock(page).getByRole('button', { name: t('family.children.create.submit') }),
+    ).toBeVisible();
+    await expectNoBlockingViolations(page);
+
+    const remove = row.getByRole('button', {
+      name: t('family.children.delete.action'),
+      exact: true,
+    });
+    await remove.click();
+    const dialog = page.getByRole('alertdialog', {
+      name: t('family.children.delete.confirmTitle').replace('{{name}}', child.displayName),
+    });
+    await expect(dialog).toBeVisible();
+    await expectNoBlockingViolations(page);
+    await dialog
+      .getByRole('button', { name: t('family.children.delete.cancel'), exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    await expect(remove).toBeFocused();
+    await expect(childRow(page, child.displayName)).toHaveCount(1);
+    expect(writes, 'CH-2…CH-5 не отправлены').toEqual([]);
   });
 });
 

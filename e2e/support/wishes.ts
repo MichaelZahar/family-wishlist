@@ -87,21 +87,26 @@ export async function createWishViaApi(
 }
 
 // W-5: очистка желаний сценария в конце (пул admin общей семьи делят сценарии). `404` — желание
-// уже удалено сценарием.
-export async function deleteWishesViaApi(page: Page, wishIds: readonly string[]) {
+// уже удалено сценарием. `options.profileId` — желания детского профиля актора (`X-Profile-Id`, F8).
+export async function deleteWishesViaApi(
+  page: Page,
+  wishIds: readonly string[],
+  options: ProfileScopeOptions = {},
+) {
   const statuses = await page.evaluate(
-    async (ids) => {
+    async ({ ids, scope }) => {
       const result: number[] = [];
       for (const id of ids) {
         const response = await fetch(`/api/wishes/${encodeURIComponent(id)}`, {
           method: 'DELETE',
           credentials: 'include',
+          headers: scope,
         });
         result.push(response.status);
       }
       return result;
     },
-    [...wishIds],
+    { ids: [...wishIds], scope: profileHeaders(options) },
   );
   for (const status of statuses) {
     expect([204, 404], 'ответ W-5 `DELETE /api/wishes/:wishId`').toContain(status);
