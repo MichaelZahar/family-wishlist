@@ -1368,4 +1368,4 @@ T070, последняя полная цепочка C1 и C1a, на `ce17eb2` �
 | # | Находка | Решение |
 | --- | --- | --- |
 | T056-1 | LOW, процесс. Находки T039 не были записаны в `docs/process-log.md` | ✅ Закрыто этой записью |
-| T056-2 | INFO. Гонка (a) в `apps/api/src/modules/children/manager.test.ts` ждёт любую блокировку (`waitForLockWaitOrSettle`), а не держателя L-12. Ложного прохода нет | Открыта: по возможности усилить на `waitUntilBlockedBy(ctx, await gate.client)` в T075 |
+| T056-2 | INFO. Гонка (a) в `apps/api/src/modules/children/manager.test.ts` ждёт любую блокировку (`waitForLockWaitOrSettle`), а не держателя L-12. Ложного прохода нет | Закрыта: гонка (a) проверяет держателя — `waitUntilBlockedBy(ctx, await gate.client)`, как гонка (b) |

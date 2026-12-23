@@ -28,7 +28,7 @@ import { get, nextIp, send, type SendOptions } from '../../test/family-requests.
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 import { waitUntilBlockedBy } from '../../test/lock-wait.js';
-import { pauseTransaction, waitForLockWaitOrSettle, type TxGate } from '../../test/tx-gate.js';
+import { pauseTransaction, type TxGate } from '../../test/tx-gate.js';
 
 // F8 T049 · CH-4 `PUT /api/family/children/:profileId/manager`. Источник:
 // specs/007-child-profiles/contracts/api.md, «Общие правила», CH-4, «Порядок отказов», «Уточнения»,
@@ -887,7 +887,7 @@ describe('F8 T049 CH-4 PUT /api/family/children/:profileId/manager', () => {
         await pausedFirst(gate, pendingShare);
 
         pendingChange = changeToNew(s);
-        expect(await waitForLockWaitOrSettle(ctx.db, pendingChange)).toBe('lock-wait');
+        await waitUntilBlockedBy(ctx, await gate.client);
         gate.release();
 
         const [shared, changed] = await Promise.all([pendingShare, pendingChange]);
