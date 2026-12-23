@@ -1361,7 +1361,7 @@ T070, последняя полная цепочка C1 и C1a, на `ce17eb2` �
 | # | Находка | Решение |
 | --- | --- | --- |
 | T039-1 | LOW. `lockSelectedProfile` не вызывался вне тестов; в условии кандидатов L-12 не было `profile.id <> scope.managerProfileId` (D-25): управляющий мог стать получателем вишлиста ребёнка, а после F6 увидел бы брони (C13) | ✅ Закрыто в T046 (`d879301`): L-12 первым запросом вызывает `lockSelectedProfile`, условие — `ne(profile.id, scope.managerProfileId)`. Тесты — `apps/api/src/modules/wishlist-access/child-share.test.ts`: AC-11, гонка R-7, `lock_timeout` (P-23). Подтверждено ревью T056 |
-| T039-2 | LOW. `apps/api/src/authz/selected-profile.ts` импортирует `applyLockLimits`, `restoreStatementTimeout` из `apps/api/src/modules/family/lock-limits.ts`: слой прав зависит от модуля роутов; цикла нет | Открыта: вынести в нейтральный модуль, например `apps/api/src/db/lock-limits.ts`, до T075 |
+| T039-2 | LOW. `apps/api/src/authz/selected-profile.ts` импортирует `applyLockLimits`, `restoreStatementTimeout` из `apps/api/src/modules/family/lock-limits.ts`: слой прав зависит от модуля роутов; цикла нет | Закрыта коммитом `1f62dc8`: функции перенесены в `apps/api/src/db/lock-limits.ts`; `authz` не импортирует `modules/*` |
 
 Ревью безопасности US6 (T056), `security-reviewer`, HEAD `1cf4369`: CRITICAL, HIGH и MEDIUM нет. Дедлоков нет; D-25 при гонке закрыт с обеих сторон; порядок `LAST_ADMIN` → `MANAGES_CHILD_PROFILE`, C19 и C5 подтверждены.
 
