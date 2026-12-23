@@ -1,13 +1,9 @@
 import { and, eq, isNull } from 'drizzle-orm';
 
 import type { Db } from '../db/client.js';
+import { applyLockLimits, restoreStatementTimeout, type Tx } from '../db/lock-limits.js';
 import { profile } from '../db/schema/index.js';
 import { isUuid } from '../db/uuid.js';
-import {
-  applyLockLimits,
-  restoreStatementTimeout,
-  type Tx,
-} from '../modules/family/lock-limits.js';
 import { AppError } from '../plugins/errors.js';
 import type { Actor, ProfileScope, SelectedProfile } from './policy.js';
 
