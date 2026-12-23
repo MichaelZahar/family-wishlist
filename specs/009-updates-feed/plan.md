@@ -152,6 +152,7 @@ apps/web/src/
 ├── styles.css
 └── правки тестов: Layout, App и тесты страниц с Layout
 e2e/feed.spec.ts                                # новый
+playwright.config.ts                            # проект feed после children; chromium исключает feed.spec.ts
 ```
 
 **Structure Decision**: монорепо ADR-001. Правила объединения отделены от БД в `merge.ts`; пути записи знают только `record.ts`.
