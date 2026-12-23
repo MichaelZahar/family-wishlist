@@ -19,7 +19,7 @@ pnpm format:check && pnpm build && pnpm e2e
 pnpm exec playwright test e2e/feed.spec.ts
 ```
 
-- e2e F14: 0 × E-1, E-10, B-1, G-1, L-14, W-6; W-4, W-5, L-7, L-8, FD-1 — в пределах 60 в минуту (`research.md`, R-17). Владелец — `accessOwner`, получатель — admin общей семьи.
+- e2e F14: 0 × E-1, E-10, B-1, G-1, L-14, W-6; у `accessOwner` — W-4 ≤ 9, W-5 ≤ 14, L-7 ≤ 10, L-8 ≤ 2, FD-1 ≤ 2; у admin — FD-1 ≤ 24; предел каждого — 60 в минуту (`research.md`, R-17). Владелец — `accessOwner`, получатель — admin общей семьи.
 
 ## Ручной сценарий
 
