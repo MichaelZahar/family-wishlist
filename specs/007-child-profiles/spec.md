@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-10
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: User description: "docs/briefs/F8-child-profiles.md"
 
