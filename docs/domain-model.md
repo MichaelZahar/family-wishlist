@@ -1,6 +1,6 @@
 # Family Wishlist — доменная модель
 
-Статус: черновик · 2026-12-10. Основа: `docs/prd.md` (R-…), ADR-003, ADR-004.
+Статус: черновик · 2026-12-24. Основа: `docs/prd.md` (R-…), ADR-003, ADR-004.
 
 ## 1. Сущности
 
@@ -16,7 +16,7 @@
 | **WishlistItem** | Желание в вишлисте | `wishlist_id`, `wish_id`, `family_id`, `position` — порядок добавления (Q-37) |
 | **WishlistShare** | Доступ пользователю | `wishlist_id`, `recipient_profile_id`, `family_id`, `created_at` |
 | **ShareLink** | Доступ по ссылке | `id`, `wishlist_id`, `family_id`, `token_hash`, `created_at`, `revoked_at?`; срока нет (Q-65) |
-| **Reservation** | Бронь | `id`, `family_id`, `wish_id`, `reserver_profile_id?`, `guest_name?`, `guest_token_hash?`, `share_link_id?`, `status` (active/cancelled/gifted), `created_at`; название желания на момент брони (Q-104); признак изменения желания (Q-106) — форма хранения на шаге plan F6 |
+| **Reservation** | Активная бронь; отмена удаляет строку (`specs/010-reservations/data-model.md`) | `id`, `family_id`, `wish_id`, `reserver_profile_id?`, `guest_name?`, `guest_token_hash?`, `share_link_id?`, `wish_title` — название на момент брони (Q-104), `wish_fingerprint` — отпечаток значений желания для пометки «изменено» (Q-106), `created_at`; с F9: `status` (active/gifted) |
 | **Event** | Повод профиля | `id`, `family_id`, `profile_id`, `type` (birthday/anniversary/custom; holiday — с Holiday, Q-31), `title`, `date`, `yearly`, `created_at`; с каталогом праздников: `holiday_id?` (Q-76) |
 | **Holiday** | Системный каталог праздников (без `family_id`, исключение из D-01); отдельная фича после F15 (Q-31, Q-76) | `id`, `title`, `date_rule`, `region?` |
 | **Reminder** | Напоминание получателю; вычисляется при запросе, не хранится (`specs/008-event-reminders/research.md`, R-1) | `event_id`, `occurrence_date`, `recipient_profile_id`, `offset_days` (14/3) |
@@ -36,7 +36,7 @@
 | Wishlist ↔ Wish | N : M через WishlistItem (R-LST-02) |
 | Wishlist → WishlistShare | 1 : N |
 | Wishlist → ShareLink | 1 : N, активна ≤ 1 (D-21) |
-| Wish → Reservation | 1 : N, активна ≤ 1 (R-RES-06) |
+| Wish → Reservation | 1 : 0..1 (D-03, R-RES-06) |
 | Profile → Event | 1 : N |
 | Holiday → Event | 1 : N (профиль добавляет праздник из каталога себе) |
 | Event → Wishlist | 1 : N |
@@ -47,8 +47,8 @@
 
 - **D-01.** Каждая доменная таблица содержит `family_id`; запросы фильтруются по активной семье (ADR-004).
 - **D-02.** В WishlistItem владелец желания = владелец вишлиста.
-- **D-03.** У желания ≤ 1 брони со `status = active`. Реализация: частичный уникальный индекс (R-RES-06).
-- **D-04.** У активной брони задан ровно один из `reserver_profile_id` или `guest_name`; `guest_token_hash` задан только вместе с `guest_name` (D-43).
+- **D-03.** У желания ≤ 1 активной брони (R-RES-06). Строка Reservation — активная бронь; отменённые не хранятся. Реализация: `UNIQUE (wish_id)`; F9 вместе со `status` заменит его частичным уникальным индексом.
+- **D-04.** У активной брони задан ровно один из `reserver_profile_id` или `guest_name`; `guest_token_hash` и `share_link_id` заданы только вместе с `guest_name` (D-43).
 - **D-05.** `reserver_profile_id` ≠ владелец желания.
 - **D-06.** Детский профиль: `user_id IS NULL` ⇔ `managed_by_profile_id IS NOT NULL`.
 - **D-07.** WishlistShare: получатель — взрослый профиль той же семьи, не владелец.
@@ -75,7 +75,7 @@
 - **D-40.** В момент брони дарящий имеет доступ к вишлисту с этим желанием: WishlistShare, активная ShareLink или управление детским профилем (R-RES-04, R-RES-09).
 - **D-41.** Удаление вишлиста, WishlistShare или ShareLink не удаляет и не меняет бронь (дополняет D-14, D-22; R-RES-11, Q-104).
 - **D-42.** Бронь удаляется физически вместе с желанием и с профилем дарящего (R-RES-12, R-RES-13, Q-102, Q-103). Мягкое удаление желания (D-09) бронь не удаляет.
-- **D-43.** Отменённая гостевая бронь не хранит имя гостя и хеш токена (N-PRV-06).
+- **D-43.** После отмены гостевой брони имя гостя и хеш токена не хранятся: строка удалена (N-PRV-06).
 
 ## 4. Жизненный цикл
 
@@ -84,8 +84,8 @@
 | Состояние | Условие | Переход |
 | --- | --- | --- |
 | Свободно | Нет активной брони | → Занято: бронь создана |
-| Занято | Есть активная бронь | → Свободно: бронь отменена. → Подарено: событие прошло (R-HIS-01) |
-| Подарено | `reservation.status = gifted` | Конечное |
+| Занято | Есть активная бронь | → Свободно: бронь отменена. → Подарено, с F9: событие прошло (R-HIS-01) |
+| Подарено (F9) | `reservation.status = gifted` | Конечное |
 | Удалено | `deleted_at` задан | Конечное; бронь видна дарящему с пометкой «удалено» (R-RES-07) |
 
 «Свободно / Занято» не хранится, а вычисляется из Reservation. Владелец состояния не видит, в том числе «Свободно»: в ответе его нет (R-RES-01, N-PRV-01).
