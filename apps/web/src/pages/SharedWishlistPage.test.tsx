@@ -9,6 +9,7 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { sharedWishlistQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
+import { useReminders } from '../api/reminders';
 import i18n from '../i18n';
 import {
   deferredResponse,
@@ -22,6 +23,13 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
+import {
+  makeReminder,
+  REMINDERS_PATH,
+  REMINDERS_ROUTE,
+  remindersHandler,
+  settle,
+} from '../test/reminders';
 import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
 import { SharedWishlistPage } from './SharedWishlistPage';
 
@@ -257,6 +265,62 @@ describe('SharedWishlistPage', () => {
 
       await expectUnavailable('ru', queryClient);
     });
+
+    // F15 T074 (specs/008-event-reminders/research.md, R-9): вишлист закрыт — напоминание о нём
+    // устарело. Счётчик `Layout` остаётся на странице, здесь его заменяет `ReminderCount`.
+    function ReminderCount() {
+      const { data } = useReminders();
+      return <output data-testid="reminders">{data?.reminders.length ?? 'нет данных'}</output>;
+    }
+
+    it.each([
+      ['первый SH-2', false],
+      ['повторный SH-2 при открытой странице', true],
+    ])(
+      'F15 T074 R-9: %s — 404 → RM-1 запрошен снова один раз, данные новые',
+      async (_title, opened) => {
+        const denied = deferredResponse();
+        const { queryClient, fetchMock } = renderWithProviders(
+          <>
+            <ReminderCount />
+            <TestRoutes />
+          </>,
+          {
+            route: `/shared/${WISHLIST_ID}`,
+            handlers: {
+              [`GET ${PAGE_PATH}`]: respondInOrder(
+                ...(opened ? [() => jsonResponse(200, PAGE)] : []),
+                () => denied.promise,
+              ),
+              [REMINDERS_ROUTE]: respondInOrder(
+                () => remindersHandler(makeReminder())(undefined),
+                () => remindersHandler()(undefined),
+              ),
+            },
+          },
+        );
+        const count = () => screen.getByTestId('reminders').textContent;
+        await waitFor(() => {
+          expect(count()).toBe('1');
+        });
+        if (opened) {
+          await screen.findByText('Наушники');
+          act(() => {
+            void queryClient.refetchQueries({ queryKey: sharedWishlistQueryKey(WISHLIST_ID) });
+          });
+        }
+        expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(1);
+
+        denied.resolve(errorResponse(404, 'NOT_FOUND'));
+        await screen.findByText(text('ru', 'shared.view.unavailable'));
+
+        await waitFor(() => {
+          expect(count()).toBe('0');
+        });
+        await settle();
+        expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(2);
+      },
+    );
   });
 
   it('F5 T023 S-10, R-17: в SharedWishlistView имя владельца и название вишлиста с U+202E — в <bdi> или с unicode-bidi: isolate', async () => {

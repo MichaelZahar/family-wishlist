@@ -13,7 +13,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 
 import { meQueryKey } from '../auth/use-me';
 import { ApiError, apiFetch } from './client';
-import { familyMembersQueryKey } from './query-keys';
+import { familyMembersQueryKey, remindersQueryKey } from './query-keys';
 
 // Действия admin над участником (specs/005-admin-panel/contracts/api.md, E-11, E-12,
 // «Страницы web»; research.md, R-11).
@@ -105,8 +105,8 @@ export function useRenameFamily() {
   });
 }
 
-// E-12: после `204` — перезапрос E-4. Удаление себя завершает сессию (AC-9): кэш очищает
-// вызывающий (`endSession`), перезапрос с недействительной cookie не нужен.
+// E-12: после `204` — перезапрос E-4 и RM-1 (F15, R-9). Удаление себя завершает сессию
+// (AC-9): кэш очищает вызывающий (`endSession`), перезапрос с недействительной cookie не нужен.
 export function useRemoveMember() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -114,6 +114,7 @@ export function useRemoveMember() {
     onSuccess: (_data, profileId) => {
       if (isSelf(queryClient, profileId)) return;
       void queryClient.invalidateQueries({ queryKey: familyMembersQueryKey });
+      void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
     },
     onError: (error) => {
       refreshAfterError(queryClient, error);

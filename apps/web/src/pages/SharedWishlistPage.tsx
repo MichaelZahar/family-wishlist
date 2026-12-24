@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 
 import { ApiError } from '../api/client';
-import { sharedWishlistsQueryKey } from '../api/query-keys';
+import { remindersQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
 import { useSharedWishlist } from '../api/shared';
 import { mergePages } from '../api/wishlists';
 import { SharedWishlistView } from '../components/SharedWishlistView';
@@ -24,9 +24,11 @@ export function SharedWishlistPage() {
 
   // Список «Открытые мне» устарел. Только точный ключ `['shared']`: префикс задел бы и текущий
   // `['shared', wishlistId]` с активным наблюдателем — повторный SH-2 и снова `404`.
+  // Напоминания RM-1 об этом вишлисте тоже устарели (F15, R-9).
   useEffect(() => {
     if (!unavailable) return;
     void queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey, exact: true });
+    void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
   }, [unavailable, queryClient]);
 
   if (query.status === 'pending') {

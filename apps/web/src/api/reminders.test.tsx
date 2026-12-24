@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { meQueryKey } from '../auth/use-me';
 import {
   deferredResponse,
   jsonBody,
@@ -25,12 +26,15 @@ import {
 import {
   errorResponse,
   jsonResponse,
+  makeMe,
   renderWithProviders,
   type FetchHandler,
   type FetchHandlers,
   type FetchMock,
 } from '../test/render';
+import { useChangeChildManager, useDeleteChildProfile, useRenameChildProfile } from './children';
 import { ApiError } from './client';
+import { useRemoveMember } from './family';
 import { remindersQueryKey } from './query-keys';
 import { useHideReminder, useReminders } from './reminders';
 
@@ -412,4 +416,168 @@ describe('F15 T048 useHideReminder', () => {
       expect(hideRequests(fetchMock)).toHaveLength(1);
     },
   );
+});
+
+// F15 T074 · действие пользователя, которое убирает или меняет напоминание, обновляет `['reminders']`
+// (specs/008-event-reminders/research.md, R-9): счётчик в `Layout` не размонтируется, и без перезапроса
+// остаётся прежним до возврата фокуса.
+describe('F15 T074 RM-1 после действий в семье', () => {
+  const CHILD_ID = '00000000-0000-4000-8000-000000000f21';
+  const MEMBER_ID = '00000000-0000-4000-8000-000000000f22';
+  const ME = makeMe();
+  const CHILD_PATH = `/api/family/children/${CHILD_ID}`;
+  const memberPath = (id: string) => `/api/family/members/${id}`;
+  const noContent = () => new Response(null, { status: 204 });
+
+  function ActionsProbe() {
+    const { data } = useReminders();
+    const removeChild = useDeleteChildProfile();
+    const renameChild = useRenameChildProfile();
+    const changeManager = useChangeChildManager();
+    const removeMember = useRemoveMember();
+    const actions: [string, string, () => void][] = [
+      [
+        'CH-5',
+        removeChild.status,
+        () => {
+          removeChild.mutate(CHILD_ID);
+        },
+      ],
+      [
+        'CH-3',
+        renameChild.status,
+        () => {
+          renameChild.mutate({ childId: CHILD_ID, body: { displayName: 'Мира' } });
+        },
+      ],
+      [
+        'CH-4',
+        changeManager.status,
+        () => {
+          changeManager.mutate({ childId: CHILD_ID, body: { managerProfileId: ME.profile.id } });
+        },
+      ],
+      [
+        'E-12',
+        removeMember.status,
+        () => {
+          removeMember.mutate(MEMBER_ID);
+        },
+      ],
+      [
+        'E-12 себя',
+        removeMember.status,
+        () => {
+          removeMember.mutate(ME.profile.id);
+        },
+      ],
+    ];
+    const owners = data?.reminders.map((reminder) => reminder.ownerDisplayName).join(',');
+    return (
+      <>
+        <output data-testid="owners">{owners === undefined ? 'нет данных' : `[${owners}]`}</output>
+        {actions.map(([name, status, run]) => (
+          <div key={name}>
+            <button type="button" onClick={run}>
+              {name}
+            </button>
+            <output data-testid={name}>{status}</output>
+          </div>
+        ))}
+      </>
+    );
+  }
+
+  // До действия — напоминания Галины и Мирославы, после — `after`.
+  async function runAction(
+    name: string,
+    route: string,
+    respond: FetchHandler,
+    after: Parameters<typeof remindersHandler>,
+  ): Promise<FetchMock> {
+    const { fetchMock, queryClient } = renderWithProviders(<ActionsProbe />, {
+      handlers: {
+        [REMINDERS_ROUTE]: respondInOrder(
+          remindersHandlerOnce(REMINDER, { ...LATER, ownerDisplayName: 'Мирослава' }),
+          remindersHandlerOnce(...after),
+        ),
+        [route]: respond,
+      },
+    });
+    queryClient.setQueryData(meQueryKey, ME);
+    await expectProbe('[Галина,Мирослава]', 'owners');
+    expect(queries(fetchMock)).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name }));
+    await expectProbe('success', name);
+    return fetchMock;
+  }
+
+  it.each<[string, string, string, FetchHandler, Parameters<typeof remindersHandler>, string]>([
+    [
+      'CH-5, удаление детского профиля',
+      'CH-5',
+      `DELETE ${CHILD_PATH}`,
+      noContent,
+      [REMINDER],
+      '[Галина]',
+    ],
+    [
+      'CH-3, переименование ребёнка',
+      'CH-3',
+      `PATCH ${CHILD_PATH}`,
+      () =>
+        jsonResponse(200, {
+          id: CHILD_ID,
+          displayName: 'Мира',
+          manager: { profileId: ME.profile.id, displayName: ME.profile.displayName },
+        }),
+      [REMINDER, { ...LATER, ownerDisplayName: 'Мира' }],
+      '[Галина,Мира]',
+    ],
+    // D-25: доступ нового управляющего к вишлистам ребёнка удалён — его напоминание пропадает.
+    [
+      'CH-4, назначение себя управляющим',
+      'CH-4',
+      `PUT ${CHILD_PATH}/manager`,
+      () =>
+        jsonResponse(200, {
+          id: CHILD_ID,
+          displayName: 'Мирослава',
+          manager: { profileId: ME.profile.id, displayName: ME.profile.displayName },
+        }),
+      [REMINDER],
+      '[Галина]',
+    ],
+    [
+      'E-12, удаление другого участника',
+      'E-12',
+      `DELETE ${memberPath(MEMBER_ID)}`,
+      noContent,
+      [REMINDER],
+      '[Галина]',
+    ],
+  ])(
+    'F15 T074 R-9: успех %s — RM-1 запрошен снова один раз, данные новые',
+    async (_title, name, route, respond, after, expected) => {
+      const fetchMock = await runAction(name, route, respond, after);
+
+      await expectProbe(expected, 'owners');
+      await settle();
+      expect(queries(fetchMock)).toHaveLength(2);
+    },
+  );
+
+  // Сессии больше нет: кэш очищает вызывающий (`endSession`), RM-1 вернул бы `401`.
+  it('F15 T074 R-9, F7 AC-9: успех E-12, удаление себя — мутация RM-1 не запрашивает', async () => {
+    const fetchMock = await runAction(
+      'E-12 себя',
+      `DELETE ${memberPath(ME.profile.id)}`,
+      noContent,
+      [],
+    );
+
+    await settle();
+    expect(queries(fetchMock)).toHaveLength(1);
+  });
 });
