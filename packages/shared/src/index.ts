@@ -23,6 +23,9 @@ export * from './wishlists/shared.js';
 export * from './profiles/children.js';
 export * from './profiles/selected.js';
 
+// Контракт F15 «Напоминания» — specs/008-event-reminders/contracts/api.md.
+export * from './reminders/schemas.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

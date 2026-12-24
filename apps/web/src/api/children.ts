@@ -11,7 +11,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { meQueryKey } from '../auth/use-me';
 import { ApiError, apiFetch } from './client';
-import { childProfilesQueryKey, profileQueryKey, sharedWishlistsQueryKey } from './query-keys';
+import {
+  childProfilesQueryKey,
+  profileQueryKey,
+  remindersQueryKey,
+  sharedWishlistsQueryKey,
+} from './query-keys';
 
 // Детские профили семьи (specs/007-child-profiles/contracts/api.md, CH-1, CH-2, «Страницы web»;
 // research.md, R-11). CH-4 — US6, CH-3 и CH-5 — US7.
@@ -77,7 +82,8 @@ async function changeChildManager({
 
 // После `200` — перезапрос CH-1 и удаление кэша данных ребёнка (`['profile', <id>]`): прежний
 // управляющий со следующего запроса получает `404` (FR-016, S-5). `404` — перезапрос CH-1; `403`
-// (актор снят с роли) — перезапрос E-2 и CH-1.
+// (актор снят с роли) — перезапрос E-2 и CH-1. После `200` — и RM-1: новый управляющий теряет
+// доступ к вишлистам ребёнка (F15, R-9).
 export function useChangeChildManager() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -85,6 +91,7 @@ export function useChangeChildManager() {
     onSuccess: (_child, { childId }) => {
       queryClient.removeQueries({ queryKey: profileQueryKey(childId) });
       void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
+      void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
     },
     onError: (error) => {
       refreshAfterError(queryClient, error);
@@ -108,7 +115,7 @@ async function renameChildProfile({
   );
 }
 
-// После `200` — перезапрос CH-1 и «Открытые мне»: там имя владельца вишлиста (AC-13).
+// После `200` — перезапрос CH-1, «Открытые мне» и RM-1: там имя владельца вишлиста (AC-13; F15, R-9).
 export function useRenameChildProfile() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -116,6 +123,7 @@ export function useRenameChildProfile() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
       void queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
     },
     onError: (error) => {
       refreshAfterError(queryClient, error);
@@ -130,8 +138,8 @@ async function deleteChildProfile(childId: string): Promise<void> {
   });
 }
 
-// После `204` — удаление кэша данных ребёнка (`['profile', <id>]`, S-5), перезапрос CH-1 и
-// «Открытые мне»: вишлисты ребёнка удалены каскадом (FR-031).
+// После `204` — удаление кэша данных ребёнка (`['profile', <id>]`, S-5), перезапрос CH-1,
+// «Открытые мне» и RM-1: вишлисты и события ребёнка удалены каскадом (FR-031; F15, R-9).
 export function useDeleteChildProfile() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -140,6 +148,7 @@ export function useDeleteChildProfile() {
       queryClient.removeQueries({ queryKey: profileQueryKey(childId) });
       void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
       void queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
     },
     onError: (error) => {
       refreshAfterError(queryClient, error);

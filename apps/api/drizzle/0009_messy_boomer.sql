@@ -1,0 +1,1 @@
+ALTER TABLE "event" ADD CONSTRAINT "event_id_family_uidx" UNIQUE("id","family_id");

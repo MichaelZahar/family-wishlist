@@ -20,7 +20,21 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
-import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandler,
+} from '../test/render';
+import {
+  hiddenResponse,
+  hidePath,
+  hideRoute,
+  makeReminder,
+  REMINDERS_ROUTE,
+  remindersHandler,
+  settle,
+} from '../test/reminders';
 import { SharedListPage } from './SharedListPage';
 
 // F5 T023 · User Story 1 (сценарии 2, 5, 6), страница «Открытые мне» `/shared`: SH-1
@@ -69,7 +83,10 @@ function TestRoutes() {
 function renderList(list: SharedWishlistsResponse) {
   return renderWithProviders(<TestRoutes />, {
     route: '/shared',
-    handlers: { [`GET ${LIST_PATH}`]: () => jsonResponse(200, list) },
+    handlers: {
+      [`GET ${LIST_PATH}`]: () => jsonResponse(200, list),
+      [REMINDERS_ROUTE]: remindersHandler(),
+    },
   });
 }
 
@@ -221,7 +238,10 @@ describe('SharedListPage F5 T065: следующие страницы (FR-036)',
   function renderPaged(...responses: (() => Response | Promise<Response>)[]) {
     return renderWithProviders(<TestRoutes />, {
       route: '/shared',
-      handlers: { [`GET ${LIST_PATH}`]: respondInOrder(...responses) },
+      handlers: {
+        [`GET ${LIST_PATH}`]: respondInOrder(...responses),
+        [REMINDERS_ROUTE]: remindersHandler(),
+      },
     });
   }
 
@@ -345,4 +365,160 @@ describe('SharedListPage F5 T065: следующие страницы (FR-036)',
       },
     );
   }
+});
+
+// F15 T017 · блок напоминаний на «Открытые мне» (specs/008-event-reminders/contracts/api.md,
+// «Страницы web»; research.md, R-9; spec.md US1.2, US1.6, FR-012, FR-016). Содержание блока —
+// `components/RemindersBlock.test.tsx`. Данные вымышленные (C14).
+describe('SharedListPage F15 T017: напоминания', () => {
+  const REMINDERS_TITLE = 'Напоминания';
+  const REMINDER = makeReminder({ wishlists: [{ id: THIRD_ID, title: 'Подарки к празднику' }] });
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderShared(
+    reminders: FetchHandler,
+    list: FetchHandler = () => jsonResponse(200, LIST),
+  ) {
+    return renderWithProviders(<TestRoutes />, {
+      route: '/shared',
+      handlers: { [`GET ${LIST_PATH}`]: list, [REMINDERS_ROUTE]: reminders },
+    });
+  }
+
+  function findReminders(): Promise<HTMLElement> {
+    return screen.findByRole('heading', { level: 2, name: REMINDERS_TITLE });
+  }
+
+  function expectBefore(first: Element, second: Element) {
+    expect(
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'порядок элементов страницы',
+    ).toBeTruthy();
+  }
+
+  it('F15 T017 US1.2, FR-016: блок — между h1 и списком вишлистов', async () => {
+    renderShared(remindersHandler(REMINDER));
+
+    const heading = await findReminders();
+    const block = heading.closest('section');
+    if (!block) throw new Error('Заголовок напоминаний не в <section>');
+    const listLink = await screen.findByRole('link', { name: 'На Новый год' });
+    expect(block.contains(listLink)).toBe(false);
+    expectBefore(screen.getByRole('heading', { level: 1 }), block);
+    expectBefore(block, listLink);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+  it('F15 T017 US1.2, FR-012: ссылка напоминания открывает вишлист', async () => {
+    renderShared(remindersHandler(REMINDER));
+
+    fireEvent.click(await screen.findByRole('link', { name: 'Подарки к празднику' }));
+
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+  });
+
+  it('F15 T017 R-9: ошибка RM-1 — role="alert", блока нет, список вишлистов работает', async () => {
+    renderShared(() => errorResponse(500, 'INTERNAL_ERROR'));
+
+    await findAlert(text('ru', 'errors.generic'));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('heading', { name: REMINDERS_TITLE })).toBeNull();
+    fireEvent.click(await screen.findByRole('link', { name: 'На день рождения' }));
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+  });
+
+  it('F15 T017 FR-016: список ещё загружается или ответил ошибкой — напоминания показаны', async () => {
+    const pending = deferredResponse();
+    renderShared(remindersHandler(REMINDER), () => pending.promise);
+
+    await findReminders();
+    pending.resolve(errorResponse(500, 'INTERNAL_ERROR'));
+
+    await findAlert(text('ru', 'errors.generic'));
+    expect(await findReminders()).toBeDefined();
+  });
+});
+
+// F15 T049 · скрытие последнего напоминания (specs/008-event-reminders/spec.md US5.6, FR-019;
+// research.md, R-11). Остальное о «Скрыть» — `components/RemindersBlock.test.tsx`.
+describe('SharedListPage F15 T049: «Скрыть»', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F15 T049 R-11, US5.6: скрыто не последнее — фокус на h2; последнее — блока нет, фокус на h1, вишлисты в списке', async () => {
+    const first = makeReminder();
+    const last = makeReminder({
+      eventId: '00000000-0000-4000-8000-000000000f02',
+      eventTitle: 'Новоселье',
+    });
+    let shown = [first, last];
+    const hide = (eventId: string) => () => {
+      shown = shown.filter((reminder) => reminder.eventId !== eventId);
+      return hiddenResponse();
+    };
+    const { fetchMock } = renderWithProviders(<TestRoutes />, {
+      route: '/shared',
+      handlers: {
+        [`GET ${LIST_PATH}`]: () => jsonResponse(200, LIST),
+        [REMINDERS_ROUTE]: () => remindersHandler(...shown)(undefined),
+        [hideRoute(first.eventId)]: hide(first.eventId),
+        [hideRoute(last.eventId)]: hide(last.eventId),
+      },
+    });
+    await screen.findByRole('link', { name: 'На Новый год' });
+
+    for (const [title, level] of [
+      ['День рождения', 2],
+      ['Новоселье', 1],
+    ] as const) {
+      const button = await findButton(`Скрыть: ${title}`);
+      button.focus();
+      fireEvent.click(button);
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: `Скрыть: ${title}` })).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole('heading', { level }));
+      });
+      await settle();
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level }));
+    }
+
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('link', { name: 'На Новый год' })).toBeDefined();
+    expect(writeRequests(fetchMock)).toEqual([
+      `POST ${hidePath(first.eventId)}`,
+      `POST ${hidePath(last.eventId)}`,
+    ]);
+  });
+
+  it('F15 T049 R-9, R-11: 404 на последнее напоминание, в обновлённом списке его нет — блока и сообщения нет, фокус на h1', async () => {
+    const reminder = makeReminder();
+    let shown = [reminder];
+    renderWithProviders(<TestRoutes />, {
+      route: '/shared',
+      handlers: {
+        [`GET ${LIST_PATH}`]: () => jsonResponse(200, LIST),
+        [REMINDERS_ROUTE]: () => remindersHandler(...shown)(undefined),
+        [hideRoute(reminder.eventId)]: () => {
+          shown = [];
+          return errorResponse(404, 'NOT_FOUND');
+        },
+      },
+    });
+
+    const button = await findButton('Скрыть: День рождения');
+    button.focus();
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    });
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

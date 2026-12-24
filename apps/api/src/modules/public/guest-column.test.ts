@@ -91,6 +91,12 @@ const MUST_COVER = [
 const F8_ROUTES = ['GET /api/family/children', 'POST /api/family/children'];
 // F8 CH-4 (specs/007-child-profiles/tasks.md T051; research.md R-13): обход ДОЛЖЕН его содержать.
 const F8_US6_ROUTES = ['PUT /api/family/children/:profileId/manager'];
+// F15 RM-1 (specs/008-event-reminders/tasks.md T014; research.md R-12; FR-032): обход ДОЛЖЕН его
+// содержать.
+const F15_ROUTES = ['GET /api/reminders'];
+// F15 RM-2 (specs/008-event-reminders/tasks.md T047; FR-032): обход ДОЛЖЕН его содержать.
+const F15_US5_ROUTES = ['POST /api/reminders/:eventId/hide'];
+const HIDE_REMINDER_BODY = { today: '2027-02-14', occurrenceDate: '2027-02-28' };
 
 type Ids = {
   wishlistId: string;
@@ -117,9 +123,15 @@ function bodyCandidates(ids: Ids): unknown[] {
     // F7 E-11, E-13.
     { role: 'member' },
     { name: 'Гостевая семья' },
+    // F15 RM-2 `{ today, occurrenceDate }` (T047): расширение обхода, не ослабление.
+    HIDE_REMINDER_BODY,
     {},
   ];
 }
+
+// Строка запроса: первая, которую принимает схема query роута; без обязательных полей — пустая.
+// F15 RM-1 (R-12): без `today` ответ `400` наступил бы раньше `401`. Расширение обхода, не ослабление.
+const QUERY_CANDIDATES: Record<string, string>[] = [{}, { today: '2027-02-14' }];
 
 type SafeParse = { safeParse(value: unknown): { success: boolean } };
 
@@ -130,6 +142,21 @@ function bodySchemaOf(route: ListedRoute): SafeParse | undefined {
     throw new Error(`${routeKey(route)}: схема тела не zod — тело для обхода не подобрать`);
   }
   return body as SafeParse;
+}
+
+function queryOf(route: ListedRoute): Record<string, string> {
+  const query = (route.schema as { querystring?: unknown } | undefined)?.querystring;
+  if (query === undefined) return {};
+  if (typeof (query as Partial<SafeParse>).safeParse !== 'function') {
+    throw new Error(`${routeKey(route)}: схема query не zod — query для обхода не подобрать`);
+  }
+  const found = QUERY_CANDIDATES.find((value) => (query as SafeParse).safeParse(value).success);
+  if (found === undefined) {
+    throw new Error(
+      `${routeKey(route)}: ни одна строка QUERY_CANDIDATES не проходит схему — добавьте её`,
+    );
+  }
+  return found;
 }
 
 function isExempt(route: ListedRoute): boolean {
@@ -200,6 +227,7 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
     const request: InjectOptions = {
       method: route.method,
       url: concreteUrl(route.url, ids),
+      query: queryOf(route),
       headers: { authorization: `Bearer ${token}`, origin: ctx.config.appUrl },
       remoteAddress: '203.0.113.180',
     };
@@ -294,6 +322,42 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
       expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual({
         managerProfileId: ids.profileId,
       });
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(request);
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it('F15 T014 FR-032, SC-004, R-12: обход содержит RM-1; с today и Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F15_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((candidate) => F15_ROUTES.includes(routeKey(candidate)))) {
+      const request = guestRequest(route, ids, token);
+      expect(request.query, `${routeKey(route)}: query обхода`).toEqual({ today: '2027-02-14' });
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(request);
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it('F15 T047 FR-032, SC-004: обход содержит RM-2; тело — форма { today, occurrenceDate }; с Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F15_US5_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((item) => F15_US5_ROUTES.includes(routeKey(item)))) {
+      const request = guestRequest(route, ids, token);
+      expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual(HIDE_REMINDER_BODY);
       const before = await dbSnapshot(ctx.db);
 
       const response = await ctx.app.inject(request);

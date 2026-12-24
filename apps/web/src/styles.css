@@ -34,6 +34,41 @@ body {
   padding: 0.5rem 0;
 }
 
+/* Текст только для вспомогательных технологий. Ближайший предок — с `position: relative`. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* F15: число напоминаний у «Открытые мне» (specs/008-event-reminders/research.md, R-11). */
+.layout-nav a:has(.nav-count) {
+  position: relative;
+}
+
+.nav-count {
+  display: inline-block;
+  min-width: 1.5rem;
+  padding: 0 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  text-align: center;
+  color: #fff;
+  background: #1a4fd6;
+  border-radius: 0.75rem;
+}
+
+/* Запятая доступного имени: не видна, остаётся строчной — без лишнего пробела в имени. */
+.nav-count-separator {
+  font-size: 0;
+}
+
 .layout-brand {
   font-weight: 700;
 }
@@ -500,4 +535,45 @@ body {
 .access-block h3 {
   margin: 0.75rem 0 0.25rem;
   font-size: 1rem;
+}
+
+/* F15: блок напоминаний на «Открытые мне»; несколько ссылок на вишлисты переносятся (N-UX-01). */
+.reminders {
+  margin-bottom: 1.5rem;
+}
+
+.reminder-title {
+  font-weight: 700;
+}
+
+.reminder-wishlists {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  min-width: 0;
+}
+
+.reminder-wishlists a {
+  min-width: 0;
+}
+
+/* «Скрыть» — справа от текста: сведения занимают остаток строки и переносятся, подпись кнопки —
+   в одну строку (P-18). Ошибка — под ними, на всю ширину. */
+.reminder-row .wish-info {
+  flex: 1 1 0;
+}
+
+.reminder-hide {
+  flex: none;
+  /* У длинных названий — рядом с началом строки, а не по центру её высоты. */
+  align-self: flex-start;
+  white-space: nowrap;
+}
+
+.reminder-hide[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.reminder-error {
+  flex-basis: 100%;
 }

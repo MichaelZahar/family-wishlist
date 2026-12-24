@@ -32,7 +32,9 @@ import {
   makeMe,
   renderWithProviders,
   type FetchHandler,
+  type FetchHandlers,
 } from '../test/render';
+import { makeReminder, REMINDERS_PATH, REMINDERS_ROUTE, remindersHandler } from '../test/reminders';
 
 // F5 T045 · User Story 3, гостевая страница `/s#<token>` (specs/006-wishlist-access/contracts/api.md,
 // «Страницы web» → `/s`, «Ключи i18n», G-1; research.md R-5, R-6, R-15, R-17, S-6, S-11, S-12, U2;
@@ -103,11 +105,12 @@ function RouterProbe({ ref }: { ref: Ref<NavigateFunction> }) {
 interface RenderOptions {
   me?: Me | null;
   g1?: FetchHandler;
+  handlers?: FetchHandlers;
 }
 
 function renderGuest(
   route: string,
-  { me = null, g1 = () => jsonResponse(200, PAGE) }: RenderOptions = {},
+  { me = null, g1 = () => jsonResponse(200, PAGE), handlers = {} }: RenderOptions = {},
 ) {
   // Предусловие: фиктивные токены — формат R-4, 43 символа base64url.
   expect(TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -119,7 +122,7 @@ function renderGuest(
       <AppRoutes />
       <RouterProbe ref={navigateInApp} />
     </>,
-    { route, me, handlers: { [G1_ROUTE]: g1 } },
+    { route, me, handlers: { [G1_ROUTE]: g1, ...handlers } },
   );
 }
 
@@ -460,6 +463,39 @@ describe('GuestWishlistPage /s', () => {
     expect(document.querySelector('nav')).toBeNull();
     expect(pathname()).toBe('/s');
   });
+
+  // F15 T031 (specs/008-event-reminders/spec.md FR-032; research.md, R-9): гостевая страница
+  // напоминаний не запрашивает, в том числе у вошедшего. Контроль — переход в приложение.
+  it.each<[string, Me | null]>([
+    ['без сессии', null],
+    ['с сессией', makeMe()],
+  ])(
+    'F15 T031 FR-032, US2.8: /s %s — запроса RM-1 нет, в том числе после возврата фокуса',
+    async (_title, me) => {
+      const { fetchMock } = renderGuest(`/s#${TOKEN}`, {
+        me,
+        handlers: {
+          [REMINDERS_ROUTE]: remindersHandler(makeReminder()),
+          'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+          'GET /api/family/children': () => jsonResponse(200, { children: [] }),
+        },
+      });
+      await screen.findByText('Наушники');
+      if (me) await screen.findByRole('link', { name: text('ru', 'guest.openInApp') });
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await settle(50);
+      expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toEqual([]);
+
+      if (!me) return;
+      fireEvent.click(screen.getByRole('link', { name: text('ru', 'guest.openInApp') }));
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(1);
+      });
+    },
+  );
 
   it('F5 T045 R-6: GET /api/me — 401 — подсказки guest.openInApp нет', async () => {
     const { fetchMock } = renderGuest(`/s#${TOKEN}`, { me: null });

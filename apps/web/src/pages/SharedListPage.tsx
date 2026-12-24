@@ -1,8 +1,10 @@
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import { mergeSharedWishlists, useSharedWishlists } from '../api/shared';
 import { OwnerName } from '../components/OwnerName';
+import { RemindersBlock } from '../components/RemindersBlock';
 import { SharedEventLine } from '../components/SharedWishlistView';
 import { errorMessageKey } from '../i18n/error-message';
 
@@ -12,12 +14,17 @@ import { errorMessageKey } from '../i18n/error-message';
 // в `<bdi>` (S-10).
 export function SharedListPage() {
   const { t } = useTranslation();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const query = useSharedWishlists();
   const wishlists = mergeSharedWishlists(query.data?.pages);
 
   return (
     <main className="page">
-      <h1>{t('shared.list.title')}</h1>
+      <h1 ref={headingRef} tabIndex={-1}>
+        {t('shared.list.title')}
+      </h1>
+      {/* F15: напоминания — между заголовком и списком (specs/008-event-reminders/contracts/api.md). */}
+      <RemindersBlock fallbackFocusRef={headingRef} />
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {query.status === 'error' && (
         <p role="alert" className="form-error">

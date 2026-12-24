@@ -1,10 +1,10 @@
-import { APP_INFO } from '@family-wishlist/shared';
-import { render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { APP_INFO, type Me } from '@family-wishlist/shared';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App, AppRoutes } from './App';
 import i18n from './i18n';
-import { allRequests, text } from './test/page';
+import { allRequests, deferredResponse, requestsTo, text } from './test/page';
 import { LocationProbe } from './test/location';
 import {
   CHILD,
@@ -22,7 +22,25 @@ import {
   renderWithProviders,
   stubFetch,
   translation,
+  type FetchMock,
+  type RenderWithProvidersOptions,
 } from './test/render';
+import {
+  makeReminder,
+  REMINDERS_PATH,
+  REMINDERS_ROUTE,
+  remindersHandler,
+  remindersResponse,
+  settle,
+} from './test/reminders';
+
+// Маршруты приложения. `Layout` запрашивает RM-1 на каждой странице с сессией (F15 T018, R-12).
+function renderRoutes({ handlers, ...options }: RenderWithProvidersOptions) {
+  return renderWithProviders(<AppRoutes />, {
+    ...options,
+    handlers: { [REMINDERS_ROUTE]: remindersHandler(), ...handlers },
+  });
+}
 
 // Заголовок страницы-заглушки: `<h1>` с текстом ключа `<страница>.title` в локали ru.
 async function expectPage(titleKey: string) {
@@ -92,7 +110,7 @@ describe('AppRoutes', () => {
     ['/register', 'register.title'],
     ['/login', 'login.title'],
   ])('T026: без сессии %s открывает свою страницу', async (route, titleKey) => {
-    renderWithProviders(<AppRoutes />, { route, me: null });
+    renderRoutes({ route, me: null });
 
     await expectPage(titleKey);
   });
@@ -102,7 +120,7 @@ describe('AppRoutes', () => {
     ['/invitations', 'invitations.title'],
     ['/settings', 'settings.title'],
   ])('T026: с сессией %s открывает свою страницу', async (route, titleKey) => {
-    renderWithProviders(<AppRoutes />, { route, me: makeMe({ role: 'admin' }) });
+    renderRoutes({ route, me: makeMe({ role: 'admin' }) });
 
     await expectPage(titleKey);
   });
@@ -111,18 +129,18 @@ describe('AppRoutes', () => {
     ['/invite#invitation-token-stub', 'invite.title'],
     ['/reset-password#reset-token-stub', 'resetPassword.title'],
   ])('T026: %s открывается и без сессии, и с сессией', async (route, titleKey) => {
-    const guest = renderWithProviders(<AppRoutes />, { route, me: null });
+    const guest = renderRoutes({ route, me: null });
     await expectPage(titleKey);
     guest.unmount();
 
-    renderWithProviders(<AppRoutes />, { route, me: makeMe() });
+    renderRoutes({ route, me: makeMe() });
     await expectPage(titleKey);
   });
 
   it.each(['/', '/invitations', '/settings'])(
     'T026: без сессии защищённый путь %s ведёт на /login',
     async (route) => {
-      renderWithProviders(<AppRoutes />, { route, me: null });
+      renderRoutes({ route, me: null });
 
       await expectPage('login.title');
     },
@@ -133,7 +151,7 @@ describe('AppRoutes', () => {
   it.each(['/wishes', '/wishes/new', `/wishes/${WISH_ID}`])(
     'T032, FR-030, US2-4: без сессии %s ведёт на /login, запросов к /api/wishes нет',
     async (route) => {
-      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+      const { fetchMock } = renderRoutes({ route, me: null });
 
       await expectPage('login.title');
       const wishRequests = allRequests(fetchMock).filter((request) =>
@@ -153,7 +171,7 @@ describe('AppRoutes', () => {
   ])(
     'F4 T042, FR-043, US2-5: без сессии %s ведёт на /login, запросов к /api/wishlists нет',
     async (route) => {
-      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+      const { fetchMock } = renderRoutes({ route, me: null });
 
       await expectPage('login.title');
       const wishlistRequests = allRequests(fetchMock).filter((request) =>
@@ -168,7 +186,7 @@ describe('AppRoutes', () => {
   it.each(['/events', '/events/new', `/events/${EVENT_ID}/edit`])(
     'F4 T064, FR-043: без сессии %s ведёт на /login, запросов к /api/events нет',
     async (route) => {
-      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+      const { fetchMock } = renderRoutes({ route, me: null });
 
       await expectPage('login.title');
       const eventRequests = allRequests(fetchMock).filter((request) =>
@@ -184,7 +202,7 @@ describe('AppRoutes', () => {
   it.each(['/shared', `/shared/${WISHLIST_ID}`])(
     'F5 T033 FR-042, US2 сценарий 10: без сессии %s ведёт на /login, запросов к /api/shared-wishlists нет',
     async (route) => {
-      const { fetchMock } = renderWithProviders(<AppRoutes />, { route, me: null });
+      const { fetchMock } = renderRoutes({ route, me: null });
 
       await expectPage('login.title');
       const sharedRequests = allRequests(fetchMock).filter((request) =>
@@ -195,7 +213,7 @@ describe('AppRoutes', () => {
   );
 
   it('F5 T033 FR-042: с сессией /shared открывает «Открытые мне», не ведёт на /login', async () => {
-    renderWithProviders(<AppRoutes />, {
+    renderRoutes({
       route: '/shared',
       me: makeMe(),
       handlers: {
@@ -211,7 +229,7 @@ describe('AppRoutes', () => {
     ['/events/new', 'events.new.title'],
     [`/events/${EVENT_ID}/edit`, 'events.edit.title'],
   ])('F4 T064: с сессией %s открывает свою страницу', async (route, titleKey) => {
-    renderWithProviders(<AppRoutes />, {
+    renderRoutes({
       route,
       me: makeMe(),
       handlers: {
@@ -224,7 +242,7 @@ describe('AppRoutes', () => {
   });
 
   it('T032, FR-015: с сессией /wishes/:wishId открывает страницу желания, не ведёт на /', async () => {
-    const { fetchMock } = renderWithProviders(<AppRoutes />, {
+    const { fetchMock } = renderRoutes({
       route: `/wishes/${WISH_ID}`,
       me: makeMe(),
       handlers: { [`GET /api/wishes/${WISH_ID}`]: () => jsonResponse(200, WISH) },
@@ -239,19 +257,19 @@ describe('AppRoutes', () => {
   });
 
   it.each(['/login', '/register'])('T026: с сессией %s ведёт на /', async (route) => {
-    renderWithProviders(<AppRoutes />, { route, me: makeMe() });
+    renderRoutes({ route, me: makeMe() });
 
     await expectPage('family.title');
   });
 
   it('T026: неизвестный путь с сессией ведёт на /', async () => {
-    renderWithProviders(<AppRoutes />, { route: '/no-such-page', me: makeMe() });
+    renderRoutes({ route: '/no-such-page', me: makeMe() });
 
     await expectPage('family.title');
   });
 
   it('T026: неизвестный путь без сессии ведёт через / на /login', async () => {
-    renderWithProviders(<AppRoutes />, { route: '/no-such-page', me: null });
+    renderRoutes({ route: '/no-such-page', me: null });
 
     await expectPage('login.title');
   });
@@ -272,7 +290,7 @@ describe('F7 T014 R-11 глобальный 401', () => {
 
   it('F7 T014 R-11 FR-012 US4-5: вошедший на /, E-4 → 401 UNAUTHENTICATED — переход на /login, данных семьи на экране нет', async () => {
     const me = makeMe({ role: 'admin' });
-    renderWithProviders(<AppRoutes />, {
+    renderRoutes({
       route: '/',
       me,
       handlers: { 'GET /api/family/members': () => errorResponse(401, 'UNAUTHENTICATED') },
@@ -292,7 +310,7 @@ describe('F7 T014 R-11 глобальный 401', () => {
   // До F7 переход `/` → `/login` уже даёт 2 запроса E-2 (новый наблюдатель `me` в RequireGuest
   // перезапрашивает устаревшие данные); F7 не добавляет запросов сверх этого.
   it('F7 T014 R-11: E-2 → 401 без сессии — запросы /api/me не повторяются после перехода, цикла нет', async () => {
-    const { fetchMock } = renderWithProviders(<AppRoutes />, { route: '/', me: null });
+    const { fetchMock } = renderRoutes({ route: '/', me: null });
 
     await expectPage('login.title');
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -312,7 +330,7 @@ describe('Layout', () => {
   it.each(['/', '/invitations', '/settings'])(
     'T026: на %s навигация показывает название приложения и ссылки на / и /settings',
     async (route) => {
-      renderWithProviders(<AppRoutes />, { route, me: makeMe() });
+      renderRoutes({ route, me: makeMe() });
 
       const nav = await screen.findByRole('navigation');
       expect(within(nav).getByText(APP_INFO.name)).toBeDefined();
@@ -330,7 +348,7 @@ describe('Layout', () => {
   ] as const)('T026, N-UX-04: показывает подзаголовок на языке %s', async (language, tagline) => {
     await i18n.changeLanguage(language);
     const me = makeMe();
-    renderWithProviders(<AppRoutes />, {
+    renderRoutes({
       route: '/',
       me: { ...me, profile: { ...me.profile, language } },
     });
@@ -339,7 +357,7 @@ describe('Layout', () => {
   });
 
   it.each(['/login', '/register'])('T026: на %s навигации каркаса нет', async (route) => {
-    renderWithProviders(<AppRoutes />, { route, me: null });
+    renderRoutes({ route, me: null });
 
     await screen.findByRole('heading', { level: 1 });
     expect(screen.queryByRole('navigation')).toBeNull();
@@ -379,6 +397,7 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
 
   const handlers = {
     [CHILDREN_ROUTE]: childrenHandler(CHILD),
+    [REMINDERS_ROUTE]: remindersHandler(),
     'GET /api/family/members': () =>
       jsonResponse(200, {
         members: [
@@ -431,6 +450,14 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
     );
   }
 
+  // `<Navigate>` меняет адрес в `startTransition`: `<h1>` появляется раньше, чем эффекты страницы
+  // отправляют запрос. Запрос с неверным заголовком остаётся в журнале — ожидание его не скрывает.
+  async function waitForProfileHeader(fetchMock: FetchMock, profileId: string | null) {
+    await waitFor(() => {
+      expectProfileHeader(fetchMock, profileId);
+    });
+  }
+
   beforeEach(async () => {
     await i18n.changeLanguage('ru');
   });
@@ -467,7 +494,7 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
       await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.pool.title') }),
     ).toBeDefined();
     expect(currentPath()).toBe(`/profiles/${CHILD.id}/wishes`);
-    expectProfileHeader(fetchMock, CHILD.id);
+    await waitForProfileHeader(fetchMock, CHILD.id);
   });
 
   it('F8 T031 R-11: /profiles/<свой id>/wishlists → /wishlists без X-Profile-Id', async () => {
@@ -479,11 +506,11 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: text('ru', 'wishlists.list.title') }),
     ).toBeDefined();
-    expectProfileHeader(fetchMock, null);
+    await waitForProfileHeader(fetchMock, null);
   });
 
   it('F8 T031 US2 сценарий 4, FR-030 F2: без сессии /profiles/<ребёнок>/wishes ведёт на /login, запросов W-, CH-1 нет', async () => {
-    const { fetchMock } = renderWithProviders(<AppRoutes />, {
+    const { fetchMock } = renderRoutes({
       route: `/profiles/${CHILD.id}/wishes`,
       me: null,
     });
@@ -536,4 +563,222 @@ describe('F8 T038 маршруты профиля без сессии', () => {
       expect(screen.queryByText(CHILD.displayName)).toBeNull();
     },
   );
+});
+
+// F15 T031 · смена пользователя в той же вкладке и отказ `401` (specs/008-event-reminders/spec.md
+// US2.8, FR-032; research.md, R-9, R-13, S-4; N-SEC-02). Данные вымышленные (C14).
+describe('F15 T031 напоминания и смена сессии', () => {
+  const SECOND_USER: Me = makeMe({
+    user: { id: '00000000-0000-4000-8000-000000000b01', email: 'boris@example.test' },
+    profile: {
+      id: '00000000-0000-4000-8000-000000000b02',
+      displayName: 'Борис',
+      language: 'ru',
+    },
+    family: { id: '00000000-0000-4000-8000-000000000b03', name: 'Примеровы' },
+    role: 'member',
+  });
+  const FIRST_REMINDERS = [
+    makeReminder({
+      eventId: '00000000-0000-4000-8000-000000000b11',
+      eventTitle: 'Юбилей',
+      ownerDisplayName: 'Галина',
+      wishlists: [{ id: '00000000-0000-4000-8000-000000000b21', title: 'Инструменты' }],
+    }),
+    makeReminder({
+      eventId: '00000000-0000-4000-8000-000000000b12',
+      eventTitle: 'Выпускной',
+      ownerDisplayName: 'Дмитрий',
+      wishlists: [{ id: '00000000-0000-4000-8000-000000000b22', title: 'Книги' }],
+    }),
+  ];
+  const FIRST_TEXTS = ['Юбилей', 'Галина', 'Инструменты', 'Выпускной', 'Дмитрий', 'Книги'];
+  const SECOND_REMINDER = makeReminder({
+    eventId: '00000000-0000-4000-8000-000000000b13',
+    eventTitle: 'Новоселье',
+    ownerDisplayName: 'Елена',
+    wishlists: [{ id: '00000000-0000-4000-8000-000000000b23', title: 'Посуда' }],
+  });
+  const SHARED = text('ru', 'nav.shared');
+
+  // Выход переключает язык на язык браузера (FR-029 F1).
+  beforeEach(async () => {
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['ru-RU', 'ru']);
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Сервер с одной сессией: B-2 её завершает, B-1 открывает сессию второго пользователя.
+  function renderSession(route: string, reminders: (session: Me) => Response | Promise<Response>) {
+    const server: { session: Me | null } = { session: MANAGER };
+    const unauthenticated = () => errorResponse(401, 'UNAUTHENTICATED');
+    const result = renderWithProviders(
+      <>
+        <AppRoutes />
+        <LocationProbe />
+      </>,
+      {
+        route,
+        handlers: {
+          'GET /api/me': () =>
+            server.session ? jsonResponse(200, server.session) : unauthenticated(),
+          'POST /api/auth/sign-out': () => {
+            server.session = null;
+            return jsonResponse(200, { success: true });
+          },
+          'POST /api/auth/sign-in/email': () => {
+            server.session = SECOND_USER;
+            return jsonResponse(200, {
+              redirect: false,
+              token: 'test-session-token',
+              user: { id: SECOND_USER.user.id, email: SECOND_USER.user.email, name: 'Борис' },
+            });
+          },
+          [CHILDREN_ROUTE]: childrenHandler(),
+          'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+          'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+          [REMINDERS_ROUTE]: () => (server.session ? reminders(server.session) : unauthenticated()),
+        },
+      },
+    );
+    return { ...result, server };
+  }
+
+  async function signOut() {
+    fireEvent.click(await screen.findByRole('button', { name: text('ru', 'nav.signOut') }));
+    await findLogin();
+  }
+
+  async function signInAsSecondUser() {
+    fireEvent.change(screen.getByLabelText(text('ru', 'login.email')), {
+      target: { value: SECOND_USER.user.email },
+    });
+    fireEvent.change(screen.getByLabelText(text('ru', 'login.password')), {
+      target: { value: 'abcdefghij' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: text('ru', 'login.submit') }));
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'family.title') });
+  }
+
+  async function findLogin() {
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'login.title') });
+    expect(currentPath()).toBe('/login');
+  }
+
+  function expectNoFirstReminders() {
+    const content = document.body.textContent;
+    expect(FIRST_TEXTS.filter((value) => content.includes(value))).toEqual([]);
+    expect(content).not.toContain('2 напоминания');
+  }
+
+  // Второй пользователь вошёл, его RM-1 без ответа: счётчика и блока нет ни на `/`, ни на `/shared`.
+  async function expectNothingWhilePending() {
+    await settle();
+    expectNoFirstReminders();
+    const link = screen.getByRole('link', { name: SHARED });
+    expect(link.textContent.trim()).toBe(SHARED);
+    fireEvent.click(link);
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'shared.list.title') });
+    await settle();
+    expectNoFirstReminders();
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+  }
+
+  async function expectOnlySecondReminder() {
+    await screen.findByRole('link', { name: `${SHARED}, 1 напоминание` });
+    expect(await screen.findByText('Новоселье')).toBeDefined();
+    expectNoFirstReminders();
+  }
+
+  it('F15 T031 US2.8, N-SEC-02, R-9: выход и вход другого пользователя в той же вкладке — прежних напоминаний и счётчика нет и до ответа его RM-1', async () => {
+    const second = deferredResponse();
+    const { fetchMock } = renderSession('/shared', (session) =>
+      session === MANAGER
+        ? jsonResponse(200, remindersResponse(...FIRST_REMINDERS))
+        : second.promise,
+    );
+    await screen.findByRole('link', { name: `${SHARED}, 2 напоминания` });
+    expect(await screen.findByText('Юбилей')).toBeDefined();
+
+    await signOut();
+    expectNoFirstReminders();
+    await signInAsSecondUser();
+
+    await expectNothingWhilePending();
+    expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(2);
+
+    second.resolve(jsonResponse(200, remindersResponse(SECOND_REMINDER)));
+    await expectOnlySecondReminder();
+  });
+
+  it.each(['до входа', 'после входа'] as const)(
+    'F15 T031 US2.8, N-SEC-02, S-4: ответ RM-1, начатый до выхода, пришёл %s другого пользователя — прежние напоминания не возвращаются',
+    async (moment) => {
+      const first = deferredResponse();
+      const second = deferredResponse();
+      const { fetchMock, queryClient } = renderSession('/', (session) =>
+        session === MANAGER ? first.promise : second.promise,
+      );
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(1);
+      });
+      const answerFirst = async () => {
+        first.resolve(jsonResponse(200, remindersResponse(...FIRST_REMINDERS)));
+        await settle();
+      };
+
+      await signOut();
+      if (moment === 'до входа') {
+        await answerFirst();
+        expect(queryClient.getQueryData(['reminders'])).toBeUndefined();
+        expect(currentPath()).toBe('/login');
+      }
+      await signInAsSecondUser();
+      if (moment === 'после входа') await answerFirst();
+
+      await expectNothingWhilePending();
+      second.resolve(jsonResponse(200, remindersResponse(SECOND_REMINDER)));
+      await expectOnlySecondReminder();
+    },
+  );
+
+  it('F15 T031 FR-032, R-9: 401 первого RM-1 — переход на /login, запрос не повторяется', async () => {
+    const { fetchMock, server } = renderSession('/', () => {
+      server.session = null;
+      return errorResponse(401, 'UNAUTHENTICATED');
+    });
+
+    await findLogin();
+    await settle(50);
+    expect(currentPath()).toBe('/login');
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(1);
+  });
+
+  it('F15 T031 FR-032, N-SEC-02, R-9: 401 повторного RM-1 при напоминаниях в кэше — /login, напоминаний нет ни на экране, ни в кэше', async () => {
+    let expired = false;
+    const { fetchMock, queryClient, server } = renderSession('/', () => {
+      if (!expired) return jsonResponse(200, remindersResponse(...FIRST_REMINDERS));
+      server.session = null;
+      return errorResponse(401, 'UNAUTHENTICATED');
+    });
+    const link = await screen.findByRole('link', { name: `${SHARED}, 2 напоминания` });
+
+    expired = true;
+    fireEvent.click(link);
+
+    await findLogin();
+    await settle(50);
+    expect(currentPath()).toBe('/login');
+    expectNoFirstReminders();
+    expect(queryClient.getQueryData(['reminders'])).toBeUndefined();
+    // Блок, ещё не размонтированный, может запросить RM-1 ещё раз; цикла нет.
+    const sent = requestsTo(fetchMock, 'GET', REMINDERS_PATH).length;
+    expect(sent).toBeGreaterThanOrEqual(2);
+    await settle(100);
+    expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(sent);
+  });
 });

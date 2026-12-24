@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   event,
   familyInvitation,
+  hiddenReminder,
   member,
   organization,
   profile,
@@ -28,6 +29,7 @@ import {
   createTwoFamilies,
   createWish,
   createWishlist,
+  hideReminder,
   INVITATION_TTL_MS,
   invitationTokenHash,
   resetDb,
@@ -664,5 +666,64 @@ describe('T013 тестовые фабрики', () => {
     expect(first.profileId).not.toBe(second.profileId);
     expect(first.displayName).not.toBe(second.displayName);
     expect(first.displayName.length).toBeGreaterThan(0);
+  });
+
+  // F15 T012: specs/008-event-reminders/tasks.md T012; research.md R-2, R-13.
+
+  it('F15 T012 hideReminder: строка hidden_reminder с семьёй события; hidden_at задаёт БД (R-2, D-26)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const recipient = await addMember(ctx, family);
+    const created = await createEvent(ctx, { family, profileId: admin.profileId });
+
+    const hidden = await hideReminder(ctx, {
+      event: created,
+      recipient,
+      occurrenceDate: '2027-06-15',
+      offsetDays: 14,
+    });
+    const rows = await ctx.db.select().from(hiddenReminder);
+
+    expect(rows).toEqual([hidden]);
+    expect(hidden).toEqual({
+      eventId: created.id,
+      familyId: family.id,
+      recipientProfileId: recipient.profileId,
+      occurrenceDate: '2027-06-15',
+      offsetDays: 14,
+      hiddenAt: expect.any(Date) as Date,
+    });
+  });
+
+  it('F15 T012 hideReminder: сроки 14 и 3 дня одного наступления — разные строки; resetDb очищает таблицу (D-26)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const recipient = await addMember(ctx, family);
+    const created = await createEvent(ctx, { family, profileId: admin.profileId });
+    const key = { event: created, recipient, occurrenceDate: '2027-06-15' };
+
+    await hideReminder(ctx, { ...key, offsetDays: 14 });
+    await hideReminder(ctx, { ...key, offsetDays: 3 });
+    expect(await ctx.db.select().from(hiddenReminder)).toHaveLength(2);
+
+    await resetDb(ctx.db);
+    expect(await ctx.db.select().from(hiddenReminder)).toEqual([]);
+  });
+
+  it('F15 T012 createEvent, createWishlist: владелец — детский профиль; вишлист привязан к его событию (R-13, D-13)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const child = await createChildProfile(ctx, family, admin);
+
+    const childEvent = await createEvent(ctx, { family, profileId: child.profileId });
+    const childList = await createWishlist(ctx, {
+      family,
+      profileId: child.profileId,
+      eventId: childEvent.id,
+    });
+
+    expect(childEvent).toMatchObject({ familyId: family.id, profileId: child.profileId });
+    expect(childList).toMatchObject({
+      familyId: family.id,
+      ownerProfileId: child.profileId,
+      eventId: childEvent.id,
+    });
   });
 });

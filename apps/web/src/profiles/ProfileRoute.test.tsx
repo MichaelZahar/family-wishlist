@@ -28,6 +28,7 @@ import {
   renderWithProviders,
   type FetchHandlers,
 } from '../test/render';
+import { REMINDERS_ROUTE, remindersHandler } from '../test/reminders';
 import { ProfileRoute } from './ProfileRoute';
 import { useSelectedProfile } from './selected-profile';
 
@@ -114,6 +115,8 @@ function renderApp(route: string, handlers: FetchHandlers = {}) {
       me: MANAGER,
       handlers: {
         [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD, FOREIGN_CHILD),
+        // F15 T018 (R-12): каркас запрашивает RM-1.
+        [REMINDERS_ROUTE]: remindersHandler(),
         'GET /api/wishes': () => jsonResponse(200, EMPTY_POOL),
         ...handlers,
       },

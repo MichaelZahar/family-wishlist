@@ -494,7 +494,10 @@ test.describe.serial('F8 детские профили: временный пр�
         const nav = navigation(managerPage);
         const pages = [
           {
-            link: nav.getByRole('link', { name: t('nav.shared'), exact: true }),
+            // Счётчик напоминаний F15 дополняет имя: у parseMember2 он бывает во время прогона.
+            link: nav.getByRole('link', {
+              name: new RegExp(`^${t('nav.shared').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+            }),
             url: '/shared',
             heading: t('shared.list.title'),
           },

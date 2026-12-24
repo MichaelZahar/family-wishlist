@@ -9,8 +9,9 @@ import type { Db } from '../db/client.js';
 // Таблица, функция и триггер существуют только внутри `withSettingsProbe`: `dbSnapshot` других
 // тестов их не видит.
 
-export type ProbedTable = 'organization' | 'member' | 'user';
-export type ProbedEvent = 'UPDATE' | 'DELETE';
+// `hidden_reminder`, `INSERT` — F15 RM-2 (specs/008-event-reminders/research.md, R-5).
+export type ProbedTable = 'organization' | 'member' | 'user' | 'hidden_reminder';
+export type ProbedEvent = 'INSERT' | 'UPDATE' | 'DELETE';
 
 export type ProbedSettings = { statementTimeout: string; lockTimeout: string };
 

@@ -10,6 +10,7 @@ import type { Db } from '../db/client.js';
 import {
   event,
   familyInvitation,
+  hiddenReminder,
   profile,
   shareLink,
   wish,
@@ -528,4 +529,39 @@ export async function createShareLink(
   }
 
   return { id: row.id, token };
+}
+
+// --- Напоминания (F15, T012) ---
+
+export type TestHiddenReminder = typeof hiddenReminder.$inferSelect;
+
+// Скрытое напоминание (D-26). Прямая вставка: скрытие прошедшего наступления и другого срока через
+// RM-2 не получить. Семья — из события; получатель другой семьи отклоняется составным FK (I-1).
+export async function hideReminder(
+  ctx: TestContext,
+  opts: {
+    event: Pick<TestEvent, 'id' | 'familyId'>;
+    recipient: Pick<TestUser, 'profileId'>;
+    occurrenceDate: string;
+    offsetDays: 14 | 3;
+  },
+): Promise<TestHiddenReminder> {
+  const { event: hidden, recipient, occurrenceDate, offsetDays } = opts;
+
+  const [row] = await ctx.db
+    .insert(hiddenReminder)
+    .values({
+      eventId: hidden.id,
+      familyId: hidden.familyId,
+      recipientProfileId: recipient.profileId,
+      occurrenceDate,
+      offsetDays,
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: скрытие напоминания не создано');
+  }
+
+  return row;
 }

@@ -42,10 +42,11 @@ const EMAIL_LENGTH_MAX = 254;
 // Записей в хранилище счётчиков входа. Умолчание плагина — 5000: поток уникальных email с одного
 // адреса вытеснял чужой счётчик раньше конца окна (R-7, S-15).
 const SIGN_IN_STORE_SIZE = 100_000;
-// Записей в хранилище счётчиков выпуска ссылки на вишлист (L-14). Запросы без сессии считаются по
-// адресу клиента, IPv6 — по /64: поток адресов вытеснял бы `user:` счётчик участника при
-// умолчании плагина 5000 (specs/006-wishlist-access/research.md, R-13, N-1; как S-15 F1).
-const SHARE_LINK_STORE_SIZE = 100_000;
+// Записей в хранилище счётчиков выпуска ссылки на вишлист (L-14) и скрытия напоминания (RM-2,
+// specs/008-event-reminders/research.md, R-8); у каждого роута хранилище своё. Запросы без сессии
+// считаются по адресу клиента, IPv6 — по /64: поток адресов вытеснял бы `user:` счётчик участника
+// при умолчании плагина 5000 (specs/006-wishlist-access/research.md, R-13, N-1; как S-15 F1).
+const USER_STORE_SIZE = 100_000;
 
 // SHA-256 (hex) от email после trim и приведения к нижнему регистру. Это ключ счётчика, не
 // защита секрета: длина ключа постоянна, а сам email в памяти хранилища не лежит (C14).
@@ -75,10 +76,19 @@ export function limitByUser(max: number, timeWindow: TimeWindow): RateLimitOptio
   };
 }
 
+function limitByUserWithLargeStore(max: number, timeWindow: TimeWindow): RateLimitOptions {
+  return { ...limitByUser(max, timeWindow), cache: USER_STORE_SIZE };
+}
+
 // Ключ — пользователь, без актора — адрес клиента; у роута своё хранилище увеличенного размера
 // (R-13, N-1). Выпуск ссылки на вишлист, L-14.
 export function limitShareLinkByUser(max: number, timeWindow: TimeWindow): RateLimitOptions {
-  return { ...limitByUser(max, timeWindow), cache: SHARE_LINK_STORE_SIZE };
+  return limitByUserWithLargeStore(max, timeWindow);
+}
+
+// То же для скрытия напоминания, RM-2 (specs/008-event-reminders/research.md, R-8; FR-036).
+export function limitReminderHideByUser(max: number, timeWindow: TimeWindow): RateLimitOptions {
+  return limitByUserWithLargeStore(max, timeWindow);
 }
 
 // Ключ — адрес клиента + SHA-256 нормализованного email из тела; без строкового email и при email

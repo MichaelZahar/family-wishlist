@@ -98,6 +98,11 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
   { route: 'PATCH /api/family/children/:profileId', test: 'modules/children/rename.test.ts' },
   // F8 CH-5 · specs/007-child-profiles/tasks.md T058, T061.
   { route: 'DELETE /api/family/children/:profileId', test: 'modules/children/delete.test.ts' },
+  // F15 RM-2 · specs/008-event-reminders/tasks.md T043, T052.
+  {
+    route: 'POST /api/reminders/:eventId/hide',
+    test: 'modules/reminders/hide-isolation.test.ts',
+  },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';
