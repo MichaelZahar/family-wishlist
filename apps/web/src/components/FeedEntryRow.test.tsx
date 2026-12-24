@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '../i18n';
-import { makeAddedEntry, makeRemovedEntry, makeUpdatedEntry } from '../test/feed';
+import { makeAddedEntry, makeOpenedEntry, makeRemovedEntry, makeUpdatedEntry } from '../test/feed';
 import { expectBidiIsolated, visibleText, type Language } from '../test/page';
 import { renderWithProviders } from '../test/render';
 import { FeedEntryRow } from './FeedEntryRow';
@@ -177,4 +177,55 @@ describe('F14 T027 FeedEntryRow', () => {
   ])('F14 T027 R-15, FR-043: название %s показано текстом', (value) => {
     expectNamesAsText(value);
   });
+});
+
+// F14 T070 · «Вам открыли вишлист» (US4.1; spec.md FR-006, FR-008, FR-022, FR-043, N-UX-05;
+// contracts/api.md, «Ключи i18n», `feed.opened`).
+describe('F14 T070 FeedEntryRow: wishlist_opened', () => {
+  const OPENED = makeOpenedEntry();
+  const OPENED_TEXT = { ru: 'Вам открыли вишлист', en: 'A wishlist was shared with you' };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F14 T070 US4.1, FR-006, FR-022: текст, имя владельца, время открытия, одна ссылка на вишлист (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { row } = renderRow(OPENED);
+
+      expect(within(row).getByText(OPENED_TEXT[language])).toBeDefined();
+      expect(rowText(row)).toContain('Дарья');
+      const links = within(row).getAllByRole('link');
+      expect(links).toHaveLength(1);
+      expect(links[0]?.textContent.trim()).toBe('Для кухни');
+      expect(links[0]?.getAttribute('href')).toBe('/shared/00000000-0000-4000-8000-000000001414');
+      const times = row.querySelectorAll('time');
+      expect(times).toHaveLength(1);
+      expect(times[0]?.getAttribute('datetime')).toBe(OPENED.time);
+    },
+  );
+
+  it.each([
+    ['иврит', 'אטלס העולם'],
+    ['U+202E', '\u202EАтлас'],
+    ['разметка', '<b>x</b>'],
+    ['подстановка', '{{title}}'],
+  ])(
+    'F14 T070 FR-043, R-15: %s — вишлист и владелец каждый в своём <bdi>, показаны текстом',
+    (_title, value) => {
+      const { row } = renderRow(
+        makeOpenedEntry({
+          ownerDisplayName: `${value} владелец`,
+          wishlists: [{ id: OPENED.id, title: `${value} вишлист` }],
+        }),
+      );
+
+      expect(within(row).getByText(OPENED_TEXT.ru)).toBeDefined();
+      expectBidiIsolated(`${value} вишлист`, row);
+      expectBidiIsolated(`${value} владелец`, row);
+      expect(row.querySelector('b')).toBeNull();
+    },
+  );
 });

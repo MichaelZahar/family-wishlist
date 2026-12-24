@@ -40,6 +40,7 @@ import {
   type FetchHandlers,
 } from '../test/render';
 import { InvitationsPage } from './InvitationsPage';
+import { FEED_COUNT_ROUTE, feedCountHandler } from '../test/feed';
 import { REMINDERS_ROUTE, remindersHandler } from '../test/reminders';
 import { Layout } from './Layout';
 
@@ -200,6 +201,8 @@ function makeServer(initial: readonly InvitationHistoryItem[], overrides: FetchH
   const handlers: FetchHandlers = {
     // F15 T018 (R-12): каркас запрашивает RM-1.
     [REMINDERS_ROUTE]: remindersHandler(),
+    // F14 T061: и FD-2.
+    [FEED_COUNT_ROUTE]: feedCountHandler(),
     [LIST_ROUTE]: () =>
       jsonResponse(
         200,

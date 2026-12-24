@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { meQueryKey } from '../auth/use-me';
 import { ApiError, apiFetch } from './client';
+import { invalidateFeedCount } from './feed';
 import {
   childProfilesQueryKey,
   profileQueryKey,
@@ -82,8 +83,8 @@ async function changeChildManager({
 
 // После `200` — перезапрос CH-1 и удаление кэша данных ребёнка (`['profile', <id>]`): прежний
 // управляющий со следующего запроса получает `404` (FR-016, S-5). `404` — перезапрос CH-1; `403`
-// (актор снят с роли) — перезапрос E-2 и CH-1. После `200` — и RM-1: новый управляющий теряет
-// доступ к вишлистам ребёнка (F15, R-9).
+// (актор снят с роли) — перезапрос E-2 и CH-1. После `200` — RM-1 и FD-2: новый управляющий теряет
+// доступ к вишлистам ребёнка (F15, R-9; F14, R-14).
 export function useChangeChildManager() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -92,6 +93,7 @@ export function useChangeChildManager() {
       queryClient.removeQueries({ queryKey: profileQueryKey(childId) });
       void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
       void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
+      void invalidateFeedCount(queryClient);
     },
     onError: (error) => {
       refreshAfterError(queryClient, error);
@@ -139,7 +141,8 @@ async function deleteChildProfile(childId: string): Promise<void> {
 }
 
 // После `204` — удаление кэша данных ребёнка (`['profile', <id>]`, S-5), перезапрос CH-1,
-// «Открытые мне» и RM-1: вишлисты и события ребёнка удалены каскадом (FR-031; F15, R-9).
+// «Открытые мне», RM-1 и FD-2: вишлисты и события ребёнка удалены каскадом (FR-031; F15, R-9;
+// F14, R-14).
 export function useDeleteChildProfile() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -149,6 +152,7 @@ export function useDeleteChildProfile() {
       void queryClient.invalidateQueries({ queryKey: childProfilesQueryKey });
       void queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey });
       void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
+      void invalidateFeedCount(queryClient);
     },
     onError: (error) => {
       refreshAfterError(queryClient, error);

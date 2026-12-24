@@ -6,14 +6,17 @@ import { DateTime } from './DateTime';
 import { OwnerName } from './OwnerName';
 
 // Запись ленты (specs/009-updates-feed/contracts/api.md, «Страницы web», «Ключи i18n»;
-// research.md, R-15). Названия и имя владельца — в `<bdi>` (FR-043).
-export function FeedEntryRow({ entry }: { entry: FeedEntry }) {
-  // Запись «добавлено» — об одном вишлисте; несколько ссылок добавляет US5 (T077).
+// research.md, R-15). Названия и имя владельца — в `<bdi>` (FR-043). `isNew` — пометка «Новое»
+// текстом, а не только цветом (FR-026).
+export function FeedEntryRow({ entry, isNew = false }: { entry: FeedEntry; isNew?: boolean }) {
+  const { t } = useTranslation();
+  // «Открыт вишлист» и «добавлено» — об одном вишлисте; несколько ссылок добавляет US5 (T077).
   const [wishlist] = entry.wishlists;
 
   return (
     <li className="item-row">
       <div className="wish-info feed-entry">
+        {isNew && <p className="feed-new">{t('feed.new')}</p>}
         <p className="item-line">
           <FeedEntryText entry={entry} />
         </p>
@@ -69,8 +72,7 @@ function FeedEntryText({ entry }: { entry: FeedEntry }) {
           components={{ bdi: <WishTitle value={entry.wishTitle} /> }}
         />
       );
-    // Текст «Вам открыли вишлист» добавляет US4 (T072).
     case 'wishlist_opened':
-      return null;
+      return t('feed.opened');
   }
 }

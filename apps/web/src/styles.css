@@ -46,7 +46,8 @@ body {
   white-space: nowrap;
 }
 
-/* F15: число напоминаний у «Открытые мне» (specs/008-event-reminders/research.md, R-11). */
+/* Число у пункта навигации: напоминания F15 (specs/008-event-reminders/research.md, R-11), новые
+   записи F14 (specs/009-updates-feed/research.md, R-15). */
 .layout-nav a:has(.nav-count) {
   position: relative;
 }
@@ -581,4 +582,17 @@ body {
 /* F14: запись ленты — текст, вишлист, владелец, время (specs/009-updates-feed/research.md, R-15). */
 .feed-entry {
   gap: 0.25rem;
+}
+
+/* F14: пометка «Новое» — текст, цвет только дополняет (FR-026). */
+.feed-new {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  color: #fff;
+  background: #1a4fd6;
+  border-radius: 0.75rem;
 }

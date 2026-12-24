@@ -1,17 +1,23 @@
 import type { FeedEntry } from '@family-wishlist/shared';
+import { focusManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Link, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { meQueryKey, useMe } from '../auth/use-me';
 import i18n from '../i18n';
 import {
   FEED_PATH,
   FEED_VIEWED_PATH,
   feedHandlers,
   feedResponse,
+  FIRST_ME,
   makeAddedEntry,
+  makeOpenedEntry,
   makeRemovedEntry,
   makeUpdatedEntry,
+  SECOND_ME,
+  viewedBodies,
 } from '../test/feed';
 import {
   deferredResponse,
@@ -23,12 +29,13 @@ import {
   visibleText,
   type Language,
 } from '../test/page';
-import { settle } from '../test/reminders';
+import { refocusWindow, settle } from '../test/reminders';
 import {
   errorResponse,
   jsonResponse,
   renderWithProviders,
   type FetchHandler,
+  type FetchMock,
 } from '../test/render';
 import { FeedPage } from './FeedPage';
 
@@ -45,14 +52,15 @@ const LOAD_MORE = { ru: 'Показать ещё', en: 'Show more' };
 const ADDED = makeAddedEntry();
 const UPDATED = makeUpdatedEntry();
 const REMOVED = makeRemovedEntry();
+const OPENED = makeOpenedEntry();
 
 function renderFeed(feed: FetchHandler) {
   return renderWithProviders(
     <Routes>
       <Route path="/feed" element={<FeedPage />} />
-      <Route path="/shared/:wishlistId" element={<p>{WISHLIST_PAGE}</p>} />
+      <Route path="/shared/:wishlistId" element={<Link to="/feed">{WISHLIST_PAGE}</Link>} />
     </Routes>,
-    { route: '/feed', handlers: feedHandlers(feed) },
+    { route: '/feed', me: FIRST_ME, handlers: feedHandlers(feed) },
   );
 }
 
@@ -241,4 +249,219 @@ describe('F14 T028 FeedPage', () => {
       expect(requestsTo(fetchMock, 'GET', FEED_PATH)).toHaveLength(2);
     },
   );
+});
+
+// Вкладка открыта у А, в другой вкладке того же браузера вошёл Б: сервер отвечает уже по сессии Б,
+// вкладка узнаёт о смене по фокусу (`me` E-2). `switchUser` ждёт ответа E-2 с Б.
+function renderSharedBrowser(feeds: { first: FetchHandler; second: FetchHandler }) {
+  let me = FIRST_ME;
+  // `me` в приложении держит `RequireAuth`.
+  function Session() {
+    useMe();
+    return <FeedPage />;
+  }
+  const result = renderWithProviders(<Session />, {
+    route: '/feed',
+    handlers: {
+      ...feedHandlers((init, url) => (me === FIRST_ME ? feeds.first : feeds.second)(init, url)),
+      'GET /api/me': () => jsonResponse(200, me),
+    },
+  });
+  async function switchUser() {
+    me = SECOND_ME;
+    refocusWindow();
+    await waitFor(() => {
+      expect(result.queryClient.getQueryData(meQueryKey)).toEqual(SECOND_ME);
+    });
+  }
+  return { ...result, switchUser };
+}
+
+function feedSearches(fetchMock: FetchMock): string[] {
+  return requestsTo(fetchMock, 'GET', FEED_PATH).map((request) => request.url.search);
+}
+
+// F14 T055-1 · находка SR-3 (FR-015, N-SEC-02; research.md, R-14, «Профиль в ключе»).
+describe('F14 T055-1 FeedPage: в другой вкладке вошёл другой пользователь', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+  });
+
+  it('F14 T055-1 SR-3: записи и «Показать ещё» А исчезают до ответа FD-1; затем — лента Б, её «Показать ещё» — по курсору Б', async () => {
+    const second = deferredResponse();
+    const { fetchMock, switchUser } = renderSharedBrowser({
+      first: page([ADDED, UPDATED], { nextCursor: 'cursor-first' }),
+      second: respondInOrder(() => second.promise, page([OPENED], { asOf: null })),
+    });
+    await findEntry(ADDED);
+
+    await switchUser();
+    await waitFor(() => {
+      expect(shownWishlists()).toEqual([]);
+    });
+    expect(screen.queryByRole('button', { name: LOAD_MORE.ru })).toBeNull();
+    expect(screen.queryByText(EMPTY.ru)).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe(text('ru', 'app.loading'));
+
+    second.resolve(jsonResponse(200, feedResponse([REMOVED], { nextCursor: 'cursor-second' })));
+    await findEntry(REMOVED);
+    expect(shownWishlists()).toEqual(['Для дачи']);
+
+    fireEvent.click(await findButton(LOAD_MORE.ru));
+    await findEntry(OPENED);
+    expect(shownWishlists()).toEqual(['Для дачи', 'Для кухни']);
+    expect(feedSearches(fetchMock)).toEqual(['', '', '?cursor=cursor-second']);
+  });
+
+  it('F14 T055-1 SR-3: ответ «Показать ещё», начатый при А, в ленте Б не появляется', async () => {
+    const next = deferredResponse();
+    const { fetchMock, switchUser } = renderSharedBrowser({
+      first: respondInOrder(page([ADDED], { nextCursor: 'cursor-first' }), () => next.promise),
+      second: page([REMOVED]),
+    });
+    await findEntry(ADDED);
+    fireEvent.click(await findButton(LOAD_MORE.ru));
+    await waitFor(() => {
+      expect(feedSearches(fetchMock)).toHaveLength(2);
+    });
+
+    await switchUser();
+    await findEntry(REMOVED);
+    next.resolve(jsonResponse(200, feedResponse([UPDATED], { asOf: null })));
+    await settle();
+
+    expect(shownWishlists()).toEqual(['Для дачи']);
+    expect(feedSearches(fetchMock)).toEqual(['', '?cursor=cursor-first', '']);
+  });
+});
+
+// F14 T062 · пометка «Новое» (US3.2, US3.3; spec.md FR-026, FR-027; research.md, R-14, R-15).
+// Пометка — отдельный элемент записи с текстом `feed.new`, доступный скринридеру.
+describe('F14 T062 FeedPage: новые записи', () => {
+  const NEW = { ru: 'Новое', en: 'New' };
+  // Позже всех фикстур.
+  const LATEST = '2027-02-14T10:00:00.000Z';
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+  });
+
+  // Названия вишлистов записей с пометкой.
+  function markedWishlists(language: Language = 'ru'): (string | undefined)[] {
+    return screen.queryAllByText(NEW[language]).map((mark) => {
+      expect(mark.closest('[aria-hidden="true"]')).toBeNull();
+      const row = mark.closest('li');
+      expect(row, 'пометка вне записи').not.toBeNull();
+      return within(row as HTMLElement)
+        .getAllByRole('link')[0]
+        ?.textContent.trim();
+    });
+  }
+
+  it.each(LANGUAGES)(
+    'F14 T062 US3.2, FR-026: помечена только запись позже viewedAt; время, равное viewedAt, — не новое (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderFeed(page([ADDED, UPDATED, REMOVED], { viewedAt: UPDATED.time }));
+      await findEntry(ADDED);
+
+      expect(markedWishlists(language)).toEqual(['Книги']);
+    },
+  );
+
+  it('F14 T062 FR-026: разница в 1 мс — запись новая', async () => {
+    renderFeed(page([ADDED], { viewedAt: '2027-02-14T09:30:00.119Z' }));
+    await findEntry(ADDED);
+
+    expect(markedWishlists()).toEqual(['Книги']);
+  });
+
+  it('F14 T062 FR-026: viewedAt null — помечены все, в том числе «Вам открыли вишлист»', async () => {
+    renderFeed(page([ADDED, UPDATED, REMOVED, OPENED], { viewedAt: null }));
+    await findEntry(ADDED);
+
+    expect(markedWishlists()).toEqual(['Книги', 'На Новый год', 'Для дачи', 'Для кухни']);
+  });
+
+  // `viewedAt` второй страницы уже сдвинут FD-3 и для пометок не берётся.
+  it.each([
+    ['прежняя отметка', REMOVED.time, LATEST, ['Книги', 'На Новый год']],
+    ['null', null, LATEST, ['Книги', 'На Новый год', 'Для дачи']],
+    ['отметка позже записей', LATEST, null, []],
+  ])(
+    'F14 T062 US3.2, FR-027, R-14: вторая страница — по viewedAt первой (%s)',
+    async (_title, viewedAt, nextViewedAt, expected) => {
+      renderFeed(
+        respondInOrder(
+          page([ADDED], { nextCursor: 'cursor-1', viewedAt }),
+          page([UPDATED, REMOVED], { asOf: null, viewedAt: nextViewedAt }),
+        ),
+      );
+      await findEntry(ADDED);
+      fireEvent.click(await findButton(LOAD_MORE.ru));
+      await findEntry(REMOVED);
+
+      expect(markedWishlists()).toEqual(expected);
+    },
+  );
+
+  it('F14 T062 FR-027: пометки держатся после FD-3 и возврата фокуса; FD-1 не повторяется', async () => {
+    const { fetchMock } = renderFeed(
+      respondInOrder(
+        page([ADDED, UPDATED], { viewedAt: null }),
+        page([ADDED, UPDATED], { viewedAt: LATEST }),
+      ),
+    );
+    await findEntry(ADDED);
+    await waitFor(() => {
+      expect(viewedBodies(fetchMock)).toHaveLength(1);
+    });
+    await settle();
+    expect(markedWishlists()).toEqual(['Книги', 'На Новый год']);
+
+    refocusWindow();
+    await settle();
+    expect(markedWishlists()).toEqual(['Книги', 'На Новый год']);
+    expect(feedSearches(fetchMock)).toEqual(['']);
+  });
+
+  it('F14 T062 US3.3, FR-027: после ухода со страницы и возврата пометок нет', async () => {
+    renderFeed(
+      respondInOrder(
+        page([ADDED, UPDATED], { viewedAt: null }),
+        page([ADDED, UPDATED], { viewedAt: LATEST }),
+      ),
+    );
+    await findEntry(ADDED);
+    expect(markedWishlists()).toEqual(['Книги', 'На Новый год']);
+
+    fireEvent.click(await findEntry(ADDED));
+    const back = await screen.findByText(WISHLIST_PAGE);
+    await settle();
+    fireEvent.click(back);
+
+    await findEntry(ADDED);
+    expect(markedWishlists()).toEqual([]);
+  });
+
+  it('F14 T062 SR-3, FR-026: me сменился — пометки по viewedAt Б', async () => {
+    const { switchUser } = renderSharedBrowser({
+      first: page([ADDED, UPDATED], { viewedAt: null }),
+      second: page([ADDED, REMOVED], { viewedAt: REMOVED.time }),
+    });
+    await findEntry(UPDATED);
+    expect(markedWishlists()).toEqual(['Книги', 'На Новый год']);
+
+    await switchUser();
+    await findEntry(REMOVED);
+    expect(markedWishlists()).toEqual(['Книги']);
+  });
 });

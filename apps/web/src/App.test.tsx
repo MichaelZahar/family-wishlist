@@ -1,11 +1,14 @@
 import { APP_INFO, type Me } from '@family-wishlist/shared';
+import type { QueryClient } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App, AppRoutes } from './App';
 import i18n from './i18n';
 import {
+  FEED_COUNT_ROUTE,
   FEED_PATH,
+  feedCountHandler,
   feedHandlers,
   feedResponse,
   makeAddedEntry,
@@ -42,11 +45,16 @@ import {
   settle,
 } from './test/reminders';
 
-// Маршруты приложения. `Layout` запрашивает RM-1 на каждой странице с сессией (F15 T018, R-12).
+// Маршруты приложения. `Layout` запрашивает RM-1 (F15 T018, R-12) и FD-2 (F14 T061) на каждой странице
+// с сессией.
 function renderRoutes({ handlers, ...options }: RenderWithProvidersOptions) {
   return renderWithProviders(<AppRoutes />, {
     ...options,
-    handlers: { [REMINDERS_ROUTE]: remindersHandler(), ...handlers },
+    handlers: {
+      [REMINDERS_ROUTE]: remindersHandler(),
+      [FEED_COUNT_ROUTE]: feedCountHandler(),
+      ...handlers,
+    },
   });
 }
 
@@ -425,6 +433,7 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
   const handlers = {
     [CHILDREN_ROUTE]: childrenHandler(CHILD),
     [REMINDERS_ROUTE]: remindersHandler(),
+    [FEED_COUNT_ROUTE]: feedCountHandler(),
     'GET /api/family/members': () =>
       jsonResponse(200, {
         members: [
@@ -845,6 +854,12 @@ describe('F14 T049 лента и смена сессии', () => {
     expect(FIRST_TEXTS.filter((value) => content.includes(value))).toEqual([]);
   }
 
+  // Данных прежней ленты нет ни под одним ключом `['feed', …]`.
+  function expectNoFirstFeedInCache(queryClient: QueryClient) {
+    const cached = JSON.stringify(queryClient.getQueriesData({ queryKey: ['feed'] }));
+    expect(FIRST_TEXTS.filter((value) => cached.includes(value))).toEqual([]);
+  }
+
   async function openFeed() {
     fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.feed') }));
     await screen.findByRole('heading', { level: 1, name: text('ru', 'feed.title') });
@@ -863,7 +878,7 @@ describe('F14 T049 лента и смена сессии', () => {
 
     await signOut();
     expectNoFirstFeed();
-    expect(queryClient.getQueryData(['feed', 'list'])).toBeUndefined();
+    expectNoFirstFeedInCache(queryClient);
     await signInAsSecondUser();
     await openFeed();
     await settle();
@@ -928,6 +943,6 @@ describe('F14 T049 лента и смена сессии', () => {
     await settle(50);
     expect(currentPath()).toBe('/login');
     expectNoFirstFeed();
-    expect(queryClient.getQueryData(['feed', 'list'])).toBeUndefined();
+    expectNoFirstFeedInCache(queryClient);
   });
 });

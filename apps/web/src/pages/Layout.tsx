@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { authClient } from '../api/auth-client';
+import { useFeedCount } from '../api/feed';
 import { useReminders } from '../api/reminders';
 import { endSession } from '../auth/session-cache';
 import { useMe } from '../auth/use-me';
@@ -16,6 +17,23 @@ import {
   profilePath,
 } from '../profiles/selected-profile';
 
+// Число у пункта навигации (F15 R-11, F14 R-15): доступное имя — «Открытые мне, 2 напоминания».
+// Запятая — отдельно: перед элементом с `position: absolute` браузер добавляет в имя пробел.
+function NavCount({ visible, label }: { visible: string; label: string }) {
+  return (
+    <>
+      <span className="nav-count-separator">,</span>{' '}
+      <span aria-hidden="true" className="nav-count">
+        {visible}
+      </span>
+      <span className="visually-hidden">{label}</span>
+    </>
+  );
+}
+
+// F14 FR-025: больше 99 — «99+»; скринридер получает точное число.
+const FEED_COUNT_MAX = 99;
+
 // Общий каркас страниц с сессией. Mobile-first, от 360 px (N-UX-01).
 export function Layout() {
   const { t } = useTranslation();
@@ -26,6 +44,9 @@ export function Layout() {
   // числе повторного запроса, счётчика нет.
   const reminders = useReminders({ enabled: Boolean(me) });
   const reminderCount = me && reminders.isSuccess ? reminders.data.reminders.length : 0;
+  // F14 (specs/009-updates-feed/research.md, R-14): то же для новых записей ленты FD-2.
+  const feed = useFeedCount();
+  const feedCount = me && feed.isSuccess ? feed.data.count : 0;
   const location = useLocation();
   // F8 (specs/007-child-profiles/research.md, R-11; FR-010): «Пул», «Вишлисты», «События» — в
   // выбранный профиль адреса; остальные пункты — без префикса. Адрес чужого профиля `ProfileRoute`
@@ -80,22 +101,25 @@ export function Layout() {
           {/* «Открытые мне» — после «Мои вишлисты» (specs/006-wishlist-access/contracts/api.md). */}
           <Link to="/shared">
             {t('nav.shared')}
-            {/* F15 R-11: доступное имя — «Открытые мне, 2 напоминания» (FR-035). Запятая — отдельно:
-                перед элементом с `position: absolute` браузер добавляет в имя пробел. */}
             {reminderCount > 0 && (
-              <>
-                <span className="nav-count-separator">,</span>{' '}
-                <span aria-hidden="true" className="nav-count">
-                  {reminderCount}
-                </span>
-                <span className="visually-hidden">
-                  {t('reminders.count', { count: reminderCount })}
-                </span>
-              </>
+              <NavCount
+                visible={String(reminderCount)}
+                label={t('reminders.count', { count: reminderCount })}
+              />
             )}
           </Link>
           {/* «Обновления» — сразу после «Открытые мне» (specs/009-updates-feed/contracts/api.md). */}
-          <Link to="/feed">{t('nav.feed')}</Link>
+          <Link to="/feed">
+            {t('nav.feed')}
+            {feedCount > 0 && (
+              <NavCount
+                visible={
+                  feedCount > FEED_COUNT_MAX ? `${String(FEED_COUNT_MAX)}+` : String(feedCount)
+                }
+                label={t('feed.newCount', { count: feedCount })}
+              />
+            )}
+          </Link>
           <Link to={profilePath(profileId, '/events')}>{t('nav.events')}</Link>
           {/* Приглашениями управляет только admin (`docs/permissions.md`, «Семья»). */}
           {me?.role === 'admin' && <Link to="/invitations">{t('nav.invitations')}</Link>}

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRoutes } from '../App';
 import i18n from '../i18n';
-import { FEED_PATH, feedHandlers } from '../test/feed';
+import { FEED_COUNT_ROUTE, FEED_PATH, feedCountHandler, feedHandlers } from '../test/feed';
 import {
   allRequests,
   deferredResponse,
@@ -477,6 +477,7 @@ describe('GuestWishlistPage /s', () => {
         me,
         handlers: {
           [REMINDERS_ROUTE]: remindersHandler(makeReminder()),
+          [FEED_COUNT_ROUTE]: feedCountHandler(),
           'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
           'GET /api/family/children': () => jsonResponse(200, { children: [] }),
         },
