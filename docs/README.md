@@ -14,6 +14,7 @@
 | [briefs/F3-link-parsing.md](briefs/F3-link-parsing.md) | Brief F3: разбор ссылок, R-WSH-02…03, AC-1…16 | Утверждён |
 | [briefs/F4-wishlists.md](briefs/F4-wishlists.md) | Brief F4: вишлисты, R-LST-01…02, AC-1…17 | Утверждён |
 | [briefs/F5-wishlist-access.md](briefs/F5-wishlist-access.md) | Brief F5: доступ к вишлисту, R-LST-03…05, AC-1…19 | Утверждён |
+| [briefs/F6-reservations.md](briefs/F6-reservations.md) | Brief F6: бронирование, R-RES-01…17, AC-1…21 | Утверждён |
 | [briefs/F7-admin-panel.md](briefs/F7-admin-panel.md) | Brief F7: админ-панель, R-FAM-01…06, AC-1…20 | Утверждён |
 | [briefs/F8-child-profiles.md](briefs/F8-child-profiles.md) | Brief F8: детские профили, R-CHD-01…07, AC-1…20 | Утверждён |
 | [briefs/F15-event-reminders.md](briefs/F15-event-reminders.md) | Brief F15: напоминания, R-EVT-01…08, AC-1…18 | Утверждён |
