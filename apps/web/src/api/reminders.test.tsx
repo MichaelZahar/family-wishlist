@@ -3,9 +3,18 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { requestsTo, respondInOrder, writeRequests } from '../test/page';
+import {
+  deferredResponse,
+  jsonBody,
+  requestsTo,
+  respondInOrder,
+  writeRequests,
+} from '../test/page';
 import { profileHeaderOf } from '../test/profiles';
 import {
+  hiddenResponse,
+  hidePath,
+  hideRoute,
   makeReminder,
   refocusWindow,
   REMINDERS_PATH,
@@ -18,10 +27,12 @@ import {
   jsonResponse,
   renderWithProviders,
   type FetchHandler,
+  type FetchHandlers,
   type FetchMock,
 } from '../test/render';
+import { ApiError } from './client';
 import { remindersQueryKey } from './query-keys';
-import { useReminders } from './reminders';
+import { useHideReminder, useReminders } from './reminders';
 
 // F15 T016 · запрос RM-1 из web (specs/008-event-reminders/research.md, R-9; contracts/api.md, RM-1;
 // spec.md FR-005, FR-011). Данные вымышленные (C14).
@@ -186,3 +197,219 @@ function remindersHandlerOnce(...reminders: Parameters<typeof remindersHandler>)
   const handler = remindersHandler(...reminders);
   return () => handler(undefined);
 }
+
+// F15 T048 · скрытие RM-2 из web (User Story 5; specs/008-event-reminders/research.md, R-5, R-6, R-9;
+// contracts/api.md, RM-2; spec.md FR-019, FR-036).
+//
+// Интерфейс (реализует T053): `useHideReminder()` — результат `useMutation`,
+// `mutate({ eventId, occurrenceDate })`; `today` хук берёт из данных `['reminders']`.
+function HideProbe() {
+  const { data } = useReminders();
+  const hide = useHideReminder();
+  const code = hide.error instanceof ApiError ? hide.error.code : '';
+  return (
+    <>
+      <Probe />
+      <output data-testid="hide">{`${hide.status}|${code}`}</output>
+      {data?.reminders.map(({ eventId, eventTitle, occurrenceDate }) => (
+        <button
+          key={eventId}
+          type="button"
+          onClick={() => {
+            hide.mutate({ eventId, occurrenceDate });
+          }}
+        >
+          {eventTitle}
+        </button>
+      ))}
+    </>
+  );
+}
+
+describe('F15 T048 useHideReminder', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2027, 1, 14, 23, 55));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    focusManager.setFocused(undefined);
+  });
+
+  function renderHide(reminders: FetchHandler, hide: FetchHandler, more: FetchHandlers = {}) {
+    return renderWithProviders(<HideProbe />, {
+      handlers: { [REMINDERS_ROUTE]: reminders, [hideRoute(REMINDER.eventId)]: hide, ...more },
+    });
+  }
+
+  function clickHide(title = 'День рождения') {
+    fireEvent.click(screen.getByRole('button', { name: title }));
+  }
+
+  function hideRequests(fetchMock: FetchMock) {
+    return requestsTo(fetchMock, 'POST', hidePath(REMINDER.eventId));
+  }
+
+  const BOTH_SHOWN = 'success|2027-02-14|День рождения,Новоселье';
+  const LATER_SHOWN = 'success|2027-02-14|Новоселье';
+
+  it('F15 T048 FR-019, R-6: один POST /api/reminders/:eventId/hide, тело — ровно { today, occurrenceDate }, без X-Profile-Id', async () => {
+    const { fetchMock } = renderHide(
+      respondInOrder(remindersHandlerOnce(REMINDER, LATER), remindersHandlerOnce(LATER)),
+      hiddenResponse,
+    );
+    await expectProbe(BOTH_SHOWN);
+
+    clickHide();
+
+    await expectProbe('success|', 'hide');
+    expect(writeRequests(fetchMock)).toEqual([`POST ${hidePath(REMINDER.eventId)}`]);
+    const [request] = hideRequests(fetchMock);
+    expect(jsonBody(request)).toEqual({ today: '2027-02-14', occurrenceDate: '2027-02-28' });
+    expect(profileHeaderOf(request)).toBeNull();
+  });
+
+  it('F15 T048 R-5: после полуночи без обновления списка — today показанного списка; следующий RM-1 — с новой датой', async () => {
+    const { fetchMock } = renderHide(
+      respondInOrder(remindersHandlerOnce(REMINDER, LATER), remindersHandlerOnce(LATER)),
+      hiddenResponse,
+    );
+    await expectProbe(BOTH_SHOWN);
+
+    vi.setSystemTime(new Date(2027, 1, 15, 0, 5));
+    clickHide();
+
+    await expectProbe('success|2027-02-15|Новоселье');
+    expect(jsonBody(hideRequests(fetchMock)[0])).toEqual({
+      today: '2027-02-14',
+      occurrenceDate: '2027-02-28',
+    });
+    expect(queries(fetchMock)).toEqual(['?today=2027-02-14', '?today=2027-02-15']);
+  });
+
+  it('F15 T048 R-5: список обновлён после полуночи — today обновлённого списка, не первого', async () => {
+    const { fetchMock } = renderHide(
+      respondInOrder(
+        remindersHandlerOnce(REMINDER, LATER),
+        remindersHandlerOnce(REMINDER, LATER),
+        remindersHandlerOnce(LATER),
+      ),
+      hiddenResponse,
+    );
+    await expectProbe(BOTH_SHOWN);
+    vi.setSystemTime(new Date(2027, 1, 15, 0, 5));
+    refocusWindow();
+    await expectProbe('success|2027-02-15|День рождения,Новоселье');
+
+    clickHide();
+
+    await expectProbe('success|2027-02-15|Новоселье');
+    expect(jsonBody(hideRequests(fetchMock)[0])).toEqual({
+      today: '2027-02-15',
+      occurrenceDate: '2027-02-28',
+    });
+  });
+
+  it('F15 T048 FR-019, R-9: 204 — строка удалена до ответа RM-1; RM-1 запрошен снова один раз', async () => {
+    const refreshed = deferredResponse();
+    const { fetchMock } = renderHide(
+      respondInOrder(remindersHandlerOnce(REMINDER, LATER), () => refreshed.promise),
+      hiddenResponse,
+    );
+    await expectProbe(BOTH_SHOWN);
+
+    clickHide();
+
+    await expectProbe(LATER_SHOWN);
+    await waitFor(() => {
+      expect(queries(fetchMock)).toHaveLength(2);
+    });
+
+    refreshed.resolve(await remindersHandler(LATER)(undefined));
+    await settle();
+    await expectProbe(LATER_SHOWN);
+    expect(queries(fetchMock)).toHaveLength(2);
+  });
+
+  // RM-1 ушёл после полуночи и до скрытия: показан ещё прежний список, его `today` и уходит в RM-2.
+  it('F15 T048 R-9, R-5: RM-1 в полёте в момент скрытия строку не возвращает; today — показанного списка', async () => {
+    const stale = deferredResponse();
+    const refreshed = deferredResponse();
+    const { fetchMock } = renderHide(
+      respondInOrder(
+        remindersHandlerOnce(REMINDER, LATER),
+        () => stale.promise,
+        () => refreshed.promise,
+      ),
+      hiddenResponse,
+    );
+    await expectProbe(BOTH_SHOWN);
+    vi.setSystemTime(new Date(2027, 1, 15, 0, 5));
+    refocusWindow();
+    await waitFor(() => {
+      expect(queries(fetchMock)).toHaveLength(2);
+    });
+
+    clickHide();
+
+    await expectProbe(LATER_SHOWN);
+    await waitFor(() => {
+      expect(queries(fetchMock)).toHaveLength(3);
+    });
+    expect(jsonBody(hideRequests(fetchMock)[0])).toMatchObject({ today: '2027-02-14' });
+
+    stale.resolve(await remindersHandler(REMINDER, LATER)(undefined));
+    await settle();
+    await expectProbe(LATER_SHOWN);
+
+    refreshed.resolve(await remindersHandler(LATER)(undefined));
+    await expectProbe('success|2027-02-15|Новоселье');
+  });
+
+  it('F15 T048 R-9: 404 — RM-1 запрошен снова; строка остаётся до его ответа и меняется по нему', async () => {
+    const refreshed = deferredResponse();
+    const { fetchMock } = renderHide(
+      respondInOrder(remindersHandlerOnce(REMINDER, LATER), () => refreshed.promise),
+      () => errorResponse(404, 'NOT_FOUND'),
+    );
+    await expectProbe(BOTH_SHOWN);
+
+    clickHide();
+
+    await waitFor(() => {
+      expect(queries(fetchMock)).toHaveLength(2);
+    });
+    await settle();
+    await expectProbe(BOTH_SHOWN);
+
+    refreshed.resolve(await remindersHandler(LATER)(undefined));
+    await expectProbe(LATER_SHOWN);
+    expect(hideRequests(fetchMock)).toHaveLength(1);
+  });
+
+  it.each<[string, FetchHandler, string]>([
+    ['429', () => errorResponse(429, 'RATE_LIMITED'), 'RATE_LIMITED'],
+    ['500', () => errorResponse(500, 'INTERNAL_ERROR'), 'INTERNAL_ERROR'],
+    [
+      'сетевая ошибка',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      'UNKNOWN',
+    ],
+  ])(
+    'F15 T048 FR-036, R-9: %s — ошибка мутации с кодом, строка остаётся',
+    async (_title, handler, code) => {
+      const { fetchMock } = renderHide(remindersHandler(REMINDER, LATER), handler);
+      await expectProbe(BOTH_SHOWN);
+
+      clickHide();
+
+      await expectProbe(`error|${code}`, 'hide');
+      await settle();
+      await expectProbe(BOTH_SHOWN);
+      expect(hideRequests(fetchMock)).toHaveLength(1);
+    },
+  );
+});

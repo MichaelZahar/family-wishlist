@@ -9,11 +9,25 @@ import { act } from '@testing-library/react';
 import { jsonResponse, type FetchHandler } from './render';
 
 // F15 · помощники тестов напоминаний (specs/008-event-reminders/contracts/api.md, RM-1;
-// research.md, R-9, R-12). Заглушка RM-1 нужна каждому тесту, где рендерится `Layout` или
+// RM-2; research.md, R-5, R-9, R-12). Заглушка RM-1 нужна каждому тесту, где рендерится `Layout` или
 // `SharedListPage`. Данные вымышленные (C14).
 
 export const REMINDERS_PATH = '/api/reminders';
 export const REMINDERS_ROUTE = `GET ${REMINDERS_PATH}`;
+
+// RM-2 — скрытие напоминания.
+export function hidePath(eventId: string): string {
+  return `${REMINDERS_PATH}/${eventId}/hide`;
+}
+
+export function hideRoute(eventId: string): string {
+  return `POST ${hidePath(eventId)}`;
+}
+
+// Успех RM-2 — `204` без тела.
+export function hiddenResponse(): Response {
+  return new Response(null, { status: 204 });
+}
 
 // `daysLeft` намеренно не выводится из текущей даты: число дней считает сервер (R-3).
 export function makeReminder(overrides: Partial<Reminder> = {}): Reminder {

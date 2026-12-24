@@ -36,6 +36,8 @@ import {
   SECOND_CHILD,
 } from '../test/profiles';
 import {
+  hiddenResponse,
+  hideRoute,
   makeReminder,
   makeReminders,
   refocusWindow,
@@ -799,13 +801,18 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
     focusManager.setFocused(undefined);
   });
 
-  function renderApp(route: string, reminders: FetchHandler, me: Me = MANAGER) {
+  function renderApp(
+    route: string,
+    reminders: FetchHandler,
+    me: Me = MANAGER,
+    extra: FetchHandlers = {},
+  ) {
     return renderWithProviders(
       <>
         <AppRoutes />
         <LocationProbe />
       </>,
-      { route, me, handlers: { ...PAGE_HANDLERS, [REMINDERS_ROUTE]: reminders } },
+      { route, me, handlers: { ...PAGE_HANDLERS, [REMINDERS_ROUTE]: reminders, ...extra } },
     );
   }
 
@@ -945,6 +952,38 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
       'section',
     );
     expect(block?.querySelectorAll('a[href^="/shared/"]')).toHaveLength(3);
+  });
+
+  it('F15 T049 US5.1, SC-006: «Скрыть» на /shared — счётчик уменьшается вместе с блоком; скрыто последнее — счётчика нет', async () => {
+    const reminders = makeReminders(2);
+    let shown = reminders;
+    const hideHandlers = Object.fromEntries(
+      reminders.map(({ eventId }) => [
+        hideRoute(eventId),
+        () => {
+          shown = shown.filter((reminder) => reminder.eventId !== eventId);
+          return hiddenResponse();
+        },
+      ]),
+    );
+    renderApp('/shared', () => remindersHandler(...shown)(undefined), MANAGER, hideHandlers);
+    const hideButtons = () => screen.queryAllByRole('button', { name: /^Скрыть: / });
+    await expectCounter('Открытые мне, 2 напоминания', 2);
+    expect(hideButtons()).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Скрыть: Событие 01' }));
+
+    await expectCounter('Открытые мне, 1 напоминание', 1);
+    expect(hideButtons()).toHaveLength(1);
+    await settle();
+    await expectCounter('Открытые мне, 1 напоминание', 1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Скрыть: Событие 02' }));
+
+    await waitFor(expectNoCounter);
+    expect(hideButtons()).toHaveLength(0);
+    await settle();
+    expectNoCounter();
   });
 
   // `Layout` без `RequireAuth`: каркас виден и до ответа E-2.

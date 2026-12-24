@@ -2587,8 +2587,8 @@ describe('F8 T067 CH-1…CH-5 и W-1, W-2, L-12, L-14 с X-Profile-Id ребён
   );
 });
 
-// F15 T015 (specs/008-event-reminders/tasks.md T015; research.md R-10; N-PRV-03, C14). RM-1: в журнале —
-// метод, URL с `today` и код; имён, названий события и вишлиста, email и cookie нет. Уникальные
+// F15 T015, T047 (specs/008-event-reminders/tasks.md; research.md R-10; N-PRV-03, C14). RM-1, RM-2: в
+// журнале — метод, URL с `today` (RM-1) или `eventId` (RM-2) и код; тела RM-2, имён, названий события и вишлиста, email и cookie нет. Уникальные
 // фиктивные значения ищутся в выводе логгера приложения на уровне `trace` и в `console.*`.
 const REMINDER_OWNER_EMAIL = 'leak-f15-owner@example.test';
 const REMINDER_RECIPIENT_EMAIL = 'leak-f15-recipient@example.test';
@@ -2599,7 +2599,7 @@ const REMINDER_EVENT_TITLE = 'leak-f15-event-title';
 const REMINDER_WISHLIST_TITLE = 'leak-f15-wishlist-title';
 const REMINDER_BOGUS_SESSION_TOKEN = 'leak-f15-bogus-session-token-000000';
 
-describe('F15 T015 RM-1 GET /api/reminders: в логах нет имён, названий, email и cookie (R-10, N-PRV-03, C14)', () => {
+describe('F15 T015, T047 RM-1 GET /api/reminders, RM-2 POST /api/reminders/:eventId/hide: в логах нет имён, названий, email и cookie (R-10, N-PRV-03, C14)', () => {
   let ctx: TestApp;
   let consoleSpies: MockInstance[];
   const chunks: string[] = [];
@@ -2644,6 +2644,20 @@ describe('F15 T015 RM-1 GET /api/reminders: в логах нет имён, на�
     });
   }
 
+  function hide(
+    eventId: string,
+    payload: object,
+    { cookie, origin = ctx.config.appUrl }: { cookie?: string; origin?: string } = {},
+  ) {
+    return ctx.app.inject({
+      method: 'POST',
+      url: `/api/reminders/${eventId}/hide`,
+      headers: { origin, ...(cookie ? { cookie } : {}) },
+      remoteAddress: nextIp(),
+      payload,
+    });
+  }
+
   function outputs(): Record<string, string> {
     return {
       'логгер приложения': chunks.join(''),
@@ -2673,7 +2687,8 @@ describe('F15 T015 RM-1 GET /api/reminders: в логах нет имён, на�
     }
   }
 
-  it('F15 T015 R-10, N-PRV-03, C14: RM-1 с напоминанием и без, отказы 400, 401 — в логах и console нет имён, названий события и вишлиста, email, значений cookie и токенов сессии', async () => {
+  // Владелец и получатель открытого вишлиста с событием 2027-02-28; все значения уникальны.
+  async function setup() {
     const { family, admin: owner } = await createFamily(ctx, {
       familyName: REMINDER_FAMILY_NAME,
       admin: { email: REMINDER_OWNER_EMAIL, displayName: REMINDER_OWNER_NAME },
@@ -2699,6 +2714,12 @@ describe('F15 T015 RM-1 GET /api/reminders: в логах нет имён, на�
     const cookie = await sessionCookie(ctx, recipient);
     const cookieName = cookie.slice(0, cookie.indexOf('='));
     const bogusCookie = `${cookieName}=${REMINDER_BOGUS_SESSION_TOKEN}.leak-f15-bogus-signature`;
+
+    return { event, cookie, bogusCookie };
+  }
+
+  it('F15 T015 R-10, N-PRV-03, C14: RM-1 с напоминанием и без, отказы 400, 401 — в логах и console нет имён, названий события и вишлиста, email, значений cookie и токенов сессии', async () => {
+    const { cookie, bogusCookie } = await setup();
 
     const due = await getReminders('?today=2027-02-14', cookie);
     expect(due.statusCode).toBe(200);
@@ -2728,6 +2749,43 @@ describe('F15 T015 RM-1 GET /api/reminders: в логах нет имён, на�
     expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(5);
 
     expectNoSecrets({
+      email: [REMINDER_OWNER_EMAIL, REMINDER_RECIPIENT_EMAIL],
+      имя: [REMINDER_OWNER_NAME, REMINDER_RECIPIENT_NAME, REMINDER_FAMILY_NAME],
+      'название события': [REMINDER_EVENT_TITLE],
+      'название вишлиста': [REMINDER_WISHLIST_TITLE],
+      'cookie сессии': cookieForms(cookie),
+      'поддельная cookie': [REMINDER_BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+
+  it('F15 T047 R-10, N-PRV-03, C14: RM-2 — 204, 404, 400, 401, 403 — в логах и console только метод, URL и код: нет имён, названий, email, cookie и тела запроса', async () => {
+    const { event, cookie, bogusCookie } = await setup();
+    // Дата встречается только в теле RM-2: в URL её нет.
+    const body = { today: '2027-02-14', occurrenceDate: '2027-02-28' };
+    const invalid = { today: 'leak-f15-body-today', occurrenceDate: '2027-02-28' };
+    const foreignOrigin = 'https://evil.example.com';
+    const unknownId = '00000000-0000-4000-8000-000000000000';
+
+    expect((await hide(event.id, body, { cookie })).statusCode).toBe(204);
+    expect((await hide(unknownId, body, { cookie })).statusCode).toBe(404);
+    expect((await hide(event.id, invalid, { cookie })).statusCode).toBe(400);
+    expect((await hide(event.id, body)).statusCode).toBe(401);
+    expect((await hide(event.id, body, { cookie: bogusCookie })).statusCode).toBe(401);
+    expect((await hide(event.id, body, { cookie, origin: foreignOrigin })).statusCode).toBe(403);
+
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expect(sessionRows.length).toBeGreaterThanOrEqual(1);
+
+    const url = `POST /api/reminders/${event.id}/hide`;
+    const lines = loggedLines();
+    expect(
+      lines.filter((line) => line.req !== undefined).map((l) => `${l.req?.method} ${l.req?.url}`),
+    ).toEqual([url, `POST /api/reminders/${unknownId}/hide`, url, url, url, url]);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(6);
+
+    expectNoSecrets({
+      'тело RM-2': [body.today, body.occurrenceDate, invalid.today],
       email: [REMINDER_OWNER_EMAIL, REMINDER_RECIPIENT_EMAIL],
       имя: [REMINDER_OWNER_NAME, REMINDER_RECIPIENT_NAME, REMINDER_FAMILY_NAME],
       'название события': [REMINDER_EVENT_TITLE],

@@ -556,3 +556,22 @@ body {
 .reminder-wishlists a {
   min-width: 0;
 }
+
+/* «Скрыть» — справа от текста: сведения занимают остаток строки и переносятся, подпись кнопки —
+   в одну строку (P-18). Ошибка — под ними, на всю ширину. */
+.reminder-row .wish-info {
+  flex: 1 1 0;
+}
+
+.reminder-hide {
+  flex: none;
+  white-space: nowrap;
+}
+
+.reminder-hide[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.reminder-error {
+  flex-basis: 100%;
+}

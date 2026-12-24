@@ -94,6 +94,9 @@ const F8_US6_ROUTES = ['PUT /api/family/children/:profileId/manager'];
 // F15 RM-1 (specs/008-event-reminders/tasks.md T014; research.md R-12; FR-032): обход ДОЛЖЕН его
 // содержать.
 const F15_ROUTES = ['GET /api/reminders'];
+// F15 RM-2 (specs/008-event-reminders/tasks.md T047; FR-032): обход ДОЛЖЕН его содержать.
+const F15_US5_ROUTES = ['POST /api/reminders/:eventId/hide'];
+const HIDE_REMINDER_BODY = { today: '2027-02-14', occurrenceDate: '2027-02-28' };
 
 type Ids = {
   wishlistId: string;
@@ -120,6 +123,8 @@ function bodyCandidates(ids: Ids): unknown[] {
     // F7 E-11, E-13.
     { role: 'member' },
     { name: 'Гостевая семья' },
+    // F15 RM-2 `{ today, occurrenceDate }` (T047): расширение обхода, не ослабление.
+    HIDE_REMINDER_BODY,
     {},
   ];
 }
@@ -335,6 +340,24 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
     for (const route of listed.filter((candidate) => F15_ROUTES.includes(routeKey(candidate)))) {
       const request = guestRequest(route, ids, token);
       expect(request.query, `${routeKey(route)}: query обхода`).toEqual({ today: '2027-02-14' });
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(request);
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it('F15 T047 FR-032, SC-004: обход содержит RM-2; тело — форма { today, occurrenceDate }; с Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F15_US5_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((item) => F15_US5_ROUTES.includes(routeKey(item)))) {
+      const request = guestRequest(route, ids, token);
+      expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual(HIDE_REMINDER_BODY);
       const before = await dbSnapshot(ctx.db);
 
       const response = await ctx.app.inject(request);
