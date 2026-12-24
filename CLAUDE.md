@@ -201,7 +201,7 @@
 - F5 «Доступ к вишлисту» (`specs/006-wishlist-access`) реализована и смержена (PR #14). Запись о процессе — `docs/process-log.md`. ADR-009 (токен во фрагменте и заголовке) принят. Миграции F5 — `0005_next_amazoness`, `0006_fine_scourge`, после `0004_mushy_havok`.
 - F7 «Админ-панель» (`specs/005-admin-panel`) реализована и смержена (PR #17). Запись о процессе — `docs/process-log.md`. Миграция F7 — `0007_next_forge`, после миграций F5. AC-12 F5 проверяется через E-12 (`specs/005-admin-panel/research.md`, R-18).
 - F8 «Детские профили» (`specs/007-child-profiles`) реализована и смержена (PR #19). Запись о процессе — `docs/process-log.md`. Миграция F8 — `0008_unknown_magma`, после `0007_next_forge`: составной FK `profile_managed_by_family_fk` (`managed_by_profile_id`, `family_id`) — управляющий из той же семьи, `CHECK profile_not_self_managed_check` — профиль не управляет собой; новых таблиц нет.
-- F15 «Напоминания» (`specs/008-event-reminders`) реализуется в worktree `008-event-reminders`. Миграции F15 — `0009_messy_boomer` (`UNIQUE (id, family_id)` на `event`), `0010_lively_hemingway` (таблица `hidden_reminder`), после `0008_unknown_magma`.
+- F15 «Напоминания» (`specs/008-event-reminders`) реализована в ветке `008-event-reminders`, не смержена. Запись о процессе — `docs/process-log.md`. Миграции F15 — `0009_messy_boomer` (`UNIQUE (id, family_id)` на `event`), `0010_lively_hemingway` (таблица `hidden_reminder`), после `0008_unknown_magma`.
 
 | Не настроено                                      | Когда                                    |
 | ------------------------------------------------- | ---------------------------------------- |

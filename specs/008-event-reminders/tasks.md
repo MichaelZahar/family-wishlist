@@ -235,13 +235,13 @@ US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после 
 - [x] T064 Проверить, что порты 3010 и 5183 свободны (P-19); получить код 0 от `pnpm format:check && pnpm build && pnpm e2e` (C1a). Фактический расход лимитов сверить с R-14
 - [x] T065 [P] Обновить `docs/domain-model.md`: сущность Reminder вычисляется, хранится только скрытие `hidden_reminder` (R-1, R-2); статусы F15 в `docs/plan.md` и `docs/README.md`
 - [x] T066 [P] Обновить `CLAUDE.md`: модуль `reminders`, `occurrence.ts`, `apps/web/src/api/reminders.ts`, `RemindersBlock`, `packages/shared/src/reminders`, фабрика `hideReminder`; раздел «Тесты» — близкие события создаёт только `e2e/reminders.spec.ts`, расход RM-2; «Состояние» — таблица и миграции
-- [ ] T067 Организовать ручной проход `specs/008-event-reminders/quickstart.md` владельцем, шаги 1–19, до финального ревью (P-14); находки закрыты
+- [x] T067 Организовать ручной проход `specs/008-event-reminders/quickstart.md` владельцем, шаги 1–19, до финального ревью (P-14); находки закрыты. Выполнен 2026-12-24 агентом-оркестратором по решению человека (P-36), после T068–T070: отступление от P-14
 - [x] T068 Финальное ревью `security-reviewer` всего диффа против `origin/main` (гейт 3): RM-1, RM-2, лимит, блокировки, `apps/api/src/modules/reminders`, миграции; critical и high закрыты
 - [x] T069 Ревью `reviewer` всего диффа против `origin/main` (гейт 3): соответствие спеке, контракту и `CLAUDE.md`; находки закрыты
 - [x] T070 Выполнить `/verify-spec` по `specs/008-event-reminders/spec.md` (гейт 2): каждый FR и SC подтверждён тестом
-- [ ] T071 Повторить C1 и C1a после правок ревью, если код менялся после T063 и T064
-- [ ] T072 Записать F15 в `docs/process-log.md`; сменить Status на `Implemented` в `specs/008-event-reminders/spec.md`; передать F6 проверку AC-15 с бронью
-- [ ] T073 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); в описании — RK-1…RK-4 (P-5). Push и PR — только с согласия человека; merge — после зелёного CI
+- [x] T071 Повторить C1 и C1a после правок ревью, если код менялся после T063 и T064
+- [x] T072 Записать F15 в `docs/process-log.md`; сменить Status на `Implemented` в `specs/008-event-reminders/spec.md`; передать F6 проверку AC-15 с бронью
+- [ ] T073 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); в описании — RK-1…RK-6 (P-5). Push и PR — только с согласия человека; merge — после зелёного CI
 
 ---
 
@@ -346,4 +346,4 @@ US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после 
 | S-2, предел ожидания          | T001 (11), T045, T050 |
 | S-3, объём ответа             | T001 (9), T061, T062  |
 | S-4, приватность              | T028, T031, T046      |
-| RK-1…RK-4                     | T073 (описание PR)    |
+| RK-1…RK-6                     | T073 (описание PR)    |
