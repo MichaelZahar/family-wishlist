@@ -105,6 +105,8 @@ type CreateGuestReservationInput = {
 - G-3: повтор с тем же `wishId` и `reservationToken` — `204`; имя первой брони не меняется (R-3). Тот же токен для другого желания — `409`.
 - G-3: 11-й запрос за час с одной ссылки и IP — `429` с `Retry-After`, брони нет. `400` лимит 10 в час не расходует.
 - G-2…G-5 и G-1 делят 60 запросов в минуту на IP.
+- G-3: лимит 10 в час считается по ссылке из `Authorization` и IP; 10-й запрос проходит. `x-ratelimit-*` в ответе — только общего лимита 60 в минуту.
+- G-2, G-3: ссылка отозвана после установления субъекта — тот же `404`: условие ссылки проверяет и запрос данных (R-4).
 - G-4: ни `id`, ни имени гостя, ни `wishId` в ответе нет.
 - G-2, G-4, G-5: `404` с одинаковым телом — нет заголовка, неверный формат, токен не найден, ссылка отозвана, бронь отменена или стёрта (FR-034).
 - Блокировка не получена за 5 с — `500 INTERNAL_ERROR`, данные не меняются (R-4).
@@ -162,61 +164,70 @@ type CreateGuestReservationInput = {
 
 ## Страницы web
 
-| Место                                 | Изменение                                                                                                     |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `/shared`                             | Ссылка «Мои брони» под `h1`, всегда                                                                           |
-| `/shared/:wishlistId`                 | Состояние и действие в строке желания; admin — имя, метка «гость», «Отменить» у гостевой брони                |
-| `/profiles/:id/wishlists/:wishlistId` | То же по L-16; у своего вишлиста запроса и элементов нет                                                      |
-| `/reservations`                       | «Мои брони»: список, пометка, «Отменить», «Показать ещё»                                                      |
-| `/s#<токен>`                          | «Показать занятые» с предупреждением при ≥ 1 желании; форма брони; личная ссылка; «Мои брони в этом браузере» |
-| `/s/reservation#<токен>`              | Одна бронь; «Отменить»; нет брони — одно сообщение                                                            |
+| Место                                 | Изменение                                                                                                                     |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `/shared`                             | Ссылка «Мои брони» под `h1`, всегда                                                                                           |
+| `/shared/:wishlistId`                 | Состояние и действие в строке желания; admin — имя, метка «гость», «Отменить» у гостевой брони                                |
+| `/profiles/:id/wishlists/:wishlistId` | То же по L-16; у своего вишлиста запроса и элементов нет                                                                      |
+| `/reservations`                       | «Мои брони»: список, пометка, «Отменить», «Показать ещё»                                                                      |
+| `/s#<токен>`                          | «Показать занятые» с предупреждением при ≥ 1 желании; форма брони; личная ссылка; кнопка «Мои брони в этом браузере» — всегда |
+| `/s/reservation#<токен>`              | Одна бронь; «Отменить»; нет брони — одно сообщение                                                                            |
 
 - Отмена — через `ConfirmDialog`; бронь — без подтверждения (FR-007).
 - `409` — сообщение в строке, состояние перечитывается. `404` RS-1 и G-3 — «Желание недоступно», список перечитывается.
 - `404` RS-3 и G-5 — состояние перечитывается без ошибки: брони уже нет.
 - Состояние — текст в строке, не только цвет; итог действия — `role="status"`, фокус остаётся в строке (FR-052).
+- Имя дарящего и название желания — в `<bdi>`, метка «гость» — отдельным элементом; в диалоге отмены — в теле, не в заголовке (S-8).
+- Имени гостя в атрибутах элементов нет (R-14).
+- `/s`: «Вы забронировали» без действия — только при `401` E-2. Вошёл, загрузка или другая ошибка E-2 — после «Показать занятые»; до него G-4 не отправляется (R-12).
+- «Мои брони в этом браузере» — кнопка раскрытия, есть на `/s` всегда, в том числе без записей и при недействительной ссылке; рядом `reservations.guest.ownerWarning`. G-4 — после раскрытия.
+- G-2 — только после «Показать занятые»; смена фрагмента сбрасывает показ и гостевой кэш. `/s/reservation` — с учётом регистра.
+- Смена пользователя в любой вкладке убирает данные прежнего со всех открытых страниц (R-13).
 - Ссылка желания в «Мои брони» — `WishUrl`; картинки нет.
 
 ## Ключи i18n
 
-| Ключ                              | ru                                                                                    | en                                                                                |
-| --------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `reservations.reserve`            | Забронировать                                                                         | Reserve                                                                           |
-| `reservations.reserveLabel`       | Забронировать: {{title}}                                                              | Reserve: {{title}}                                                                |
-| `reservations.cancel`             | Отменить                                                                              | Cancel                                                                            |
-| `reservations.cancelLabel`        | Отменить бронь: {{title}}                                                             | Cancel reservation: {{title}}                                                     |
-| `reservations.mine`               | Вы забронировали                                                                      | Reserved by you                                                                   |
-| `reservations.taken`              | Занято                                                                                | Taken                                                                             |
-| `reservations.takenBy`            | Занято: {{name}}                                                                      | Taken: {{name}}                                                                   |
-| `reservations.guestLabel`         | гость                                                                                 | guest                                                                             |
-| `reservations.wishUnavailable`    | Желание недоступно.                                                                   | This wish is unavailable.                                                         |
-| `reservations.loadError`          | Не удалось загрузить брони.                                                           | Could not load reservations.                                                      |
-| `reservations.retry`              | Повторить                                                                             | Retry                                                                             |
-| `reservations.confirm.title`      | Отменить бронь «{{title}}»?                                                           | Cancel the reservation of “{{title}}”?                                            |
-| `reservations.confirm.text`       | Желание снова станет свободным.                                                       | The wish will become available again.                                             |
-| `reservations.confirm.guestText`  | Бронь гостя {{name}} будет снята. Гость увидит, что брони больше нет.                 | The reservation by {{name}} will be removed. The guest will see it is gone.       |
-| `reservations.confirm.submit`     | Отменить бронь                                                                        | Cancel reservation                                                                |
-| `reservations.confirm.back`       | Не отменять                                                                           | Keep it                                                                           |
-| `reservations.my.title`           | Мои брони                                                                             | My reservations                                                                   |
-| `reservations.my.empty`           | У вас нет броней.                                                                     | You have no reservations.                                                         |
-| `reservations.my.loadMore`        | Показать ещё                                                                          | Show more                                                                         |
-| `reservations.reservedAt`         | Забронировано: {{date}}                                                               | Reserved: {{date}}                                                                |
-| `reservations.mark.changed`       | изменено                                                                              | changed                                                                           |
-| `reservations.mark.unavailable`   | недоступно                                                                            | unavailable                                                                       |
-| `reservations.mark.deleted`       | удалено                                                                               | deleted                                                                           |
-| `reservations.guest.showTaken`    | Показать занятые                                                                      | Show taken wishes                                                                 |
-| `reservations.guest.ownerWarning` | Если это ваш вишлист, не нажимайте: показ раскроет сюрприз.                           | If this is your wishlist, do not press: it will spoil the surprise.               |
-| `reservations.guest.takenShown`   | Занятые желания отмечены.                                                             | Taken wishes are marked.                                                          |
-| `reservations.guest.name`         | Ваше имя                                                                              | Your name                                                                         |
-| `reservations.guest.nameNotice`   | Имя увидят администраторы семьи с доступом к вишлисту и управляющий детским профилем. | Your name is visible to family admins with access and to a child profile manager. |
-| `reservations.guest.close`        | Закрыть                                                                               | Close                                                                             |
-| `reservations.guest.linkLabel`    | Личная ссылка брони                                                                   | Your reservation link                                                             |
-| `reservations.guest.linkHint`     | Сохраните ссылку: по ней можно отменить бронь с любого устройства.                    | Save this link: it lets you cancel from any device.                               |
-| `reservations.guest.showLink`     | Показать личную ссылку                                                                | Show reservation link                                                             |
-| `reservations.guest.browserList`  | Мои брони в этом браузере                                                             | My reservations in this browser                                                   |
-| `reservations.link.title`         | Ваша бронь                                                                            | Your reservation                                                                  |
-| `reservations.link.notFound`      | Брони нет. Она отменена или ссылка неверна.                                           | No reservation. It was cancelled or the link is invalid.                          |
-| `reservations.link.cancelled`     | Бронь отменена.                                                                       | Reservation cancelled.                                                            |
-| `errors.wishAlreadyReserved`      | Желание уже занято.                                                                   | This wish is already taken.                                                       |
+| Ключ                                  | ru                                                                                    | en                                                                                |
+| ------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `reservations.reserve`                | Забронировать                                                                         | Reserve                                                                           |
+| `reservations.reserveLabel`           | Забронировать: {{title}}                                                              | Reserve: {{title}}                                                                |
+| `reservations.cancel`                 | Отменить                                                                              | Cancel                                                                            |
+| `reservations.cancelLabel`            | Отменить бронь: {{title}}                                                             | Cancel reservation: {{title}}                                                     |
+| `reservations.mine`                   | Вы забронировали                                                                      | Reserved by you                                                                   |
+| `reservations.taken`                  | Занято                                                                                | Taken                                                                             |
+| `reservations.takenBy`                | Занято:                                                                               | Taken:                                                                            |
+| `reservations.guestLabel`             | гость                                                                                 | guest                                                                             |
+| `reservations.wishUnavailable`        | Желание недоступно.                                                                   | This wish is unavailable.                                                         |
+| `reservations.loadError`              | Не удалось загрузить брони.                                                           | Could not load reservations.                                                      |
+| `reservations.retry`                  | Повторить                                                                             | Retry                                                                             |
+| `reservations.confirm.title`          | Отменить бронь?                                                                       | Cancel the reservation?                                                           |
+| `reservations.confirm.text`           | Желание снова станет свободным.                                                       | The wish will become available again.                                             |
+| `reservations.confirm.guestText`      | Бронь гостя будет снята. Гость увидит, что брони больше нет.                          | The guest’s reservation will be removed. The guest will see it is gone.           |
+| `reservations.confirm.submit`         | Отменить бронь                                                                        | Cancel reservation                                                                |
+| `reservations.confirm.back`           | Не отменять                                                                           | Keep it                                                                           |
+| `reservations.my.title`               | Мои брони                                                                             | My reservations                                                                   |
+| `reservations.my.empty`               | У вас нет броней.                                                                     | You have no reservations.                                                         |
+| `reservations.my.loadMore`            | Показать ещё                                                                          | Show more                                                                         |
+| `reservations.reservedAt`             | Забронировано: {{date}}                                                               | Reserved: {{date}}                                                                |
+| `reservations.mark.changed`           | изменено                                                                              | changed                                                                           |
+| `reservations.mark.unavailable`       | недоступно                                                                            | unavailable                                                                       |
+| `reservations.mark.deleted`           | удалено                                                                               | deleted                                                                           |
+| `reservations.guest.showTaken`        | Показать занятые                                                                      | Show taken wishes                                                                 |
+| `reservations.guest.ownerWarning`     | Если это ваш вишлист, не нажимайте: показ раскроет сюрприз.                           | If this is your wishlist, do not press: it will spoil the surprise.               |
+| `reservations.guest.takenShown`       | Занятые желания отмечены.                                                             | Taken wishes are marked.                                                          |
+| `reservations.guest.name`             | Ваше имя                                                                              | Your name                                                                         |
+| `reservations.guest.nameNotice`       | Имя увидят администраторы семьи с доступом к вишлисту и управляющий детским профилем. | Your name is visible to family admins with access and to a child profile manager. |
+| `reservations.guest.close`            | Закрыть                                                                               | Close                                                                             |
+| `reservations.guest.linkLabel`        | Личная ссылка брони                                                                   | Your reservation link                                                             |
+| `reservations.guest.linkHint`         | Сохраните ссылку: по ней можно отменить бронь с любого устройства.                    | Save this link: it lets you cancel from any device.                               |
+| `reservations.guest.showLink`         | Показать личную ссылку                                                                | Show reservation link                                                             |
+| `reservations.guest.browserList`      | Мои брони в этом браузере                                                             | My reservations in this browser                                                   |
+| `reservations.guest.browserListEmpty` | В этом браузере броней нет.                                                           | No reservations in this browser.                                                  |
+| `reservations.link.title`             | Ваша бронь                                                                            | Your reservation                                                                  |
+| `reservations.link.notFound`          | Брони нет. Она отменена или ссылка неверна.                                           | No reservation. It was cancelled or the link is invalid.                          |
+| `reservations.link.cancelled`         | Бронь отменена.                                                                       | Reservation cancelled.                                                            |
+| `errors.wishAlreadyReserved`          | Желание уже занято.                                                                   | This wish is already taken.                                                       |
+
+`reservations.takenBy`: после текста — имя в `<bdi>`, у гостя затем `reservations.guestLabel`. Тело диалога отмены: название желания, у гостевой брони — имя с меткой, затем текст.
 
 Набор ключей в локалях одинаков: этого требует `i18n/index.test.ts`.
