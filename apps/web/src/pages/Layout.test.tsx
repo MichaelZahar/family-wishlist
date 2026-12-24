@@ -920,7 +920,9 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
     '/wishlists',
     '/events',
     '/settings',
+    '/invitations',
     '/shared',
+    '/shared/00000000-0000-4000-8000-0000000000f1',
     `/profiles/${CHILD.id}/wishes`,
   ])('F15 T018 US1.1, FR-017: счётчик на %s; один запрос RM-1 без X-Profile-Id', async (route) => {
     const { fetchMock } = renderApp(route, remindersHandler(...makeReminders(2)));

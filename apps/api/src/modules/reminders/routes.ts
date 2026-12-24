@@ -16,9 +16,8 @@ import { createReminderRepository } from './repository.js';
 
 // Напоминания: specs/008-event-reminders/contracts/api.md, RM-1, RM-2. Порядок (R-6, C19):
 // Origin (плагин) → схема query или тела → лимит (только RM-2, preHandler) → requireActor →
-// assertCan → recipientOf → формат :eventId (isUuid, иначе 404) → репозиторий. X-Profile-Id не читается: напоминания —
-// всегда вошедшего взрослого.
-// Формат :eventId проверяет обработчик после assertCan (C19), не схема.
+// assertCan → recipientOf → формат :eventId (isUuid в обработчике, не схема; иначе 404) →
+// репозиторий. X-Profile-Id не читается: напоминания — всегда вошедшего взрослого.
 const reminderParamsSchema = z.object({ eventId: z.string() });
 
 // RM-2: 60 скрытий в минуту на пользователя, без сессии — на адрес клиента (FR-036, R-8).

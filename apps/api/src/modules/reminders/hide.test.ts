@@ -359,6 +359,9 @@ describe('F15 T042 RM-2: скрытие напоминания', () => {
       expect(await hiddenKeys(ctx)).toEqual([key(fixture, event, 14)]);
       expect(await shownIds(cookies.recipient, DAY_14)).toEqual([]);
       expect(await shownIds(cookies.recipient, DAY_3)).toEqual([event.id]);
+      // Контроль к 404: то же тело после возврата доступа — 204.
+      expectHidden(await hide(ctx, event.id, shown(DAY_3, EVENT_DATE), options));
+      expect(await shownIds(cookies.recipient, DAY_3)).toEqual([]);
     });
   });
 

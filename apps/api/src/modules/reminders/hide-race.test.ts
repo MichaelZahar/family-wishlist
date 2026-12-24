@@ -5,12 +5,15 @@ import { LOCK_STATEMENT_TIMEOUT, LOCK_TIMEOUT } from '../../db/lock-limits.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
+  createChildProfile,
   createFamily,
   resetDb,
   sessionCookie,
+  shareWishlist,
   type TestEvent,
   type TestFamily,
   type TestUser,
+  type TestWishlist,
 } from '../../test/factories.js';
 import { removeMember, send } from '../../test/family-requests.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
@@ -26,7 +29,8 @@ import {
 import { sessionSettings, withSettingsProbe } from '../../test/settings-probe.js';
 import { pauseTransaction, type TxGate, waitForLockWaitOrSettle } from '../../test/tx-gate.js';
 
-// F15 T045, гонки RM-2 с удалением события (EV-5), получателя и владельца (E-12) и предел ожидания.
+// F15 T045, гонки RM-2 с удалением события (EV-5), получателя и владельца (E-12), детского профиля —
+// владельца события (CH-5), со сменой управляющего (CH-4) и предел ожидания.
 // Источник: specs/008-event-reminders/tasks.md T045; spec.md FR-024, FR-027; research.md R-5, R-13;
 // contracts/api.md, «Уточнения»; находка S-2; P-23. RM-2 держит `FOR KEY SHARE` события и профиля
 // получателя: удаление ждёт COMMIT и каскадом убирает строку, либо RM-2 ждёт удаление и отвечает 404.
@@ -46,7 +50,10 @@ type Setup = {
   family: TestFamily;
   owner: TestUser;
   recipient: TestUser;
+  // Владелец события: `owner` или детский профиль под его управлением.
+  eventOwnerId: string;
   event: TestEvent;
+  list: TestWishlist;
   cookies: { admin: string; owner: string; recipient: string };
 };
 
@@ -77,13 +84,15 @@ describe('F15 T045 RM-2: гонки и предел ожидания (S-2, R-5)'
     await ctx.close();
   });
 
-  async function setup(): Promise<Setup> {
+  async function setup(eventOwner: 'adult' | 'child' = 'adult'): Promise<Setup> {
     const { family, admin } = await createFamily(ctx);
     const owner = await addMember(ctx, family);
     const recipient = await addMember(ctx, family);
-    const { event } = await createOpenedEvent(ctx, {
+    const { profileId: eventOwnerId } =
+      eventOwner === 'child' ? await createChildProfile(ctx, family, owner) : owner;
+    const { event, list } = await createOpenedEvent(ctx, {
       family,
-      ownerProfileId: owner.profileId,
+      ownerProfileId: eventOwnerId,
       recipients: [recipient],
       date: EVENT_DATE,
     });
@@ -92,7 +101,9 @@ describe('F15 T045 RM-2: гонки и предел ожидания (S-2, R-5)'
       family,
       owner,
       recipient,
+      eventOwnerId,
       event,
+      list,
       cookies: {
         admin: await sessionCookie(ctx, admin),
         owner: await sessionCookie(ctx, owner),
@@ -125,7 +136,22 @@ describe('F15 T045 RM-2: гонки и предел ожидания (S-2, R-5)'
       removeMember(ctx, s.recipient.profileId, { cookie: s.cookies.admin }),
     'E-12 владельца': (s: Setup) =>
       removeMember(ctx, s.owner.profileId, { cookie: s.cookies.admin }),
+    'CH-5 детского профиля — владельца': (s: Setup) =>
+      send(ctx, 'DELETE', `/api/family/children/${s.eventOwnerId}`, undefined, {
+        cookie: s.cookies.admin,
+      }),
   };
+
+  // CH-4: управляющим ребёнка — владельца события — становится получатель.
+  function makeRecipientManager(s: Setup): Promise<TestResponse> {
+    return send(
+      ctx,
+      'PUT',
+      `/api/family/children/${s.eventOwnerId}/manager`,
+      { managerProfileId: s.recipient.profileId },
+      { cookie: s.cookies.admin },
+    );
+  }
 
   // Запрос останавливается в точке `gate` раньше ответа.
   async function expectPaused(current: TxGate, pending: Promise<TestResponse>): Promise<void> {
@@ -136,10 +162,15 @@ describe('F15 T045 RM-2: гонки и предел ожидания (S-2, R-5)'
     expect(reached, 'транзакция не дошла до точки паузы').toBe('paused');
   }
 
-  it.each(['EV-5 события', 'E-12 получателя', 'E-12 владельца'] as const)(
+  it.each([
+    ['EV-5 события', 'adult'],
+    ['E-12 получателя', 'adult'],
+    ['E-12 владельца', 'adult'],
+    ['CH-5 детского профиля — владельца', 'child'],
+  ] as const)(
     'F15 T045 S-2, R-5, FR-024: RM-2 перед вставкой держит блокировку → %s ждёт; после COMMIT — 204 и 204, каскад удалил строку',
-    async (name) => {
-      const s = await setup();
+    async (name, eventOwner) => {
+      const s = await setup(eventOwner);
       gate = pauseTransaction(ctx.db, { at: 'first-query', match: HIDE_INSERT });
 
       const hiding = hideShown(s);
@@ -185,11 +216,15 @@ describe('F15 T045 RM-2: гонки и предел ожидания (S-2, R-5)'
     TEST_TIMEOUT,
   );
 
-  it.each(['E-12 получателя', 'E-12 владельца'] as const)(
+  it.each([
+    ['E-12 получателя', 'adult', /^delete from "user"/i],
+    ['E-12 владельца', 'adult', /^delete from "user"/i],
+    ['CH-5 детского профиля — владельца', 'child', /^delete from "profile"/i],
+  ] as const)(
     'F15 T045 S-2, R-5, FR-027: %s держит блокировки до COMMIT → RM-2 ждёт; после COMMIT — 404 NOT_FOUND, строки нет',
-    async (name) => {
-      const s = await setup();
-      gate = pauseTransaction(ctx.db, { at: 'commit', match: /^delete from "user"/i });
+    async (name, eventOwner, match) => {
+      const s = await setup(eventOwner);
+      gate = pauseTransaction(ctx.db, { at: 'commit', match });
 
       const deletion = DELETIONS[name](s);
       let hiding: Promise<TestResponse> | undefined;
@@ -310,6 +345,89 @@ describe('F15 T045 RM-2: гонки и предел ожидания (S-2, R-5)'
         } finally {
           gate.release();
           await Promise.allSettled([hiding, moving]);
+        }
+      },
+      TEST_TIMEOUT,
+    );
+  });
+
+  describe('CH-4 и RM-2 друг друга не ждут (R-5, D-25)', () => {
+    // Получатель стал управляющим: его доступ удалён, напоминания нет, RM-2 — 404 (FR-026, FR-027).
+    // Прежнее скрытие остаётся: R-5, «EV-4 или L-13 завершились между чтением и вставкой».
+    // Контроль к 404 — другой получатель: то же тело → 204.
+    async function expectManagerWithoutReminder(s: Setup, second: TestUser): Promise<void> {
+      expect(await remindersAt(ctx, s.cookies.recipient, TODAY)).toEqual([]);
+      const before = await dbSnapshot(ctx.db);
+      expectEnvelope(await hideShown(s), 404, 'NOT_FOUND');
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+      expect(await hiddenKeys(ctx)).toMatchObject([
+        { eventId: s.event.id, recipientProfileId: s.recipient.profileId, offsetDays: 14 },
+      ]);
+
+      const cookie = await sessionCookie(ctx, second);
+      const control = await hide(ctx, s.event.id, shown(TODAY, EVENT_DATE), { cookie });
+      expect(control.statusCode, control.body).toBe(204);
+    }
+
+    async function setupChild(): Promise<{ s: Setup; second: TestUser }> {
+      const s = await setup('child');
+      const second = await addMember(ctx, s.family);
+      await shareWishlist(ctx, {
+        family: s.family,
+        wishlistId: s.list.id,
+        profileId: second.profileId,
+      });
+
+      return { s, second };
+    }
+
+    it(
+      'F15 T045 R-5, D-25, FR-026, FR-027: CH-4 на получателя держит блокировки до COMMIT → RM-2 не ждёт: 204; после COMMIT напоминания у нового управляющего нет, RM-2 — 404',
+      async () => {
+        const { s, second } = await setupChild();
+        gate = pauseTransaction(ctx.db, { at: 'commit', match: /^delete from "wishlist_share"/i });
+
+        const changing = makeRecipientManager(s);
+        let hiding: Promise<TestResponse> | undefined;
+        try {
+          await expectPaused(gate, changing);
+
+          hiding = hideShown(s);
+          expect(await waitForLockWaitOrSettle(ctx.db, hiding)).toBe('settled');
+          expect((await hiding).statusCode).toBe(204);
+          gate.release();
+
+          expect((await changing).statusCode).toBe(200);
+          await expectManagerWithoutReminder(s, second);
+        } finally {
+          gate.release();
+          await Promise.allSettled([changing, hiding]);
+        }
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
+      'F15 T045 R-5, D-25, FR-026, FR-027: RM-2 перед вставкой держит FOR KEY SHARE → CH-4 на получателя не ждёт: 200; RM-2 — 204, повтор — 404, напоминания у нового управляющего нет',
+      async () => {
+        const { s, second } = await setupChild();
+        gate = pauseTransaction(ctx.db, { at: 'first-query', match: HIDE_INSERT });
+
+        const hiding = hideShown(s);
+        let changing: Promise<TestResponse> | undefined;
+        try {
+          await expectPaused(gate, hiding);
+
+          changing = makeRecipientManager(s);
+          expect(await waitForLockWaitOrSettle(ctx.db, changing)).toBe('settled');
+          expect((await changing).statusCode).toBe(200);
+          gate.release();
+
+          expect((await hiding).statusCode).toBe(204);
+          await expectManagerWithoutReminder(s, second);
+        } finally {
+          gate.release();
+          await Promise.allSettled([hiding, changing]);
         }
       },
       TEST_TIMEOUT,

@@ -3,15 +3,21 @@ import type * as FastifyModule from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestApp, type TestApp } from '../../test/app.js';
-import { addMember, createFamily, resetDb, sessionCookie } from '../../test/factories.js';
-import { get } from '../../test/family-requests.js';
+import {
+  addMember,
+  createFamily,
+  createWishlist,
+  resetDb,
+  sessionCookie,
+} from '../../test/factories.js';
+import { get, send } from '../../test/family-requests.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 import { createOpenedEvent, hiddenKeys, hide, shown } from '../../test/reminder-requests.js';
 import { listRoutes, routeKey } from '../../test/routes.js';
 
 // F15 T044, лимит RM-2 — 60 в минуту на пользователя. Источник: specs/008-event-reminders/tasks.md
-// T044; spec.md FR-033, FR-036; contracts/api.md, «Порядок отказов», «Уточнения»; research.md R-8;
+// T044; spec.md FR-027, FR-033, FR-036; contracts/api.md, «Порядок отказов», «Уточнения»; research.md R-8;
 // находка S-1; docs/nfr.md, раздел 2, N-SEC-07. Порядок отказов проверяется по соседним парам;
 // `401` → `403 FORBIDDEN` → `404` — `forbidden.test.ts` (там `assertCan` подменён).
 
@@ -38,6 +44,7 @@ const BODY_14 = shown('2027-02-14', EVENT_DATE);
 // Срок 3 дня: его скрытие создало бы новую строку.
 const BODY_3 = shown('2027-02-25', EVENT_DATE);
 const INVALID_BODY = { today: 'x' };
+const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
 
 function expectRateLimited(response: TestResponse): void {
   expectEnvelope(response, 429, 'RATE_LIMITED');
@@ -76,6 +83,9 @@ describe(
       });
 
       return {
+        family,
+        owner,
+        recipient,
         eventId: event.id,
         cookie: await sessionCookie(ctx, recipient),
         secondCookie: await sessionCookie(ctx, second),
@@ -153,6 +163,42 @@ describe(
       await exhaust(eventId, cookie);
 
       expectRateLimited(await hide(ctx, eventId, BODY_14, { cookie, ip: IP }));
+    });
+
+    it('F15 T044 FR-027, FR-036, R-8: ответы 404 расходуют лимит — 60 запросов к событию другой семьи, без основания, несуществующему и с не-UUID → 404; 61-й к доступному событию → 429, строки нет', async () => {
+      const { family, owner, eventId, cookie } = await setup();
+      const other = await setup();
+      const { event: closed } = await createOpenedEvent(ctx, {
+        family,
+        ownerProfileId: owner.profileId,
+        recipients: [],
+        date: EVENT_DATE,
+      });
+      const targets = [other.eventId, closed.id, UNKNOWN_ID, 'not-a-uuid'];
+      const before = await dbSnapshot(ctx.db);
+
+      for (let attempt = 0; attempt < LIMIT; attempt += 1) {
+        const target = targets[attempt % targets.length] ?? UNKNOWN_ID;
+        expectEnvelope(await hide(ctx, target, BODY_14, { cookie, ip: IP }), 404, 'NOT_FOUND');
+      }
+
+      expectRateLimited(await hide(ctx, eventId, BODY_14, { cookie, ip: IP }));
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it('F15 T044 R-8, FR-036: хранилища раздельные — при исчерпанном лимите RM-2 выпуск ссылки L-14 тем же пользователем с того же адреса → 201', async () => {
+      const { family, recipient, eventId, cookie } = await setup();
+      const list = await createWishlist(ctx, { family, profileId: recipient.profileId });
+      await exhaust(eventId, cookie);
+      expectRateLimited(await hide(ctx, eventId, BODY_14, { cookie, ip: IP }));
+
+      const link = await send(ctx, 'POST', `/api/wishlists/${list.id}/link`, undefined, {
+        cookie,
+        ip: IP,
+      });
+
+      // Тело ответа содержит токен: в сообщение проверки не выводится (C14).
+      expect(link.statusCode).toBe(201);
     });
 
     it('F15 T044 R-8, RK-4: RM-1 не ограничен — при исчерпанном лимите RM-2 61 запрос RM-1 → 200', async () => {
