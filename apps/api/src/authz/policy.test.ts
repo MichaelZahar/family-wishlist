@@ -387,7 +387,7 @@ const F5_CELLS: SubjectCell[] = F5_ROWS.flatMap(({ row, action, allowed }) =>
   })),
 );
 
-// Все ключи Action F1–F5 и F7. Record<Action, true> не даёт пропустить действие: новое действие без
+// Все ключи Action F1–F5, F7, F8 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
 // строки здесь — ошибка tsc.
 const ALL_ACTIONS: Record<Action, true> = {
   'member.list': true,
@@ -413,6 +413,9 @@ const ALL_ACTIONS: Record<Action, true> = {
   'childProfile.rename': true,
   'childProfile.changeManager': true,
   'childProfile.delete': true,
+  // F15 T007: specs/008-event-reminders/research.md, R-6.
+  'reminder.view': true,
+  'reminder.hide': true,
 };
 
 function expectForbidden(run: () => void): void {
@@ -461,7 +464,7 @@ describe('F5 T012 N-SEC-01 матрица прав «Вишлисты», «Пу�
   });
 });
 
-describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5, F7 и F8, кроме wishlist.view, запрещено', () => {
+describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5, F7, F8 и F15, кроме wishlist.view, запрещено', () => {
   const actions = Object.keys(ALL_ACTIONS) as Action[];
 
   it.each(actions.filter((action) => action !== 'wishlist.view'))(
@@ -476,8 +479,8 @@ describe('F5 T012 R-2 столбец «Гость»: каждое действи
     expect(actions.filter((action) => can(guestSubject(), action))).toEqual(['wishlist.view']);
   });
 
-  it('F5 T012, F8 T008 N-SEC-01: перебор — 22 действия F1–F5, F7 и 5 действий childProfile.* F8', () => {
-    expect(actions).toHaveLength(22);
+  it('F5 T012, F8 T008, F15 T007 N-SEC-01: перебор — 24 действия F1–F5, F7, F8 и F15', () => {
+    expect(actions).toHaveLength(24);
   });
 });
 
@@ -715,4 +718,53 @@ describe('F8 T008 R-3: ownPool и ownProfile удалены (зеленеет в
     expect(keys).not.toContain('ownPool');
     expect(keys).not.toContain('ownProfile');
   });
+});
+
+// F15 T007: docs/permissions.md, «События и напоминания», строки напоминаний
+// (specs/008-event-reminders/research.md, R-6; FR-025, FR-032). «Только если вишлист открыт ему»,
+// «Управляющий» ❌ и «Член семьи» ❌ — область recipientOf и WishlistShare, проверяются в тестах API.
+
+const REMINDER_ROWS: { row: string; action: Action; allowed: Record<SubjectKind, boolean> }[] = [
+  {
+    row: 'Получать напоминание (R-EVT-01)',
+    action: 'reminder.view',
+    allowed: { member: true, admin: true, guest: false },
+  },
+  {
+    row: 'Скрыть своё напоминание (R-EVT-04)',
+    action: 'reminder.hide',
+    allowed: { member: true, admin: true, guest: false },
+  },
+];
+
+const REMINDER_CELLS: SubjectCell[] = REMINDER_ROWS.flatMap(({ row, action, allowed }) =>
+  (['member', 'admin', 'guest'] as const).map((subject) => ({
+    row,
+    action,
+    subject,
+    allowed: allowed[subject],
+  })),
+);
+
+describe('F15 T007 N-SEC-01 матрица прав «События и напоминания»: напоминания', () => {
+  it.each(REMINDER_CELLS)(
+    'F15 T007 R-6 FR-025 FR-032 «$row» ($action), $subject → can = $allowed',
+    ({ action, subject, allowed }) => {
+      expect(can(subjectOf(subject), action)).toBe(allowed);
+    },
+  );
+
+  it.each(REMINDER_CELLS.filter((cell) => cell.allowed))(
+    'F15 T007 R-6 FR-032 «$row» ($action), $subject → assertCan не бросает',
+    ({ action, subject }) => {
+      expect(() => assertCan(subjectOf(subject), action)).not.toThrow();
+    },
+  );
+
+  it.each(REMINDER_CELLS.filter((cell) => !cell.allowed))(
+    'F15 T007 R-6 FR-025 «Гость» ❌ «$row» ($action), $subject → assertCan бросает AppError FORBIDDEN',
+    ({ action, subject }) => {
+      expectForbidden(() => assertCan(subjectOf(subject), action));
+    },
+  );
 });

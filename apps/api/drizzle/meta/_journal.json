@@ -64,6 +64,20 @@
       "when": 1797953306011,
       "tag": "0008_unknown_magma",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798110318759,
+      "tag": "0009_messy_boomer",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798110330360,
+      "tag": "0010_lively_hemingway",
+      "breakpoints": true
     }
   ]
 }

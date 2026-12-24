@@ -34,7 +34,9 @@ export type Action =
   | 'event.edit'
   | 'wishlistAccess.view'
   | 'wishlistShare.edit'
-  | 'shareLink.edit';
+  | 'shareLink.edit'
+  | 'reminder.view'
+  | 'reminder.hide';
 
 declare const guestBrand: unique symbol;
 
@@ -93,6 +95,11 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   'wishlistAccess.view': ['member', 'admin'],
   'wishlistShare.edit': ['member', 'admin'],
   'shareLink.edit': ['member', 'admin'],
+  // docs/permissions.md, «События и напоминания»: «Получать напоминание», «Скрыть своё напоминание»
+  // (specs/008-event-reminders/research.md, R-6). «Только если вишлист открыт ему» — область
+  // recipientOf, не право.
+  'reminder.view': ['member', 'admin'],
+  'reminder.hide': ['member', 'admin'],
 };
 
 export function can(subject: Subject, action: Action): boolean {

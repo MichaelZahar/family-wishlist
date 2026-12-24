@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  check,
+  date,
+  index,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 import { organization } from './auth.js';
 import { profile } from './profile.js';
@@ -36,6 +46,9 @@ export const event = pgTable(
       table.createdAt.desc().nullsFirst(),
       table.id.desc().nullsFirst(),
     ),
+    // F15, FR-024, D-01: цель составного FK hidden_reminder_event_family_fk
+    // (specs/008-event-reminders/data-model.md, «event»).
+    unique('event_id_family_uidx').on(table.id, table.familyId),
     // FR-031, R-9.
     check('event_type_check', sql`${table.type} IN ('birthday', 'anniversary', 'custom')`),
     // FR-031.
