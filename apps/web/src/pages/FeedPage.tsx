@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-import { useFeed, useMarkFeedViewed } from '../api/feed';
+import { mergeFeedEntries, useFeed, useMarkFeedViewed } from '../api/feed';
 import { FeedEntryRow } from '../components/FeedEntryRow';
 import { errorMessageKey } from '../i18n/error-message';
 
@@ -11,7 +11,7 @@ import { errorMessageKey } from '../i18n/error-message';
 export function FeedPage() {
   const { t } = useTranslation();
   const query = useFeed();
-  const entries = query.data?.pages.flatMap((page) => page.entries) ?? [];
+  const entries = mergeFeedEntries(query.data?.pages);
   // `viewedAt` — только первой страницы: до следующих FD-3 уже сдвинул отметку (R-14).
   const firstPage = query.data?.pages[0];
   const viewedAt = firstPage?.viewedAt ?? null;

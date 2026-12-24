@@ -538,7 +538,8 @@ body {
   font-size: 1rem;
 }
 
-/* F15: блок напоминаний на «Открытые мне»; несколько ссылок на вишлисты переносятся (N-UX-01). */
+/* F15: блок напоминаний на «Открытые мне»; здесь и в записи ленты F14 несколько
+   ссылок на вишлисты переносятся (N-UX-01). */
 .reminders {
   margin-bottom: 1.5rem;
 }
@@ -547,14 +548,16 @@ body {
   font-weight: 700;
 }
 
-.reminder-wishlists {
+.reminder-wishlists,
+.feed-wishlists {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 1rem;
   min-width: 0;
 }
 
-.reminder-wishlists a {
+.reminder-wishlists a,
+.feed-wishlists a {
   min-width: 0;
 }
 
@@ -582,6 +585,13 @@ body {
 /* F14: запись ленты — текст, вишлист, владелец, время (specs/009-updates-feed/research.md, R-15). */
 .feed-entry {
   gap: 0.25rem;
+}
+
+/* F14: названия пакетного добавления. Длинные переносятся внутри пункта (N-UX-01). */
+.feed-titles {
+  min-width: 0;
+  margin: 0;
+  padding-left: 1.25rem;
 }
 
 /* F14: пометка «Новое» — текст, цвет только дополняет (FR-026). */

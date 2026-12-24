@@ -10,8 +10,6 @@ import { OwnerName } from './OwnerName';
 // текстом, а не только цветом (FR-026).
 export function FeedEntryRow({ entry, isNew = false }: { entry: FeedEntry; isNew?: boolean }) {
   const { t } = useTranslation();
-  // «Открыт вишлист» и «добавлено» — об одном вишлисте; несколько ссылок добавляет US5 (T077).
-  const [wishlist] = entry.wishlists;
 
   return (
     <li className="item-row">
@@ -20,17 +18,41 @@ export function FeedEntryRow({ entry, isNew = false }: { entry: FeedEntry; isNew
         <p className="item-line">
           <FeedEntryText entry={entry} />
         </p>
-        {wishlist && (
-          <Link to={`/shared/${encodeURIComponent(wishlist.id)}`} className="wish-title">
-            <bdi>{wishlist.title}</bdi>
-          </Link>
+        {entry.type === 'wish_added' && entry.wishCount > 1 && (
+          <AddedTitles titles={entry.wishTitles} />
         )}
+        {/* Порядок — порядок ответа: открытые последними первыми (FR-037). */}
+        <div className="feed-wishlists">
+          {entry.wishlists.map((wishlist) => (
+            <Link
+              key={wishlist.id}
+              to={`/shared/${encodeURIComponent(wishlist.id)}`}
+              className="wish-title"
+            >
+              <bdi>{wishlist.title}</bdi>
+            </Link>
+          ))}
+        </div>
         <OwnerName name={entry.ownerDisplayName} />
         <p className="item-line">
           <DateTime value={entry.time} />
         </p>
       </div>
     </li>
+  );
+}
+
+// Первые три названия пакетного добавления (FR-035) — списком: в самих названиях бывают запятые, а
+// длинные переносятся на узком экране. Ключ — место: названия могут совпадать.
+function AddedTitles({ titles }: { titles: readonly string[] }) {
+  return (
+    <ul className="feed-titles">
+      {titles.map((title, index) => (
+        <li key={index}>
+          <bdi>{title}</bdi>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -46,6 +68,8 @@ function FeedEntryText({ entry }: { entry: FeedEntry }) {
 
   switch (entry.type) {
     case 'wish_added':
+      // По числу, а не по форме `_one`: в `ru` она есть и у 21.
+      if (entry.wishCount > 1) return t('feed.added', { count: entry.wishCount });
       return (
         <Trans
           i18nKey="feed.addedOne"

@@ -1,6 +1,6 @@
 import { WISH_FIELDS, type FeedEntry } from '@family-wishlist/shared';
 import { screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '../i18n';
 import { makeAddedEntry, makeOpenedEntry, makeRemovedEntry, makeUpdatedEntry } from '../test/feed';
@@ -225,6 +225,229 @@ describe('F14 T070 FeedEntryRow: wishlist_opened', () => {
       expect(within(row).getByText(OPENED_TEXT.ru)).toBeDefined();
       expectBidiIsolated(`${value} вишлист`, row);
       expectBidiIsolated(`${value} владелец`, row);
+      expect(row.querySelector('b')).toBeNull();
+    },
+  );
+});
+
+// F14 T076 · пакетное добавление и несколько вишлистов (US5.5, US5.7; spec.md FR-008, FR-035…FR-037,
+// FR-042, FR-043; contracts/api.md, «Типы», «Ключи i18n»; research.md, R-15).
+//
+// Ожидания (реализует T077): `wishCount` 1 — `feed.addedOne`, больше — `feed.added` с `count`; каждое
+// из `wishTitles` — в своём `<bdi>` вне строки перевода; каждый из `wishlists` — своя ссылка.
+// Разметку вокруг названий (список или строка через запятую) тест не задаёт.
+describe('F14 T076 FeedEntryRow: несколько желаний и вишлистов', () => {
+  const TITLES = ['Атлас мира', 'Гамак', 'Настольная игра'];
+  // Порядок ответа — не по названию и не по `id`.
+  const WISHLISTS = [
+    { id: '00000000-0000-4000-8000-000000001443', title: 'Дача' },
+    { id: '00000000-0000-4000-8000-000000001441', title: 'Книги' },
+    { id: '00000000-0000-4000-8000-000000001442', title: 'Ёлка' },
+  ];
+  const LANGUAGES = ['ru', 'en'] as const;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // В записи может быть вложенный список названий: строка берётся по месту, а не по роли.
+  function renderEntry(entry: FeedEntry): HTMLElement {
+    const { container } = renderWithProviders(
+      <ul>
+        <FeedEntryRow entry={entry} />
+      </ul>,
+    );
+    const row = container.querySelector<HTMLElement>('ul > li');
+    if (!row) throw new Error('Записи нет');
+    return row;
+  }
+
+  // Названия желаний по порядку: `<bdi>` вне ссылок, кроме имени владельца.
+  function shownTitles(row: HTMLElement, ownerName: string): HTMLElement[] {
+    return Array.from(row.querySelectorAll<HTMLElement>('bdi')).filter(
+      (element) => !element.closest('a') && element.textContent !== ownerName,
+    );
+  }
+
+  function textsOf(elements: readonly HTMLElement[]): string[] {
+    return elements.map((element) => element.textContent);
+  }
+
+  function linksOf(row: HTMLElement): (readonly [string | null, string])[] {
+    return within(row)
+      .getAllByRole('link')
+      .map((link) => [link.getAttribute('href'), link.textContent.trim()] as const);
+  }
+
+  // Соседние названия в одном элементе разделены текстом: иначе скринридер читает их слитно.
+  function expectSeparated(titles: readonly HTMLElement[]) {
+    titles.slice(1).forEach((title, index) => {
+      const previous = titles[index];
+      if (previous?.parentElement !== title.parentElement) return;
+      let between = '';
+      for (let node = previous?.nextSibling; node && node !== title; node = node.nextSibling) {
+        between += node.textContent ?? '';
+      }
+      expect(between.trim(), `«${title.textContent}» слито с предыдущим`).not.toBe('');
+    });
+  }
+
+  it.each<[Language, number, string]>([
+    ['ru', 3, 'Добавлено 3 желания'],
+    ['ru', 12, 'Добавлено 12 желаний'],
+    // Форма `_one` при 21: число, а не название одного желания.
+    ['ru', 21, 'Добавлено 21 желание'],
+    ['ru', 22, 'Добавлено 22 желания'],
+    ['en', 3, '3 wishes added'],
+    ['en', 12, '12 wishes added'],
+    ['en', 21, '21 wishes added'],
+  ])(
+    'F14 T076 US5.5, FR-035, FR-042: %s, %i — «%s» и первые три названия в порядке ответа, каждое в <bdi>',
+    async (language, wishCount, expected) => {
+      await i18n.changeLanguage(language);
+      const entry = makeAddedEntry({ wishCount, wishTitles: TITLES });
+      const row = renderEntry(entry);
+
+      expect(rowText(row)).toContain(expected);
+      const titles = shownTitles(row, entry.ownerDisplayName);
+      expect(textsOf(titles)).toEqual(TITLES);
+      expectSeparated(titles);
+    },
+  );
+
+  it('F14 T076 FR-035, FR-036: два желания — число и оба названия', () => {
+    const entry = makeAddedEntry({ wishCount: 2, wishTitles: ['Гамак', 'Атлас мира'] });
+    const row = renderEntry(entry);
+
+    expect(rowText(row)).toContain('Добавлено 2 желания');
+    expect(textsOf(shownTitles(row, entry.ownerDisplayName))).toEqual(['Гамак', 'Атлас мира']);
+  });
+
+  it.each<[Language, string, RegExp]>([
+    ['ru', 'Добавлено: «Атлас мира»', /1 желание/],
+    ['en', 'Added: “Атлас мира”', /1 wish/],
+  ])(
+    'F14 T076 US5.5, FR-035: одно желание — его название без числа (%s)',
+    async (language, expected, count) => {
+      await i18n.changeLanguage(language);
+      const entry = makeAddedEntry({ wishCount: 1, wishTitles: ['Атлас мира'] });
+      const row = renderEntry(entry);
+
+      expect(rowText(row)).toContain(expected);
+      expect(rowText(row)).not.toMatch(count);
+      expect(textsOf(shownTitles(row, entry.ownerDisplayName))).toEqual(['Атлас мира']);
+    },
+  );
+
+  it('F14 T076 US5.5, FR-006, FR-008: 12 желаний — одна ссылка, на вишлист; владелец и время — по одному разу', () => {
+    const entry = makeAddedEntry({ wishCount: 12, wishTitles: TITLES });
+    const row = renderEntry(entry);
+
+    expect(textsOf(shownTitles(row, entry.ownerDisplayName))).toEqual(TITLES);
+    expect(linksOf(row)).toEqual([[`/shared/${entry.wishlists[0]?.id ?? ''}`, 'Книги']]);
+    expect(rowText(row).split(entry.ownerDisplayName)).toHaveLength(2);
+    expect(row.querySelectorAll('time')).toHaveLength(1);
+  });
+
+  it('F14 T076 FR-035: одинаковые названия двух желаний показаны оба, React о ключах не предупреждает', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const wishTitles = ['Гамак', 'Гамак', 'Атлас мира'];
+    const entry = makeAddedEntry({ wishCount: 3, wishTitles });
+    const row = renderEntry(entry);
+
+    expect(textsOf(shownTitles(row, entry.ownerDisplayName))).toEqual(wishTitles);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['иврит', 'אטלס העולם'],
+    ['U+202E', '\u202EАтлас'],
+    ['разметка', '<b>x</b>'],
+    ['закрывающий тег', '</bdi><a href="/login">x</a>'],
+    ['подстановка числа', '{{count}}'],
+    ['ключ', '$t(nav.feed)'],
+    ['сущности', '&lt;b&gt;x&amp;'],
+  ])(
+    'F14 T076 FR-043, R-15: пакетное добавление, %s — каждое название текстом в своём <bdi>, число цело',
+    (_title, value) => {
+      const wishTitles = [value, 'Гамак', `${value} 3`];
+      const entry = makeAddedEntry({ wishCount: 12, wishTitles });
+      const row = renderEntry(entry);
+
+      expect(rowText(row)).toContain('Добавлено 12 желаний');
+      expect(textsOf(shownTitles(row, entry.ownerDisplayName))).toEqual(wishTitles);
+      expect(row.querySelector('b')).toBeNull();
+      expect(row.querySelectorAll('a')).toHaveLength(1);
+    },
+  );
+
+  const MULTIPLE = [
+    [
+      'wish_updated',
+      makeUpdatedEntry({ wishlists: WISHLISTS }),
+      { ru: '«Настольная игра». Изменено: ссылка, цена', en: '“Настольная игра”. Changed: link' },
+    ],
+    [
+      'wish_removed',
+      makeRemovedEntry({ wishlists: WISHLISTS }),
+      {
+        ru: 'Желания «Гамак» больше нет в вишлисте',
+        en: '“Гамак” is no longer in the wishlist',
+      },
+    ],
+  ] as const;
+
+  it.each(
+    MULTIPLE.flatMap(([type, entry, expected]) =>
+      LANGUAGES.map((language) => [type, language, entry, expected[language]] as const),
+    ),
+  )(
+    'F14 T076 US5.7, FR-037: %s — ссылка на каждый вишлист в порядке ответа, доступное имя — название (%s)',
+    async (_type, language, entry, expected) => {
+      await i18n.changeLanguage(language);
+      const row = renderEntry(entry);
+
+      expect(linksOf(row)).toEqual(
+        WISHLISTS.map((wishlist) => [`/shared/${wishlist.id}`, wishlist.title]),
+      );
+      for (const { id, title } of WISHLISTS) {
+        const link = within(row).getByRole('link', { name: title });
+        expect(link.getAttribute('href')).toBe(`/shared/${id}`);
+        expectBidiIsolated(title, link);
+      }
+      // Запись одна: текст, владелец и время не повторяются по числу вишлистов.
+      expect(rowText(row).split(expected)).toHaveLength(2);
+      expect(rowText(row).split(entry.ownerDisplayName)).toHaveLength(2);
+      expect(row.querySelectorAll('time')).toHaveLength(1);
+    },
+  );
+
+  it('F14 T076 US5.7, FR-037: вишлисты с одинаковым названием — две ссылки на разные адреса', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const wishlists = WISHLISTS.slice(0, 2).map(({ id }) => ({ id, title: 'Книги' }));
+    const row = renderEntry(makeUpdatedEntry({ wishlists }));
+
+    expect(linksOf(row)).toEqual(wishlists.map(({ id, title }) => [`/shared/${id}`, title]));
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['иврит', 'אטלס העולם'],
+    ['U+202E', '\u202EАтлас'],
+    ['разметка', '<b>x</b>'],
+  ])(
+    'F14 T076 US5.7, FR-043: %s — название каждого вишлиста текстом в своём <bdi>',
+    (_title, value) => {
+      const titles = [`${value} 1`, 'Дача', `${value} 3`];
+      const wishlists = WISHLISTS.map(({ id }, index) => ({ id, title: titles[index] ?? '' }));
+      const row = renderEntry(makeRemovedEntry({ wishlists }));
+
+      expect(linksOf(row).map(([, title]) => title)).toEqual(titles);
+      for (const title of titles) expectBidiIsolated(title, row);
       expect(row.querySelector('b')).toBeNull();
     },
   );

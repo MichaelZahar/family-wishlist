@@ -2,6 +2,7 @@ import {
   feedCountResponseSchema,
   feedResponseSchema,
   type FeedCountResponse,
+  type FeedEntry,
   type FeedResponse,
   type FeedViewedInput,
 } from '@family-wishlist/shared';
@@ -25,6 +26,14 @@ import { feedCountQueryKey, feedListQueryKey, feedRootQueryKey } from './query-k
 async function fetchFeed(cursor: string | undefined): Promise<FeedResponse> {
   const query = cursor === undefined ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
   return feedResponseSchema.parse(await apiFetch<unknown>(`/api/feed${query}`));
+}
+
+// Повтор по `id` при склейке страниц: после частичного отзыва время записи меньше, и она приходит
+// ещё раз (R-8). Остаётся последнее вхождение на своём месте, как у `mergeSharedWishlists`.
+export function mergeFeedEntries(pages: readonly FeedResponse[] | undefined): FeedEntry[] {
+  const all = pages?.flatMap((page) => page.entries) ?? [];
+  const lastIndex = new Map(all.map((entry, index) => [entry.id, index]));
+  return all.filter((entry, index) => lastIndex.get(entry.id) === index);
 }
 
 // FD-1 по `nextCursor`; первая страница — без `cursor`. Открытая лента не меняется сама (FR-027):

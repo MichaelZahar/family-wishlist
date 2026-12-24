@@ -2,7 +2,7 @@ import type { FeedEntry } from '@family-wishlist/shared';
 import { focusManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Link, Route, Routes } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { meQueryKey, useMe } from '../auth/use-me';
 import i18n from '../i18n';
@@ -464,4 +464,149 @@ describe('F14 T062 FeedPage: новые записи', () => {
     await findEntry(REMOVED);
     expect(markedWishlists()).toEqual(['Книги']);
   });
+});
+
+// F14 T085 · длинная лента (US6.1, US6.2; spec.md FR-040, SC-008; research.md, R-8, R-14): страницы
+// по 50 и повтор записи по `id` — после частичного отзыва время записи уменьшается, и она приходит
+// второй раз. Показано последнее вхождение, на своём месте. Повтор убирает T090.
+describe('F14 T085 FeedPage: следующие страницы', () => {
+  // Время повтора: раньше REMOVED, как у записи второй страницы.
+  const REPEAT_TIME = '2027-02-10T08:00:00.000Z';
+  // UPDATED после отзыва одного из вишлистов: меньше полей, прежнее время. Вишлист — другой, чтобы
+  // отличить вхождения.
+  const REPEATED = makeUpdatedEntry({
+    time: REPEAT_TIME,
+    wishlists: [{ id: '00000000-0000-4000-8000-000000001451', title: 'Подарки' }],
+    changedFields: ['price'],
+  });
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function rows(): HTMLElement[] {
+    return Array.from(document.querySelector('ul')?.children ?? []) as HTMLElement[];
+  }
+
+  // Быстрее `shownWishlists`: на 120 записях запросы по роли заметно замедляют тест.
+  function rowWishlists(): (string | undefined)[] {
+    return rows().map((row) => row.querySelector('a')?.textContent.trim());
+  }
+
+  function markedRows(): (string | undefined)[] {
+    return rows()
+      .filter((row) => within(row).queryByText('Новое'))
+      .map((row) => row.querySelector('a')?.textContent.trim());
+  }
+
+  async function loadMore() {
+    fireEvent.click(await findButton(LOAD_MORE.ru));
+  }
+
+  it('F14 T085 US6.1, FR-040, SC-008: 120 записей — 50, 100, 120 по порядку, каждая один раз; на последней странице кнопки нет', async () => {
+    const start = Date.parse('2027-02-14T09:30:00.000Z');
+    const entries = Array.from({ length: 120 }, (_, index) => {
+      const suffix = String(index).padStart(3, '0');
+      return makeAddedEntry({
+        id: `00000000-0000-4000-8000-000000015${suffix}`,
+        time: new Date(start - index * 60_000).toISOString(),
+        wishlists: [
+          { id: `00000000-0000-4000-8000-000000016${suffix}`, title: `Вишлист ${suffix}` },
+        ],
+      });
+    });
+    const titles = entries.map((entry) => entry.wishlists[0]?.title);
+    const { fetchMock } = renderFeed(
+      respondInOrder(
+        page(entries.slice(0, 50), { nextCursor: 'cursor-1' }),
+        page(entries.slice(50, 100), { nextCursor: 'cursor-2', asOf: null }),
+        page(entries.slice(100), { asOf: null }),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(rowWishlists()).toEqual(titles.slice(0, 50));
+    });
+    await loadMore();
+    await waitFor(() => {
+      expect(rowWishlists()).toEqual(titles.slice(0, 100));
+    });
+    await loadMore();
+    await waitFor(() => {
+      expect(rowWishlists()).toEqual(titles);
+    });
+
+    expect(screen.queryByRole('button', { name: LOAD_MORE.ru })).toBeNull();
+    expect(feedSearches(fetchMock)).toEqual(['', '?cursor=cursor-1', '?cursor=cursor-2']);
+  });
+
+  it('F14 T085 US6.2, FR-040, R-8: запись пришла второй раз — показана один раз, последним вхождением на его месте', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderFeed(
+      respondInOrder(
+        page([ADDED, UPDATED, REMOVED], { nextCursor: 'cursor-1' }),
+        page([REPEATED, OPENED], { asOf: null }),
+      ),
+    );
+    await findEntry(UPDATED);
+    expect(rowWishlists()).toEqual(['Книги', 'На Новый год', 'Для дачи']);
+
+    await loadMore();
+    await findEntry(OPENED);
+
+    expect(rowWishlists()).toEqual(['Книги', 'Для дачи', 'Подарки', 'Для кухни']);
+    const repeated = rows()[2];
+    expect(visibleText(repeated?.textContent)).toContain('«Настольная игра». Изменено: цена');
+    expect(repeated?.querySelector('time')?.getAttribute('datetime')).toBe(REPEAT_TIME);
+    // Одинаковых ключей React нет.
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('F14 T085 FR-040, R-8: запись пришла на первой и третьей странице — показана один раз, на третьей', async () => {
+    renderFeed(
+      respondInOrder(
+        page([UPDATED, ADDED], { nextCursor: 'cursor-1' }),
+        page([REMOVED], { nextCursor: 'cursor-2', asOf: null }),
+        page([REPEATED], { asOf: null }),
+      ),
+    );
+    await findEntry(ADDED);
+    await loadMore();
+    await findEntry(REMOVED);
+    expect(rowWishlists()).toEqual(['На Новый год', 'Книги', 'Для дачи']);
+
+    await loadMore();
+    await screen.findByRole('link', { name: 'Подарки' });
+
+    expect(rowWishlists()).toEqual(['Книги', 'Для дачи', 'Подарки']);
+  });
+
+  // `viewedAt` второй страницы уже сдвинут FD-3 (R-14): в каждом случае он дал бы другую пометку.
+  it.each([
+    ['позже viewedAt — новая', '2027-02-09T00:00:00.000Z', '2027-02-14T10:00:00.000Z', true],
+    ['равно viewedAt — не новая', REPEAT_TIME, null, false],
+    ['первое вхождение позже viewedAt, последнее раньше — не новая', REMOVED.time, null, false],
+  ])(
+    'F14 T085 R-8, R-14, FR-026: пометка повтора — по времени последнего вхождения и viewedAt первой страницы (%s)',
+    async (_title, viewedAt, nextViewedAt, isNew) => {
+      renderFeed(
+        respondInOrder(
+          page([ADDED, UPDATED], { nextCursor: 'cursor-1', viewedAt }),
+          page([REPEATED], { asOf: null, viewedAt: nextViewedAt }),
+        ),
+      );
+      await findEntry(UPDATED);
+      expect(markedRows()).toEqual(['Книги', 'На Новый год']);
+
+      await loadMore();
+      await screen.findByRole('link', { name: 'Подарки' });
+
+      expect(rowWishlists()).toEqual(['Книги', 'Подарки']);
+      expect(markedRows()).toEqual(isNew ? ['Книги', 'Подарки'] : ['Книги']);
+    },
+  );
 });
