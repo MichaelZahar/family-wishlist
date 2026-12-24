@@ -136,15 +136,21 @@ declare const wishScopeBrand: unique symbol;
 
 // Область поиска желаний: пул выбранного профиля (R-1, ✅ Q-30; F8 R-3). Брендированный тип —
 // значение создаёт только authz через poolScope; репозиторий желаний принимает его первым аргументом.
+// F14 R-3, S-5: `managerProfileId` — как у ProfileScope; его сверяет lockOwnerProfile.
 export type WishScope = {
   readonly familyId: string;
   readonly ownerProfileId: string;
+  readonly managerProfileId: string | null;
   readonly [wishScopeBrand]: true;
 };
 
 // Пул выбранного профиля (F8 R-3): прежнее условие F2 для владельца — выбранного профиля.
 export function poolScope(selected: SelectedProfile): WishScope {
-  return { familyId: selected.familyId, ownerProfileId: selected.profileId } as WishScope;
+  return {
+    familyId: selected.familyId,
+    ownerProfileId: selected.profileId,
+    managerProfileId: selected.managerProfileId,
+  } as WishScope;
 }
 
 declare const profileScopeBrand: unique symbol;

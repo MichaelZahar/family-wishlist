@@ -439,23 +439,69 @@ describe('F14 T006 правка: mergeUpdated (FR-031, FR-032, FR-034, FR-037, F
       expect(fieldsOf(merged)).toEqual(['title', 'url']);
     });
 
-    it('F14 T006 FR-038 Q-98: после отзыва две записи моложе 24 часов — дополняется ровно одна, записи не сливаются', () => {
+    it('F14 T006 FR-038 Q-98: после отзыва две записи моложе 24 часов — дополняется более поздняя, записи не сливаются', () => {
       const merged = only(
         update({
           shares: [share(L2)],
           rows: [
-            updatedRow(L2, at(20), ['url'], { entryId: 'first' }),
-            updatedRow(L2, at(30), ['title'], { entryId: 'second' }),
+            // Порядок строк и порядок `entry_id` — против порядка по времени.
+            updatedRow(L2, at(30), ['title'], { entryId: 'a-later' }),
+            updatedRow(L2, at(20), ['url'], { entryId: 'b-earlier' }),
           ],
           changedFields: ['price'],
           now: at(40),
         }),
       );
 
-      expect(['first', 'second']).toContain(merged.entryId);
-      expect(fieldsOf(merged)).toEqual(
-        merged.entryId === 'first' ? ['price', 'url'] : ['price', 'title'],
+      expect(merged).toMatchObject({
+        entryId: 'a-later',
+        createdAt: at(30),
+        occurredAt: at(40),
+      });
+      expect(fieldsOf(merged)).toEqual(['price', 'title']);
+    });
+
+    it('F14 T006 FR-007 R-7: желание возвращено в вишлист, в открытой записи есть его зафиксированная строка — новая запись, зафиксированная строка не меняется', () => {
+      // Строки «добавлено» о возврате нет: желание вернула версия без F14 (RK-4).
+      const rows = [updatedRow(L1, at(0), ['price'], frozen('Прежнее название', at(2)))];
+      const before = structuredClone(rows);
+
+      const created = only(
+        update({ shares: [share(L1)], rows, changedFields: ['title'], now: at(5) }),
       );
+
+      expect(created).toEqual({
+        entryId: 'new-1',
+        wishlistId: L1,
+        wishId: WISH,
+        recipientProfileId: B,
+        type: 'wish_updated',
+        createdAt: at(5),
+        occurredAt: at(5),
+        changedFields: ['title'],
+        position: null,
+        liveWishId: WISH,
+        wishTitle: null,
+        titleFrozenAt: null,
+      });
+      expect(rows).toEqual(before);
+    });
+
+    it('F14 T006 FR-007 FR-037 R-7: то же при живой строке вишлиста 2 в записи — новая запись об обоих вишлистах', () => {
+      const rows = update({
+        shares: [share(L1), share(L2)],
+        rows: [
+          updatedRow(L1, at(0), ['price'], frozen('Прежнее название', at(2))),
+          updatedRow(L2, at(0), ['price']),
+        ],
+        changedFields: ['title'],
+        now: at(5),
+      });
+
+      expect(wishlistsOf(rows)).toEqual([L1, L2]);
+      expect(rows.map(({ entryId }) => entryId)).toEqual(['new-1', 'new-1']);
+      expect(rows.map(({ changedFields }) => changedFields)).toEqual([['title'], ['title']]);
+      expect(rows.map(({ liveWishId }) => liveWishId)).toEqual([WISH, WISH]);
     });
 
     it('F14 T006 FR-007 N-7: желание исключено из вишлиста 1 — зафиксированная строка не меняется, запись дополняется вишлистом 2', () => {

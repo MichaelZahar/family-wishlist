@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
-import type { ParseStatus } from '@family-wishlist/shared';
+import type { ParseStatus, WishField } from '@family-wishlist/shared';
 import { eq, sql } from 'drizzle-orm';
 
 import { type Auth, createAuth, type PasswordHasher } from '../auth/auth.js';
@@ -10,6 +10,8 @@ import type { Db } from '../db/client.js';
 import {
   event,
   familyInvitation,
+  feedEntry,
+  feedMark,
   hiddenReminder,
   profile,
   shareLink,
@@ -564,4 +566,108 @@ export async function hideReminder(
   }
 
   return row;
+}
+
+// --- Лента обновлений (F14, T015) ---
+
+export type TestFeedEntry = typeof feedEntry.$inferSelect;
+export type TestFeedMark = typeof feedMark.$inferSelect;
+
+type FeedEntryOptions = {
+  family: TestFamily;
+  wishlistId: string;
+  wishId: string;
+  // Получатель: доступ к вишлисту создаёт `shareWishlist`.
+  profileId: string;
+  type?: TestFeedEntry['type'];
+  // Общий `entryId` — одна запись о нескольких желаниях или вишлистах.
+  entryId?: string;
+  createdAt?: Date;
+  occurredAt?: Date;
+  changedFields?: WishField[];
+  position?: number;
+  // Задано — желание исчезло, название зафиксировано (R-7).
+  wishTitle?: string;
+  titleFrozenAt?: Date;
+};
+
+// Строка ленты. Прямая вставка: заданное время и состояние через роуты не получить. Без
+// переопределений — «изменена цена» сейчас, желание в вишлисте. У `wish_removed` название
+// зафиксировано всегда. Доступ и строку состава держат FK таблицы (data-model.md, «Ограничения»).
+export async function createFeedEntry(
+  ctx: TestContext,
+  opts: FeedEntryOptions,
+): Promise<TestFeedEntry> {
+  const { family, wishlistId, wishId, profileId, type = 'wish_updated' } = opts;
+  sequence += 1;
+
+  const createdAt = opts.createdAt ?? opts.occurredAt ?? new Date();
+  const occurredAt = opts.occurredAt ?? createdAt;
+  const wishTitle = opts.wishTitle ?? (type === 'wish_removed' ? `Wish ${sequence}` : null);
+
+  const [row] = await ctx.db
+    .insert(feedEntry)
+    .values({
+      entryId: opts.entryId ?? randomUUID(),
+      wishlistId,
+      wishId,
+      recipientProfileId: profileId,
+      familyId: family.id,
+      type,
+      createdAt,
+      occurredAt,
+      changedFields: opts.changedFields ?? (type === 'wish_updated' ? ['price'] : null),
+      position: opts.position ?? (type === 'wish_added' ? 1 : null),
+      liveWishId: wishTitle === null ? wishId : null,
+      wishTitle,
+      titleFrozenAt: opts.titleFrozenAt ?? (wishTitle === null ? null : occurredAt),
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: строка ленты не создана');
+  }
+
+  return row;
+}
+
+// Отметка просмотра (FR-026): создаёт или заменяет, в том числе на более раннюю — FD-3 так не может.
+export async function setFeedMark(
+  ctx: TestContext,
+  opts: { family: TestFamily; profileId: string; viewedAt?: Date },
+): Promise<TestFeedMark> {
+  const viewedAt = opts.viewedAt ?? new Date();
+
+  const [row] = await ctx.db
+    .insert(feedMark)
+    .values({ recipientProfileId: opts.profileId, familyId: opts.family.id, viewedAt })
+    .onConflictDoUpdate({ target: feedMark.recipientProfileId, set: { viewedAt } })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: отметка просмотра не создана');
+  }
+
+  return row;
+}
+
+// «Прошло `ms` миллисекунд» (R-16): время всех строк ленты и доступов тестовой БД сдвигается в
+// прошлое, часы БД не меняются. Отметки просмотра по умолчанию остаются на месте: непросмотренная
+// запись после сдвига может оказаться раньше отметки. Тест, где это важно, передаёт `marks: true`.
+export async function ageFeed(
+  ctx: TestContext,
+  ms: number,
+  { marks = false }: { marks?: boolean } = {},
+): Promise<void> {
+  const age = sql`make_interval(secs => ${ms / 1000}::float8)`;
+
+  await ctx.db.transaction(async (tx) => {
+    await tx.update(feedEntry).set({
+      createdAt: sql`${feedEntry.createdAt} - ${age}`,
+      occurredAt: sql`${feedEntry.occurredAt} - ${age}`,
+      titleFrozenAt: sql`${feedEntry.titleFrozenAt} - ${age}`,
+    });
+    await tx.update(wishlistShare).set({ createdAt: sql`${wishlistShare.createdAt} - ${age}` });
+    if (marks) await tx.update(feedMark).set({ viewedAt: sql`${feedMark.viewedAt} - ${age}` });
+  });
 }

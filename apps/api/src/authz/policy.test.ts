@@ -216,13 +216,14 @@ describe('F2 T009 N-SEC-01 матрица прав «Пул желаний», с
 // проверки F2 T009 — для своего профиля (`managerProfileId: null`).
 describe('F2 T009, F8 T008 R-1, R-3 область poolScope своего профиля', () => {
   it.each(['member', 'admin'] as const)(
-    'F2 T009 R-1 «Владелец»: poolScope(свой профиль %s) — familyId и ownerProfileId актора',
+    'F2 T009 R-1 «Владелец»: poolScope(свой профиль %s) — familyId и ownerProfileId актора; F14 T010 S-5: managerProfileId: null',
     (role) => {
       const actor = actorWith(role);
 
       expect(poolScope(ownSelected(actor))).toEqual({
         familyId: actor.familyId,
         ownerProfileId: actor.profileId,
+        managerProfileId: null,
       });
     },
   );
@@ -234,6 +235,7 @@ describe('F2 T009, F8 T008 R-1, R-3 область poolScope своего про
     expect(poolScope(ownSelected(other))).toEqual({
       familyId: owner.familyId,
       ownerProfileId: '00000000-0000-4000-8000-000000000004',
+      managerProfileId: null,
     });
     expect(poolScope(ownSelected(other))).not.toEqual(poolScope(ownSelected(owner)));
   });
@@ -672,12 +674,13 @@ describe('F8 T008 R-3 область childProfilesOf (CH-3)', () => {
 });
 
 describe('F8 T008 R-3 области выбранного профиля: poolScope, profileScope', () => {
-  it('F8 T008 R-3, FR-012: poolScope(ребёнок) — WishScope { familyId, ownerProfileId: selected.profileId }', () => {
+  it('F8 T008 R-3, FR-012: poolScope(ребёнок) — WishScope { familyId, ownerProfileId: selected.profileId }; F14 T010 S-5: managerProfileId — управляющий', () => {
     const manager = actorWith('member');
 
     expect(poolScope(childSelected(manager))).toEqual({
       familyId: manager.familyId,
       ownerProfileId: CHILD_PROFILE_ID,
+      managerProfileId: manager.profileId,
     });
   });
 
