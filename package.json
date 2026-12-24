@@ -12,6 +12,7 @@
     "dev": "pnpm -r --parallel dev",
     "build": "tsc -b && pnpm --filter @family-wishlist/web build",
     "test": "vitest run",
+    "test:api:sharded": "tsx scripts/test-api/run.ts",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
