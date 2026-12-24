@@ -1,9 +1,7 @@
 import { and, eq } from 'drizzle-orm';
-import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { wishlistItem, wishlistShare } from '../../db/schema/index.js';
-import { buildLoggerOptions } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
@@ -36,7 +34,7 @@ import {
 } from '../../test/feed-requests.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { waitUntilBlockedBy } from '../../test/lock-wait.js';
-import { pauseTransaction, type TxGate } from '../../test/tx-gate.js';
+import { createRace } from '../../test/race.js';
 
 // F14 T024 · гонки записи ленты. Источник: specs/009-updates-feed/tasks.md T024; research.md R-3
 // (таблицы «Гонки», «Где ждёт», «Порядок блокировок»; S-5…S-8, N-7, ✅ Q-101); data-model.md I-1, I-4.
@@ -47,7 +45,6 @@ import { pauseTransaction, type TxGate } from '../../test/tx-gate.js';
 // журнале: `40P01` — взаимная блокировка, `23503` — нарушение FK. Данные вымышленные (C14).
 
 const TIMEOUT_MS = 20_000;
-const WAIT_LIMIT_MS = 3_000;
 
 const UPDATE_WISH = /^update "wish"/i;
 const DELETE_ITEM = /^delete from "wishlist_item"/i;
@@ -72,37 +69,28 @@ type Setup = {
 
 describe('F14 T024: гонки записи ленты (R-3)', () => {
   let ctx: TestApp;
-  let gate: TxGate | undefined;
-  let holder: pg.Client | undefined;
-  let started: Promise<TestResponse>[] = [];
-  const chunks: string[] = [];
+  const race = createRace(() => ctx);
+  const {
+    start,
+    pause,
+    pausedAtCommit,
+    resume,
+    hold,
+    holdShareLink,
+    releaseHolder,
+    waitersOrSettled,
+    expectStatuses,
+  } = race;
 
   beforeAll(async () => {
-    ctx = await createTestApp({
-      logger: {
-        ...buildLoggerOptions(),
-        stream: {
-          write(chunk: string) {
-            chunks.push(chunk);
-          },
-        },
-      },
-    });
+    ctx = await createTestApp(race.appOptions);
   });
 
   beforeEach(async () => {
-    chunks.length = 0;
     await resetDb(ctx.db);
   });
 
-  // Держатель отпускает строки и запросы завершаются и после упавшего теста: иначе TRUNCATE ждал бы их.
-  afterEach(async () => {
-    gate?.restore();
-    gate = undefined;
-    await releaseHolder();
-    await Promise.allSettled(started);
-    started = [];
-  });
+  afterEach(race.cleanup);
 
   afterAll(async () => {
     await resetDb(ctx.db);
@@ -156,90 +144,6 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
     }
   }
 
-  function start(pending: Promise<TestResponse>): Promise<TestResponse> {
-    started.push(pending);
-    return pending;
-  }
-
-  // Запускает операцию и останавливает её перед COMMIT.
-  async function pausedAtCommit(
-    match: RegExp,
-    run: () => Promise<TestResponse>,
-  ): Promise<{ pending: Promise<TestResponse>; client: pg.PoolClient }> {
-    const paused = pauseTransaction(ctx.db, { at: 'commit', match });
-    gate = paused;
-    const pending = start(run());
-    const first = await Promise.race([
-      paused.paused.then(() => 'paused' as const),
-      pending.then(() => 'finished' as const),
-    ]);
-    expect(first, 'операция не дошла до COMMIT своей транзакции').toBe('paused');
-
-    return { pending, client: await paused.client };
-  }
-
-  // Отдельное соединение держит ссылки вишлиста: каскад от вишлиста останавливается на них.
-  async function holdShareLink(wishlistId: string): Promise<pg.Client> {
-    holder = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
-    await holder.connect();
-    await holder.query('BEGIN');
-    const { rowCount } = await holder.query(
-      'SELECT id FROM share_link WHERE wishlist_id = $1 FOR UPDATE',
-      [wishlistId],
-    );
-    expect(rowCount, 'ссылка вишлиста для держателя').toBe(1);
-
-    return holder;
-  }
-
-  async function releaseHolder(): Promise<void> {
-    const held = holder;
-    holder = undefined;
-    if (!held) return;
-    await held.query('ROLLBACK');
-    await held.end();
-  }
-
-  // Ждёт, пока блокировку ждут `count` сеансов или пока завершится `pending`.
-  async function waitersOrSettled(
-    count: number,
-    pending: Promise<unknown>,
-  ): Promise<'waiting' | 'settled'> {
-    let settled = false;
-    void pending.finally(() => {
-      settled = true;
-    });
-    const deadline = performance.now() + WAIT_LIMIT_MS;
-
-    while (performance.now() < deadline) {
-      if (settled) return 'settled';
-      const { rows } = await ctx.db.$client.query<{ waiting: number }>(
-        `SELECT count(*)::int AS waiting FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'`,
-      );
-      if ((rows[0]?.waiting ?? 0) >= count) return 'waiting';
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    throw new Error(`Нет ${String(count)} ожидающих блокировку, и запрос не завершился`);
-  }
-
-  // Коды ошибок БД, попавших в журнал: `40P01`, `23503`, `57014`.
-  function loggedErrorCodes(): unknown[] {
-    return chunks
-      .join('')
-      .split('\n')
-      .filter((line) => line !== '')
-      .map((line) => JSON.parse(line) as { err?: { code?: unknown; type?: unknown } })
-      .filter(({ err }) => err !== undefined)
-      .map(({ err }) => err?.code ?? err?.type);
-  }
-
-  // Сначала журнал: при падении виден код ошибки БД, а не только статус 500.
-  function expectStatuses(responses: TestResponse[], statuses: number[]): void {
-    expect(loggedErrorCodes(), 'ошибки в журнале').toEqual([]);
-    expect(responses.map(({ statusCode }) => statusCode)).toEqual(statuses);
-  }
-
   async function typesOf(profileId: string): Promise<string[]> {
     return (await feedRows(ctx, profileId)).map(({ type }) => type);
   }
@@ -266,7 +170,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const exclude = start(excludeWish(ctx, s.ownerCookie, s.list.id, s.wish.id));
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([update, exclude]), [200, 204]);
         for (const { profileId } of [s.r1, s.r2]) {
@@ -295,7 +199,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const update = start(updateWish(ctx, s.ownerCookie, s.wish, { title: 'Атлас звёзд' }));
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([exclude, update]), [204, 200]);
         for (const { profileId } of [s.r1, s.r2]) {
@@ -326,7 +230,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const add = start(addWishes(ctx, s.ownerCookie, s.list.id, [wish.id]));
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         const [removed, added] = await Promise.all([remove, add]);
         expectStatuses([removed, added], [204, 404]);
@@ -353,7 +257,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
         // «Добавлено» записано в этой же транзакции: убирать есть что.
         const { rows } = await client.query<{ type: string }>('SELECT type FROM feed_entry');
         expect(rows.map(({ type }) => type)).toEqual(['wish_added', 'wish_added']);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([add, remove]), [204, 204]);
         expect(await feedRows(ctx)).toEqual([]);
@@ -373,7 +277,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
           updateWish(ctx, s.ownerCookie, s.wish, { price: '20', title: 'Атлас звёзд' }),
         );
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([first, second]), [200, 200]);
         for (const { profileId } of [s.r1, s.r2]) {
@@ -397,7 +301,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const second = start(save());
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([first, second]), [200, 200]);
         const rows = await feedRows(ctx);
@@ -474,10 +378,68 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const removing = start(REMOVALS[removal](s));
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([pending, removing]), [change.status, 204]);
         await expectRows(s, removal, change.types);
+      },
+      TIMEOUT_MS,
+    );
+  });
+
+  describe('профиль получателя: желание в двух вишлистах, открытых одному получателю', () => {
+    it(
+      'F14 T024 R-3 (порядок «профили получателей → доступы»): E-12 получателя удалила доступ к одному вишлисту и ждёт доступ к другому, следом W-4 → 204 и 200, без 40P01; записи — только у второго получателя',
+      async () => {
+        const s = await setup();
+        // W-4 берёт доступы по id вишлиста, каскад E-12 — в порядке чтения. Встречный порядок задан
+        // и для чтения таблицы, и для индекса `wishlist_share_recipient_idx`: доступ к вишлисту
+        // с большим id вставлен первым и открыт позже.
+        const [low, high] = [s.list, s.list2].toSorted((a, b) => (a.id < b.id ? -1 : 1));
+        await ctx.db.delete(wishlistShare);
+        await addToWishlist(ctx, {
+          wishlistId: s.list2.id,
+          wishId: s.wish.id,
+          familyId: s.family.id,
+        });
+        for (const [list, openedAt] of [
+          [high!, new Date(longAgo().getTime() + HOUR_MS)],
+          [low!, longAgo()],
+        ] as const) {
+          for (const { profileId } of [s.r1, s.r2]) {
+            await shareWishlist(ctx, {
+              family: s.family,
+              wishlistId: list.id,
+              profileId,
+              createdAt: openedAt,
+            });
+          }
+        }
+
+        const shareRow = `SELECT 1 FROM wishlist_share
+          WHERE wishlist_id = $1 AND recipient_profile_id = $2 FOR KEY SHARE`;
+        const client = await hold(shareRow, [low!.id, s.r1.profileId]);
+        const removing = start(REMOVALS['E-12 получателя'](s));
+        await waitUntilBlockedBy(ctx, client);
+        // Предпосылка гонки: другой доступ E-12 уже удалила и держит.
+        const { rowCount } = await ctx.db.$client.query(`${shareRow} SKIP LOCKED`, [
+          high!.id,
+          s.r1.profileId,
+        ]);
+        expect(rowCount, 'доступ к вишлисту с большим id держит E-12').toBe(0);
+
+        const update = start(updateWish(ctx, s.ownerCookie, s.wish, { price: '20' }));
+        expect(await waitersOrSettled(2, update), 'W-4 ждёт E-12').toBe('waiting');
+        await releaseHolder();
+
+        expectStatuses(await Promise.all([removing, update]), [204, 200]);
+        expect(await typesOf(s.r1.profileId)).toEqual([]);
+        const rows = await feedRows(ctx, s.r2.profileId);
+        expect(rows.map(({ type, wishlistId }) => ({ type, wishlistId }))).toEqual([
+          { type: 'wish_updated', wishlistId: low!.id },
+          { type: 'wish_updated', wishlistId: high!.id },
+        ]);
+        expect(new Set(rows.map(({ entryId }) => entryId)).size).toBe(1);
       },
       TIMEOUT_MS,
     );
@@ -489,7 +451,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
     async function stoppedRemoval(s: Setup, removal: RemovalName) {
       if (removal === 'L-13') {
         const { pending } = await pausedAtCommit(DELETE_SHARE, () => REMOVALS[removal](s));
-        return { pending, waiting: 1, resume: () => Promise.resolve(gate?.release()) };
+        return { pending, waiting: 1, proceed: () => Promise.resolve(resume()) };
       }
 
       let held = s.list.id;
@@ -503,7 +465,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
       const pending = start(REMOVALS[removal](s));
       await waitUntilBlockedBy(ctx, client);
 
-      return { pending, waiting: 2, resume: releaseHolder };
+      return { pending, waiting: 2, proceed: releaseHolder };
     }
 
     it.each(PAIRS)(
@@ -511,11 +473,11 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
       async ({ removal, change }) => {
         const s = await setup();
         await priorEntries(s);
-        const { pending: removing, waiting, resume } = await stoppedRemoval(s, removal);
+        const { pending: removing, waiting, proceed } = await stoppedRemoval(s, removal);
 
         const pending = start(change.run(s));
         await waitersOrSettled(waiting, pending);
-        await resume();
+        await proceed();
 
         // Владельца нет — `404`; вишлиста нет — L-8 не находит строку состава.
         const notFound =
@@ -607,7 +569,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const removing = start(deleteWishlist(ctx, s.ownerCookie, s.list.id));
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([update, removing]), [200, 204]);
         await expectSecondOnly(s);
@@ -635,7 +597,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const opening = start(openTo(ctx, s.ownerCookie, s.list.id, [s.r2.profileId]));
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([update, opening]), [200, 204]);
         const [recorded] = await feedRows(ctx, s.r1.profileId);
@@ -667,7 +629,7 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
 
         const update = start(updateWish(ctx, s.ownerCookie, s.wish, { price: '20' }));
         await waitUntilBlockedBy(ctx, client);
-        gate?.release();
+        resume();
 
         expectStatuses(await Promise.all([opening, update]), [204, 200]);
         expect((await feedRows(ctx, s.r2.profileId)).map((row) => row.changedFields)).toEqual([
@@ -682,14 +644,13 @@ describe('F14 T024: гонки записи ленты (R-3)', () => {
       async () => {
         const s = await setup();
         const pair = [s.r1.profileId, s.r2.profileId];
-        const paused = pauseTransaction(ctx.db, { at: 'first-query', match: INSERT_SHARE });
-        gate = paused;
+        const paused = pause('first-query', INSERT_SHARE);
 
         const first = start(openTo(ctx, s.ownerCookie, s.list2.id, pair));
         await paused.paused;
         const second = start(openTo(ctx, s.ownerCookie, s.list2.id, pair.toReversed()));
         await waitUntilBlockedBy(ctx, await paused.client);
-        paused.release();
+        resume();
 
         expectStatuses(await Promise.all([first, second]), [204, 204]);
         expect(await sharesOf(s.list2.id)).toEqual(ids(s.r1, s.r2));

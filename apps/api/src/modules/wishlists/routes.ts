@@ -18,6 +18,7 @@ import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
 import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from '../wishes/cursor.js';
 import { poolQuerySchema } from '../wishes/routes.js';
@@ -211,7 +212,10 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
   // удалённое — 404, вишлист не меняется (AC-12). Ответ 204 без тела.
   app.post(
     '/api/wishlists/:wishlistId/wishes',
-    { schema: { params: wishlistParamsSchema, body: addWishesInputSchema } },
+    {
+      schema: { params: wishlistParamsSchema, body: addWishesInputSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.edit');
@@ -233,7 +237,10 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
   // Желание не в вишлисте, удалённое или чужое — 404 (R-12). Ответ 204 без тела.
   app.delete(
     '/api/wishlists/:wishlistId/wishes/:wishId',
-    { schema: { params: wishlistWishParamsSchema } },
+    {
+      schema: { params: wishlistWishParamsSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.edit');

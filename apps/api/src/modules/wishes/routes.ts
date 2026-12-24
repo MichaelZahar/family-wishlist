@@ -14,6 +14,7 @@ import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
 import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from './cursor.js';
 import { createWishRepository } from './repository.js';
@@ -105,10 +106,14 @@ export const wishRoutes: FastifyPluginCallbackZod<{
   );
 
   // W-4. Полная замена полей (R-10). Тело проверяет схема роута: невалидное — 400 и без сессии.
+  // Лимит W-4 и W-5 — 60 в минуту на пользователя у каждого роута (F14 FR-044).
   // Чужое, удалённое, несуществующее желание и не-UUID — один ответ 404 (R-2, R-18).
   app.put(
     '/api/wishes/:wishId',
-    { schema: { params: wishParamsSchema, body: wishInputSchema, response: { 200: wishSchema } } },
+    {
+      schema: { params: wishParamsSchema, body: wishInputSchema, response: { 200: wishSchema } },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.edit');
@@ -129,7 +134,10 @@ export const wishRoutes: FastifyPluginCallbackZod<{
   // W-5. Мягкое удаление (D-09); повторное — 404 (FR-024). Ответ 204 без тела.
   app.delete(
     '/api/wishes/:wishId',
-    { schema: { params: wishParamsSchema } },
+    {
+      schema: { params: wishParamsSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.edit');

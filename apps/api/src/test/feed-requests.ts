@@ -6,7 +6,7 @@ import { expect } from 'vitest';
 import { feedEntry } from '../db/schema/index.js';
 import type { TestApp } from './app.js';
 import type { TestFeedEntry, TestWish } from './factories.js';
-import { get, send } from './family-requests.js';
+import { send, type SendOptions } from './family-requests.js';
 import type { TestResponse } from './http.js';
 
 // Запросы тестов ленты F14 (specs/009-updates-feed/contracts/api.md): FD-1 и роуты, которые пишут
@@ -15,6 +15,9 @@ import type { TestResponse } from './http.js';
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const HOUR_MS = 60 * 60 * 1000;
 
+// Адрес, `Origin` и выбранный профиль запроса; cookie — отдельный аргумент.
+export type FeedRequestOptions = Omit<SendOptions, 'cookie'>;
+
 // Открытие доступа старше срока ленты (90 дней): записи «вам открыли вишлист» US4 в тест не попадают
 // (specs/009-updates-feed/tasks.md, «Правила выполнения»).
 export function longAgo(): Date {
@@ -22,9 +25,14 @@ export function longAgo(): Date {
 }
 
 // FD-1 `GET /api/feed`.
-export function requestFeed(ctx: TestApp, cookie: string, cursor?: string): Promise<TestResponse> {
+export function requestFeed(
+  ctx: TestApp,
+  cookie: string,
+  cursor?: string,
+  options: FeedRequestOptions = {},
+): Promise<TestResponse> {
   const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
-  return get(ctx, `/api/feed${query}`, cookie);
+  return send(ctx, 'GET', `/api/feed${query}`, undefined, { origin: null, ...options, cookie });
 }
 
 // Страница FD-1: ответ, отличный от 200, или тело не по контракту — падение теста.
@@ -58,13 +66,22 @@ export function updateWish(
   cookie: string,
   wish: TestWish,
   changes: Partial<Record<keyof WishInput, unknown>>,
+  options: FeedRequestOptions = {},
 ): Promise<TestResponse> {
-  return send(ctx, 'PUT', `/api/wishes/${wish.id}`, wishBody(wish, changes), { cookie });
+  return send(ctx, 'PUT', `/api/wishes/${wish.id}`, wishBody(wish, changes), {
+    ...options,
+    cookie,
+  });
 }
 
 // W-5 `DELETE /api/wishes/:wishId`.
-export function deleteWish(ctx: TestApp, cookie: string, wishId: string): Promise<TestResponse> {
-  return send(ctx, 'DELETE', `/api/wishes/${wishId}`, undefined, { cookie });
+export function deleteWish(
+  ctx: TestApp,
+  cookie: string,
+  wishId: string,
+  options: FeedRequestOptions = {},
+): Promise<TestResponse> {
+  return send(ctx, 'DELETE', `/api/wishes/${wishId}`, undefined, { ...options, cookie });
 }
 
 // L-7 `POST /api/wishlists/:wishlistId/wishes`.
@@ -73,8 +90,15 @@ export function addWishes(
   cookie: string,
   wishlistId: string,
   wishIds: string[],
+  options: FeedRequestOptions = {},
 ): Promise<TestResponse> {
-  return send(ctx, 'POST', `/api/wishlists/${wishlistId}/wishes`, { wishIds }, { cookie });
+  return send(
+    ctx,
+    'POST',
+    `/api/wishlists/${wishlistId}/wishes`,
+    { wishIds },
+    { ...options, cookie },
+  );
 }
 
 // L-8 `DELETE /api/wishlists/:wishlistId/wishes/:wishId`.
@@ -83,8 +107,10 @@ export function excludeWish(
   cookie: string,
   wishlistId: string,
   wishId: string,
+  options: FeedRequestOptions = {},
 ): Promise<TestResponse> {
   return send(ctx, 'DELETE', `/api/wishlists/${wishlistId}/wishes/${wishId}`, undefined, {
+    ...options,
     cookie,
   });
 }
@@ -94,8 +120,9 @@ export function deleteWishlist(
   ctx: TestApp,
   cookie: string,
   wishlistId: string,
+  options: FeedRequestOptions = {},
 ): Promise<TestResponse> {
-  return send(ctx, 'DELETE', `/api/wishlists/${wishlistId}`, undefined, { cookie });
+  return send(ctx, 'DELETE', `/api/wishlists/${wishlistId}`, undefined, { ...options, cookie });
 }
 
 // L-12 `POST /api/wishlists/:wishlistId/shares`.
@@ -104,8 +131,15 @@ export function openTo(
   cookie: string,
   wishlistId: string,
   profileIds: string[],
+  options: FeedRequestOptions = {},
 ): Promise<TestResponse> {
-  return send(ctx, 'POST', `/api/wishlists/${wishlistId}/shares`, { profileIds }, { cookie });
+  return send(
+    ctx,
+    'POST',
+    `/api/wishlists/${wishlistId}/shares`,
+    { profileIds },
+    { ...options, cookie },
+  );
 }
 
 // L-13 `DELETE /api/wishlists/:wishlistId/shares/:profileId`.
@@ -114,8 +148,10 @@ export function closeTo(
   cookie: string,
   wishlistId: string,
   profileId: string,
+  options: FeedRequestOptions = {},
 ): Promise<TestResponse> {
   return send(ctx, 'DELETE', `/api/wishlists/${wishlistId}/shares/${profileId}`, undefined, {
+    ...options,
     cookie,
   });
 }

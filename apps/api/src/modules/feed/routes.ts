@@ -4,12 +4,13 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { requireActor } from '../../auth/session.js';
 import { assertCan, recipientOf } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
+import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
 import { decodeCursor } from '../wishes/cursor.js';
 import { createFeedRepository } from './repository.js';
 
 // Лента обновлений: specs/009-updates-feed/contracts/api.md, FD-1. Порядок (R-13, C19):
-// requireActor → assertCan → recipientOf → поиск в области. `X-Profile-Id` не читается: лента —
-// всегда вошедшего взрослого (FR-016).
+// схема query → лимит (preHandler, FR-044) → requireActor → assertCan → recipientOf → поиск в
+// области. `X-Profile-Id` не читается: лента — всегда вошедшего взрослого (FR-016).
 
 // Курсор — формат W-1 F2 (R-8); проверяет схема query до обработчика: невалидный — 400 и без сессии.
 // Ошибка длины (too_big) — единственная: invalid_format к ней не добавляется. Значение курсора
@@ -33,7 +34,10 @@ export const feedRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
   // FD-1. Без cursor — первая страница с asOf; с cursor — продолжение после записи курсора (FR-040).
   app.get(
     '/api/feed',
-    { schema: { querystring: cursorQuerySchema, response: { 200: feedResponseSchema } } },
+    {
+      schema: { querystring: cursorQuerySchema, response: { 200: feedResponseSchema } },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'feed.view');
