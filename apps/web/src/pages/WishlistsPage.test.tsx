@@ -1,11 +1,23 @@
 import { wishlistsResponseSchema, type WishlistsResponse } from '@family-wishlist/shared';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '../i18n';
 import { eventDateText, requestsTo, text, visibleText } from '../test/page';
 import { jsonResponse, renderWithProviders } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileLabel,
+  expectProfileHeader,
+  findProfileLabel,
+  MANAGER,
+} from '../test/profiles';
 import { WishlistsPage } from './WishlistsPage';
 
 // F4 T029 · User Story 1, L-1 `GET /api/wishlists` (FR-002, FR-003, FR-007; contracts/api.md,
@@ -193,4 +205,104 @@ describe('WishlistsPage', () => {
       expect(screen.getAllByText(mark)).toHaveLength(1);
     },
   );
+});
+
+// F8 T041 · список вишлистов выбранного профиля (specs/007-child-profiles/research.md, R-11;
+// contracts/api.md, «Страницы web»; spec.md FR-009, FR-013, FR-041; US4). Под `/profiles/:profileId`
+// (`ProfileRoute`) L-1 несёт `X-Profile-Id`, ссылки сохраняют префикс; метка — с именем ребёнка.
+// Свой профиль — как F4. Данные вымышленные (C14).
+describe('F8 T041 WishlistsPage: выбранный профиль', () => {
+  const CHILD_BASE = `/profiles/${CHILD.id}`;
+
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/wishlists" element={<WishlistsPage />} />
+          <Route path="/wishlists/new" element={<p>{NEW_WISHLIST}</p>} />
+          <Route path="/wishlists/:wishlistId" element={<p>{WISHLIST_PAGE}</p>} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishlists" element={<WishlistsPage />} />
+            <Route path="wishlists/new" element={<p>{NEW_WISHLIST}</p>} />
+            <Route path="wishlists/:wishlistId" element={<p>{WISHLIST_PAGE}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileList(route: string, children = [CHILD]) {
+    return renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(...children),
+        [LIST_ROUTE]: () => jsonResponse(200, LIST),
+      },
+    });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T041 FR-013, R-11: вишлисты ребёнка — L-1 с X-Profile-Id ребёнка', async () => {
+    const { fetchMock } = renderProfileList(`${CHILD_BASE}/wishlists`);
+
+    expect(await screen.findByRole('link', { name: 'На Новый год' })).toBeDefined();
+    expect(requestsTo(fetchMock, 'GET', '/api/wishlists')).toHaveLength(1);
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+
+  it('F8 T041 FR-041: «Создать вишлист» и вишлисты ребёнка — ссылки с префиксом /profiles/<ребёнок>', async () => {
+    renderProfileList(`${CHILD_BASE}/wishlists`);
+
+    const create = await screen.findByRole('link', { name: text('ru', 'wishlists.list.create') });
+    expect(create.getAttribute('href')).toBe(`${CHILD_BASE}/wishlists/new`);
+    const first = await screen.findByRole('link', { name: 'На Новый год' });
+    expect(first.getAttribute('href')).toBe(`${CHILD_BASE}/wishlists/${FIRST_ID}`);
+
+    fireEvent.click(first);
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/wishlists/${FIRST_ID}`);
+  });
+
+  it('F8 T041 FR-041: «Создать вишлист» со страницы ребёнка открывает /profiles/<ребёнок>/wishlists/new', async () => {
+    renderProfileList(`${CHILD_BASE}/wishlists`);
+
+    fireEvent.click(await screen.findByRole('link', { name: text('ru', 'wishlists.list.create') }));
+
+    expect(await screen.findByText(NEW_WISHLIST)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/wishlists/new`);
+  });
+
+  it('F8 T041 FR-009: в вишлистах ребёнка — метка «Профиль: <имя ребёнка>»', async () => {
+    renderProfileList(`${CHILD_BASE}/wishlists`);
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+  });
+
+  it('F8 T041 FR-011, FR-009: свои вишлисты управляющего — L-1 без X-Profile-Id, ссылки без префикса, метка с его именем', async () => {
+    const { fetchMock } = renderProfileList('/wishlists');
+
+    const first = await screen.findByRole('link', { name: 'На Новый год' });
+    expect(first.getAttribute('href')).toBe(`/wishlists/${FIRST_ID}`);
+    expect(
+      screen.getByRole('link', { name: text('ru', 'wishlists.list.create') }).getAttribute('href'),
+    ).toBe('/wishlists/new');
+    expectProfileHeader(fetchMock, null);
+    await findProfileLabel(text('ru', 'profiles.label'), MANAGER.profile.displayName);
+  });
+
+  it('F8 T041 FR-009, I1: без управляемых детей метки нет, как в F4', async () => {
+    const { fetchMock } = renderProfileList('/wishlists', []);
+
+    await screen.findByRole('link', { name: 'На Новый год' });
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/family/children').length).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectNoProfileLabel(text('ru', 'profiles.label'));
+  });
 });

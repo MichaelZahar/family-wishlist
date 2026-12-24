@@ -12,6 +12,18 @@ import {
   renderWithProviders,
   type FetchHandler,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileLabel,
+  findProfileLabel,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { WishCreatePage } from './WishCreatePage';
 
 // T021 · User Story 1, W-2 `POST /api/wishes` (R-15; contracts/api.md, «Страницы web»).
@@ -50,7 +62,7 @@ function renderCreate(create: FetchHandler) {
     route: '/wishes/new',
     handlers: { [CREATE_ROUTE]: create },
   });
-  result.queryClient.setQueryData(wishesQueryKey, CACHED_POOL);
+  result.queryClient.setQueryData(wishesQueryKey(undefined), CACHED_POOL);
   return result;
 }
 
@@ -96,12 +108,12 @@ describe('WishCreatePage', () => {
 
   it("T021, R-15, US1-8: успешное создание ведёт на /wishes и инвалидирует ['wishes']", async () => {
     const { queryClient } = renderCreate(() => jsonResponse(201, CREATED));
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
 
     await fillAndSubmit();
 
     expect(await screen.findByText(POOL)).toBeDefined();
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(true);
   });
 
   it('T021, AC-6, FR-012: 400 VALIDATION_ERROR с fields — ошибка под полем, переход не выполняется', async () => {
@@ -116,7 +128,7 @@ describe('WishCreatePage', () => {
     });
     expect(requestsTo(fetchMock, 'POST', '/api/wishes')).toHaveLength(1);
     expect(screen.queryByText(POOL)).toBeNull();
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 });
 
@@ -318,5 +330,118 @@ describe('WishCreatePage F3 T039: разбор и W-2', () => {
 
     expect(await screen.findByText(POOL)).toBeDefined();
     expect(requestsTo(fetchMock, 'POST', '/api/wishes')).toHaveLength(0);
+  });
+});
+
+// F8 T033 · создание желания в пуле выбранного профиля (specs/007-child-profiles/research.md, R-11;
+// contracts/api.md, «Страницы web»; spec.md FR-009, FR-012, FR-041; US2 сценарии 1, 8). Страница
+// под `/profiles/:profileId` (`ProfileRoute`) отправляет W-2 с `X-Profile-Id`, после `201` ведёт в
+// пул того же профиля и инвалидирует его ключ; W-6 заголовок не получает (R-2, FR-017).
+// Данные вымышленные (C14).
+describe('F8 T033 WishCreatePage: выбранный профиль', () => {
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/wishes/new" element={<WishCreatePage />} />
+          <Route path="/wishes" element={<p>{POOL}</p>} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishes/new" element={<WishCreatePage />} />
+            <Route path="wishes" element={<p>{POOL}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileCreate(route: string, children = [CHILD]) {
+    const parses: ParseCall[] = [];
+    const result = renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(...children),
+        [CREATE_ROUTE]: () => jsonResponse(201, CREATED),
+        [PARSE_ROUTE]: (init) =>
+          new Promise<Response>((resolve) => {
+            parses.push({ signal: init?.signal, respond: resolve });
+          }),
+      },
+    });
+    result.queryClient.setQueryData(wishesQueryKey(undefined), CACHED_POOL);
+    result.queryClient.setQueryData(wishesQueryKey(CHILD.id), CACHED_POOL);
+    return { ...result, parses };
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T033 FR-012, US2 сценарий 1: W-2 со страницы ребёнка — с X-Profile-Id; переход в /profiles/<ребёнок>/wishes; инвалидирован пул ребёнка, свой — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileCreate(`/profiles/${CHILD.id}/wishes/new`);
+
+    await fillAndSubmit();
+
+    expect(await screen.findByText(POOL)).toBeDefined();
+    const created = requestsTo(fetchMock, 'POST', '/api/wishes');
+    expect(created).toHaveLength(1);
+    expect(profileHeaderOf(created[0])).toBe(CHILD.id);
+    expect(currentPath()).toBe(`/profiles/${CHILD.id}/wishes`);
+    expect(queryClient.getQueryState(wishesQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T033 FR-011: W-2 со своей страницы — без X-Profile-Id; переход на /wishes; пул ребёнка не инвалидирован', async () => {
+    const { fetchMock, queryClient } = renderProfileCreate('/wishes/new');
+
+    await fillAndSubmit();
+
+    expect(await screen.findByText(POOL)).toBeDefined();
+    expect(profileHeaderOf(requestsTo(fetchMock, 'POST', '/api/wishes')[0])).toBeNull();
+    expect(currentPath()).toBe('/wishes');
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishesQueryKey(CHILD.id))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T033 FR-041, US2 сценарий 8: две вкладки — своя и ребёнка; каждое желание уходит в профиль своей вкладки', async () => {
+    const own = renderProfileCreate('/wishes/new');
+    await fillAndSubmit();
+    expect(await screen.findByText(POOL)).toBeDefined();
+    const ownCreate = requestsTo(own.fetchMock, 'POST', '/api/wishes')[0];
+    own.unmount();
+
+    const child = renderProfileCreate(`/profiles/${CHILD.id}/wishes/new`);
+    await fillAndSubmit();
+    expect(await screen.findByText(POOL)).toBeDefined();
+    const childCreate = requestsTo(child.fetchMock, 'POST', '/api/wishes')[0];
+
+    expect(profileHeaderOf(ownCreate)).toBeNull();
+    expect(profileHeaderOf(childCreate)).toBe(CHILD.id);
+  });
+
+  it('F8 T033 R-2, FR-017: разбор ссылки W-6 со страницы ребёнка — без X-Profile-Id', async () => {
+    const { fetchMock, parses } = renderProfileCreate(`/profiles/${CHILD.id}/wishes/new`);
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.new.title') });
+
+    await pasteLink();
+    await waitForParse(parses);
+
+    expect(profileHeaderOf(requestsTo(fetchMock, 'POST', '/api/wishes/parse')[0])).toBeNull();
+    parses[0]?.respond(jsonResponse(200, { status: 'failed' }));
+  });
+
+  it('F8 T033 FR-009: на странице ребёнка — метка «Профиль: <имя ребёнка>»', async () => {
+    renderProfileCreate(`/profiles/${CHILD.id}/wishes/new`);
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+  });
+
+  it('F8 T033 FR-009, I1: без управляемых детей на своей странице метки нет, как в F2', async () => {
+    renderProfileCreate('/wishes/new', []);
+
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.new.title') });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectNoProfileLabel(text('ru', 'profiles.label'));
   });
 });

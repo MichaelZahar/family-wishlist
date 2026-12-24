@@ -6,6 +6,8 @@ import { Price } from '../components/Price';
 import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey } from '../i18n/error-message';
+import { ProfileLabel } from '../profiles/ProfileLabel';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 1, 5, W-1 `GET /api/wishes` (contracts/api.md, «Страницы web»; FR-013, FR-014,
 // FR-016, FR-019). «Показать ещё» — пока у последней страницы есть `nextCursor` (R-15).
@@ -13,14 +15,16 @@ import { errorMessageKey } from '../i18n/error-message';
 // (specs/004-link-parsing/research.md, R-22; решение M3).
 export function PoolPage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const pool = useWishPool();
   const wishes = pool.data?.pages.flatMap((page) => page.wishes) ?? [];
 
   return (
     <main className="page">
       <h1>{t('wishes.pool.title')}</h1>
+      <ProfileLabel />
       <p className="form-footer">
-        <Link to="/wishes/new">{t('wishes.pool.create')}</Link>
+        <Link to={profilePath('/wishes/new')}>{t('wishes.pool.create')}</Link>
       </p>
       {pool.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {pool.status === 'error' && (
@@ -41,7 +45,10 @@ export function PoolPage() {
                 className="wish-image-thumbnail"
               />
               <div className="wish-info">
-                <Link to={`/wishes/${wish.id}`} className="wish-title">
+                <Link
+                  to={profilePath(`/wishes/${encodeURIComponent(wish.id)}`)}
+                  className="wish-title"
+                >
                   {wish.title}
                 </Link>
                 {wish.store !== null && <p className="item-line wish-store">{wish.store}</p>}

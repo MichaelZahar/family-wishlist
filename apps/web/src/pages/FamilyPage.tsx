@@ -1,22 +1,20 @@
 import {
-  membersResponseSchema,
   passwordResetLinkSchema,
   type Member,
-  type MembersResponse,
   type PasswordResetLink,
 } from '@family-wishlist/shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 
 import { apiFetch } from '../api/client';
-import { useChangeRole, useRemoveMember } from '../api/family';
-import { familyMembersQueryKey } from '../api/query-keys';
+import { useChangeRole, useFamilyMembers, useRemoveMember } from '../api/family';
 import { endSession } from '../auth/session-cache';
 import { useMe } from '../auth/use-me';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DateTime } from '../components/DateTime';
+import { FamilyChildren } from '../components/FamilyChildren';
 import { SecretLinkPanel } from '../components/SecretLinkPanel';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { FamilyRenameForm } from './FamilyRenameForm';
@@ -24,11 +22,8 @@ import { FamilyRenameForm } from './FamilyRenameForm';
 // FR-030, E-4 `GET /api/family/members`; User Story 4, E-5
 // `POST /api/family/members/:profileId/password-reset` (contracts/api.md).
 // F7: E-11 смена роли, E-12 удаление участника (specs/005-admin-panel/contracts/api.md,
-// «Страницы web»; research.md, R-11).
-
-async function fetchMembers(): Promise<MembersResponse> {
-  return membersResponseSchema.parse(await apiFetch<unknown>('/api/family/members'));
-}
+// «Страницы web»; research.md, R-11). F8: блок «Детские профили» после списка участников
+// (specs/007-child-profiles/contracts/api.md, «Страницы web»; research.md, R-11, R-13).
 
 interface IssuedLink extends PasswordResetLink {
   displayName: string;
@@ -37,8 +32,9 @@ interface IssuedLink extends PasswordResetLink {
 export function FamilyPage() {
   const { t } = useTranslation();
   const { data: me } = useMe();
-  const members = useQuery({ queryKey: familyMembersQueryKey, queryFn: fetchMembers });
+  const members = useFamilyMembers();
   const nameIdPrefix = useId();
+  const membersHeadingId = useId();
 
   // Ссылка с токеном — только в состоянии страницы, не в кэше запросов.
   const [resetLink, setResetLink] = useState<IssuedLink | null>(null);
@@ -149,7 +145,7 @@ export function FamilyPage() {
       {me && <p className="family-name">{me.family.name}</p>}
       {/* F7 US6: переименование — только admin (FR-034). */}
       {me && isAdmin && <FamilyRenameForm currentName={me.family.name} />}
-      <h2 ref={membersHeading} tabIndex={-1}>
+      <h2 id={membersHeadingId} ref={membersHeading} tabIndex={-1}>
         {t('family.membersTitle')}
       </h2>
       {members.status === 'pending' && <p role="status">{t('app.loading')}</p>}
@@ -164,7 +160,7 @@ export function FamilyPage() {
         </p>
       )}
       {members.status === 'success' && (
-        <ul className="item-list">
+        <ul className="item-list" aria-labelledby={membersHeadingId}>
           {members.data.members.map((member) => {
             const nameId = `${nameIdPrefix}-${member.profileId}`;
             return (
@@ -237,6 +233,7 @@ export function FamilyPage() {
           {t(resetError)}
         </p>
       )}
+      <FamilyChildren />
       {removing && (
         <ConfirmDialog
           title={

@@ -1,7 +1,10 @@
 import { inspect } from 'node:util';
 
 import {
+  CHILD_PROFILES_MAX,
   EVENT_LIMIT,
+  SELECTED_PROFILE_HEADER,
+  type ChildProfile,
   INVITATION_HISTORY_PAGE_SIZE,
   type InvitationHistoryResponse,
   WISH_POOL_PAGE_SIZE,
@@ -40,6 +43,7 @@ import { createTestApp, type TestApp } from './test/app.js';
 import {
   addMember,
   addToWishlist,
+  createChildProfile,
   createEvent,
   createFamily,
   createInvitation,
@@ -2222,4 +2226,363 @@ describe('F7 T055 панель администратора E-6, E-11…E-13: в
       'токен сессии из БД': sessionTokens,
     });
   });
+});
+
+// F8 T067 (specs/007-child-profiles/tasks.md T067; spec.md FR-038; research.md R-13; N-PRV-03, C14).
+// Роуты детских профилей CH-1…CH-5 и роуты выбранного профиля W-1, W-2, L-12, L-14 с заголовком
+// `X-Profile-Id` ребёнка, включая отказы 400, 401, 404, 409. Уникальные фиктивные значения
+// ищутся в выводе логгера приложения на уровне `trace` и в `console.*`.
+const CHILD_ADMIN_EMAIL = 'leak-t067-admin@example.test';
+const CHILD_MEMBER_EMAIL = 'leak-t067-member@example.test';
+const CHILD_RECIPIENT_EMAIL = 'leak-t067-recipient@example.test';
+const CHILD_STRANGER_EMAIL = 'leak-t067-stranger@example.test';
+const CHILD_BOGUS_SESSION_TOKEN = 'leak-t067-bogus-session-token-000000';
+const CHILD_UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+
+describe('F8 T067 CH-1…CH-5 и W-1, W-2, L-12, L-14 с X-Profile-Id ребёнка: в логах нет email, cookie, токенов сессии, адреса и токена ссылки (FR-038, N-PRV-03, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    url: string,
+    options: { cookie?: string; payload?: object; profileId?: string } = {},
+  ) {
+    const headers: Record<string, string> = {};
+
+    if (method !== 'GET') headers.origin = ctx.config.appUrl;
+    if (options.cookie) headers.cookie = options.cookie;
+    if (options.profileId) headers[SELECTED_PROFILE_HEADER] = options.profileId;
+
+    return ctx.app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress: nextIp(),
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it(
+    'F8 T067 FR-038, N-PRV-03, C14: CH-1…CH-5, W-1, W-2, L-12, L-14 с X-Profile-Id ребёнка и отказы 400, 401, 404, 409 — в логах и console нет email, значений cookie, токенов сессии, адреса и токена ссылки L-14 и его хеша',
+    { timeout: 60_000 },
+    async () => {
+      const { family, admin } = await createFamily(ctx, { admin: { email: CHILD_ADMIN_EMAIL } });
+      const member = await addMember(ctx, family, { email: CHILD_MEMBER_EMAIL });
+      const recipient = await addMember(ctx, family, { email: CHILD_RECIPIENT_EMAIL });
+      const stranger = await createFamily(ctx, { admin: { email: CHILD_STRANGER_EMAIL } });
+
+      const adminCookie = await sessionCookie(ctx, admin);
+      const memberCookie = await sessionCookie(ctx, member);
+      const recipientCookie = await sessionCookie(ctx, recipient);
+      const strangerCookie = await sessionCookie(ctx, stranger.admin);
+      const cookieName = adminCookie.slice(0, adminCookie.indexOf('='));
+      const bogusCookie = `${cookieName}=${CHILD_BOGUS_SESSION_TOKEN}.leak-t067-bogus-signature`;
+
+      let requests = 0;
+      const step = async (response: Promise<TestResponse>, status: number) => {
+        requests += 1;
+        const result = await response;
+
+        expect(result.statusCode, `${result.statusCode} вместо ${status}`).toBe(status);
+
+        return result;
+      };
+      const children = '/api/family/children';
+
+      // CH-2: создание, управляющий — admin; управляющий из другой семьи; тело без имени;
+      // без сессии; поддельная cookie.
+      const child = (
+        await step(
+          send('POST', children, {
+            cookie: adminCookie,
+            payload: { displayName: 'Leak T067 child', managerProfileId: admin.profileId },
+          }),
+          201,
+        )
+      ).json<ChildProfile>();
+      await step(
+        send('POST', children, {
+          cookie: adminCookie,
+          payload: { displayName: 'Leak T067', managerProfileId: stranger.admin.profileId },
+        }),
+        404,
+      );
+      await step(
+        send('POST', children, {
+          cookie: adminCookie,
+          payload: { managerProfileId: admin.profileId },
+        }),
+        400,
+      );
+      await step(
+        send('POST', children, {
+          payload: { displayName: 'Leak T067', managerProfileId: admin.profileId },
+        }),
+        401,
+      );
+      await step(
+        send('POST', children, {
+          cookie: bogusCookie,
+          payload: { displayName: 'Leak T067', managerProfileId: admin.profileId },
+        }),
+        401,
+      );
+      const childPath = `${children}/${child.id}`;
+
+      // CH-1: admin и member; поддельная cookie.
+      await step(send('GET', children, { cookie: adminCookie }), 200);
+      await step(send('GET', children, { cookie: memberCookie }), 200);
+      await step(send('GET', children, { cookie: bogusCookie }), 401);
+
+      // CH-3: admin; не UUID; ребёнок другой семьи.
+      await step(
+        send('PATCH', childPath, { cookie: adminCookie, payload: { displayName: 'Leak T067 r' } }),
+        200,
+      );
+      await step(
+        send('PATCH', `${children}/not-a-uuid`, {
+          cookie: adminCookie,
+          payload: { displayName: 'Leak T067 r' },
+        }),
+        404,
+      );
+      await step(
+        send('PATCH', childPath, {
+          cookie: strangerCookie,
+          payload: { displayName: 'Leak T067 r' },
+        }),
+        404,
+      );
+
+      // W-2 и W-1 с заголовком ребёнка; не управляющий; неизвестный профиль; не UUID.
+      await step(
+        send('POST', '/api/wishes', {
+          cookie: adminCookie,
+          profileId: child.id,
+          payload: { title: 'Leak T067 wish' },
+        }),
+        201,
+      );
+      await step(
+        send('POST', '/api/wishes', {
+          cookie: memberCookie,
+          profileId: child.id,
+          payload: { title: 'Leak T067 wish' },
+        }),
+        404,
+      );
+      await step(send('GET', '/api/wishes', { cookie: adminCookie, profileId: child.id }), 200);
+      await step(
+        send('GET', '/api/wishes', { cookie: adminCookie, profileId: CHILD_UNKNOWN_ID }),
+        404,
+      );
+      await step(send('GET', '/api/wishes', { cookie: adminCookie, profileId: 'not-a-uuid' }), 404);
+      await step(send('GET', '/api/wishes', { cookie: strangerCookie, profileId: child.id }), 404);
+
+      // L-12 с заголовком ребёнка: получатель — взрослый не управляющий; управляющий — 404;
+      // не управляющий; без сессии.
+      const list = await createWishlist(ctx, { family, profileId: child.id });
+      const base = `/api/wishlists/${list.id}`;
+      await step(
+        send('POST', `${base}/shares`, {
+          cookie: adminCookie,
+          profileId: child.id,
+          payload: { profileIds: [recipient.profileId] },
+        }),
+        204,
+      );
+      await step(
+        send('POST', `${base}/shares`, {
+          cookie: adminCookie,
+          profileId: child.id,
+          payload: { profileIds: [admin.profileId] },
+        }),
+        404,
+      );
+      await step(
+        send('POST', `${base}/shares`, {
+          cookie: memberCookie,
+          profileId: child.id,
+          payload: { profileIds: [recipient.profileId] },
+        }),
+        404,
+      );
+      await step(
+        send('POST', `${base}/shares`, {
+          profileId: child.id,
+          payload: { profileIds: [recipient.profileId] },
+        }),
+        401,
+      );
+
+      // L-14 с заголовком ребёнка: выпуск, перевыпуск; не управляющий; поддельная cookie.
+      const linkUrls: string[] = [];
+      for (let issue = 0; issue < 2; issue += 1) {
+        const created = (
+          await step(
+            send('POST', `${base}/link`, { cookie: adminCookie, profileId: child.id }),
+            201,
+          )
+        ).json<ShareLinkCreated>();
+        linkUrls.push(created.url);
+      }
+      await step(
+        send('POST', `${base}/link`, { cookie: recipientCookie, profileId: child.id }),
+        404,
+      );
+      await step(send('POST', `${base}/link`, { cookie: bogusCookie, profileId: child.id }), 401);
+
+      // CH-4: управляющий — member; профиль другой семьи; не UUID. Прежний управляющий теряет
+      // область ребёнка (FR-016), новый получает.
+      await step(
+        send('PUT', `${childPath}/manager`, {
+          cookie: adminCookie,
+          payload: { managerProfileId: member.profileId },
+        }),
+        200,
+      );
+      await step(
+        send('PUT', `${childPath}/manager`, {
+          cookie: adminCookie,
+          payload: { managerProfileId: stranger.admin.profileId },
+        }),
+        404,
+      );
+      await step(
+        send('PUT', `${children}/not-a-uuid/manager`, {
+          cookie: adminCookie,
+          payload: { managerProfileId: member.profileId },
+        }),
+        404,
+      );
+      await step(send('GET', '/api/wishes', { cookie: adminCookie, profileId: child.id }), 404);
+      await step(send('GET', '/api/wishes', { cookie: memberCookie, profileId: child.id }), 200);
+
+      // CH-2 сверх лимита: в семье 20 детских профилей — 409.
+      for (let index = 1; index < CHILD_PROFILES_MAX; index += 1) {
+        await createChildProfile(ctx, family, admin);
+      }
+      await step(
+        send('POST', children, {
+          cookie: adminCookie,
+          payload: { displayName: 'Leak T067 over', managerProfileId: admin.profileId },
+        }),
+        409,
+      );
+
+      // Хеши ссылок — до CH-5: каскад удаляет вишлист ребёнка вместе со ссылками.
+      const linkRows = await ctx.db.select({ hash: shareLink.tokenHash }).from(shareLink);
+      expect(linkRows).toHaveLength(2);
+
+      // CH-5: удаление; повторное; ребёнок другой семьи; без сессии.
+      await step(send('DELETE', childPath, { cookie: strangerCookie }), 404);
+      await step(send('DELETE', childPath), 401);
+      await step(send('DELETE', childPath, { cookie: adminCookie }), 204);
+      await step(send('DELETE', childPath, { cookie: adminCookie }), 404);
+
+      const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+      const tokens = linkUrls.map(tokenOf);
+
+      expect(sessionRows.length).toBeGreaterThanOrEqual(4);
+      expect(new Set(tokens).size).toBe(2);
+
+      // Каждый запрос дошёл до логгера: без этого отсутствие секретов ничего не доказывает.
+      const lines = loggedLines();
+      const incoming = lines.filter((line) => line.req !== undefined);
+      const routes = new Set(incoming.map((line) => `${line.req?.method} ${line.req?.url}`));
+
+      expect(incoming.length).toBe(requests);
+      expect(lines.filter((line) => line.msg === 'request completed').length).toBe(requests);
+      for (const route of [
+        `GET ${children}`,
+        `POST ${children}`,
+        `PATCH ${childPath}`,
+        `PUT ${childPath}/manager`,
+        `DELETE ${childPath}`,
+        'GET /api/wishes',
+        'POST /api/wishes',
+        `POST ${base}/shares`,
+        `POST ${base}/link`,
+      ]) {
+        expect(routes.has(route), `запрос ${route} в логе`).toBe(true);
+      }
+
+      expectNoSecrets({
+        email: [CHILD_ADMIN_EMAIL, CHILD_MEMBER_EMAIL, CHILD_RECIPIENT_EMAIL, CHILD_STRANGER_EMAIL],
+        'cookie сессии': [adminCookie, memberCookie, recipientCookie, strangerCookie].flatMap(
+          cookieForms,
+        ),
+        'поддельная cookie': [CHILD_BOGUS_SESSION_TOKEN],
+        'токен сессии из БД': sessionRows.map((row) => row.token),
+        'адрес ссылки L-14': linkUrls,
+        'токен ссылки L-14': tokens,
+        'хеш токена ссылки': [
+          ...tokens.map(invitationTokenHash),
+          ...linkRows.map((row) => row.hash),
+        ],
+      });
+    },
+  );
 });

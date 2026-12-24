@@ -43,6 +43,30 @@ body {
   font-size: 0.875rem;
 }
 
+/* F8: переключатель профиля в шапке — подпись над полем, поле во всю ширину на 360 px (R-17). */
+.profile-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.profile-switcher select {
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+/* F8: метка профиля под заголовком страницы; не заголовок (FR-009). */
+.profile-label {
+  margin: -0.5rem 0 1rem;
+  font-size: 0.875rem;
+}
+
 .page h1 {
   margin: 0 0 1rem;
   font-size: 1.5rem;
@@ -164,6 +188,18 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+/* F8 US6, US7: формы смены управляющего и изменения имени — на всю ширину строки ребёнка,
+   кнопки по ширине подписи. */
+.child-manager-form,
+.child-rename-form {
+  flex-basis: 100%;
+}
+
+.child-manager-form .button-row button,
+.child-rename-form .button-row button {
+  width: auto;
 }
 
 /* F7: действия admin в строке участника; подписи — в одну строку, кнопки переносятся (P-18). */

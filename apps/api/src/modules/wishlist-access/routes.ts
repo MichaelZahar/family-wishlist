@@ -1,4 +1,5 @@
 import {
+  SELECTED_PROFILE_HEADER,
   shareLinkCreatedSchema,
   shareWishlistInputSchema,
   wishlistAccessSchema,
@@ -7,7 +8,8 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import { requireActor } from '../../auth/session.js';
-import { assertCan, ownProfile } from '../../authz/policy.js';
+import { assertCan, profileScope } from '../../authz/policy.js';
+import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
@@ -18,7 +20,8 @@ import { createWishlistAccessRepository } from './repository.js';
 
 // Доступ к вишлисту: specs/006-wishlist-access/contracts/api.md, L-11…L-15. Порядок (R-3, C19):
 // Origin (плагин) → схема тела → лимит (только L-14, preHandler) → requireActor → assertCan →
-// ownProfile → формат параметров пути (isUuid, иначе 404) → репозиторий. Область — только ownProfile: получатель, член семьи без
+// resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) → формат параметров пути (isUuid,
+// иначе 404) → репозиторий. Область — только profileScope выбранного профиля: получатель, член семьи без
 // доступа и admin без владения вишлист не находят — 404 (✅ Q-64, AC-8). Фильтров доступа
 // в обработчике нет (C12, R-2).
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
@@ -41,7 +44,9 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
       const actor = requireActor(request);
       assertCan(actor, 'wishlistAccess.view');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
@@ -61,7 +66,9 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
       const actor = requireActor(request);
       assertCan(actor, 'wishlistShare.edit');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
@@ -82,7 +89,9 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
       const actor = requireActor(request);
       assertCan(actor, 'wishlistShare.edit');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishlistId, profileId } = request.params;
       if (!isUuid(wishlistId) || !isUuid(profileId)) throw new AppError('NOT_FOUND');
 
@@ -107,7 +116,9 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
       const actor = requireActor(request);
       assertCan(actor, 'shareLink.edit');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
@@ -128,7 +139,9 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
       const actor = requireActor(request);
       assertCan(actor, 'shareLink.edit');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 

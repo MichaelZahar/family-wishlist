@@ -37,7 +37,7 @@ export const wish = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => [
-    // R-11: страницы пула и поиск в области ownPool; удалённые строки в индекс не входят.
+    // R-11: страницы пула и поиск в области poolScope; удалённые строки в индекс не входят.
     index('wish_pool_idx')
       .on(
         table.familyId,

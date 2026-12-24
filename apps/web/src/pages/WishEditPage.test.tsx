@@ -22,6 +22,19 @@ import {
   type FetchHandler,
   type FetchMock,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileLabel,
+  expectProfileHeader,
+  findProfileLabel,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { WishEditPage } from './WishEditPage';
 
 // T037 · User Story 3, W-3 `GET` и W-4 `PUT /api/wishes/:wishId` (FR-015, FR-020, FR-021,
@@ -74,7 +87,7 @@ function renderEdit(
       ...(put ? { [`PUT /api/wishes/${wishId}`]: put } : {}),
     },
   });
-  result.queryClient.setQueryData(wishesQueryKey, CACHED_POOL);
+  result.queryClient.setQueryData(wishesQueryKey(undefined), CACHED_POOL);
   return result;
 }
 
@@ -173,7 +186,7 @@ describe('WishEditPage', () => {
     });
     const invalidate = spyInvalidate(queryClient);
     await findFilledForm();
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
 
     fireEvent.change(await findField('wishes.form.title'), {
       target: { value: UPDATED.title },
@@ -181,10 +194,10 @@ describe('WishEditPage', () => {
     save();
 
     expect(await screen.findByText(WISH_PAGE)).toBeDefined();
-    expect(invalidates(invalidate, wishesQueryKey)).toBe(true);
-    expect(invalidates(invalidate, wishQueryKey(WISH_ID))).toBe(true);
+    expect(invalidates(invalidate, wishesQueryKey(undefined))).toBe(true);
+    expect(invalidates(invalidate, wishQueryKey(undefined, WISH_ID))).toBe(true);
     // Пул не открыт: инвалидированные страницы ждут перезапроса (R-15).
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(true);
   });
 
   it("F4 T048 R-19, FR-010: успешное сохранение (W-4) инвалидирует ['wishlists'] — вишлисты покажут новое название", async () => {
@@ -201,7 +214,7 @@ describe('WishEditPage', () => {
     save();
 
     expect(await screen.findByText(WISH_PAGE)).toBeDefined();
-    expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+    expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
   });
 
   it('T037, AC-6, FR-012: 400 VALIDATION_ERROR с fields — ошибка под полем, переход и инвалидация не выполняются', async () => {
@@ -218,7 +231,7 @@ describe('WishEditPage', () => {
     });
     expect(requestsTo(fetchMock, 'PUT', WISH_PATH)).toHaveLength(1);
     expect(screen.queryByText(WISH_PAGE)).toBeNull();
-    expect(queryClient.getQueryState(wishesQueryKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
   it('T037, AC-7, AC-8, FR-029: 404 на W-3 — текст errors.notFound и ссылка на пул, формы нет', async () => {
@@ -570,5 +583,91 @@ describe('WishEditPage F3 T063: смена и удаление ссылки', ()
       store: 'Новый магазин',
       parseStatus: 'success',
     });
+  });
+});
+
+// F8 T033 · изменение желания выбранного профиля (specs/007-child-profiles/research.md, R-11;
+// contracts/api.md, «Страницы web»; spec.md FR-009, FR-012, FR-041; US2 сценарий 1). Под
+// `/profiles/:profileId` (`ProfileRoute`) W-3 и W-4 несут `X-Profile-Id`; после сохранения —
+// переход на желание с префиксом, инвалидирован пул ребёнка. Данные вымышленные (C14).
+describe('F8 T033 WishEditPage: выбранный профиль', () => {
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/wishes" element={<p>{POOL}</p>} />
+          <Route path="/wishes/:wishId" element={<p>{WISH_PAGE}</p>} />
+          <Route path="/wishes/:wishId/edit" element={<WishEditPage />} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishes" element={<p>{POOL}</p>} />
+            <Route path="wishes/:wishId" element={<p>{WISH_PAGE}</p>} />
+            <Route path="wishes/:wishId/edit" element={<WishEditPage />} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileEdit(route: string, children = [CHILD]) {
+    const result = renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(...children),
+        [`GET /api/wishes/${WISH_ID}`]: () => jsonResponse(200, WISH),
+        [`PUT /api/wishes/${WISH_ID}`]: () => jsonResponse(200, UPDATED),
+      },
+    });
+    result.queryClient.setQueryData(wishesQueryKey(undefined), CACHED_POOL);
+    result.queryClient.setQueryData(wishesQueryKey(CHILD.id), CACHED_POOL);
+    return result;
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T033 FR-012, US2 сценарий 1: W-3 и W-4 со страницы ребёнка — с X-Profile-Id; переход на /profiles/<ребёнок>/wishes/:wishId; инвалидирован пул ребёнка, свой — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileEdit(
+      `/profiles/${CHILD.id}/wishes/${WISH_ID}/edit`,
+    );
+    await findFilledForm();
+
+    save();
+
+    expect(await screen.findByText(WISH_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`/profiles/${CHILD.id}/wishes/${WISH_ID}`);
+    expect(profileHeaderOf(requestsTo(fetchMock, 'PUT', `/api/wishes/${WISH_ID}`)[0])).toBe(
+      CHILD.id,
+    );
+    expectProfileHeader(fetchMock, CHILD.id);
+    expect(queryClient.getQueryState(wishesQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T033 FR-009: на странице изменения желания ребёнка — метка с его именем', async () => {
+    renderProfileEdit(`/profiles/${CHILD.id}/wishes/${WISH_ID}/edit`);
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+  });
+
+  it('F8 T033 FR-011: своё желание — W-3, W-4 без X-Profile-Id, переход на /wishes/:wishId', async () => {
+    const { fetchMock } = renderProfileEdit(`/wishes/${WISH_ID}/edit`);
+    await findFilledForm();
+
+    save();
+
+    expect(await screen.findByText(WISH_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`/wishes/${WISH_ID}`);
+    expectProfileHeader(fetchMock, null);
+  });
+
+  it('F8 T033 FR-009, I1: без управляемых детей метки нет', async () => {
+    renderProfileEdit(`/wishes/${WISH_ID}/edit`, []);
+
+    await findFilledForm();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectNoProfileLabel(text('ru', 'profiles.label'));
   });
 });

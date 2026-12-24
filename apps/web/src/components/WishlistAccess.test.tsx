@@ -7,10 +7,16 @@ import {
 } from '@family-wishlist/shared';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { familyMembersQueryKey } from '../api/query-keys';
+import {
+  familyMembersQueryKey,
+  wishlistAccessQueryKey,
+  wishlistsQueryKey,
+} from '../api/query-keys';
 import { meQueryKey } from '../auth/use-me';
+import { ProfileRoute } from '../profiles/ProfileRoute';
 import i18n from '../i18n';
 import {
   expectBidiIsolated,
@@ -29,7 +35,21 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
-import { errorResponse, jsonResponse, makeMe, renderWithProviders } from '../test/render';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  MANAGER,
+  profileHeaderOf,
+  SECOND_CHILD,
+} from '../test/profiles';
+import {
+  errorResponse,
+  jsonResponse,
+  makeMe,
+  renderWithProviders,
+  type FetchHandlers,
+} from '../test/render';
 import { WishlistAccess } from './WishlistAccess';
 
 // F5 T022 · User Story 1, блок «Доступ» на странице вишлиста, часть получателей: L-11
@@ -42,8 +62,9 @@ import { WishlistAccess } from './WishlistAccess';
 const WISHLIST_ID = '00000000-0000-4000-8000-000000000601';
 const ACCESS_PATH = `/api/wishlists/${WISHLIST_ID}/access`;
 const SHARES_PATH = `/api/wishlists/${WISHLIST_ID}/shares`;
-const ACCESS_KEY = ['wishlists', WISHLIST_ID, 'access'] as const;
-const WISHLISTS_KEY = ['wishlists'] as const;
+// Ключи кэша — константы query-keys.ts своего профиля (F8 R-11, R-13; tasks.md T033).
+const ACCESS_KEY = wishlistAccessQueryKey(undefined, WISHLIST_ID);
+const WISHLISTS_KEY = wishlistsQueryKey(undefined);
 
 const ME: Me = makeMe({ role: 'member' });
 const BORIS = '00000000-0000-4000-8000-000000000612';
@@ -734,5 +755,226 @@ describe('WishlistAccess: отзыв доступа', () => {
     ).toHaveLength(1);
     revokeButtonOf('Борис');
     expect(requestsTo(fetchMock, 'DELETE', sharePath(BORIS))).toHaveLength(0);
+  });
+});
+
+// F8 T045 · User Story 5 (сценарий 5), блок «Доступ» на вишлисте выбранного ребёнка
+// (specs/007-child-profiles/research.md, R-7, R-11; spec.md FR-020, D-25; contracts/api.md,
+// «Страницы web»). Под `/profiles/:profileId` (`ProfileRoute`) кандидаты — участники E-4 без
+// `Me.profile.id` (управляющий) и без текущих получателей; детских профилей среди кандидатов нет.
+// На своём вишлисте — как F5: без владельца. Данные вымышленные (C14).
+describe('F8 T045 WishlistAccess: вишлист выбранного ребёнка', () => {
+  const CHILD_ROUTE = `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`;
+  const OWN_ROUTE = `/wishlists/${WISHLIST_ID}`;
+
+  function ProfileRoutes() {
+    return (
+      <Routes>
+        <Route
+          path="/wishlists/:wishlistId"
+          element={<WishlistAccess wishlistId={WISHLIST_ID} />}
+        />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route
+            path="wishlists/:wishlistId"
+            element={<WishlistAccess wishlistId={WISHLIST_ID} />}
+          />
+        </Route>
+      </Routes>
+    );
+  }
+
+  // E-4 — взрослые семьи, в том числе управляющий (`MANAGER` = вошедший). CH-1 — два ребёнка
+  // управляющего: их имена не должны стать кандидатами.
+  function renderChildBlock(route: string, recipientIds: string[]) {
+    const recipients = [...recipientIds];
+    const handlers: FetchHandlers = {
+      [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
+      [`GET ${ACCESS_PATH}`]: () =>
+        jsonResponse(
+          200,
+          wishlistAccessSchema.parse({
+            recipients: recipients.map((profileId) => ({
+              profileId,
+              displayName: nameOf(profileId),
+            })),
+            link: { active: false },
+          }),
+        ),
+      'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+      [`POST ${SHARES_PATH}`]: (init) => {
+        const body = JSON.parse(init?.body as string) as { profileIds: string[] };
+        for (const id of body.profileIds) if (!recipients.includes(id)) recipients.push(id);
+        return new Response(null, { status: 204 });
+      },
+    };
+    return renderWithProviders(<ProfileRoutes />, { route, me: MANAGER, handlers });
+  }
+
+  function expectNoChildCandidates(): void {
+    for (const name of [CHILD.displayName, SECOND_CHILD.displayName]) {
+      expect(screen.queryByRole('checkbox', { name })).toBeNull();
+    }
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T045 FR-020, D-25, US5 сценарий 5: на вишлисте ребёнка кандидаты — E-4 без управляющего (Me.profile.id) и без получателей; детских профилей нет', async () => {
+    expect(MANAGER.profile.id).toBe(ME.profile.id);
+    const { fetchMock } = renderChildBlock(CHILD_ROUTE, [BORIS]);
+
+    await waitFor(() => {
+      expectCandidates(['Вера', 'Глеб']);
+    });
+    expect(screen.queryByRole('checkbox', { name: MANAGER.profile.displayName })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Борис' })).toBeNull();
+    expectNoChildCandidates();
+    // L-11 — вишлиста ребёнка: с `X-Profile-Id` ребёнка.
+    expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBe(CHILD.id);
+  });
+
+  it('F8 T045 FR-020, D-25: на вишлисте ребёнка без получателей — все взрослые, кроме управляющего', async () => {
+    renderChildBlock(CHILD_ROUTE, []);
+
+    await waitFor(() => {
+      expectCandidates(['Борис', 'Вера', 'Глеб']);
+    });
+    expect(screen.queryByRole('checkbox', { name: MANAGER.profile.displayName })).toBeNull();
+    expectNoChildCandidates();
+  });
+
+  it('F8 T045 FR-020, D-25: на вишлисте ребёнка в семье только управляющий — wishlists.access.noCandidates', async () => {
+    const onlyManager = membersResponseSchema.parse({ members: [MEMBERS.members[0]] });
+    renderWithProviders(<ProfileRoutes />, {
+      route: CHILD_ROUTE,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, { recipients: [], link: { active: false } }),
+        'GET /api/family/members': () => jsonResponse(200, onlyManager),
+      },
+    });
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.noCandidates'))).toBeDefined();
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
+  it('F8 T045 FR-020, R-11: «Открыть» на вишлисте ребёнка — L-12 с X-Profile-Id ребёнка, profileIds без управляющего', async () => {
+    const { fetchMock } = renderChildBlock(CHILD_ROUTE, []);
+    await waitFor(() => {
+      expectCandidates(['Борис', 'Вера', 'Глеб']);
+    });
+
+    for (const name of ['Борис', 'Вера', 'Глеб']) {
+      fireEvent.click(checkbox(name));
+      await waitFor(() => {
+        expect(checkbox(name).checked).toBe(true);
+      });
+    }
+    fireEvent.click(screen.getByRole('button', { name: text('ru', 'wishlists.access.open') }));
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'POST', SHARES_PATH)).toHaveLength(1);
+    });
+    const request = requestsTo(fetchMock, 'POST', SHARES_PATH)[0];
+    expect(profileHeaderOf(request)).toBe(CHILD.id);
+    const body = jsonBody(request);
+    expect([...(body.profileIds as string[])].sort()).toEqual([BORIS, VERA, GLEB].sort());
+    expect(body.profileIds).not.toContain(MANAGER.profile.id);
+  });
+
+  it('F8 T045 FR-011, F5 FR-002: на своём вишлисте — как F5: кандидаты без владельца и получателей, L-11 без X-Profile-Id', async () => {
+    const { fetchMock } = renderChildBlock(OWN_ROUTE, [BORIS]);
+
+    await waitFor(() => {
+      expectCandidates(['Вера', 'Глеб']);
+    });
+    expect(screen.queryByRole('checkbox', { name: MANAGER.profile.displayName })).toBeNull();
+    expectNoChildCandidates();
+    expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBeNull();
+  });
+});
+
+// F8 T052 · FR-043, RK-4 (specs/007-child-profiles/contracts/api.md, «Страницы web», «Ключи i18n»;
+// spec.md US6 сценарий 10): на вишлисте выбранного ребёнка с активной ссылкой (L-11
+// `link.active: true`) рядом со статусом ссылки — подсказка `wishlists.access.link.childKeptHint`:
+// ссылка действует и после смены управляющего, выпущенную прежним стоит перевыпустить или отозвать.
+// Без активной ссылки и на своём вишлисте подсказки нет. Данные вымышленные (C14).
+describe('F8 T052 WishlistAccess: подсказка о ссылке на вишлисте ребёнка (FR-043, RK-4)', () => {
+  const CHILD_ROUTE = `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`;
+  const OWN_ROUTE = `/wishlists/${WISHLIST_ID}`;
+
+  function ProfileRoutes() {
+    return (
+      <Routes>
+        <Route
+          path="/wishlists/:wishlistId"
+          element={<WishlistAccess wishlistId={WISHLIST_ID} />}
+        />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route
+            path="wishlists/:wishlistId"
+            element={<WishlistAccess wishlistId={WISHLIST_ID} />}
+          />
+        </Route>
+      </Routes>
+    );
+  }
+
+  function renderHintBlock(route: string, active: boolean) {
+    return renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, wishlistAccessSchema.parse({ recipients: [], link: { active } })),
+        'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+      },
+    });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T052 FR-043, C15: ключ wishlists.access.link.childKeptHint есть в ru и en и различается', () => {
+    expect(text('ru', 'wishlists.access.link.childKeptHint')).not.toBe(
+      text('en', 'wishlists.access.link.childKeptHint'),
+    );
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F8 T052 FR-043, RK-4, US6 сценарий 10: вишлист ребёнка с активной ссылкой — подсказка childKeptHint рядом со статусом link.active, после него (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderHintBlock(CHILD_ROUTE, true);
+
+      const status = await screen.findByText(text(language, 'wishlists.access.link.active'));
+      const hint = await screen.findByText(text(language, 'wishlists.access.link.childKeptHint'));
+      // Рядом: общий родитель, подсказка — после статуса.
+      expect(hint.parentElement).toBe(status.parentElement);
+      expect(status.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBe(CHILD.id);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F8 T052 FR-043: вишлист ребёнка без активной ссылки — link.none, подсказки нет', async () => {
+    renderHintBlock(CHILD_ROUTE, false);
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.link.none'))).toBeDefined();
+    expect(screen.queryByText(text('ru', 'wishlists.access.link.childKeptHint'))).toBeNull();
+  });
+
+  it('F8 T052 FR-043: свой вишлист с активной ссылкой — link.active, подсказки нет', async () => {
+    const { fetchMock } = renderHintBlock(OWN_ROUTE, true);
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.link.active'))).toBeDefined();
+    expect(screen.queryByText(text('ru', 'wishlists.access.link.childKeptHint'))).toBeNull();
+    expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBeNull();
   });
 });

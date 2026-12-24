@@ -19,6 +19,10 @@ export * from './text/invisible.js';
 export * from './wishlists/access.js';
 export * from './wishlists/shared.js';
 
+// Контракт F8 «Детские профили» — specs/007-child-profiles/contracts/api.md.
+export * from './profiles/children.js';
+export * from './profiles/selected.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

@@ -5,11 +5,14 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { useEvent, useUpdateEvent } from '../api/events';
 import { EventForm } from '../components/EventForm';
 import { errorMessageKey } from '../i18n/error-message';
+import { ProfileLabel } from '../profiles/ProfileLabel';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 5, EV-3 `GET` и EV-4 `PUT /api/events/:eventId` (specs/003-wishlists/contracts/api.md,
 // «Страницы web»; FR-028; R-19). После сохранения — список событий.
 export function EventEditPage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const navigate = useNavigate();
   const { eventId = '' } = useParams();
   const query = useEvent(eventId);
@@ -18,12 +21,13 @@ export function EventEditPage() {
   // Отказ API возвращается в форму: ошибки полей — под полями, прочее — над формой.
   async function handleSubmit(input: EventInput) {
     await updateEvent.mutateAsync({ eventId, input });
-    await navigate('/events');
+    await navigate(profilePath('/events'));
   }
 
   return (
     <main className="page">
       <h1>{t('events.edit.title')}</h1>
+      <ProfileLabel />
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {query.status === 'error' && (
         <>
@@ -31,7 +35,7 @@ export function EventEditPage() {
             {t(errorMessageKey(query.error))}
           </p>
           <p className="form-footer">
-            <Link to="/events">{t('events.edit.backToList')}</Link>
+            <Link to={profilePath('/events')}>{t('events.edit.backToList')}</Link>
           </p>
         </>
       )}

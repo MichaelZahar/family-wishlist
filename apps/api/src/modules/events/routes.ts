@@ -1,9 +1,15 @@
-import { eventInputSchema, eventSchema, eventsResponseSchema } from '@family-wishlist/shared';
+import {
+  eventInputSchema,
+  eventSchema,
+  eventsResponseSchema,
+  SELECTED_PROFILE_HEADER,
+} from '@family-wishlist/shared';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import { requireActor } from '../../auth/session.js';
-import { assertCan, ownProfile } from '../../authz/policy.js';
+import { assertCan, profileScope } from '../../authz/policy.js';
+import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
@@ -11,8 +17,9 @@ import { isPastOneTime } from './dates.js';
 import { createEventRepository, customFieldError } from './repository.js';
 
 // События: specs/003-wishlists/contracts/api.md, EV-1…EV-5. Порядок в обработчике:
-// requireActor → assertCan → ownProfile → формат параметра пути (isUuid, иначе 404) → репозиторий
-// → проверка даты (400) → лимит (409) (C12, C19, R-2). Область — только ownProfile.
+// requireActor → assertCan → resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) →
+// формат параметра пути (isUuid, иначе 404) → репозиторий → проверка даты (400) → лимит (409)
+// (C12, C19, R-2). Область — только profileScope выбранного профиля.
 // Тело проверяет схема роута до обработчика: невалидное — 400 и без сессии; поля вне схемы,
 // включая familyId и profileId, отбрасываются (I-1).
 const eventParamsSchema = z.object({ eventId: z.string() });
@@ -28,7 +35,11 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
       const actor = requireActor(request);
       assertCan(actor, 'event.view');
 
-      return { events: await events.listEvents(ownProfile(actor)) };
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
+
+      return { events: await events.listEvents(scope) };
     },
   );
 
@@ -40,7 +51,9 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
       const actor = requireActor(request);
       assertCan(actor, 'event.edit');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       if (isPastOneTime(request.body, new Date())) throw customFieldError('date');
 
       return reply.code(201).send(await events.createEvent(scope, request.body));
@@ -55,7 +68,9 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
       const actor = requireActor(request);
       assertCan(actor, 'event.view');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { eventId } = request.params;
       if (!isUuid(eventId)) throw new AppError('NOT_FOUND');
 
@@ -76,7 +91,9 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
       const actor = requireActor(request);
       assertCan(actor, 'event.edit');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { eventId } = request.params;
       if (!isUuid(eventId)) throw new AppError('NOT_FOUND');
 
@@ -95,7 +112,9 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
       const actor = requireActor(request);
       assertCan(actor, 'event.edit');
 
-      const scope = ownProfile(actor);
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { eventId } = request.params;
       if (!isUuid(eventId)) throw new AppError('NOT_FOUND');
 

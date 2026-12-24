@@ -29,6 +29,7 @@ import { WishlistEditPage } from './pages/WishlistEditPage';
 import { WishlistPage } from './pages/WishlistPage';
 import { WishlistsPage } from './pages/WishlistsPage';
 import { WishPage } from './pages/WishPage';
+import { ProfileRoute } from './profiles/ProfileRoute';
 
 // Страницы с сессией: язык интерфейса следует за профилем (FR-028). Гостю язык браузера
 // выставляют инициализация i18n и выход в `Layout` (FR-029).
@@ -36,6 +37,26 @@ function SessionLayout() {
   useLanguageSync();
   return <Layout />;
 }
+
+// Страницы выбранного профиля F2–F5 (specs/007-child-profiles/research.md, R-11): один список,
+// смонтированный в корне (свой профиль) и под `/profiles/:profileId` (`ProfileRoute`). Пути
+// относительные: страницы не дублируются.
+const profileRoutes = (
+  <>
+    <Route path="wishes" element={<PoolPage />} />
+    <Route path="wishes/new" element={<WishCreatePage />} />
+    <Route path="wishes/:wishId" element={<WishPage />} />
+    <Route path="wishes/:wishId/edit" element={<WishEditPage />} />
+    <Route path="wishlists" element={<WishlistsPage />} />
+    <Route path="wishlists/new" element={<WishlistCreatePage />} />
+    <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
+    <Route path="wishlists/:wishlistId/add" element={<WishlistAddPage />} />
+    <Route path="wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
+    <Route path="events" element={<EventsPage />} />
+    <Route path="events/new" element={<EventCreatePage />} />
+    <Route path="events/:eventId/edit" element={<EventEditPage />} />
+  </>
+);
 
 // Маршруты — contracts/api.md, «Страницы web».
 export function AppRoutes() {
@@ -50,20 +71,14 @@ export function AppRoutes() {
           <Route path="/" element={<FamilyPage />} />
           <Route path="/invitations" element={<InvitationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/wishes" element={<PoolPage />} />
-          <Route path="/wishes/new" element={<WishCreatePage />} />
-          <Route path="/wishes/:wishId" element={<WishPage />} />
-          <Route path="/wishes/:wishId/edit" element={<WishEditPage />} />
-          <Route path="/wishlists" element={<WishlistsPage />} />
-          <Route path="/wishlists/new" element={<WishlistCreatePage />} />
-          <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
-          <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
-          <Route path="/wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
           <Route path="/shared" element={<SharedListPage />} />
           <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
-          <Route path="/events" element={<EventsPage />} />
-          <Route path="/events/new" element={<EventCreatePage />} />
-          <Route path="/events/:eventId/edit" element={<EventEditPage />} />
+          {profileRoutes}
+          {/* F8 (R-11): те же страницы детского профиля под управлением вошедшего. */}
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route index element={<Navigate to="wishes" replace />} />
+            {profileRoutes}
+          </Route>
         </Route>
       </Route>
       {/* Гостевой просмотр (R-6, R-17): без входа, без `SessionLayout`; `/S` — не гостевая (S-6). */}

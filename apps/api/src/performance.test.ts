@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 import {
+  CHILD_PROFILES_MAX,
   EVENT_LIMIT,
+  SELECTED_PROFILE_HEADER,
+  type ChildProfile,
+  type ChildProfilesResponse,
   INVITATION_HISTORY_PAGE_SIZE,
   SHARED_WISHLISTS_PAGE_SIZE,
   WISH_POOL_PAGE_SIZE,
@@ -23,11 +27,12 @@ import {
   type WishPoolResponse,
   type WishWishlistsResponse,
 } from '@family-wishlist/shared';
-import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   event,
+  profile,
   shareLink,
   wish,
   wishlist,
@@ -38,6 +43,7 @@ import { generateToken, hashToken } from './modules/invitations/token.js';
 import { createTestApp, type TestApp } from './test/app.js';
 import {
   addMember,
+  createChildProfile,
   createFamily,
   createInvitation,
   INVITATION_TTL_MS,
@@ -2251,6 +2257,548 @@ describe('F7 T056 время ответа панели администрато�
       expect(items?.value).toBe(0);
       expect(wishes?.value).toBe(0);
       expect(events?.value).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F8 T068. Источник: specs/007-child-profiles/tasks.md T068; research.md R-16; spec.md SC-010;
+// docs/nfr.md N-PERF-01 (чтение p95 ≤ 300 мс, запись ≤ 500 мс). Масштаб R-16: 10 семей по
+// 30 профилей, из них 20 детских (предел CHILD_PROFILES_MAX) и 10 взрослых — 5 admin (акторы
+// замеров) и 5 member (новые управляющие CH-4). У каждого ребёнка 500 желаний, 10 вишлистов по
+// 50 желаний и 10 событий; у целей CH-5 — 50 вишлистов по 50 желаний и 50 событий: удаление
+// каскадом наибольшего объёма (R-16). Профили — фабриками, прочее — пачками многострочных INSERT
+// вне замера, затем `ANALYZE`. Методика — как у T077: 50 одновременных запросов через
+// `app.inject`, по одному на admin; p95 — метод ближайшего ранга. CH-2 и CH-5 — с восполнением
+// под пределом 20 вне замера: перед CH-2 удаляется группа запасных детей, после CH-5 удалённые
+// восполняются фабрикой. Группы детей admin (по одному ребёнку на admin в группе) не пересекаются
+// между замерами: порядок тестов не важен, после каждого теста в семье 20 детских профилей.
+const CHILD_FAMILIES = 10;
+const CHILD_ADMINS_PER_FAMILY = CONCURRENT / CHILD_FAMILIES;
+const CHILD_MEMBERS_PER_FAMILY = 5;
+const CHILD_WISHES = 500;
+const CHILD_BASE_MS = Date.parse('2026-04-01T00:00:00.000Z');
+// Фиктивный пароль только для тестов (C14).
+const CHILD_PASSWORD = 'perf-child-password-0001';
+// Группы детских профилей: ребёнок `group * CHILD_ADMINS_PER_FAMILY + seat` управляется admin `seat`.
+const CHILD_READ_GROUP = 0; // W-1, L-1, EV-1 с заголовком ребёнка; W-2 в его пул
+const CHILD_EDIT_GROUP = 1; // CH-3, CH-4
+const CHILD_DELETE_GROUP = 2; // CH-5
+const CHILD_SPARE_GROUP = 3; // удаляются перед CH-2
+const CHILD_GROUPS = CHILD_PROFILES_MAX / CHILD_ADMINS_PER_FAMILY;
+
+type ChildFamily = {
+  family: TestFamily;
+  admins: { user: TestUser; cookie: string }[];
+  members: TestUser[];
+  // Детские профили по группам: groups[group][seat].
+  groups: string[][];
+};
+
+describe('F8 T068 время ответа детских профилей CH-1…CH-5 и W-1, W-2, L-1, EV-1 с X-Profile-Id ребёнка (R-16, SC-010; N-PERF-01)', () => {
+  let ctx: TestApp;
+  const families: ChildFamily[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    const wishRows: (typeof wish.$inferInsert)[] = [];
+    const wishlistRows: (typeof wishlist.$inferInsert)[] = [];
+    const itemRows: (typeof wishlistItem.$inferInsert)[] = [];
+    const eventRows: (typeof event.$inferInsert)[] = [];
+
+    for (let index = 0; index < CHILD_FAMILIES; index += 1) {
+      const { family, admin } = await createFamily(ctx, { admin: { password: CHILD_PASSWORD } });
+      const admins = [admin];
+      const members: TestUser[] = [];
+
+      for (let seat = 1; seat < CHILD_ADMINS_PER_FAMILY; seat += 1) {
+        admins.push(await addMember(ctx, family, { password: CHILD_PASSWORD, role: 'admin' }));
+      }
+      for (let seat = 0; seat < CHILD_MEMBERS_PER_FAMILY; seat += 1) {
+        members.push(await addMember(ctx, family, { password: CHILD_PASSWORD }));
+      }
+
+      const groups: string[][] = [];
+      for (let group = 0; group < CHILD_GROUPS; group += 1) {
+        const ids: string[] = [];
+        for (const manager of admins) {
+          const child = await createChildProfile(ctx, family, manager);
+          const heavy = group === CHILD_DELETE_GROUP;
+          const wishIds = Array.from({ length: CHILD_WISHES }, () => randomUUID());
+          const events = Array.from({ length: heavy ? EVENT_LIMIT : EVENTS_PER_PROFILE }, () =>
+            randomUUID(),
+          );
+          const wishlistCount = heavy ? WISHLIST_LIMIT : WISHLISTS_PER_PROFILE;
+
+          wishIds.forEach((id, number) => {
+            wishRows.push({ id, ...wishRow(family, child.profileId, number) });
+          });
+          events.forEach((id, number) => {
+            eventRows.push({
+              id,
+              familyId: family.id,
+              profileId: child.profileId,
+              type: number % 3 === 0 ? 'birthday' : number % 3 === 1 ? 'anniversary' : 'custom',
+              title: `Perf child event ${number}`,
+              date: `2099-${String((number % 12) + 1).padStart(2, '0')}-15`,
+              yearly: number % 3 !== 2,
+              createdAt: new Date(CHILD_BASE_MS + number * 60_000),
+            });
+          });
+          for (let number = 0; number < wishlistCount; number += 1) {
+            const id = randomUUID();
+            const offset = (number % (CHILD_WISHES / ITEMS_PER_WISHLIST)) * ITEMS_PER_WISHLIST;
+
+            wishlistRows.push({
+              id,
+              familyId: family.id,
+              ownerProfileId: child.profileId,
+              title: `Perf child wishlist ${number}`,
+              eventId: events[number] ?? null,
+              createdAt: new Date(CHILD_BASE_MS + number * 60_000),
+            });
+            wishIds.slice(offset, offset + ITEMS_PER_WISHLIST).forEach((wishId, position) => {
+              itemRows.push({
+                wishlistId: id,
+                wishId,
+                familyId: family.id,
+                position: position + 1,
+              });
+            });
+          }
+          ids.push(child.profileId);
+        }
+        groups.push(ids);
+      }
+
+      families.push({
+        family,
+        admins: await Promise.all(
+          admins.map(async (user) => ({ user, cookie: await sessionCookie(ctx, user) })),
+        ),
+        members,
+        groups,
+      });
+    }
+    const profilesMs = performance.now() - startedAt;
+
+    const insertStartedAt = performance.now();
+    await insertInBatches(wishRows, (batch) => ctx.db.insert(wish).values(batch));
+    await insertInBatches(eventRows, (batch) => ctx.db.insert(event).values(batch));
+    await insertInBatches(wishlistRows, (batch) => ctx.db.insert(wishlist).values(batch));
+    await insertInBatches(itemRows, (batch) => ctx.db.insert(wishlistItem).values(batch));
+    for (const table of ['profile', 'wish', 'event', 'wishlist', 'wishlist_item']) {
+      await ctx.db.execute(sql`ANALYZE ${sql.identifier(table)}`);
+    }
+    const insertMs = performance.now() - insertStartedAt;
+
+    const [profiles] = await ctx.db.select({ value: count() }).from(profile);
+    const [children] = await ctx.db
+      .select({ value: count() })
+      .from(profile)
+      .where(isNotNull(profile.managedByProfileId));
+    expect(profiles?.value).toBe(
+      CHILD_FAMILIES * (CHILD_ADMINS_PER_FAMILY + CHILD_MEMBERS_PER_FAMILY + CHILD_PROFILES_MAX),
+    );
+    expect(children?.value).toBe(CHILD_FAMILIES * CHILD_PROFILES_MAX);
+
+    console.info(
+      `T068 заполнение: ${profiles?.value} профилей, из них ${children?.value} детских, за ` +
+        `${Math.round(profilesMs)} мс; ${wishRows.length} желаний, ${wishlistRows.length} вишлистов, ` +
+        `${itemRows.length} строк состава, ${eventRows.length} событий пачками по ${LIST_INSERT_BATCH} ` +
+        `и ANALYZE за ${Math.round(insertMs)} мс`,
+    );
+
+    // Прогрев вне замера — отдельной семьёй: соединения пула, кэш сессий, планы запросов.
+    const warmUp = await createFamily(ctx, { admin: { password: CHILD_PASSWORD } });
+    const warmMember = await addMember(ctx, warmUp.family, { password: CHILD_PASSWORD });
+    const warmChild = await createChildProfile(ctx, warmUp.family, warmUp.admin);
+    const warmCookie = await sessionCookie(ctx, warmUp.admin);
+    const warm = async (
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      url: string,
+      status: number,
+      options: { payload?: object; profileId?: string } = {},
+    ) => {
+      const response = await request(warmCookie, method, url, options);
+
+      expect(response.statusCode).toBe(status);
+      return response;
+    };
+    const header = { profileId: warmChild.profileId };
+    await warm('GET', '/api/wishes', 200, header);
+    await warm('GET', '/api/wishlists', 200, header);
+    await warm('GET', '/api/events', 200, header);
+    await warm('POST', '/api/wishes', 201, { ...header, payload: { title: 'Perf warm-up' } });
+    await warm('GET', '/api/family/children', 200);
+    const created = (
+      await warm('POST', '/api/family/children', 201, {
+        payload: { displayName: 'Perf warm-up', managerProfileId: warmUp.admin.profileId },
+      })
+    ).json<ChildProfile>();
+    await warm('PATCH', `/api/family/children/${created.id}`, 200, {
+      payload: { displayName: 'Perf warm-up 2' },
+    });
+    await warm('PUT', `/api/family/children/${created.id}/manager`, 200, {
+      payload: { managerProfileId: warmMember.profileId },
+    });
+    await warm('DELETE', `/api/family/children/${created.id}`, 204);
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function request(
+    cookie: string,
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    url: string,
+    options: { payload?: object; profileId?: string } = {},
+  ): Promise<TestResponse> {
+    return ctx.app.inject({
+      method,
+      url,
+      headers: {
+        cookie,
+        ...(method === 'GET' ? {} : { origin: ctx.config.appUrl }),
+        ...(options.profileId === undefined
+          ? {}
+          : { [SELECTED_PROFILE_HEADER]: options.profileId }),
+      },
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    });
+  }
+
+  // 50 акторов: 5 admin каждой из 10 семей; `child(group)` — ребёнок группы, которым управляет актор.
+  function actors() {
+    return families.flatMap((family) =>
+      family.admins.map((admin, seat) => ({
+        family,
+        seat,
+        user: admin.user,
+        cookie: admin.cookie,
+        child(group: number): string {
+          const id = family.groups[group]?.[seat];
+          if (!id) throw new Error(`T068: нет ребёнка группы ${group}`);
+          return id;
+        },
+      })),
+    );
+  }
+
+  async function childCount(family: TestFamily): Promise<number> {
+    const [row] = await ctx.db
+      .select({ value: count() })
+      .from(profile)
+      .where(and(eq(profile.familyId, family.id), isNotNull(profile.managedByProfileId)));
+
+    return row?.value ?? 0;
+  }
+
+  // Замер: 50 одновременных запросов, все со статусом `status`, p95 ≤ `limit`.
+  async function measure(
+    title: string,
+    requests: (() => Promise<TestResponse>)[],
+    status: number,
+    limit: number,
+  ): Promise<TestResponse[]> {
+    expect(requests).toHaveLength(CONCURRENT);
+    const results = await Promise.all(
+      requests.map(async (send) => {
+        const startedAt = performance.now();
+        const response = await send();
+
+        return {
+          response,
+          sample: { status: response.statusCode, ms: performance.now() - startedAt },
+        };
+      }),
+    );
+    const samples = results.map((result) => result.sample);
+    const result = summary(samples);
+
+    // Числа замера — в вывод прогона для `docs/process-log.md`. Данных пользователей нет.
+    console.info(`T068 ${title}: ${JSON.stringify(result)} мс (порог p95 ${limit})`);
+    expect(samples.map((sample) => sample.status)).toEqual(Array(CONCURRENT).fill(status));
+    expect(result.p95).toBeLessThanOrEqual(limit);
+
+    return results.map((item) => item.response);
+  }
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных W-1 GET /api/wishes с X-Profile-Id ребёнка (500 желаний), первая страница — все 200 по 50 желаний, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'W-1 пул ребёнка',
+        actors().map(
+          (actor) => () =>
+            request(actor.cookie, 'GET', '/api/wishes', {
+              profileId: actor.child(CHILD_READ_GROUP),
+            }),
+        ),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        const page = response.json<WishPoolResponse>();
+
+        expect(page.wishes).toHaveLength(PAGE_SIZE);
+        expect(page.nextCursor).not.toBeNull();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных L-1 GET /api/wishlists с X-Profile-Id ребёнка (10 вишлистов) — все 200, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'L-1 вишлисты ребёнка',
+        actors().map(
+          (actor) => () =>
+            request(actor.cookie, 'GET', '/api/wishlists', {
+              profileId: actor.child(CHILD_READ_GROUP),
+            }),
+        ),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<WishlistsResponse>().wishlists).toHaveLength(WISHLISTS_PER_PROFILE);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных EV-1 GET /api/events с X-Profile-Id ребёнка (10 событий) — все 200, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'EV-1 события ребёнка',
+        actors().map(
+          (actor) => () =>
+            request(actor.cookie, 'GET', '/api/events', {
+              profileId: actor.child(CHILD_READ_GROUP),
+            }),
+        ),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<EventsResponse>().events).toHaveLength(EVENTS_PER_PROFILE);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных CH-1 GET /api/family/children в семьях по 20 детских профилей — все 200 по 20, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'CH-1 детские профили семьи',
+        actors().map((actor) => () => request(actor.cookie, 'GET', '/api/family/children')),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<ChildProfilesResponse>().children).toHaveLength(CHILD_PROFILES_MAX);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных W-2 POST /api/wishes с X-Profile-Id ребёнка — все 201, желание в пуле ребёнка, p95 ≤ 500 мс',
+    async () => {
+      const list = actors();
+      const before = await Promise.all(
+        list.map(async (actor) => {
+          const [row] = await ctx.db
+            .select({ value: count() })
+            .from(wish)
+            .where(eq(wish.ownerProfileId, actor.child(CHILD_READ_GROUP)));
+          return row?.value ?? 0;
+        }),
+      );
+
+      await measure(
+        'W-2 создание в пуле ребёнка',
+        list.map(
+          (actor, index) => () =>
+            request(actor.cookie, 'POST', '/api/wishes', {
+              profileId: actor.child(CHILD_READ_GROUP),
+              payload: { title: `Perf child new ${index}`, price: '1500.50', currency: 'EUR' },
+            }),
+        ),
+        201,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      for (const [index, actor] of list.entries()) {
+        const [row] = await ctx.db
+          .select({ value: count() })
+          .from(wish)
+          .where(eq(wish.ownerProfileId, actor.child(CHILD_READ_GROUP)));
+        expect(row?.value).toBe((before[index] ?? 0) + 1);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01, /speckit-analyze I5: 50 одновременных CH-3 PATCH /api/family/children/:profileId — все 200, p95 ≤ 500 мс',
+    async () => {
+      const responses = await measure(
+        'CH-3 изменение имени',
+        actors().map(
+          (actor, index) => () =>
+            request(
+              actor.cookie,
+              'PATCH',
+              `/api/family/children/${actor.child(CHILD_EDIT_GROUP)}`,
+              {
+                payload: { displayName: `Perf child renamed ${index}` },
+              },
+            ),
+        ),
+        200,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      responses.forEach((response, index) => {
+        expect(response.json<ChildProfile>().displayName).toBe(`Perf child renamed ${index}`);
+      });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных CH-4 PUT /api/family/children/:profileId/manager, по 5 на семью — все 200, управляющий сменён, p95 ≤ 500 мс',
+    async () => {
+      const list = actors();
+      const managers = list.map((actor) => {
+        const member = actor.family.members[actor.seat];
+        if (!member) throw new Error('T068: нет нового управляющего CH-4');
+        return member.profileId;
+      });
+
+      const responses = await measure(
+        'CH-4 смена управляющего',
+        list.map(
+          (actor, index) => () =>
+            request(
+              actor.cookie,
+              'PUT',
+              `/api/family/children/${actor.child(CHILD_EDIT_GROUP)}/manager`,
+              { payload: { managerProfileId: managers[index] } },
+            ),
+        ),
+        200,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      responses.forEach((response, index) => {
+        expect(response.json<ChildProfile>().manager.profileId).toBe(managers[index]);
+      });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных CH-2 POST /api/family/children, по 5 на семью до предела 20 — все 201, p95 ≤ 500 мс',
+    async () => {
+      // Восполнение вне замера: запасная группа удаляется через CH-5, в семье 15 детских профилей.
+      for (const family of families) {
+        const cookie = family.admins[0]?.cookie ?? '';
+        for (const id of family.groups[CHILD_SPARE_GROUP] ?? []) {
+          expect((await request(cookie, 'DELETE', `/api/family/children/${id}`)).statusCode).toBe(
+            204,
+          );
+        }
+        expect(await childCount(family.family)).toBe(CHILD_PROFILES_MAX - CHILD_ADMINS_PER_FAMILY);
+      }
+
+      const list = actors();
+      const responses = await measure(
+        'CH-2 создание детского профиля',
+        list.map(
+          (actor, index) => () =>
+            request(actor.cookie, 'POST', '/api/family/children', {
+              payload: {
+                displayName: `Perf child created ${index}`,
+                managerProfileId: actor.user.profileId,
+              },
+            }),
+        ),
+        201,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      // Созданные — новая запасная группа: следующий прогон замера удалит их.
+      responses.forEach((response, index) => {
+        const actor = list[index];
+        const group = actor?.family.groups[CHILD_SPARE_GROUP];
+        if (!actor || !group) throw new Error('T068: нет запасной группы');
+        group[actor.seat] = response.json<ChildProfile>().id;
+      });
+      for (const family of families) {
+        expect(await childCount(family.family)).toBe(CHILD_PROFILES_MAX);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'T068 SC-010, N-PERF-01: 50 одновременных CH-5 DELETE /api/family/children/:profileId ребёнка с 500 желаниями, 50 вишлистами по 50 желаний и 50 событиями, по 5 на семью — все 204, данные удалены, p95 ≤ 500 мс',
+    async () => {
+      const list = actors();
+      const targets = list.map((actor) => actor.child(CHILD_DELETE_GROUP));
+
+      await measure(
+        'CH-5 удаление детского профиля с данными',
+        list.map(
+          (actor, index) => () =>
+            request(actor.cookie, 'DELETE', `/api/family/children/${targets[index]}`),
+        ),
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+
+      const [wishes] = await ctx.db
+        .select({ value: count() })
+        .from(wish)
+        .where(inArray(wish.ownerProfileId, targets));
+      const [lists] = await ctx.db
+        .select({ value: count() })
+        .from(wishlist)
+        .where(inArray(wishlist.ownerProfileId, targets));
+      const [events] = await ctx.db
+        .select({ value: count() })
+        .from(event)
+        .where(inArray(event.profileId, targets));
+      expect(wishes?.value).toBe(0);
+      expect(lists?.value).toBe(0);
+      expect(events?.value).toBe(0);
+
+      // Восполнение вне замера до предела 20: удалённые заменяются фабрикой.
+      for (const actor of list) {
+        const group = actor.family.groups[CHILD_DELETE_GROUP];
+        if (!group) throw new Error('T068: нет группы CH-5');
+        group[actor.seat] = (
+          await createChildProfile(ctx, actor.family.family, actor.user)
+        ).profileId;
+      }
+      for (const family of families) {
+        expect(await childCount(family.family)).toBe(CHILD_PROFILES_MAX);
+      }
     },
     TEST_TIMEOUT_MS,
   );

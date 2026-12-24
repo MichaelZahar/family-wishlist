@@ -20,6 +20,13 @@ import {
   type TestFamily,
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import {
+  CHILD_ISOLATION_ACTORS,
+  createChildIsolationFixture,
+  expectChildIsolated,
+  expectSiblingIsolated,
+  injectAsManager,
+} from '../../test/child-isolation.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 import { MIXED_TITLE, MIXED_TITLE_CLEAN, ONLY_INVISIBLE } from '../../test/invisible.js';
 
@@ -458,5 +465,71 @@ describe('F4 T060 EV-4 PUT /api/events/:eventId', () => {
         expect(await dbSnapshot(ctx.db)).toEqual(before);
       },
     );
+  });
+});
+
+// F8 T036. Источник: specs/007-child-profiles/tasks.md T036; research.md, R-12 (S-2); spec.md US3,
+// FR-032, FR-033, SC-003; бриф AC-7; docs/permissions.md, «События», столбцы «Член семьи»,
+// «admin», «Управляющий». Данные детского профиля: взрослый без управления — ни без заголовка
+// `X-Profile-Id`, ни с заголовком ребёнка; управляющий двух детей — только с заголовком своего
+// ребёнка.
+describe('F8 T036 EV-4 PUT /api/events/:eventId: данные детского профиля (FR-032, SC-003, AC-7)', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it.each(CHILD_ISOLATION_ACTORS)(
+    'F8 T036 AC-7, FR-032, permissions.md «События» «%s» ❌: EV-4, событие ребёнка без управления — без заголовка и с заголовком ребёнка → 404, БД без изменений; управляющий с заголовком ребёнка → 200',
+    async (_cell, actor) => {
+      const fixture = await createChildIsolationFixture(ctx);
+      const data = await createEvent(ctx, {
+        family: fixture.family,
+        profileId: fixture.child.profileId,
+        title: `Событие Р`,
+      });
+      const request = {
+        method: 'PUT' as const,
+        url: `/api/events/${data.id}`,
+        headers: { origin: ctx.config.appUrl },
+        payload: { type: 'birthday', title: 'Изменено', date: '2099-06-15', yearly: true },
+      };
+
+      await expectChildIsolated({ app: ctx.app, db: ctx.db, fixture, actor, request });
+
+      // Тот же запрос управляющего проходит: 404 выше вызван отсутствием управления, а не роутом.
+      expect((await injectAsManager(ctx.app, fixture, request)).statusCode).toBe(200);
+    },
+  );
+
+  it('F8 T036 S-2, FR-033: EV-4, управляющий Р и Р2 — событие Р2 с заголовком Р → 404, БД без изменений; с заголовком Р2 → 200', async () => {
+    const fixture = await createChildIsolationFixture(ctx);
+    const data = await createEvent(ctx, {
+      family: fixture.family,
+      profileId: fixture.sibling.profileId,
+      title: `Событие Р2`,
+    });
+    const request = {
+      method: 'PUT' as const,
+      url: `/api/events/${data.id}`,
+      headers: { origin: ctx.config.appUrl },
+      payload: { type: 'birthday', title: 'Изменено', date: '2099-06-15', yearly: true },
+    };
+
+    await expectSiblingIsolated({ app: ctx.app, db: ctx.db, fixture, request });
+
+    expect(
+      (await injectAsManager(ctx.app, fixture, request, fixture.sibling.profileId)).statusCode,
+    ).toBe(200);
   });
 });

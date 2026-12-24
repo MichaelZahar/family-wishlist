@@ -10,6 +10,7 @@ import { registerAuthHandler } from './auth/handler.js';
 import { registerSession } from './auth/session.js';
 import type { Config } from './config.js';
 import type { Db } from './db/client.js';
+import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
 import { eventRoutes } from './modules/events/routes.js';
 import { familyRoutes } from './modules/family/routes.js';
@@ -107,6 +108,7 @@ export async function buildApp(
   app.register(registrationRoutes, { db, auth });
   app.register(meRoutes, { db });
   app.register(familyRoutes, { db });
+  app.register(childProfileRoutes, { db });
   app.register(passwordResetRoutes, { db, auth, config });
   app.register(invitationAdminRoutes, { db, config });
   app.register(invitationPublicRoutes, { db, auth });

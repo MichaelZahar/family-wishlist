@@ -1,4 +1,9 @@
-import { errorEnvelopeSchema, type ErrorCode, type ErrorField } from '@family-wishlist/shared';
+import {
+  errorEnvelopeSchema,
+  SELECTED_PROFILE_HEADER,
+  type ErrorCode,
+  type ErrorField,
+} from '@family-wishlist/shared';
 
 // Клиент собственных роутов (contracts/api.md, «Общие правила»).
 
@@ -24,6 +29,9 @@ export interface ApiFetchInit {
   body?: unknown;
   // Отмена запроса (R-21): отменённый запрос отклоняется `AbortError` как есть.
   signal?: AbortSignal;
+  // Выбранный профиль (F8, specs/007-child-profiles/research.md, R-2, R-11): задан — заголовок
+  // `X-Profile-Id`; нет — свой профиль, заголовка нет (FR-011). Только роуты W-1…W-5, L-, EV-.
+  profileId?: string | undefined;
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -44,10 +52,13 @@ async function readJson(response: Response): Promise<unknown> {
 
 export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
   const request: RequestInit = { method: init.method ?? 'GET', credentials: 'include' };
+  const headers: Record<string, string> = {};
   if (init.body !== undefined) {
-    request.headers = { 'Content-Type': 'application/json' };
+    headers['Content-Type'] = 'application/json';
     request.body = JSON.stringify(init.body);
   }
+  if (init.profileId !== undefined) headers[SELECTED_PROFILE_HEADER] = init.profileId;
+  if (Object.keys(headers).length > 0) request.headers = headers;
   if (init.signal) request.signal = init.signal;
 
   let response: Response;

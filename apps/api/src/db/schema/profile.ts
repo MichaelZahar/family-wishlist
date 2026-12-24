@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
-  type AnyPgColumn,
   check,
+  foreignKey,
   pgTable,
   text,
   timestamp,
@@ -22,7 +22,8 @@ export const profile = pgTable(
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
     userId: uuid('user_id').references(() => user.id, { onDelete: 'cascade' }),
-    managedByProfileId: uuid('managed_by_profile_id').references((): AnyPgColumn => profile.id),
+    // F8, D-23: FK — составной profile_managed_by_family_fk ниже.
+    managedByProfileId: uuid('managed_by_profile_id'),
     displayName: text('display_name').notNull(),
     language: text('language', { enum: ['ru', 'en'] }),
     avatarUrl: text('avatar_url'),
@@ -45,5 +46,14 @@ export const profile = pgTable(
     // F5, D-07: цель составного FK wishlist_share_recipient_family_fk
     // (specs/006-wishlist-access/data-model.md, «profile»).
     unique('profile_id_family_uidx').on(table.id, table.familyId),
+    // F8, D-23, D-01: управляющий — профиль той же семьи; цель — profile_id_family_uidx
+    // (specs/007-child-profiles/data-model.md, «Ограничения»; research.md, R-5).
+    foreignKey({
+      name: 'profile_managed_by_family_fk',
+      columns: [table.managedByProfileId, table.familyId],
+      foreignColumns: [table.id, table.familyId],
+    }).onDelete('no action'),
+    // F8, D-23, R-CHD-04: профиль не управляет сам собой.
+    check('profile_not_self_managed_check', sql`${table.managedByProfileId} <> ${table.id}`),
   ],
 );

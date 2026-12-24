@@ -7,10 +7,21 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { wishlistPoolQueryKey, wishlistWishesQueryKey } from '../api/query-keys';
+import { wishlistPoolQueryKey, wishlistsQueryKey, wishlistWishesQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import { deferredResponse, jsonBody, requestsTo, text, urlOf } from '../test/page';
 import { errorResponse, jsonResponse, renderWithProviders, type FetchMock } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectProfileHeader,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { WishlistAddPage } from './WishlistAddPage';
 
 // F4 T032 · User Story 1, L-9 `GET /api/wishlists/:wishlistId/pool`, L-7
@@ -107,8 +118,8 @@ function renderAdd(pages: Record<string, WishlistPoolResponse | (() => Promise<R
       [`POST ${ADD_PATH}`]: () => new Response(null, { status: 204 }),
     },
   });
-  result.queryClient.setQueryData(wishlistWishesQueryKey(WISHLIST_ID), CACHED_PAGES);
-  result.queryClient.setQueryData(wishlistPoolQueryKey(WISHLIST_ID), CACHED_PAGES);
+  result.queryClient.setQueryData(wishlistWishesQueryKey(undefined, WISHLIST_ID), CACHED_PAGES);
+  result.queryClient.setQueryData(wishlistPoolQueryKey(undefined, WISHLIST_ID), CACHED_PAGES);
   return result;
 }
 
@@ -201,10 +212,12 @@ describe('WishlistAddPage', () => {
     const body = jsonBody(posts[0]);
     expect(Object.keys(body)).toEqual(['wishIds']);
     expect([...(body.wishIds as string[])].sort()).toEqual([idOf(1), idOf(3)].sort());
-    expect(queryClient.getQueryState(wishlistWishesQueryKey(WISHLIST_ID))?.isInvalidated).toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(wishlistPoolQueryKey(WISHLIST_ID))?.isInvalidated).toBe(true);
+    expect(
+      queryClient.getQueryState(wishlistWishesQueryKey(undefined, WISHLIST_ID))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(wishlistPoolQueryKey(undefined, WISHLIST_ID))?.isInvalidated,
+    ).toBe(true);
   });
 
   it('F4 T032 FR-008: снятая отметка в запрос не попадает', async () => {
@@ -482,5 +495,97 @@ describe('WishlistAddPage F3 T095: без картинки и магазина (
     expect(screen.queryByText(F3_STORE)).toBeNull();
     expect(document.body.textContent).not.toContain(F3_STORE);
     expect(document.body.innerHTML).not.toContain(F3_IMAGE_SRC);
+  });
+});
+
+// F8 T041 · пул для выбора в вишлисте выбранного профиля (specs/007-child-profiles/research.md,
+// R-11; contracts/api.md, «Страницы web»; spec.md FR-013, FR-041; US4 сценарий 1). Под
+// `/profiles/:profileId` (`ProfileRoute`) L-3, L-9, L-7 несут `X-Profile-Id`; после L-7 и по
+// ссылке «К вишлисту» — вишлист того же профиля. Данные вымышленные (C14).
+describe('F8 T041 WishlistAddPage: выбранный профиль', () => {
+  const CHILD_BASE = `/profiles/${CHILD.id}`;
+
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/wishlists/:wishlistId/add" element={<WishlistAddPage />} />
+          <Route path="/wishlists/:wishlistId" element={<p>{WISHLIST_PAGE}</p>} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishlists/:wishlistId/add" element={<WishlistAddPage />} />
+            <Route path="wishlists/:wishlistId" element={<p>{WISHLIST_PAGE}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileAdd(route: string) {
+    return renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD),
+        [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, WISHLIST),
+        [`GET ${POOL_PATH}`]: () => jsonResponse(200, POOL),
+        [`POST ${ADD_PATH}`]: () => new Response(null, { status: 204 }),
+      },
+    });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T041 FR-013, R-11: пул ребёнка для выбора — L-3 и L-9 с X-Profile-Id ребёнка', async () => {
+    const { fetchMock } = renderProfileAdd(`${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`);
+
+    await screen.findByRole('checkbox', { name: /^Наушники/ });
+    expect(requestsTo(fetchMock, 'GET', POOL_PATH).length).toBeGreaterThan(0);
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+
+  it('F8 T041 FR-013, FR-041, US4-1, R-11: добавление — L-7 с X-Profile-Id; переход на /profiles/<ребёнок>/wishlists/:id; инвалидированы вишлисты ребёнка, свои — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileAdd(
+      `${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`,
+    );
+    queryClient.setQueryData(wishlistsQueryKey(CHILD.id), { wishlists: [WISHLIST] });
+    queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
+    await screen.findByRole('checkbox', { name: /^Наушники/ });
+
+    fireEvent.click(checkboxOf('Наушники'));
+    fireEvent.click(checkboxOf('Кружка'));
+    fireEvent.click(await findSubmit());
+
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/wishlists/${WISHLIST_ID}`);
+    const adds = requestsTo(fetchMock, 'POST', ADD_PATH);
+    expect(adds).toHaveLength(1);
+    expect(profileHeaderOf(adds[0])).toBe(CHILD.id);
+    expect(jsonBody(adds[0])).toEqual({ wishIds: [idOf(1), idOf(3)] });
+    expect(queryClient.getQueryState(wishlistsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T041 FR-041: «К вишлисту» на странице ребёнка — ссылка с префиксом /profiles/<ребёнок>', async () => {
+    renderProfileAdd(`${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`);
+
+    const back = await screen.findByRole('link', {
+      name: text('ru', 'wishlists.add.backToWishlist'),
+    });
+    expect(back.getAttribute('href')).toBe(`${CHILD_BASE}/wishlists/${WISHLIST_ID}`);
+  });
+
+  it('F8 T041 FR-011: своя страница — без X-Profile-Id, переход на /wishlists/:id', async () => {
+    const { fetchMock } = renderProfileAdd(`/wishlists/${WISHLIST_ID}/add`);
+    await screen.findByRole('checkbox', { name: /^Наушники/ });
+
+    fireEvent.click(checkboxOf('Наушники'));
+    fireEvent.click(await findSubmit());
+
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`/wishlists/${WISHLIST_ID}`);
+    expectProfileHeader(fetchMock, null);
   });
 });

@@ -57,6 +57,13 @@
       "when": 1796893492861,
       "tag": "0007_next_forge",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797953306011,
+      "tag": "0008_unknown_magma",
+      "breakpoints": true
     }
   ]
 }

@@ -24,6 +24,19 @@ import {
   renderWithProviders,
   type FetchHandlers,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileLabel,
+  expectProfileHeader,
+  findProfileLabel,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { EventsPage } from './EventsPage';
 
 // F4 T064 · User Story 5, EV-1 `GET /api/events`, EV-5 `DELETE /api/events/:eventId` (FR-028,
@@ -204,7 +217,7 @@ describe('EventsPage', () => {
       const result = renderEvents(LIST, {
         [`DELETE ${DELETE_PATH}`]: () => new Response(null, { status: 204 }),
       });
-      result.queryClient.setQueryData(wishlistsQueryKey, { wishlists: [] });
+      result.queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [] });
       return result;
     }
 
@@ -264,12 +277,140 @@ describe('EventsPage', () => {
       expectNoBody(requestsTo(fetchMock, 'DELETE', DELETE_PATH)[0]);
       expect(writeRequests(fetchMock)).toEqual([`DELETE ${DELETE_PATH}`]);
       await waitFor(() => {
-        expect(invalidates(invalidate, eventsQueryKey)).toBe(true);
-        expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+        expect(invalidates(invalidate, eventsQueryKey(undefined))).toBe(true);
+        expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
       });
       await waitFor(() => {
         expect(queryDialog()).toBeNull();
       });
     });
+  });
+});
+
+// F8 T041 · события выбранного профиля (specs/007-child-profiles/research.md, R-11; contracts/api.md,
+// «Страницы web»; spec.md FR-009, FR-013, FR-041; US4 сценарии 1, 4). Под `/profiles/:profileId`
+// (`ProfileRoute`) EV-1 и EV-5 несут `X-Profile-Id`, ссылки сохраняют префикс, удаление
+// инвалидирует данные ребёнка; метка — с именем ребёнка. Свой профиль — как F4.
+// Данные вымышленные (C14).
+describe('F8 T041 EventsPage: выбранный профиль', () => {
+  const CHILD_BASE = `/profiles/${CHILD.id}`;
+  const DELETE_PATH = `/api/events/${GRADUATION_ID}`;
+
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/events/new" element={<p>{CREATE_PAGE}</p>} />
+          <Route path="/events/:eventId/edit" element={<p>{EDIT_PAGE}</p>} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="events" element={<EventsPage />} />
+            <Route path="events/new" element={<p>{CREATE_PAGE}</p>} />
+            <Route path="events/:eventId/edit" element={<p>{EDIT_PAGE}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileEvents(route: string, children = [CHILD]) {
+    const result = renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(...children),
+        'GET /api/events': () => jsonResponse(200, LIST),
+        [`DELETE ${DELETE_PATH}`]: () => new Response(null, { status: 204 }),
+      },
+    });
+    result.queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [] });
+    result.queryClient.setQueryData(wishlistsQueryKey(CHILD.id), { wishlists: [] });
+    return result;
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T041 FR-013, R-11: события ребёнка — EV-1 с X-Profile-Id ребёнка', async () => {
+    const { fetchMock } = renderProfileEvents(`${CHILD_BASE}/events`);
+
+    expect(await screen.findByText('Выпускной')).toBeDefined();
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+
+  it('F8 T041 FR-041: «Создать событие» и «Изменить» на странице ребёнка — ссылки с префиксом /profiles/<ребёнок>', async () => {
+    renderProfileEvents(`${CHILD_BASE}/events`);
+
+    const create = await screen.findByRole('link', { name: text('ru', 'events.list.create') });
+    expect(create.getAttribute('href')).toBe(`${CHILD_BASE}/events/new`);
+    await screen.findByText('Выпускной');
+    const edit = within(itemOf('Выпускной')).getByRole('link', {
+      name: text('ru', 'events.list.edit'),
+    });
+    expect(edit.getAttribute('href')).toBe(`${CHILD_BASE}/events/${GRADUATION_ID}/edit`);
+
+    fireEvent.click(edit);
+    expect(await screen.findByText(EDIT_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/events/${GRADUATION_ID}/edit`);
+  });
+
+  it('F8 T041 FR-013, US4-4: удаление события ребёнка — EV-5 с X-Profile-Id; инвалидированы события и вишлисты ребёнка, свои — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileEvents(`${CHILD_BASE}/events`);
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await screen.findByText('Выпускной');
+
+    fireEvent.click(
+      within(itemOf('Выпускной')).getByRole('button', { name: text('ru', 'events.list.delete') }),
+    );
+    const dialog = await findDialog(text('ru', 'events.delete.confirmTitle'));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'events.delete.confirm') }),
+    );
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'DELETE', DELETE_PATH)).toHaveLength(1);
+    });
+    expect(profileHeaderOf(requestsTo(fetchMock, 'DELETE', DELETE_PATH)[0])).toBe(CHILD.id);
+    await waitFor(() => {
+      expect(invalidates(invalidate, eventsQueryKey(CHILD.id))).toBe(true);
+    });
+    expect(invalidates(invalidate, wishlistsQueryKey(CHILD.id))).toBe(true);
+    expect(invalidates(invalidate, eventsQueryKey(undefined))).toBe(false);
+    expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(false);
+    expect(currentPath()).toBe(`${CHILD_BASE}/events`);
+  });
+
+  it('F8 T041 FR-009: в событиях ребёнка — метка «Профиль: <имя ребёнка>»', async () => {
+    renderProfileEvents(`${CHILD_BASE}/events`);
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+  });
+
+  it('F8 T041 FR-011, FR-009: свои события управляющего — EV-1 без X-Profile-Id, ссылки без префикса, метка с его именем', async () => {
+    const { fetchMock } = renderProfileEvents('/events');
+
+    const create = await screen.findByRole('link', { name: text('ru', 'events.list.create') });
+    expect(create.getAttribute('href')).toBe('/events/new');
+    await screen.findByText('Выпускной');
+    expect(
+      within(itemOf('Выпускной'))
+        .getByRole('link', { name: text('ru', 'events.list.edit') })
+        .getAttribute('href'),
+    ).toBe(`/events/${GRADUATION_ID}/edit`);
+    expectProfileHeader(fetchMock, null);
+    await findProfileLabel(text('ru', 'profiles.label'), MANAGER.profile.displayName);
+  });
+
+  it('F8 T041 FR-009, I1: без управляемых детей метки нет, как в F4', async () => {
+    const { fetchMock } = renderProfileEvents('/events', []);
+
+    await screen.findByText('Выпускной');
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/family/children').length).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectNoProfileLabel(text('ru', 'profiles.label'));
   });
 });

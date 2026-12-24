@@ -20,6 +20,9 @@ const KEY_BY_CODE = {
   EVENT_LIMIT_REACHED: 'errors.eventLimitReached',
   // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок».
   LAST_ADMIN: 'errors.lastAdmin',
+  // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок».
+  CHILD_PROFILE_LIMIT_REACHED: 'errors.childProfileLimitReached',
+  MANAGES_CHILD_PROFILE: 'errors.managesChildProfile',
 } as const satisfies Record<ErrorCode, string>;
 
 // contracts/api.md, «Код B-4»: коды Better Auth, которых нет в `ERROR_CODES`.

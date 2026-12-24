@@ -14,6 +14,14 @@ import {
   type TestFamily,
 } from '../../test/factories.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import {
+  CHILD_ISOLATION_ACTORS,
+  createChildIsolationFixture,
+  expectChildIsolated,
+  expectSiblingIsolated,
+  injectAsManager,
+  type ChildIsolationFixture,
+} from '../../test/child-isolation.js';
 import { expectIsolated } from '../../test/isolation.js';
 
 // F4 T046, L-10. Источник: specs/003-wishlists/tasks.md T046; spec.md US3 (сценарий 1), FR-009,
@@ -274,5 +282,64 @@ describe('F4 T046 L-10 GET /api/wishes/:wishId/wishlists', () => {
       expectEnvelope(await getWishlists('not-a-uuid'), 401, 'UNAUTHENTICATED');
       expectIds(await getWishlists(item.id, cookie));
     });
+  });
+});
+
+// F8 T036. Источник: specs/007-child-profiles/tasks.md T036; research.md, R-12 (S-2); spec.md US3,
+// FR-032, FR-033, SC-003; бриф AC-7; docs/permissions.md, «Вишлисты», столбцы «Член семьи»,
+// «admin», «Управляющий». Данные детского профиля: взрослый без управления — ни без заголовка
+// `X-Profile-Id`, ни с заголовком ребёнка; управляющий двух детей — только с заголовком своего
+// ребёнка.
+describe('F8 T036 L-10 GET /api/wishes/:wishId/wishlists: данные детского профиля (FR-032, SC-003, AC-7)', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Вишлист профиля с одним желанием.
+  async function listWithWish(fixture: ChildIsolationFixture, profileId: string, name: string) {
+    const { family } = fixture;
+    const list = await createWishlist(ctx, { family, profileId, title: `Вишлист ${name}` });
+    const item = await createWish(ctx, { family, profileId, title: `Желание ${name}` });
+
+    await addToWishlist(ctx, { wishlistId: list.id, wishId: item.id, familyId: family.id });
+
+    return { wishlist: list, wish: item };
+  }
+
+  it.each(CHILD_ISOLATION_ACTORS)(
+    'F8 T036 AC-7, FR-032, permissions.md «Вишлисты» «%s» ❌: L-10, вишлисты желания ребёнка без управления — без заголовка и с заголовком ребёнка → 404, БД без изменений; управляющий с заголовком ребёнка → 200',
+    async (_cell, actor) => {
+      const fixture = await createChildIsolationFixture(ctx);
+      const data = await listWithWish(fixture, fixture.child.profileId, 'Р');
+      const request = { method: 'GET' as const, url: `/api/wishes/${data.wish.id}/wishlists` };
+
+      await expectChildIsolated({ app: ctx.app, db: ctx.db, fixture, actor, request });
+
+      // Тот же запрос управляющего проходит: 404 выше вызван отсутствием управления, а не роутом.
+      expect((await injectAsManager(ctx.app, fixture, request)).statusCode).toBe(200);
+    },
+  );
+
+  it('F8 T036 S-2, FR-033: L-10, управляющий Р и Р2 — вишлисты желания Р2 с заголовком Р → 404, БД без изменений; с заголовком Р2 → 200', async () => {
+    const fixture = await createChildIsolationFixture(ctx);
+    const data = await listWithWish(fixture, fixture.sibling.profileId, 'Р2');
+    const request = { method: 'GET' as const, url: `/api/wishes/${data.wish.id}/wishlists` };
+
+    await expectSiblingIsolated({ app: ctx.app, db: ctx.db, fixture, request });
+
+    expect(
+      (await injectAsManager(ctx.app, fixture, request, fixture.sibling.profileId)).statusCode,
+    ).toBe(200);
   });
 });

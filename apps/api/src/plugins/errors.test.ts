@@ -38,6 +38,9 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   ['EVENT_LIMIT_REACHED', 409],
   // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок»; research.md, R-5.
   ['LAST_ADMIN', 409],
+  // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок»; research.md, R-4.
+  ['CHILD_PROFILE_LIMIT_REACHED', 409],
+  ['MANAGES_CHILD_PROFILE', 409],
 ];
 
 // Значения только для тестов (C14).
@@ -199,6 +202,34 @@ describe('F7 T011 R-5 код LAST_ADMIN', () => {
     expect(body).toEqual({ error: { code: 'LAST_ADMIN', message: 'LAST_ADMIN' } });
     expect(body.error).not.toHaveProperty('fields');
   });
+});
+
+// F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок»; research.md, R-4.
+const F8_CODES = ['CHILD_PROFILE_LIMIT_REACHED', 'MANAGES_CHILD_PROFILE'] as const;
+
+describe('F8 R-4 коды CHILD_PROFILE_LIMIT_REACHED, MANAGES_CHILD_PROFILE', () => {
+  it.each(F8_CODES)('F8 R-4: ERROR_STATUS.%s — 409', (code) => {
+    expect(ERROR_STATUS[code]).toBe(409);
+    expect(new AppError(code).statusCode).toBe(409);
+  });
+
+  it.each(F8_CODES)(
+    'F8 R-4: AppError(%s) из обработчика → 409, конверт { error: { code, message } } без fields',
+    async (code) => {
+      const app = buildTestApp();
+      app.post('/api/boom', () => {
+        throw new AppError(code);
+      });
+
+      const response = await app.inject({ method: 'POST', url: '/api/boom' });
+      const body = response.json<ErrorEnvelope>();
+
+      expect(response.statusCode).toBe(409);
+      expect(errorEnvelopeSchema.safeParse(body).success).toBe(true);
+      expect(body).toEqual({ error: { code, message: code } });
+      expect(body.error).not.toHaveProperty('fields');
+    },
+  );
 });
 
 describe('F4 T014 R-3 AppError с fields и коды лимитов', () => {

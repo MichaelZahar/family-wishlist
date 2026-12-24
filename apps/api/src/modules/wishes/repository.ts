@@ -9,7 +9,7 @@ import { encodeCursor, type WishCursor } from './cursor.js';
 
 // Желания пула (specs/002-wish-pool/data-model.md, «wish»; I-1, I-3). Каждый метод принимает
 // WishScope первым аргументом и фильтрует по family_id и owner_profile_id (C5, I-2): область
-// задаёт только authz (ownPool, R-1). Сеть не используется: по url и imageUrl желания запросов нет
+// задаёт только authz (poolScope, R-1; F8 R-3). Сеть не используется: по url и imageUrl желания запросов нет
 // (FR-003; F3 I-7).
 
 export type WishInputValues = z.output<typeof wishInputSchema>;

@@ -37,6 +37,20 @@ import {
   type FetchHandlers,
   type FetchMock,
 } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectNoProfileLabel,
+  expectNoProfileHeaderOutsideScope,
+  expectProfileHeader,
+  findProfileLabel,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { WishlistPage } from './WishlistPage';
 
 // F4 T031 · User Story 1, L-3 `GET /api/wishlists/:wishlistId`, L-6 `GET /api/wishlists/:wishlistId/wishes`
@@ -381,8 +395,8 @@ describe('WishlistPage', () => {
       expectNoBody(requestsTo(fetchMock, 'DELETE', path)[0]);
       expect(writeRequests(fetchMock)).toEqual([`DELETE ${path}`]);
       await waitFor(() => {
-        expect(invalidates(invalidate, wishlistWishesQueryKey(WISHLIST_ID))).toBe(true);
-        expect(invalidates(invalidate, wishWishlistsQueryKey(CONCRETE_ID))).toBe(true);
+        expect(invalidates(invalidate, wishlistWishesQueryKey(undefined, WISHLIST_ID))).toBe(true);
+        expect(invalidates(invalidate, wishWishlistsQueryKey(undefined, CONCRETE_ID))).toBe(true);
       });
       await waitFor(() => {
         expect(screen.queryByRole('link', { name: 'Наушники' })).toBeNull();
@@ -403,7 +417,7 @@ describe('WishlistPage', () => {
         [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
         [`DELETE ${DELETE_PATH}`]: () => new Response(null, { status: 204 }),
       });
-      result.queryClient.setQueryData(wishlistsQueryKey, { wishlists: [WISHLIST] });
+      result.queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
       return result;
     }
 
@@ -459,7 +473,7 @@ describe('WishlistPage', () => {
       expect(writeRequests(fetchMock)).toEqual([]);
       expect(document.activeElement).toBe(trigger);
       expect(screen.getByRole('heading', { level: 1, name: WISHLIST.title })).toBeDefined();
-      expect(queryClient.getQueryState(wishlistsQueryKey)?.isInvalidated).toBe(false);
+      expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
     });
 
     it("F4 T055 AC-6, FR-024, R-19: подтверждение отправляет DELETE /api/wishlists/:id без тела, инвалидирует ['wishlists'] и ведёт на /wishlists", async () => {
@@ -476,7 +490,7 @@ describe('WishlistPage', () => {
       expect(deletes).toHaveLength(1);
       expectNoBody(deletes[0]);
       expect(writeRequests(fetchMock)).toEqual([`DELETE ${DELETE_PATH}`]);
-      expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+      expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
     });
   });
 
@@ -891,4 +905,159 @@ describe('WishlistPage: блок «Доступ» F5', () => {
       expect(writeRequests(fetchMock)).toEqual([]);
     },
   );
+});
+
+// F8 T041 · вишлист выбранного профиля (specs/007-child-profiles/research.md, R-11; contracts/api.md,
+// «Страницы web»; spec.md FR-009, FR-013, FR-041; US4). Под `/profiles/:profileId` (`ProfileRoute`)
+// L-3, L-6, L-11 несут `X-Profile-Id`, ссылки и переход после удаления сохраняют префикс; метка —
+// с именем ребёнка. Свой профиль — как F4. Данные вымышленные (C14).
+describe('F8 T041 WishlistPage: выбранный профиль', () => {
+  const ACCESS_PATH = `/api/wishlists/${WISHLIST_ID}/access`;
+  const DELETE_ROUTE = `DELETE /api/wishlists/${WISHLIST_ID}`;
+
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/wishlists" element={<p>{LIST_PAGE}</p>} />
+          <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishlists" element={<p>{LIST_PAGE}</p>} />
+            <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
+            <Route path="wishlists/:wishlistId/add" element={<p>{ADD_PAGE}</p>} />
+            <Route path="wishlists/:wishlistId/edit" element={<p>{EDIT_PAGE}</p>} />
+            <Route path="wishes/:wishId" element={<p>{WISH_PAGE}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileWishlist(route: string, children = [CHILD]) {
+    return renderWithProviders(<ProfileRoutes />, {
+      route,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(...children),
+        [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, WISHLIST),
+        [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, { recipients: [], link: { active: false } }),
+        'GET /api/family/members': () =>
+          jsonResponse(200, {
+            members: [
+              {
+                profileId: MANAGER.profile.id,
+                displayName: MANAGER.profile.displayName,
+                role: 'member',
+              },
+            ],
+          }),
+        [DELETE_ROUTE]: () => new Response(null, { status: 204 }),
+      },
+    });
+  }
+
+  const CHILD_BASE = `/profiles/${CHILD.id}`;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T041 FR-013, R-11: вишлист ребёнка — L-3, L-6, L-11 с X-Profile-Id ребёнка; E- и CH- без заголовка', async () => {
+    const { fetchMock } = renderProfileWishlist(`${CHILD_BASE}/wishlists/${WISHLIST_ID}`);
+
+    expect(await screen.findByRole('heading', { level: 1, name: WISHLIST.title })).toBeDefined();
+    expect(await screen.findByRole('link', { name: 'Наушники' })).toBeDefined();
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', ACCESS_PATH).length).toBeGreaterThan(0);
+    });
+    expect(requestsTo(fetchMock, 'GET', `/api/wishlists/${WISHLIST_ID}`).length).toBeGreaterThan(0);
+    expectProfileHeader(fetchMock, CHILD.id);
+    expectNoProfileHeaderOutsideScope(fetchMock);
+  });
+
+  it('F8 T041 FR-041: ссылки вишлиста ребёнка — «Добавить», «Изменить», желание, «К списку» — с префиксом /profiles/<ребёнок>', async () => {
+    renderProfileWishlist(`${CHILD_BASE}/wishlists/${WISHLIST_ID}`);
+
+    const add = await screen.findByRole('link', { name: text('ru', 'wishlists.view.addWishes') });
+    expect(add.getAttribute('href')).toBe(`${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`);
+    expect(
+      screen.getByRole('link', { name: text('ru', 'wishlists.view.edit') }).getAttribute('href'),
+    ).toBe(`${CHILD_BASE}/wishlists/${WISHLIST_ID}/edit`);
+    expect((await screen.findByRole('link', { name: 'Наушники' })).getAttribute('href')).toBe(
+      `${CHILD_BASE}/wishes/${CONCRETE_ID}`,
+    );
+    expect(
+      screen
+        .getByRole('link', { name: text('ru', 'wishlists.view.backToList') })
+        .getAttribute('href'),
+    ).toBe(`${CHILD_BASE}/wishlists`);
+
+    fireEvent.click(add);
+    expect(await screen.findByText(ADD_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/wishlists/${WISHLIST_ID}/add`);
+  });
+
+  it('F8 T041 FR-013, FR-041, R-11: удаление вишлиста ребёнка — L-5 с X-Profile-Id, переход на /profiles/<ребёнок>/wishlists; инвалидирован список вишлистов ребёнка, свой — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileWishlist(
+      `${CHILD_BASE}/wishlists/${WISHLIST_ID}`,
+    );
+    queryClient.setQueryData(wishlistsQueryKey(CHILD.id), { wishlists: [WISHLIST] });
+    queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
+
+    await screen.findByRole('heading', { level: 1, name: WISHLIST.title });
+    fireEvent.click(await findButton(text('ru', 'wishlists.view.delete')));
+    const dialog = await findDialog(text('ru', 'wishlists.delete.confirmTitle'));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishlists.delete.confirm') }),
+    );
+
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/wishlists`);
+    const deletes = requestsTo(fetchMock, 'DELETE', `/api/wishlists/${WISHLIST_ID}`);
+    expect(deletes).toHaveLength(1);
+    expect(profileHeaderOf(deletes[0])).toBe(CHILD.id);
+    expect(queryClient.getQueryState(wishlistsQueryKey(CHILD.id))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
+  });
+
+  it('F8 T041 FR-009: на вишлисте ребёнка — метка «Профиль: <имя ребёнка>»', async () => {
+    renderProfileWishlist(`${CHILD_BASE}/wishlists/${WISHLIST_ID}`);
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+  });
+
+  it('F8 T041 FR-011: свой вишлист управляющего — без X-Profile-Id, ссылки без префикса, удаление ведёт на /wishlists', async () => {
+    const { fetchMock } = renderProfileWishlist(`/wishlists/${WISHLIST_ID}`);
+
+    const add = await screen.findByRole('link', { name: text('ru', 'wishlists.view.addWishes') });
+    expect(add.getAttribute('href')).toBe(`/wishlists/${WISHLIST_ID}/add`);
+    expect((await screen.findByRole('link', { name: 'Наушники' })).getAttribute('href')).toBe(
+      `/wishes/${CONCRETE_ID}`,
+    );
+    await findProfileLabel(text('ru', 'profiles.label'), MANAGER.profile.displayName);
+
+    fireEvent.click(await findButton(text('ru', 'wishlists.view.delete')));
+    const dialog = await findDialog(text('ru', 'wishlists.delete.confirmTitle'));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'wishlists.delete.confirm') }),
+    );
+
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    expect(currentPath()).toBe('/wishlists');
+    expectProfileHeader(fetchMock, null);
+  });
+
+  it('F8 T041 FR-009, I1: без управляемых детей метки нет, как в F4', async () => {
+    const { fetchMock } = renderProfileWishlist(`/wishlists/${WISHLIST_ID}`, []);
+
+    await screen.findByRole('heading', { level: 1, name: WISHLIST.title });
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', '/api/family/children').length).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectNoProfileLabel(text('ru', 'profiles.label'));
+  });
 });

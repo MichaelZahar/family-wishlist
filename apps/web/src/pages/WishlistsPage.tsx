@@ -4,20 +4,24 @@ import { Link } from 'react-router';
 import { useWishlists } from '../api/wishlists';
 import { EventDate } from '../components/EventDate';
 import { errorMessageKey } from '../i18n/error-message';
+import { ProfileLabel } from '../profiles/ProfileLabel';
+import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 1, L-1 `GET /api/wishlists` (specs/003-wishlists/contracts/api.md, «Страницы web»;
 // FR-002, FR-003, FR-007). Порядок — порядок ответа: новые первыми. Событие — название и дата
 // (FR-003, FR-038).
 export function WishlistsPage() {
   const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
   const query = useWishlists();
   const wishlists = query.data?.wishlists ?? [];
 
   return (
     <main className="page">
       <h1>{t('wishlists.list.title')}</h1>
+      <ProfileLabel />
       <p className="form-footer">
-        <Link to="/wishlists/new">{t('wishlists.list.create')}</Link>
+        <Link to={profilePath('/wishlists/new')}>{t('wishlists.list.create')}</Link>
       </p>
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {query.status === 'error' && (
@@ -31,7 +35,10 @@ export function WishlistsPage() {
           {wishlists.map((wishlist) => (
             <li key={wishlist.id} className="item-row">
               <div className="wish-info">
-                <Link to={`/wishlists/${encodeURIComponent(wishlist.id)}`} className="wish-title">
+                <Link
+                  to={profilePath(`/wishlists/${encodeURIComponent(wishlist.id)}`)}
+                  className="wish-title"
+                >
                   {wishlist.title}
                 </Link>
                 {wishlist.event && (

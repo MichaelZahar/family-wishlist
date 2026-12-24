@@ -5,12 +5,24 @@ import {
 } from '@family-wishlist/shared';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { wishlistsQueryKey, wishWishlistsQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
 import { expectNoBody, jsonBody, requestsTo, text, writeRequests } from '../test/page';
-import { jsonResponse, renderWithProviders } from '../test/render';
+import { jsonResponse, renderWithProviders, type FetchHandlers } from '../test/render';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { LocationProbe } from '../test/location';
+import {
+  CHILD,
+  CHILDREN_ROUTE,
+  childrenHandler,
+  currentPath,
+  expectProfileHeader,
+  MANAGER,
+  profileHeaderOf,
+} from '../test/profiles';
 import { WishWishlists } from './WishWishlists';
 
 // F4 T048 · User Story 3, блок «Вишлисты» на странице желания: L-1 `GET /api/wishlists`,
@@ -123,8 +135,8 @@ describe('WishWishlists', () => {
     });
     expect(checkboxOf('На Новый год').checked).toBe(false);
     await waitFor(() => {
-      expect(invalidates(invalidate, wishWishlistsQueryKey(WISH_ID))).toBe(true);
-      expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+      expect(invalidates(invalidate, wishWishlistsQueryKey(undefined, WISH_ID))).toBe(true);
+      expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
     });
   });
 
@@ -151,8 +163,8 @@ describe('WishWishlists', () => {
     });
     expect(checkboxOf('На день рождения').checked).toBe(true);
     await waitFor(() => {
-      expect(invalidates(invalidate, wishWishlistsQueryKey(WISH_ID))).toBe(true);
-      expect(invalidates(invalidate, wishlistsQueryKey)).toBe(true);
+      expect(invalidates(invalidate, wishWishlistsQueryKey(undefined, WISH_ID))).toBe(true);
+      expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(true);
     });
   });
 
@@ -171,4 +183,123 @@ describe('WishWishlists', () => {
       expect(writeRequests(fetchMock)).toEqual([]);
     },
   );
+});
+
+// F8 T041 · блок «Вишлисты» на странице желания выбранного профиля (specs/007-child-profiles/
+// research.md, R-11; contracts/api.md, «Страницы web»; spec.md FR-013, FR-014, FR-041; US4).
+// Под `/profiles/:profileId` (`ProfileRoute`) L-1, L-10, L-7, L-8 несут `X-Profile-Id` — флажки
+// только вишлистов ребёнка; «Создать вишлист» — с префиксом. Данные вымышленные (C14).
+describe('F8 T041 WishWishlists: выбранный профиль', () => {
+  const CHILD_BASE = `/profiles/${CHILD.id}`;
+  const NEW_WISHLIST = 'страница создания вишлиста';
+
+  function ProfileRoutes() {
+    return (
+      <>
+        <Routes>
+          <Route path="/wishes/:wishId" element={<WishWishlists wishId={WISH_ID} />} />
+          <Route path="/wishlists/new" element={<p>{NEW_WISHLIST}</p>} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishes/:wishId" element={<WishWishlists wishId={WISH_ID} />} />
+            <Route path="wishlists/new" element={<p>{NEW_WISHLIST}</p>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>
+    );
+  }
+
+  function renderProfileBlock(route: string, wishlists: WishlistsResponse, wishlistIds: string[]) {
+    const membership = new Set(wishlistIds);
+    const handlers: FetchHandlers = {
+      [CHILDREN_ROUTE]: childrenHandler(CHILD),
+      'GET /api/wishlists': () => jsonResponse(200, wishlists),
+      [`GET ${MEMBERSHIP_PATH}`]: () =>
+        jsonResponse(200, { wishlistIds: [...membership] } satisfies WishWishlistsResponse),
+    };
+    for (const { id } of wishlists.wishlists) {
+      handlers[`POST /api/wishlists/${id}/wishes`] = () => {
+        membership.add(id);
+        return new Response(null, { status: 204 });
+      };
+      handlers[`DELETE /api/wishlists/${id}/wishes/${WISH_ID}`] = () => {
+        membership.delete(id);
+        return new Response(null, { status: 204 });
+      };
+    }
+    return renderWithProviders(<ProfileRoutes />, { route, me: MANAGER, handlers });
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F8 T041 FR-013, R-11: на желании ребёнка L-1 и L-10 — с X-Profile-Id ребёнка', async () => {
+    const { fetchMock } = renderProfileBlock(`${CHILD_BASE}/wishes/${WISH_ID}`, WISHLISTS, [
+      BIRTHDAY_ID,
+    ]);
+
+    await screen.findByRole('checkbox', { name: 'На день рождения' });
+    expect(requestsTo(fetchMock, 'GET', '/api/wishlists')).toHaveLength(1);
+    expect(requestsTo(fetchMock, 'GET', MEMBERSHIP_PATH)).toHaveLength(1);
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+
+  it('F8 T041 FR-013, FR-014: отметка и снятие на желании ребёнка — L-7 и L-8 с X-Profile-Id; инвалидированы ключи ребёнка, свои — нет', async () => {
+    const { fetchMock, queryClient } = renderProfileBlock(
+      `${CHILD_BASE}/wishes/${WISH_ID}`,
+      WISHLISTS,
+      [BIRTHDAY_ID],
+    );
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await screen.findByRole('checkbox', { name: 'На Новый год' });
+
+    fireEvent.click(checkboxOf('На Новый год'));
+    await waitFor(() => {
+      expect(checkboxOf('На Новый год').checked).toBe(true);
+    });
+    await waitFor(() => {
+      expect(checkboxOf('На Новый год').disabled).toBe(false);
+    });
+    fireEvent.click(checkboxOf('На день рождения'));
+    await waitFor(() => {
+      expect(checkboxOf('На день рождения').checked).toBe(false);
+    });
+
+    const added = requestsTo(fetchMock, 'POST', `/api/wishlists/${NEW_YEAR_ID}/wishes`);
+    const removed = requestsTo(
+      fetchMock,
+      'DELETE',
+      `/api/wishlists/${BIRTHDAY_ID}/wishes/${WISH_ID}`,
+    );
+    expect(added).toHaveLength(1);
+    expect(removed).toHaveLength(1);
+    expect(profileHeaderOf(added[0])).toBe(CHILD.id);
+    expect(profileHeaderOf(removed[0])).toBe(CHILD.id);
+    expectProfileHeader(fetchMock, CHILD.id);
+    await waitFor(() => {
+      expect(invalidates(invalidate, wishWishlistsQueryKey(CHILD.id, WISH_ID))).toBe(true);
+    });
+    expect(invalidates(invalidate, wishlistsQueryKey(CHILD.id))).toBe(true);
+    expect(invalidates(invalidate, wishWishlistsQueryKey(undefined, WISH_ID))).toBe(false);
+    expect(invalidates(invalidate, wishlistsQueryKey(undefined))).toBe(false);
+  });
+
+  it('F8 T041 FR-041: у ребёнка нет вишлистов — «Создать вишлист» ведёт на /profiles/<ребёнок>/wishlists/new', async () => {
+    renderProfileBlock(`${CHILD_BASE}/wishes/${WISH_ID}`, { wishlists: [] }, []);
+
+    const create = await screen.findByRole('link', { name: text('ru', 'wishlists.list.create') });
+    expect(create.getAttribute('href')).toBe(`${CHILD_BASE}/wishlists/new`);
+    fireEvent.click(create);
+    expect(await screen.findByText(NEW_WISHLIST)).toBeDefined();
+    expect(currentPath()).toBe(`${CHILD_BASE}/wishlists/new`);
+  });
+
+  it('F8 T041 FR-011: на своём желании — L-1 и L-10 без X-Profile-Id, «Создать вишлист» — /wishlists/new', async () => {
+    const { fetchMock } = renderProfileBlock(`/wishes/${WISH_ID}`, { wishlists: [] }, []);
+
+    const create = await screen.findByRole('link', { name: text('ru', 'wishlists.list.create') });
+    expect(create.getAttribute('href')).toBe('/wishlists/new');
+    expectProfileHeader(fetchMock, null);
+  });
 });

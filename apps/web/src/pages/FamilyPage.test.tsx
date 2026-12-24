@@ -51,6 +51,9 @@ import { FamilyPage } from './FamilyPage';
 type Language = 'ru' | 'en';
 
 const MEMBERS_ROUTE = 'GET /api/family/members';
+// F8 T024 (P-21): блок «Детские профили» запрашивает CH-1; сценарии F1, F7 идут без детских профилей.
+const CHILDREN_ROUTE = 'GET /api/family/children';
+const NO_CHILDREN: FetchHandler = () => jsonResponse(200, { children: [] });
 const LOGIN = 'страница входа';
 
 const ME: Me = makeMe({
@@ -89,7 +92,7 @@ function renderFamily(members: FetchHandler, me: Me = ME) {
   return renderWithProviders(<TestRoutes />, {
     route: '/',
     me,
-    handlers: { [MEMBERS_ROUTE]: members },
+    handlers: { [MEMBERS_ROUTE]: members, [CHILDREN_ROUTE]: NO_CHILDREN },
   });
 }
 
@@ -265,7 +268,10 @@ function resetPath(member: Member): string {
 }
 
 function renderFamilyWithReset(reset: FetchHandler = () => jsonResponse(201, RESET_LINK), me = ME) {
-  const handlers: FetchHandlers = { [MEMBERS_ROUTE]: () => jsonResponse(200, MEMBERS) };
+  const handlers: FetchHandlers = {
+    [MEMBERS_ROUTE]: () => jsonResponse(200, MEMBERS),
+    [CHILDREN_ROUTE]: NO_CHILDREN,
+  };
   for (const member of MEMBERS.members) handlers[`POST ${resetPath(member)}`] = reset;
   return renderWithProviders(<TestRoutes />, { route: '/', me, handlers });
 }
@@ -564,6 +570,7 @@ function renderPanel({
     'GET /api/me': () =>
       state.me ? jsonResponse(200, state.me) : errorResponse(401, 'UNAUTHENTICATED'),
     [MEMBERS_ROUTE]: () => jsonResponse(200, { members: state.members }),
+    [CHILDREN_ROUTE]: NO_CHILDREN,
   };
   for (const member of members) {
     handlers[`DELETE ${removePath(member)}`] = (init) => remove(member, state, init);
@@ -596,7 +603,8 @@ function meCalls(fetchMock: FetchMock): number {
 // Сообщение объявлено над списком участников (contracts/api.md, «Страницы web»).
 async function findAlertAboveList(message: string): Promise<void> {
   const element = await findAlert(message);
-  const list = screen.queryByRole('list');
+  // F8: первый список страницы — участники; блок «Детские профили» идёт после него.
+  const list = screen.queryAllByRole('list')[0];
   if (list) {
     expect(element.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
@@ -1110,6 +1118,7 @@ function renderRename(me: Me = ME, rename?: (state: RenameState, init?: RequestI
   const handlers: FetchHandlers = {
     'GET /api/me': () => jsonResponse(200, state.me),
     [MEMBERS_ROUTE]: () => jsonResponse(200, { members: TWO_ADMINS }),
+    [CHILDREN_ROUTE]: NO_CHILDREN,
     [RENAME_ROUTE]: (init) => (rename ?? applyRename)(state, init),
   };
   return { ...renderWithProviders(<TestRoutes />, { route: '/', handlers }), state };
@@ -1278,4 +1287,148 @@ describe('FamilyPage: переименование семьи, невидимы�
     expect(sent).toHaveLength(1);
     expect(jsonBody(sent[0])).toEqual({ name: 'Семья' });
   });
+});
+
+// F8 T024 · блок «Детские профили» на странице семьи (specs/007-child-profiles/contracts/api.md,
+// «Страницы web»; research.md R-11, R-13; FR-028, AC-15). Блок — после списка участников, свой
+// заголовок и список; список участников подписан `family.membersTitle` (`aria-labelledby`) и
+// детских профилей не содержит. Данные вымышленные (C14).
+describe('FamilyPage: блок «Детские профили» (F8 T024)', () => {
+  const CHILDREN = {
+    children: [
+      {
+        id: '00000000-0000-4000-8000-000000000741',
+        displayName: 'Маша',
+        manager: { profileId: BORIS.profileId, displayName: BORIS.displayName },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000742',
+        displayName: 'Петя',
+        manager: { profileId: SELF.profileId, displayName: SELF.displayName },
+      },
+    ],
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderWithChildren(me: Me = ME) {
+    return renderWithProviders(<TestRoutes />, {
+      route: '/',
+      me,
+      handlers: {
+        [MEMBERS_ROUTE]: () => jsonResponse(200, MEMBERS),
+        [CHILDREN_ROUTE]: () => jsonResponse(200, CHILDREN),
+      },
+    });
+  }
+
+  async function findMembersList(language: Language = 'ru'): Promise<HTMLElement> {
+    return screen.findByRole('list', { name: text(language, 'family.membersTitle') });
+  }
+
+  async function findChildrenList(language: Language = 'ru'): Promise<HTMLElement> {
+    return screen.findByRole('list', { name: text(language, 'family.children.title') });
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'T024 R-13, P-15: список участников — <ul aria-labelledby> на заголовок family.membersTitle (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderWithChildren();
+
+      const heading = await screen.findByRole('heading', {
+        level: 2,
+        name: text(language, 'family.membersTitle'),
+      });
+      const list = await findMembersList(language);
+      expect(list.tagName).toBe('UL');
+      expect(list.getAttribute('aria-labelledby')).toBe(heading.id);
+    },
+  );
+
+  it('T024 FR-028, AC-15: блок «Детские профили» — после списка участников; список участников детских профилей не содержит, список детей — только детские профили', async () => {
+    renderWithChildren();
+
+    const members = await findMembersList();
+    const children = await findChildrenList();
+    const childrenHeading = await screen.findByRole('heading', {
+      name: text('ru', 'family.children.title'),
+    });
+    expect(
+      members.compareDocumentPosition(childrenHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      members.compareDocumentPosition(children) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(members.contains(children)).toBe(false);
+
+    await waitFor(() => {
+      expect(within(members).getAllByRole('listitem')).toHaveLength(MEMBERS.members.length);
+    });
+    expect(within(members).queryByText('Маша')).toBeNull();
+    expect(within(members).queryByText('Петя')).toBeNull();
+
+    await waitFor(() => {
+      expect(within(children).getAllByRole('listitem')).toHaveLength(CHILDREN.children.length);
+    });
+    for (const role of [ROLE_KEYS.admin, ROLE_KEYS.member]) {
+      expect(within(children).queryByText(text('ru', role))).toBeNull();
+    }
+  });
+
+  it('T024 FR-028: member видит блок «Детские профили» с теми же строками', async () => {
+    renderWithChildren(MEMBER_ME);
+
+    const children = await findChildrenList();
+    await waitFor(() => {
+      expect(within(children).getAllByRole('listitem')).toHaveLength(CHILDREN.children.length);
+    });
+    expect(within(await findMembersList()).getAllByRole('listitem')).toHaveLength(
+      MEMBERS.members.length,
+    );
+  });
+});
+
+// F8 T052 · E-12 `409 MANAGES_CHILD_PROFILE` (specs/007-child-profiles/contracts/api.md, «Страницы
+// web», «Коды ошибок»; spec.md US6 сценарии 4, 6, FR-027): удаление участника, который управляет
+// детским профилем, отклонено — `errors.managesChildProfile` над списком участников, участник в
+// списке, диалог закрыт. Данные вымышленные (C14).
+describe('FamilyPage: удаление управляющего детского профиля (F8 T052, FR-027)', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'T052 FR-027, C15: ключ errors.managesChildProfile есть в локали %s',
+    (language) => {
+      expect(text(language, 'errors.managesChildProfile')).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ['member', BORIS_MEMBER],
+    ['второй admin', GALINA],
+  ])(
+    'T052 FR-027, AC-12, US6 сценарии 4, 6: E-12 %s → 409 MANAGES_CHILD_PROFILE — errors.managesChildProfile над списком участников; участник в списке, диалог закрыт, перехода на вход нет',
+    async (_title, target) => {
+      const { fetchMock } = renderPanel({
+        remove: () => errorResponse(409, 'MANAGES_CHILD_PROFILE'),
+      });
+
+      confirmIn(await openRemoveDialog(target));
+
+      await findAlertAboveList(text('ru', 'errors.managesChildProfile'));
+      expect(requestsTo(fetchMock, 'DELETE', removePath(target))).toHaveLength(1);
+      expect(queryDialog()).toBeNull();
+      await waitFor(() => {
+        expect(screen.getAllByRole('listitem')).toHaveLength(TWO_ADMINS.length);
+      });
+      expect(await findMemberItem(target)).toBeDefined();
+      expect(screen.queryByText(text('ru', 'errors.lastAdmin'))).toBeNull();
+      expect(screen.queryByText(text('ru', 'errors.generic'))).toBeNull();
+      expect(screen.queryByText(LOGIN)).toBeNull();
+    },
+  );
 });

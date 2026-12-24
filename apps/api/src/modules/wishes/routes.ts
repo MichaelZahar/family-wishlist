@@ -1,4 +1,5 @@
 import {
+  SELECTED_PROFILE_HEADER,
   wishInputSchema,
   wishPoolQuerySchema,
   wishPoolResponseSchema,
@@ -8,7 +9,8 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import { requireActor } from '../../auth/session.js';
-import { assertCan, ownPool } from '../../authz/policy.js';
+import { assertCan, poolScope } from '../../authz/policy.js';
+import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
@@ -16,7 +18,8 @@ import { decodeCursor } from './cursor.js';
 import { createWishRepository } from './repository.js';
 
 // Пул желаний: specs/002-wish-pool/contracts/api.md, W-1…W-5. Порядок в обработчике:
-// requireActor → assertCan → ownPool → репозиторий (C12, C19, R-2). Область — только ownPool.
+// requireActor → assertCan → resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) →
+// репозиторий (C12, C19, R-2). Область — только poolScope выбранного профиля.
 // Формат wishId проверяется в обработчике после assertCan (C19): не-UUID — 404, как чужое желание.
 const wishParamsSchema = z.object({ wishId: z.string() });
 
@@ -47,7 +50,9 @@ export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.view');
 
-      const scope = ownPool(actor);
+      const scope = poolScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { cursor } = request.query;
       // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
       const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
@@ -65,7 +70,10 @@ export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.edit');
 
-      const created = await wishes.createWish(ownPool(actor), request.body);
+      const scope = poolScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
+      const created = await wishes.createWish(scope, request.body);
 
       return reply.code(201).send(created);
     },
@@ -79,7 +87,9 @@ export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.view');
 
-      const scope = ownPool(actor);
+      const scope = poolScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishId } = request.params;
       if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
 
@@ -99,7 +109,9 @@ export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.edit');
 
-      const scope = ownPool(actor);
+      const scope = poolScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishId } = request.params;
       if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
 
@@ -118,7 +130,9 @@ export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.edit');
 
-      const scope = ownPool(actor);
+      const scope = poolScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
       const { wishId } = request.params;
       if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
 

@@ -440,11 +440,14 @@ describe('T004 коды и конверт ошибки', () => {
     'EVENT_LIMIT_REACHED',
     // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок» (R-5).
     'LAST_ADMIN',
+    // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок» (R-4, R-13).
+    'CHILD_PROFILE_LIMIT_REACHED',
+    'MANAGES_CHILD_PROFILE',
   ];
 
-  it('T003 F7: ERROR_CODES содержит ровно 16 кодов контракта — прежние 15 и LAST_ADMIN, без повторов (R-5)', () => {
-    expect(ERROR_CODES).toHaveLength(16);
-    expect(new Set(ERROR_CODES).size).toBe(16);
+  it('F8 T004: ERROR_CODES содержит ровно 18 кодов контракта — 16 после F7, CHILD_PROFILE_LIMIT_REACHED и MANAGES_CHILD_PROFILE, без повторов (R-4)', () => {
+    expect(ERROR_CODES).toHaveLength(18);
+    expect(new Set(ERROR_CODES).size).toBe(18);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 
