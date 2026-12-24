@@ -17,7 +17,6 @@ import {
   createWishlistViaApi,
   deleteWishlistsViaApi,
   familyProfileIdViaApi,
-  listItems,
   shareWishlistViaApi,
   type CreatedWishlist,
 } from './support/wishlists.ts';
@@ -42,10 +41,11 @@ import {
 // | US2      | 2   | 1   | 1   | 0   | 2 + 1 | 2 + 1 |
 // | US3      | 2   | 1   | 1   | 0   | 3 + 0 | 3 + 0 |
 // | US4      | 0   | 0   | 0   | 0   | 1 + 0 | 1 + 0 |
-// | Итого    | 5   | 5   | 4   | 1   | 7 + 1 | 7 + 1 |
+// | US5      | 1   | 4   | 3   | 0   | 1 + 0 | 1 + 0 |
+// | Итого    | 6   | 9   | 7   | 1   | 8 + 1 | 8 + 1 |
 //
-// Без лимита также FD-2 — 23 (US1 — 3, US2 — 7, US3 — 9, US4 — 4) и
-// L-12 — 4, по одному на сценарий.
+// Без лимита также FD-2 — 27 (US1 — 3, US2 — 7, US3 — 9, US4 — 4, US5 — 4) и L-12 — 6 (US5 — 2,
+// остальные — по одному).
 
 function navigation(page: Page): Locator {
   return page.getByRole('navigation', { name: t('nav.label') });
@@ -56,15 +56,19 @@ function feedLink(page: Page): Locator {
   return navigation(page).getByRole('link', { name: new RegExp(`^${t('nav.feed')}(,|$)`) });
 }
 
+// Записи ленты — пункты списка верхнего уровня: в пакетном «добавлено» есть вложенный список
+// названий (US5), его пункты в счёт записей не попадают.
+function feedList(page: Page): Locator {
+  return page.getByRole('main').locator('> ul');
+}
+
 // Лента загружена: список или пустое состояние. Без этого проверка «записи нет» прошла бы
 // до ответа FD-1 или на странице с ошибкой.
 async function expectFeedLoaded(page: Page) {
   await expect(page).toHaveURL('/feed');
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { level: 1, name: t('feed.title') })).toBeVisible();
-  await expect(
-    main.getByRole('list').or(main.getByText(t('feed.empty'), { exact: true })),
-  ).toBeVisible();
+  await expect(feedList(page).or(main.getByText(t('feed.empty'), { exact: true }))).toBeVisible();
 }
 
 async function openFeed(page: Page) {
@@ -72,11 +76,15 @@ async function openFeed(page: Page) {
   await expectFeedLoaded(page);
 }
 
+// Текст с формой числа: суффикс ключа — по `Intl.PluralRules`, как у i18next.
+function countText(key: 'feed.newCount' | 'feed.added', count: number): string {
+  const suffix = new Intl.PluralRules(LANGUAGE).select(count);
+  return t(`${key}_${suffix}`).replace('{{count}}', String(count));
+}
+
 // Доступное имя пункта «Обновления» при `count` новых записях (R-15); 0 — без счётчика.
 function feedLinkName(count: number): string {
-  if (count === 0) return t('nav.feed');
-  const suffix = new Intl.PluralRules(LANGUAGE).select(count);
-  return `${t('nav.feed')}, ${t(`feed.newCount_${suffix}`).replace('{{count}}', String(count))}`;
+  return count === 0 ? t('nav.feed') : `${t('nav.feed')}, ${countText('feed.newCount', count)}`;
 }
 
 async function expectFeedCount(page: Page, count: number) {
@@ -110,9 +118,11 @@ async function clickFeed(page: Page) {
 
 // Все записи вишлиста.
 function wishlistRows(page: Page, wishlistTitle: string): Locator {
-  return listItems(page).filter({
-    has: page.getByRole('link', { name: wishlistTitle, exact: true }),
-  });
+  return feedList(page)
+    .locator('> li')
+    .filter({
+      has: page.getByRole('link', { name: wishlistTitle, exact: true }),
+    });
 }
 
 // Записи об изменениях желаний вишлиста, без «вам открыли вишлист» (US4).
@@ -452,6 +462,82 @@ test.describe.serial('F14: лента обновлений', () => {
         await expect(
           adminPage.getByRole('heading', { level: 1, name: wishlist.title }),
         ).toBeVisible();
+      });
+    } finally {
+      await data.remove();
+    }
+  });
+
+  // T079 · US5 (сценарии 5, 7, 12).
+  test('F14 US5 (AC-19, AC-20, FR-035, FR-037): три желания одним действием — одна запись с числом и названиями; правка желания из двух вишлистов — одна запись с двумя ссылками; счётчик +2', async ({
+    page,
+    openContext,
+  }) => {
+    const data = ownerData(page);
+    const adminPage = await (await openContext({ storageState: SHARED_ADMIN_STATE })).newPage();
+    const run = uniqueSuffix();
+
+    try {
+      const input: WishRequest = { title: `F14 общее ${run}`, price: '1111', currency: 'RUB' };
+      const common = await data.createWish(input);
+      const batch: CreatedWish[] = [];
+      for (const number of [1, 2, 3]) {
+        batch.push(await data.createWish({ title: `F14 пакет ${String(number)} ${run}` }));
+      }
+      const first = await data.createWishlist(`F14 вишлист US5-1 ${run}`);
+      const second = await data.createWishlist(`F14 вишлист US5-2 ${run}`);
+      for (const wishlist of [first, second]) {
+        await addWishesViaApi(page, wishlist.id, [common.id]);
+        await shareWishlistViaApi(page, wishlist.id, [adminId]);
+      }
+      const before = await openPoolAndReadCount(adminPage);
+
+      await test.step('одно добавление трёх желаний и одна правка — счётчик больше на 2', async () => {
+        await addWishesViaApi(
+          page,
+          first.id,
+          batch.map(({ id }) => id),
+        );
+        await updateWishViaApi(page, common.id, { ...input, price: '2222' });
+        expect(await openPoolAndReadCount(adminPage)).toBe(before + 2);
+      });
+
+      await clickFeed(adminPage);
+      // Новые первыми: правка, затем пакет.
+      const firstRows = changeRows(adminPage, first.title);
+
+      await test.step('AC-19, FR-035: одна запись «Добавлено 3 желания» с названиями в порядке вишлиста', async () => {
+        await expect(firstRows).toHaveCount(2);
+        const row = firstRows.nth(1);
+        await expect(entryLine(row)).toHaveText(countText('feed.added', 3));
+        // L-7 добавляет в порядке пула: созданное последним — первое.
+        await expect(row.getByRole('listitem')).toHaveText(
+          batch.map(({ title }) => title).reverse(),
+        );
+        await expect(row.getByRole('link')).toHaveText([first.title]);
+      });
+
+      await test.step('AC-20, FR-037: правка — одна запись со ссылками на оба вишлиста, открытый последним — первый', async () => {
+        const rows = changeRows(adminPage, second.title);
+        await expect(rows).toHaveCount(1);
+        await expect(entryLine(rows)).toHaveText(
+          entryText('feed.updated', common.title, ['price']),
+        );
+        await expect(entryLine(firstRows.nth(0))).toHaveText(
+          entryText('feed.updated', common.title, ['price']),
+        );
+        const links = rows.getByRole('link');
+        await expect(links).toHaveText([second.title, first.title]);
+        await expect(links.nth(0)).toHaveAttribute('href', `/shared/${second.id}`);
+        await expect(links.nth(1)).toHaveAttribute('href', `/shared/${first.id}`);
+      });
+
+      await test.step('FR-008: вторая ссылка записи открывает свой вишлист', async () => {
+        await changeRows(adminPage, second.title)
+          .getByRole('link', { name: first.title, exact: true })
+          .click();
+        await expect(adminPage).toHaveURL(`/shared/${first.id}`);
+        await expect(adminPage.getByRole('heading', { level: 1, name: first.title })).toBeVisible();
       });
     } finally {
       await data.remove();
