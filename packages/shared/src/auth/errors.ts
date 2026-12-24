@@ -5,6 +5,7 @@ import { z } from 'zod';
 // F7: specs/005-admin-panel/contracts/api.md, «Коды ошибок» — LAST_ADMIN, 409 (R-5).
 // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок» — CHILD_PROFILE_LIMIT_REACHED,
 // MANAGES_CHILD_PROFILE, оба 409 (R-4, R-13).
+// F6: specs/010-reservations/contracts/api.md, «Общие правила» — WISH_ALREADY_RESERVED, 409 (R-8).
 
 export const ERROR_CODES = [
   'VALIDATION_ERROR',
@@ -25,6 +26,7 @@ export const ERROR_CODES = [
   'LAST_ADMIN',
   'CHILD_PROFILE_LIMIT_REACHED',
   'MANAGES_CHILD_PROFILE',
+  'WISH_ALREADY_RESERVED',
 ] as const;
 
 export const errorCodeSchema = z.enum(ERROR_CODES);

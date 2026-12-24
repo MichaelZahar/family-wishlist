@@ -184,9 +184,12 @@ describe('SettingsPage', () => {
 
     it('T066, US5-2: после сохранения имени список участников семьи в кэше помечен устаревшим', async () => {
       const { queryClient } = renderSettings();
+      // F6 R-15: `RequireAuth` удаляет кэш при первом монтировании — данные кладутся после него.
+      await findName('ru');
       queryClient.setQueryData(MEMBERS_QUERY_KEY, {
         members: [{ profileId: makeMe().profile.id, displayName: 'Анна', role: 'admin' }],
       });
+      expect(queryClient.getQueryState(MEMBERS_QUERY_KEY)?.isInvalidated).toBe(false);
 
       await saveName(NEW_NAME);
 

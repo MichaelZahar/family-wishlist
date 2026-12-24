@@ -1,5 +1,5 @@
 import { APP_INFO, type Me, type Member } from '@family-wishlist/shared';
-import { focusManager } from '@tanstack/react-query';
+import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -46,6 +46,7 @@ import {
   remindersHandler,
   settle,
 } from '../test/reminders';
+import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { FamilyPage } from './FamilyPage';
 import { Layout } from './Layout';
 
@@ -90,7 +91,7 @@ function TestRoutes() {
 // Сессия завершается успешным B-2: после него `GET /api/me` отвечает 401.
 function renderLayout(signOut: () => Response | Promise<Response>, me: Me = ME) {
   let signedOut = false;
-  const result = renderWithProviders(<TestRoutes />, {
+  return renderWithProviders(<TestRoutes />, {
     route: '/',
     handlers: {
       // F15 T018 (R-12): каркас запрашивает RM-1.
@@ -104,8 +105,12 @@ function renderLayout(signOut: () => Response | Promise<Response>, me: Me = ME) 
       },
     },
   });
-  result.queryClient.setQueryData(OTHER_QUERY_KEY, OTHER_QUERY_DATA);
-  return result;
+}
+
+// F6 R-15, «Кэш до первого монтирования»: `RequireAuth` удаляет кэш при первом монтировании, поэтому
+// данные семьи кладутся после появления страницы.
+function seedFamilyCache(queryClient: QueryClient): void {
+  queryClient.setQueryData(OTHER_QUERY_KEY, OTHER_QUERY_DATA);
 }
 
 function signOutSuccess(): Response {
@@ -190,6 +195,7 @@ describe('Layout: выход', () => {
     const { queryClient } = renderLayout(signOutSuccess);
 
     expect(await screen.findByText(HOME)).toBeDefined();
+    seedFamilyCache(queryClient);
     expect(queryClient.getQueryData(OTHER_QUERY_KEY)).toEqual(OTHER_QUERY_DATA);
     fireEvent.click(await findSignOut('ru'));
 
@@ -239,6 +245,7 @@ describe('Layout: выход', () => {
       const { fetchMock, queryClient } = renderLayout(respond);
 
       expect(await screen.findByText(HOME)).toBeDefined();
+      seedFamilyCache(queryClient);
       const button = await findSignOut('ru');
       fireEvent.click(button);
 
@@ -1035,5 +1042,30 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
     me = MANAGER;
     refocusWindow();
     await expectCounter('Открытые мне, 2 напоминания', 2);
+  });
+});
+
+// F6 T016 · сигнал смены сессии соседним вкладкам (specs/010-reservations/research.md, R-13; F-1).
+describe('F6 T016 Layout: сигнал смены сессии', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F6 T016 R-13, FR-012: ошибка выхода — сигнала нет; успешный выход — один сигнал changed', async () => {
+    let attempts = 0;
+    const tab = openOtherTab();
+    renderLayout(() => {
+      attempts += 1;
+      return attempts === 1 ? errorResponse(500, 'INTERNAL_ERROR') : signOutSuccess();
+    });
+
+    const button = await findSignOut('ru');
+    fireEvent.click(button);
+    await findAlert(text('ru', 'errors.generic'));
+    await expectNoSignal(tab);
+
+    fireEvent.click(button);
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    await expectOneSignal(tab);
   });
 });

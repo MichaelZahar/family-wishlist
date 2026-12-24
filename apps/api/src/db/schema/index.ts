@@ -9,3 +9,4 @@ export * from './event.js';
 export * from './wishlist.js';
 export * from './wishlist-access.js';
 export * from './hidden-reminder.js';
+export * from './reservation.js';

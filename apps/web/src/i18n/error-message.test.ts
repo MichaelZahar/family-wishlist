@@ -29,6 +29,8 @@ const KEY_BY_CODE: Record<ErrorCode, string> = {
   // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок».
   CHILD_PROFILE_LIMIT_REACHED: 'errors.childProfileLimitReached',
   MANAGES_CHILD_PROFILE: 'errors.managesChildProfile',
+  // F6: specs/010-reservations/contracts/api.md.
+  WISH_ALREADY_RESERVED: 'errors.wishAlreadyReserved',
 };
 
 const FIELD_CODES_WITH_OWN_KEY = ['too_small', 'too_big', 'invalid_format'] as const;
@@ -110,6 +112,22 @@ describe('errorMessageKey', () => {
     'F8 C15: тексты %s в ru и en различаются',
     (key) => {
       expect(translation('ru', key)).not.toBe(translation('en', key));
+    },
+  );
+
+  it('F6 T004 FR-004, P-30: ApiError 409 WISH_ALREADY_RESERVED → ключ errors.wishAlreadyReserved', async () => {
+    expect(errorMessageKey(await apiErrorFor(409, 'WISH_ALREADY_RESERVED'))).toBe(
+      'errors.wishAlreadyReserved',
+    );
+  });
+
+  it.each([
+    ['ru', 'Желание уже занято.'],
+    ['en', 'This wish is already taken.'],
+  ] as const)(
+    'F6 T004 FR-004, FR-051, C15: errors.wishAlreadyReserved в локали %s — «%s»',
+    (language, message) => {
+      expect(translation(language, 'errors.wishAlreadyReserved')).toBe(message);
     },
   );
 

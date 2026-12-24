@@ -118,6 +118,7 @@ type CreateGuestReservationInput = {
 | RS-1 `{ "wishId": "x" }`                                    | `400`, `[{ "path": "wishId", "code": "invalid_format" }]`           |
 | G-3, `guestName` пустое, из пробелов или символов FR-043 F5 | `400`, `[{ "path": "guestName", "code": "too_small" }]`             |
 | G-3, `guestName` из 51 символа                              | `400`, `[{ "path": "guestName", "code": "too_big" }]`               |
+| G-3, управляющий символ ASCII внутри `guestName`            | `400`, `[{ "path": "guestName", "code": "invalid_format" }]`        |
 | G-3, `reservationToken` не 43 символа base64url             | `400`, `[{ "path": "reservationToken", "code": "invalid_format" }]` |
 
 ## Пример

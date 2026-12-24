@@ -1,11 +1,12 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
 import { createQueryClient } from './api/query-client';
 import { RequireAuth } from './auth/RequireAuth';
 import { useLanguageSync } from './auth/language-sync';
 import { RequireGuest } from './auth/RequireGuest';
+import { subscribeSessionChanged } from './auth/session-channel';
 import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
@@ -90,11 +91,29 @@ export function AppRoutes() {
   );
 }
 
+// F6 (specs/010-reservations/research.md, R-13; FR-012, S-1): сессию сменила соседняя вкладка —
+// новый `QueryClient` и новое дерево. Поздние ответы и записи прежних запросов и мутаций попадают
+// в отброшенный экземпляр. Страница из истории браузера (`persisted`) могла пропустить сигнал.
 export function App() {
-  const [queryClient] = useState(createQueryClient);
+  const [session, setSession] = useState(() => ({ id: 0, queryClient: createQueryClient() }));
+
+  useEffect(() => {
+    const replaceSession = () => {
+      setSession(({ id }) => ({ id: id + 1, queryClient: createQueryClient() }));
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) replaceSession();
+    };
+    const unsubscribe = subscribeSessionChanged(replaceSession);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider key={session.id} client={session.queryClient}>
       <BrowserRouter>
         <AppRoutes />
       </BrowserRouter>

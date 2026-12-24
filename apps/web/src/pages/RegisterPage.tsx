@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router';
 
 import { ApiError, apiFetch } from '../api/client';
 import { removePreviousSessionCache } from '../auth/session-cache';
+import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
 import { FormField } from '../components/FormField';
 import {
@@ -112,6 +113,7 @@ export function RegisterPage() {
       const me = meSchema.parse(
         await apiFetch<unknown>('/api/register', { method: 'POST', body: parsed.data }),
       );
+      notifySessionChanged();
       removePreviousSessionCache(queryClient);
       queryClient.setQueryData(meQueryKey, me);
       await navigate('/', { replace: true });

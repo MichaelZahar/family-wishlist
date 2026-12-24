@@ -1,4 +1,5 @@
 import { APP_INFO, type Me } from '@family-wishlist/shared';
+import { focusManager } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,12 +28,14 @@ import {
 } from './test/render';
 import {
   makeReminder,
+  refocusWindow,
   REMINDERS_PATH,
   REMINDERS_ROUTE,
   remindersHandler,
   remindersResponse,
   settle,
 } from './test/reminders';
+import { openOtherTab } from './test/session-channel';
 
 // Маршруты приложения. `Layout` запрашивает RM-1 на каждой странице с сессией (F15 T018, R-12).
 function renderRoutes({ handlers, ...options }: RenderWithProvidersOptions) {
@@ -780,5 +783,153 @@ describe('F15 T031 напоминания и смена сессии', () => {
     expect(sent).toBeGreaterThanOrEqual(2);
     await settle(100);
     expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(sent);
+  });
+});
+
+// F6 T016 · смена пользователя соседней вкладкой (specs/010-reservations/research.md, R-13; F-1,
+// S-1; spec.md FR-012, N-SEC-02): по сигналу канала и по `pageshow` с `persisted` `App` заменяет
+// `QueryClient` и всё дерево. Данные вымышленные (C14).
+describe('F6 T016 App: сессию сменила соседняя вкладка', () => {
+  const SECOND_USER: Me = makeMe({
+    user: { id: '00000000-0000-4000-8000-000000000c01', email: 'boris@example.test' },
+    profile: {
+      id: '00000000-0000-4000-8000-000000000c02',
+      displayName: 'Борис',
+      language: 'ru',
+    },
+  });
+  const PAGE_PATH = `/api/shared-wishlists/${WISHLIST_ID}`;
+  const FIRST_TEXTS = ['Инструменты', 'Галина', 'Набор отвёрток'];
+
+  function sharedPage(title: string, ownerDisplayName: string, wishTitle: string): Response {
+    return jsonResponse(200, {
+      wishlist: { title, ownerDisplayName, event: null },
+      wishes: [
+        {
+          id: WISH_ID,
+          title: wishTitle,
+          description: null,
+          url: null,
+          price: null,
+          currency: null,
+          imageUrl: null,
+          store: null,
+        },
+      ],
+      nextCursor: null,
+    });
+  }
+  const firstPage = () => sharedPage('Инструменты', 'Галина', 'Набор отвёрток');
+  const secondPage = () => sharedPage('Посуда', 'Елена', 'Чайник');
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+    window.history.replaceState(null, '', `/shared/${WISHLIST_ID}`);
+  });
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    window.history.replaceState(null, '', '/');
+  });
+
+  function shownFirstTexts(): string[] {
+    const content = document.body.textContent;
+    return FIRST_TEXTS.filter((value) => content.includes(value));
+  }
+
+  function pageShow(persisted: boolean): void {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }));
+  }
+
+  // Вишлист первого пользователя на экране, повторный SH-2 — в полёте. После `switchUser` E-2 и
+  // SH-2 нового пользователя ждут ответа теста.
+  async function renderFirstUser() {
+    const lateFirst = deferredResponse();
+    const secondMe = deferredResponse();
+    const second = deferredResponse();
+    let switched = false;
+    let sharedRequests = 0;
+    const fetchMock = stubFetch({
+      handlers: {
+        'GET /api/me': () => (switched ? secondMe.promise : jsonResponse(200, MANAGER)),
+        [CHILDREN_ROUTE]: childrenHandler(),
+        [REMINDERS_ROUTE]: remindersHandler(),
+        [`GET ${PAGE_PATH}`]: () => {
+          if (switched) return second.promise;
+          sharedRequests += 1;
+          return sharedRequests === 1 ? firstPage() : lateFirst.promise;
+        },
+      },
+    });
+    render(<App />);
+    await screen.findByText('Набор отвёрток');
+    expect(shownFirstTexts()).toEqual(FIRST_TEXTS);
+    refocusWindow();
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(2);
+    });
+    await settle();
+
+    return {
+      fetchMock,
+      lateFirst,
+      secondMe,
+      second,
+      switchUser: () => {
+        switched = true;
+      },
+    };
+  }
+
+  type Session = Awaited<ReturnType<typeof renderFirstUser>>;
+
+  async function expectReplaced({ fetchMock, lateFirst, secondMe, second }: Session) {
+    // E-2 без ответа: прежний `me` тоже удалён — страницы и навигации нет, идёт загрузка.
+    await waitFor(() => {
+      expect(shownFirstTexts()).toEqual([]);
+    });
+    expect(screen.getByRole('status').textContent).toBe(text('ru', 'app.loading'));
+    expect(screen.queryByRole('navigation')).toBeNull();
+
+    // Поздний ответ прежнего SH-2 на экран не попадает — ни до ответа E-2, ни после.
+    lateFirst.resolve(firstPage());
+    await settle();
+    expect(shownFirstTexts()).toEqual([]);
+    secondMe.resolve(jsonResponse(200, SECOND_USER));
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(3);
+    });
+    await settle();
+    expect(shownFirstTexts()).toEqual([]);
+
+    second.resolve(secondPage());
+    expect(await screen.findByText('Чайник')).toBeDefined();
+    expect(shownFirstTexts()).toEqual([]);
+    expect(window.location.pathname).toBe(`/shared/${WISHLIST_ID}`);
+  }
+
+  it('F6 T016 R-13, FR-012, F-1: сигнал из другого экземпляра канала — данные прежнего пользователя исчезают до ответа me, поздний ответ SH-2 их не возвращает', async () => {
+    const tab = openOtherTab();
+    const session = await renderFirstUser();
+
+    session.switchUser();
+    tab.sendChanged();
+
+    await expectReplaced(session);
+  });
+
+  it('F6 T016 R-13, FR-012: pageshow с persisted — как сигнал; без persisted страница остаётся', async () => {
+    const session = await renderFirstUser();
+    const meRequests = requestsTo(session.fetchMock, 'GET', '/api/me').length;
+
+    pageShow(false);
+    await settle();
+    expect(shownFirstTexts()).toEqual(FIRST_TEXTS);
+    expect(requestsTo(session.fetchMock, 'GET', '/api/me')).toHaveLength(meRequests);
+
+    session.switchUser();
+    pageShow(true);
+
+    await expectReplaced(session);
   });
 });

@@ -8,6 +8,7 @@ import {
   member,
   organization,
   profile,
+  reservation,
   session,
   shareLink,
   user,
@@ -17,13 +18,16 @@ import {
   wishlistShare,
 } from '../db/schema/index.js';
 import { hashToken } from '../modules/invitations/token.js';
+import { wishFingerprint } from '../modules/reservations/fingerprint.js';
 import {
   addMember,
   addToWishlist,
   createChildProfile,
   createEvent,
   createFamily,
+  createGuestReservation,
   createInvitation,
+  createReservation,
   createShareLink,
   createTestContext,
   createTwoFamilies,
@@ -725,5 +729,84 @@ describe('T013 тестовые фабрики', () => {
       ownerProfileId: child.profileId,
       eventId: childEvent.id,
     });
+  });
+
+  // F6 T011: specs/010-reservations/tasks.md T011; data-model.md, «reservation».
+
+  it('F6 T011 createReservation: бронь участника — семья, название и отпечаток из желания; полей гостя нет (D-01, D-04, R-2)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const reserver = await addMember(ctx, family);
+    const target = await createWish(ctx, {
+      family,
+      profileId: admin.profileId,
+      title: 'Велосипед',
+      description: 'Горный',
+      url: 'https://shop.example.test/bike',
+      price: '1500.5',
+      currency: 'EUR',
+    });
+
+    const created = await createReservation(ctx, { wish: target, reserver });
+    const rows = await ctx.db.select().from(reservation);
+
+    expect(rows).toEqual([created]);
+    expect(created).toEqual({
+      id: expect.any(String) as string,
+      familyId: family.id,
+      wishId: target.id,
+      reserverProfileId: reserver.profileId,
+      guestName: null,
+      guestTokenHash: null,
+      shareLinkId: null,
+      wishTitle: 'Велосипед',
+      wishFingerprint: wishFingerprint(target),
+      createdAt: expect.any(Date) as Date,
+    });
+  });
+
+  it('F6 T011 createReservation: createdAt переопределяется с точностью до миллисекунды; resetDb очищает таблицу', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const reserver = await addMember(ctx, family);
+    const target = await createWish(ctx, { family, profileId: admin.profileId });
+    const createdAt = new Date('2026-04-05T06:07:08.901Z');
+
+    await createReservation(ctx, { wish: target, reserver, createdAt });
+    expect(await ctx.db.select().from(reservation)).toEqual([
+      expect.objectContaining({ wishId: target.id, createdAt }),
+    ]);
+
+    await resetDb(ctx.db);
+    expect(await ctx.db.select().from(reservation)).toEqual([]);
+  });
+
+  it('F6 T011 createGuestReservation: бронь гостя — имя, ссылка и токен; в БД только SHA-256 токена (D-04, D-08)', async () => {
+    const { family, admin } = await createFamily(ctx);
+    const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const first = await createWish(ctx, { family, profileId: admin.profileId });
+    const second = await createWish(ctx, { family, profileId: admin.profileId });
+
+    const created = await createGuestReservation(ctx, { wish: first, link, guestName: 'Гость' });
+    const rows = await ctx.db.select().from(reservation);
+    const other = await createGuestReservation(ctx, { wish: second, link, guestName: 'Гость' });
+
+    expect(rows).toEqual([created.reservation]);
+    expect(created.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(created.reservation).toEqual({
+      id: expect.any(String) as string,
+      familyId: family.id,
+      wishId: first.id,
+      reserverProfileId: null,
+      guestName: 'Гость',
+      guestTokenHash: hashToken(created.token),
+      shareLinkId: link.id,
+      wishTitle: first.title,
+      wishFingerprint: wishFingerprint(first),
+      createdAt: expect.any(Date) as Date,
+    });
+    // Токен брони — свой у каждой брони и не равен токену ссылки.
+    expect(new Set([created.token, other.token, link.token]).size).toBe(3);
+    // Открытый токен в БД не хранится (D-08).
+    expect(JSON.stringify(rows)).not.toContain(created.token);
   });
 });

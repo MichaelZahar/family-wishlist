@@ -23,6 +23,8 @@ const KEY_BY_CODE = {
   // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок».
   CHILD_PROFILE_LIMIT_REACHED: 'errors.childProfileLimitReached',
   MANAGES_CHILD_PROFILE: 'errors.managesChildProfile',
+  // F6: specs/010-reservations/contracts/api.md.
+  WISH_ALREADY_RESERVED: 'errors.wishAlreadyReserved',
 } as const satisfies Record<ErrorCode, string>;
 
 // contracts/api.md, «Код B-4»: коды Better Auth, которых нет в `ERROR_CODES`.

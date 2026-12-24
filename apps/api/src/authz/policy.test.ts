@@ -5,17 +5,22 @@ import * as policy from './policy.js';
 import {
   assertCan,
   can,
+  cancellableBy,
   childProfilesOf,
+  childReservations,
   guestWishlist,
   isGuest,
+  namedReservationsOf,
   poolScope,
   profileScope,
   recipientOf,
+  reserverOf,
   type Action,
   type Actor,
   type ChildScope,
   type Guest,
   type ProfileScope,
+  type ReservationGuest,
   type SelectedProfile,
   type Subject,
   type WishScope,
@@ -387,7 +392,7 @@ const F5_CELLS: SubjectCell[] = F5_ROWS.flatMap(({ row, action, allowed }) =>
   })),
 );
 
-// Все ключи Action F1–F5, F7, F8 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
+// Все ключи Action F1–F8 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
 // строки здесь — ошибка tsc.
 const ALL_ACTIONS: Record<Action, true> = {
   'member.list': true,
@@ -416,7 +421,19 @@ const ALL_ACTIONS: Record<Action, true> = {
   // F15 T007: specs/008-event-reminders/research.md, R-6.
   'reminder.view': true,
   'reminder.hide': true,
+  // F6 T012: specs/010-reservations/research.md, R-7.
+  'reservation.view': true,
+  'reservation.create': true,
+  'reservation.viewOwn': true,
+  'reservation.cancel': true,
 };
+
+// F6 T012: столбец «Гость», гость ссылки — ровно три права (specs/010-reservations/research.md, R-7).
+const LINK_GUEST_ACTIONS: readonly Action[] = [
+  'wishlist.view',
+  'reservation.view',
+  'reservation.create',
+];
 
 function expectForbidden(run: () => void): void {
   let thrown: unknown;
@@ -464,10 +481,10 @@ describe('F5 T012 N-SEC-01 матрица прав «Вишлисты», «Пу�
   });
 });
 
-describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5, F7, F8 и F15, кроме wishlist.view, запрещено', () => {
+describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F8 и F15, кроме трёх прав гостя ссылки, запрещено', () => {
   const actions = Object.keys(ALL_ACTIONS) as Action[];
 
-  it.each(actions.filter((action) => action !== 'wishlist.view'))(
+  it.each(actions.filter((action) => !LINK_GUEST_ACTIONS.includes(action)))(
     'F5 T012 R-2 «Гость» ❌ %s → can = false, assertCan бросает FORBIDDEN',
     (action) => {
       expect(can(guestSubject(), action)).toBe(false);
@@ -475,12 +492,12 @@ describe('F5 T012 R-2 столбец «Гость»: каждое действи
     },
   );
 
-  it('F5 T012 R-2 «Гость» ✅ только wishlist.view', () => {
-    expect(actions.filter((action) => can(guestSubject(), action))).toEqual(['wishlist.view']);
+  it('F5 T012 R-2, F6 T012 R-7 «Гость» ✅ только wishlist.view, reservation.view, reservation.create', () => {
+    expect(actions.filter((action) => can(guestSubject(), action))).toEqual(LINK_GUEST_ACTIONS);
   });
 
-  it('F5 T012, F8 T008, F15 T007 N-SEC-01: перебор — 24 действия F1–F5, F7, F8 и F15', () => {
-    expect(actions).toHaveLength(24);
+  it('F5 T012, F8 T008, F15 T007, F6 T012 N-SEC-01: перебор — 28 действий F1–F8 и F15', () => {
+    expect(actions).toHaveLength(28);
   });
 });
 
@@ -767,4 +784,222 @@ describe('F15 T007 N-SEC-01 матрица прав «События и напо
       expectForbidden(() => assertCan(subjectOf(subject), action));
     },
   );
+});
+
+// F6 T012: docs/permissions.md, «Брони»; specs/010-reservations/research.md, R-7. Роль и субъект
+// разрешают действие; столбцы «Владелец», «Член семьи», «admin» без доступа — области и тесты API.
+
+// Гость по токену брони создаётся только resolveReservationGuest (R-7); тест строит значение
+// приведением типа, как гостя ссылки.
+function reservationGuestSubject(): ReservationGuest {
+  return {
+    kind: 'reservationGuest',
+    reservationId: '00000000-0000-4000-8000-000000000021',
+    familyId: '00000000-0000-4000-8000-000000000013',
+  } as ReservationGuest;
+}
+
+type ReservationSubjectKind = SubjectKind | 'reservationGuest';
+
+function reservationSubjectOf(kind: ReservationSubjectKind): Subject {
+  return kind === 'reservationGuest' ? reservationGuestSubject() : subjectOf(kind);
+}
+
+const RESERVATION_ROWS: {
+  row: string;
+  action: Action;
+  allowed: Record<ReservationSubjectKind, boolean>;
+}[] = [
+  {
+    row: 'Видеть «занято»',
+    action: 'reservation.view',
+    allowed: { member: true, admin: true, guest: true, reservationGuest: false },
+  },
+  {
+    row: 'Забронировать',
+    action: 'reservation.create',
+    allowed: { member: true, admin: true, guest: true, reservationGuest: false },
+  },
+  {
+    row: 'Видеть свою бронь (R-RES-10)',
+    action: 'reservation.viewOwn',
+    allowed: { member: true, admin: true, guest: false, reservationGuest: true },
+  },
+  {
+    row: 'Отменить бронь (R-RES-10, R-RES-15)',
+    action: 'reservation.cancel',
+    allowed: { member: true, admin: true, guest: false, reservationGuest: true },
+  },
+];
+
+const RESERVATION_CELLS = RESERVATION_ROWS.flatMap(({ row, action, allowed }) =>
+  (['member', 'admin', 'guest', 'reservationGuest'] as const).map((subject) => ({
+    row,
+    action,
+    subject,
+    allowed: allowed[subject],
+  })),
+);
+
+describe('F6 T012 N-SEC-01 матрица прав «Брони»', () => {
+  it.each(RESERVATION_CELLS)(
+    'F6 T012 R-7 FR-001 «$row» ($action), $subject → can = $allowed',
+    ({ action, subject, allowed }) => {
+      expect(can(reservationSubjectOf(subject), action)).toBe(allowed);
+    },
+  );
+
+  it.each(RESERVATION_CELLS.filter((cell) => cell.allowed))(
+    'F6 T012 R-7 FR-001 «$row» ($action), $subject → assertCan не бросает',
+    ({ action, subject }) => {
+      expect(() => assertCan(reservationSubjectOf(subject), action)).not.toThrow();
+    },
+  );
+
+  it.each(RESERVATION_CELLS.filter((cell) => !cell.allowed))(
+    'F6 T012 R-7 ❌ «$row» ($action), $subject → assertCan бросает AppError FORBIDDEN',
+    ({ action, subject }) => {
+      expectForbidden(() => assertCan(reservationSubjectOf(subject), action));
+    },
+  );
+
+  it('F6 T012 N-SEC-01 покрыты 16 ячеек: 4 действия × 4 субъекта', () => {
+    const keys = new Set(RESERVATION_CELLS.map((cell) => `${cell.action}:${cell.subject}`));
+
+    expect(keys.size).toBe(16);
+  });
+});
+
+describe('F6 T012 R-7 гость по токену брони (ReservationGuest)', () => {
+  const actions = Object.keys(ALL_ACTIONS) as Action[];
+  const allowed: readonly Action[] = ['reservation.viewOwn', 'reservation.cancel'];
+
+  it('F6 T012 R-7 ✅ ровно reservation.viewOwn и reservation.cancel', () => {
+    expect(actions.filter((action) => can(reservationGuestSubject(), action))).toEqual(allowed);
+  });
+
+  it.each(actions.filter((action) => !allowed.includes(action)))(
+    'F6 T012 R-7 ❌ %s → can = false, assertCan бросает FORBIDDEN',
+    (action) => {
+      expect(can(reservationGuestSubject(), action)).toBe(false);
+      expectForbidden(() => assertCan(reservationGuestSubject(), action));
+    },
+  );
+
+  it('F6 T012 R-7: гость по токену брони — не гость ссылки: isGuest → false', () => {
+    expect(isGuest(reservationGuestSubject())).toBe(false);
+  });
+
+  it('F6 T012 R-7: объектный литерал не присваивается брендированному ReservationGuest', () => {
+    // @ts-expect-error ReservationGuest создаёт только resolveReservationGuest (R-7).
+    const forged: ReservationGuest = {
+      kind: 'reservationGuest',
+      reservationId: 'r',
+      familyId: 'f',
+    };
+
+    expect(forged).toBeDefined();
+  });
+});
+
+describe('F6 T012 R-7 область reserverOf (RS-1, RS-2)', () => {
+  it.each(['member', 'admin'] as const)(
+    'F6 T012 FR-001 FR-002 D-05: reserverOf(%s) — familyId и profileId актора; роль область не меняет',
+    (role) => {
+      const actor = actorWith(role);
+
+      expect(reserverOf(actor)).toEqual({ familyId: actor.familyId, profileId: actor.profileId });
+    },
+  );
+
+  it('F6 T012 R-7: область recipientOf не присваивается области reserverOf', () => {
+    // @ts-expect-error Области — разные брендированные типы (R-7).
+    const forged: ReturnType<typeof reserverOf> = recipientOf(actorWith('member'));
+
+    expect(forged).toBeDefined();
+  });
+});
+
+describe('F6 T012 R-7 область namedReservationsOf (SH-3 с именами)', () => {
+  it('F6 T012 FR-019 FR-021 «Видеть, кто забронировал», «Получатель» ❌: namedReservationsOf(member) — null', () => {
+    expect(namedReservationsOf(actorWith('member'))).toBeNull();
+  });
+
+  it('F6 T012 R-RES-03 «Видеть, кто забронировал», admin ✅: familyId и profileId актора', () => {
+    const admin = actorWith('admin');
+
+    expect(namedReservationsOf(admin)).toEqual({
+      familyId: admin.familyId,
+      profileId: admin.profileId,
+    });
+  });
+
+  it('F6 T012 FR-019: область без имён recipientOf не присваивается области с именами', () => {
+    // @ts-expect-error Имена читает только область namedReservationsOf (R-6, R-7).
+    const forged: NonNullable<ReturnType<typeof namedReservationsOf>> = recipientOf(
+      actorWith('member'),
+    );
+
+    expect(forged).toBeDefined();
+  });
+});
+
+describe('F6 T012 R-7 область childReservations (L-16)', () => {
+  it.each(['member', 'admin'] as const)(
+    'F6 T012 FR-013 «Владелец» ❌: childReservations(свой профиль %s) — null',
+    (role) => {
+      expect(childReservations(ownSelected(actorWith(role)))).toBeNull();
+    },
+  );
+
+  it.each(['member', 'admin'] as const)(
+    'F6 T012 R-RES-09 «Управляющий» ✅: childReservations(ребёнок, управляющий %s) — familyId, profileId ребёнка, managerProfileId актора',
+    (role) => {
+      const manager = actorWith(role);
+
+      expect(childReservations(childSelected(manager))).toEqual({
+        familyId: manager.familyId,
+        profileId: CHILD_PROFILE_ID,
+        managerProfileId: manager.profileId,
+      });
+    },
+  );
+
+  it('F6 T012 FR-013: область владельца profileScope не присваивается области childReservations', () => {
+    // @ts-expect-error Область владельца к броням не подставляется (R-7, C13).
+    const forged: NonNullable<ReturnType<typeof childReservations>> = profileScope(
+      ownSelected(actorWith('member')),
+    );
+
+    expect(forged).toBeDefined();
+  });
+});
+
+describe('F6 T012 R-7 область cancellableBy (RS-3)', () => {
+  it('F6 T012 FR-036 «Отменить чужую гостевую бронь», «Получатель» ❌: member — guestInShared: false', () => {
+    const member = actorWith('member');
+
+    expect(cancellableBy(member)).toEqual({
+      familyId: member.familyId,
+      profileId: member.profileId,
+      guestInShared: false,
+    });
+  });
+
+  it('F6 T012 FR-035 «Отменить чужую гостевую бронь», admin ✅ в открытых ему: guestInShared: true', () => {
+    const admin = actorWith('admin');
+
+    expect(cancellableBy(admin)).toEqual({
+      familyId: admin.familyId,
+      profileId: admin.profileId,
+      guestInShared: true,
+    });
+  });
+
+  it('F6 T012 R-7: область reserverOf не присваивается области cancellableBy', () => {
+    // @ts-expect-error Области — разные брендированные типы (R-7).
+    const forged: ReturnType<typeof cancellableBy> = reserverOf(actorWith('admin'));
+
+    expect(forged).toBeDefined();
+  });
 });

@@ -18,6 +18,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { ApiError, apiFetch } from '../api/client';
 import { removePreviousSessionCache } from '../auth/session-cache';
+import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
 import { FormField } from '../components/FormField';
 import {
@@ -139,6 +140,7 @@ function AcceptForm({ token }: AcceptFormProps) {
       const me = meSchema.parse(
         await apiFetch<unknown>('/api/invitations/accept', { method: 'POST', body: parsed.data }),
       );
+      notifySessionChanged();
       removePreviousSessionCache(queryClient);
       queryClient.setQueryData(meQueryKey, me);
       await navigate('/', { replace: true });

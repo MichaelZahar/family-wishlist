@@ -415,3 +415,65 @@ describe('F5 T046 web scrub: токен гостевой ссылки /s#<token>
     expectNoGuestToken(scrubbed);
   });
 });
+
+// F6 T018 · S-3, R-14, FR-031: `@sentry/browser` пишет в `message` записей `ui.*` путь к элементу со
+// значениями `aria-label`, `title`, `name`, `alt`; `aria-label` кнопки брони содержит название
+// желания. `message` обрезается с первого `[`: название может содержать `"]` и `>`.
+describe('F6 T018 web scrub: breadcrumbs ui.* без значений атрибутов', () => {
+  const PLAIN_TITLE = 'Секретный подарок';
+  const TRICKY_TITLE = 'Коробка"] > button[title="Секретный подарок';
+
+  it.each([
+    ['ui.click', PLAIN_TITLE],
+    ['ui.click', TRICKY_TITLE],
+    ['ui.input', PLAIN_TITLE],
+    ['ui.input', TRICKY_TITLE],
+  ])(
+    'F6 T018 S-3, R-14, FR-031: %s, название «%s» — остаются теги, id и классы до первого [',
+    (category, title) => {
+      const path = 'main.page > ul.shared-wishes > li > button#reserve.primary';
+      const result = crumb({
+        category,
+        message: `${path}[aria-label="Забронировать: ${title}"][type="button"]`,
+      });
+
+      expect(result).toEqual({ category, message: path });
+    },
+  );
+
+  it('F6 T018 S-3, R-14: атрибут у предка — путь обрезан с него', () => {
+    const result = crumb({
+      category: 'ui.click',
+      message: `main > section.block[title="${TRICKY_TITLE}"] > button.primary`,
+    });
+
+    expect(result.message).toBe('main > section.block');
+  });
+
+  it('F6 T018 S-3, R-14: запись ui.* с data обрезана, data остаётся; message прочих категорий не меняется', () => {
+    const data = { 'ui.component_name': 'ReservationButton' };
+
+    expect(
+      crumb({ category: 'ui.click', message: `button[aria-label="${PLAIN_TITLE}"]`, data }),
+    ).toEqual({ category: 'ui.click', message: 'button', data });
+    expect(crumb({ category: 'app', message: 'step [2]' })).toEqual({
+      category: 'app',
+      message: 'step [2]',
+    });
+  });
+
+  it('F6 T018 S-3, R-14, FR-031: записи ui.* внутри события очищаются так же', () => {
+    const scrubbed = scrubEvent({
+      breadcrumbs: [
+        { category: 'ui.click', message: `li > button[aria-label="Отменить: ${TRICKY_TITLE}"]` },
+        { category: 'ui.input', message: `form > input#name[title="${PLAIN_TITLE}"]` },
+      ],
+    }) as WebEvent;
+
+    expect(scrubbed.breadcrumbs?.map((item) => item.message)).toEqual([
+      'li > button',
+      'form > input#name',
+    ]);
+    expect(JSON.stringify(scrubbed)).not.toContain(PLAIN_TITLE);
+  });
+});

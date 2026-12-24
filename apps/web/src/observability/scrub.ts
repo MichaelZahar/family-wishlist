@@ -85,8 +85,21 @@ export function scrubBreadcrumb(breadcrumb: ScrubbableBreadcrumb): ScrubbableBre
     return result;
   }
 
+  // F6 (specs/010-reservations/research.md, R-14, S-3): путь к элементу содержит значения
+  // `aria-label`, `title`, `name`, `alt`, в них — название желания. Обрезается с первого `[`:
+  // значение может содержать `"]` и `>`, разбор по атрибутам ненадёжен.
+  if (category?.startsWith('ui.') && breadcrumb.message !== undefined) {
+    const [path] = breadcrumb.message.split('[', 1);
+    return scrubBreadcrumbData({ ...breadcrumb, message: path });
+  }
+
+  return scrubBreadcrumbData(breadcrumb);
+}
+
+function scrubBreadcrumbData(breadcrumb: ScrubbableBreadcrumb): ScrubbableBreadcrumb {
   if (!breadcrumb.data) return breadcrumb;
 
+  const { category } = breadcrumb;
   const isHttp = breadcrumb.type === 'http' || category === 'fetch' || category === 'xhr';
   return { ...breadcrumb, data: scrubData(breadcrumb.data, isHttp ? HTTP_DATA_KEYS : undefined) };
 }

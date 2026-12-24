@@ -44,6 +44,7 @@ import {
   type FetchHandlers,
   type FetchMock,
 } from '../test/render';
+import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { FamilyPage } from './FamilyPage';
 
 // T035 · FR-030, E-4 `GET /api/family/members` (contracts/api.md). Данные вымышленные (C14).
@@ -1431,4 +1432,43 @@ describe('FamilyPage: удаление управляющего детского
       expect(screen.queryByText(LOGIN)).toBeNull();
     },
   );
+});
+
+// F6 T016 · сигнал смены сессии соседним вкладкам (specs/010-reservations/research.md, R-13; F-1).
+describe('F6 T016 FamilyPage: сигнал смены сессии', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F6 T016 R-13, FR-012: E-12 другого участника и ошибка E-12 себя — сигнала нет; удаление себя — один сигнал changed', async () => {
+    let selfAttempts = 0;
+    const tab = openOtherTab();
+    renderPanel({
+      remove: (member, state, init) => {
+        if (member.profileId === ADMIN_SELF.profileId) {
+          selfAttempts += 1;
+          if (selfAttempts === 1) return errorResponse(500, 'INTERNAL_ERROR');
+        }
+        return removeOnServer(member, state, init);
+      },
+    });
+    const removeSelf = async () => {
+      fireEvent.click(await findAction(ADMIN_SELF, ACTION_KEYS.remove));
+      confirmIn(await findDialog(text('ru', 'family.remove.confirmSelfTitle')));
+    };
+
+    confirmIn(await openRemoveDialog(BORIS_MEMBER));
+    await waitFor(() => {
+      expect(screen.queryByText(BORIS_MEMBER.displayName)).toBeNull();
+    });
+    await expectNoSignal(tab);
+
+    await removeSelf();
+    await findAlert(text('ru', 'errors.generic'));
+    await expectNoSignal(tab);
+
+    await removeSelf();
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    await expectOneSignal(tab);
+  });
 });

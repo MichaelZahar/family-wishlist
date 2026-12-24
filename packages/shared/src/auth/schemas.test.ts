@@ -443,11 +443,13 @@ describe('T004 коды и конверт ошибки', () => {
     // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок» (R-4, R-13).
     'CHILD_PROFILE_LIMIT_REACHED',
     'MANAGES_CHILD_PROFILE',
+    // F6: specs/010-reservations/contracts/api.md, «Общие правила» (R-8, FR-004).
+    'WISH_ALREADY_RESERVED',
   ];
 
-  it('F8 T004: ERROR_CODES содержит ровно 18 кодов контракта — 16 после F7, CHILD_PROFILE_LIMIT_REACHED и MANAGES_CHILD_PROFILE, без повторов (R-4)', () => {
-    expect(ERROR_CODES).toHaveLength(18);
-    expect(new Set(ERROR_CODES).size).toBe(18);
+  it('F8 T004, F6 T004 FR-004: ERROR_CODES содержит ровно 19 кодов контракта — 18 после F8 и WISH_ALREADY_RESERVED, без повторов (F6 R-8)', () => {
+    expect(ERROR_CODES).toHaveLength(19);
+    expect(new Set(ERROR_CODES).size).toBe(19);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 

@@ -37,6 +37,8 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   // управляющего детского профиля (FR-025).
   CHILD_PROFILE_LIMIT_REACHED: 409,
   MANAGES_CHILD_PROFILE: 409,
+  // specs/010-reservations/research.md, R-8: желание уже занято (FR-004).
+  WISH_ALREADY_RESERVED: 409,
 };
 
 export class AppError extends Error {

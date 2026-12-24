@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router';
 
 import { authClient } from '../api/auth-client';
 import { removePreviousSessionCache } from '../auth/session-cache';
+import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
 import { FormField } from '../components/FormField';
 import {
@@ -85,6 +86,7 @@ export function LoginPage() {
         showFormError(error);
         return;
       }
+      notifySessionChanged();
       removePreviousSessionCache(queryClient);
       // Сброс кеша `me`: прежнее «сессии нет» заменяется ответом E-2.
       await queryClient.invalidateQueries({ queryKey: meQueryKey });
