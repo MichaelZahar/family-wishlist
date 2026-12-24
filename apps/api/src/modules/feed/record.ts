@@ -325,13 +325,28 @@ export async function recordRemoved(
     isNotNull(feedEntry.liveWishId),
   );
 
+  // SR-5: блокируются все живые строки по первичному ключу, в память возвращаются только «добавлено»
+  // не старше 24 часов — их удаляет FR-033. CTE с FOR UPDATE PostgreSQL не встраивает во внешний
+  // запрос: условие внешнего запроса набор блокируемых строк не сужает.
+  const locked = tx.$with('locked').as(
+    tx
+      .select(rowColumns)
+      .from(feedEntry)
+      .where(live)
+      .orderBy(...rowOrder())
+      .for('update'),
+  );
   await budget.beforeLock();
   const rows = await tx
-    .select(rowColumns)
-    .from(feedEntry)
-    .where(live)
-    .orderBy(...rowOrder())
-    .for('update');
+    .with(locked)
+    .select()
+    .from(locked)
+    .where(
+      and(
+        eq(locked.type, 'wish_added'),
+        gte(locked.createdAt, new Date(now.getTime() - MERGE_WINDOW_MS)),
+      ),
+    );
   await budget.restore();
 
   const merged = mergeRemoved({
@@ -355,12 +370,11 @@ export async function recordRemoved(
       ),
     );
   }
-  if (rows.length > merged.delete.length) {
-    await tx
-      .update(feedEntry)
-      .set({ liveWishId: null, wishTitle: wish.title, titleFrozenAt: now })
-      .where(live);
-  }
+  // Всегда: сколько живых строк осталось, операция не знает (SR-5).
+  await tx
+    .update(feedEntry)
+    .set({ liveWishId: null, wishTitle: wish.title, titleFrozenAt: now })
+    .where(live);
 
   await remove();
   await writeRows(context, merged.insert);

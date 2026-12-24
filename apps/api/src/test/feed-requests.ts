@@ -1,15 +1,15 @@
 import type { FeedEntry, FeedResponse, WishInput } from '@family-wishlist/shared';
-import { feedResponseSchema } from '@family-wishlist/shared';
+import { feedCountResponseSchema, feedResponseSchema } from '@family-wishlist/shared';
 import { asc, eq, sql } from 'drizzle-orm';
 import { expect } from 'vitest';
 
-import { feedEntry } from '../db/schema/index.js';
+import { feedEntry, feedMark } from '../db/schema/index.js';
 import type { TestApp } from './app.js';
 import type { TestFeedEntry, TestWish } from './factories.js';
 import { send, type SendOptions } from './family-requests.js';
 import type { TestResponse } from './http.js';
 
-// Запросы тестов ленты F14 (specs/009-updates-feed/contracts/api.md): FD-1 и роуты, которые пишут
+// Запросы тестов ленты F14 (specs/009-updates-feed/contracts/api.md): FD-1…FD-3 и роуты, которые пишут
 // ленту, — W-4, W-5, L-7, L-8, L-12, L-13, а также L-5. Данные вымышленные (C14).
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -49,6 +49,74 @@ export async function feedPage(
 
 export async function feedEntries(ctx: TestApp, cookie: string): Promise<FeedEntry[]> {
   return (await feedPage(ctx, cookie)).entries;
+}
+
+// Все страницы FD-1: записи, новые первыми, и `viewedAt` первой страницы.
+export async function wholeFeed(
+  ctx: TestApp,
+  cookie: string,
+): Promise<{ entries: FeedEntry[]; viewedAt: string | null }> {
+  const first = await feedPage(ctx, cookie);
+  const entries = [...first.entries];
+  for (let cursor = first.nextCursor; cursor !== null;) {
+    const next = await feedPage(ctx, cookie, cursor);
+    entries.push(...next.entries);
+    cursor = next.nextCursor;
+  }
+
+  return { entries, viewedAt: first.viewedAt };
+}
+
+// Новые записи по FD-1: `time > viewedAt`; отметки нет — все (FR-026).
+export async function newEntries(ctx: TestApp, cookie: string): Promise<FeedEntry[]> {
+  const { entries, viewedAt } = await wholeFeed(ctx, cookie);
+
+  return entries.filter(({ time }) => viewedAt === null || new Date(time) > new Date(viewedAt));
+}
+
+// FD-2 `GET /api/feed/count`.
+export function requestCount(
+  ctx: TestApp,
+  cookie: string,
+  options: FeedRequestOptions = {},
+): Promise<TestResponse> {
+  return send(ctx, 'GET', '/api/feed/count', undefined, { origin: null, ...options, cookie });
+}
+
+// Число FD-2: ответ, отличный от 200, или тело не по контракту — падение теста.
+export async function feedCount(ctx: TestApp, cookie: string): Promise<number> {
+  const response = await requestCount(ctx, cookie);
+  expect(response.statusCode, 'GET /api/feed/count').toBe(200);
+
+  return feedCountResponseSchema.parse(response.json<unknown>()).count;
+}
+
+// FD-3 `PUT /api/feed/viewed`; тело — как есть.
+export function markViewed(
+  ctx: TestApp,
+  cookie: string,
+  payload: unknown,
+  options: FeedRequestOptions = {},
+): Promise<TestResponse> {
+  return send(ctx, 'PUT', '/api/feed/viewed', payload, { ...options, cookie });
+}
+
+// «Открыть ленту», как web: FD-1, затем FD-3 с `asOf` первой страницы (R-14). Возвращает страницу.
+export async function openFeed(ctx: TestApp, cookie: string): Promise<FeedResponse> {
+  const page = await feedPage(ctx, cookie);
+  await expectStatus(markViewed(ctx, cookie, { asOf: page.asOf }), 204);
+
+  return page;
+}
+
+// Отметка просмотра в БД; `null` — её нет.
+export async function markOf(ctx: TestApp, profileId: string): Promise<Date | null> {
+  const [mark] = await ctx.db
+    .select({ viewedAt: feedMark.viewedAt })
+    .from(feedMark)
+    .where(eq(feedMark.recipientProfileId, profileId));
+
+  return mark?.viewedAt ?? null;
 }
 
 // Тело W-4 с текущими полями желания: отличие от строки БД — только `changes`.

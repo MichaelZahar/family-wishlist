@@ -333,6 +333,27 @@ describe(
       },
     );
 
+    // Fastify создаёт `HEAD` к каждому `GET` отдельным роутом: у него был бы свой счётчик лимита.
+    it.each([
+      ['T055-3', '/api/feed'],
+      ['T059', '/api/feed/count'],
+    ])(
+      'F14 %s SR-4, R-13, FR-044: HEAD %s с сессией → 404, роут не зарегистрирован; счётчик FD-1 не расходуется',
+      async (_task, url) => {
+        const { own } = await setup();
+        const headers = { cookie: own.cookie };
+
+        const response = await ctx.app.inject({ method: 'HEAD', url, headers });
+
+        expect(response.statusCode).toBe(404);
+        const keys = (await listRoutes(ctx.app)).map(routeKey);
+        expect(keys).toContain(`GET ${url}`);
+        expect(keys).not.toContain(`HEAD ${url}`);
+        const first = await expectStatus(requestFeed(ctx, own.cookie), 200);
+        expect(first.headers['x-ratelimit-remaining']).toBe(String(LIMIT - 1));
+      },
+    );
+
     it('F14 T048 R-13, N-SEC-07: у пяти роутов — max 60 и хранилище ≥ 100 000; у L-12 и прочих роутов ленты (FD-2, FD-3) лимита нет', async () => {
       const routes = (await listRoutes(ctx.app)).filter(({ method }) => method !== 'HEAD');
       const limitOf = (config: unknown) =>

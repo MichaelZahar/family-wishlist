@@ -2800,7 +2800,7 @@ describe('F15 T015, T047 RM-1 GET /api/reminders, RM-2 POST /api/reminders/:even
   });
 });
 
-// F14 T023 (specs/009-updates-feed/tasks.md; research.md R-13, «Журнал»; N-PRV-03, C14). FD-1 и роуты,
+// F14 T023, T059 (specs/009-updates-feed/tasks.md; research.md R-13, «Журнал»; N-PRV-03, C14). FD-1 и роуты,
 // которые пишут ленту (W-4, W-5, L-7, L-8): в журнале — метод, URL и код. URL FD-1 содержит курсор —
 // время и uuid; имён, названий, email и cookie нет.
 const FEED_OWNER_EMAIL = 'leak-f14-owner@example.test';
@@ -2813,9 +2813,10 @@ const FEED_WISH_TITLE = 'leak-f14-wish-title';
 const FEED_WISH_RENAMED = 'leak-f14-wish-renamed';
 const FEED_ADDED_TITLE = 'leak-f14-added-title';
 const FEED_BOGUS_CURSOR = 'leak-f14-bogus-cursor';
+const FEED_BOGUS_AS_OF = 'leak-f14-bogus-as-of';
 const FEED_BOGUS_SESSION_TOKEN = 'leak-f14-bogus-session-token-000000';
 
-describe('F14 T023 FD-1 GET /api/feed и запись ленты: в логах нет имён, названий, email и cookie (R-13, N-PRV-03, C14)', () => {
+describe('F14 T023, T059 FD-1…FD-3 и запись ленты: в логах нет имён, названий, email и cookie (R-13, N-PRV-03, C14)', () => {
   let ctx: TestApp;
   let consoleSpies: MockInstance[];
   const chunks: string[] = [];
@@ -2864,6 +2865,25 @@ describe('F14 T023 FD-1 GET /api/feed и запись ленты: в логах 
       remoteAddress: nextIp(),
       ...(payload ? { payload } : {}),
     });
+  }
+
+  // В журнале и console нет значений `secrets`.
+  function expectNoLeaks(secrets: Record<string, string[]>): void {
+    const outputs = {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+    for (const [name, output] of Object.entries(outputs)) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
   }
 
   it('F14 T023 R-13, N-PRV-03, C14: W-4, L-7, L-8, W-5 → FD-1 (две страницы) и отказы 400, 401 — в логах и console нет имён, названий вишлиста и желаний, email, значений cookie и токенов сессии', async () => {
@@ -2974,11 +2994,7 @@ describe('F14 T023 FD-1 GET /api/feed и запись ленты: в логах 
     expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(9);
     expect(lines.filter((line) => line.level >= 50)).toEqual([]);
 
-    const outputs = {
-      'логгер приложения': chunks.join(''),
-      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
-    };
-    const secrets: Record<string, string[]> = {
+    expectNoLeaks({
       email: [FEED_OWNER_EMAIL, FEED_RECIPIENT_EMAIL],
       имя: [FEED_OWNER_NAME, FEED_RECIPIENT_NAME, FEED_FAMILY_NAME],
       'название вишлиста': [FEED_WISHLIST_TITLE],
@@ -2986,17 +3002,75 @@ describe('F14 T023 FD-1 GET /api/feed и запись ленты: в логах 
       'cookie сессии': [...cookieForms(cookie), ...cookieForms(ownerCookie)],
       'поддельная cookie': [FEED_BOGUS_SESSION_TOKEN],
       'токен сессии из БД': sessionRows.map((row) => row.token),
-    };
-    for (const [name, output] of Object.entries(outputs)) {
-      for (const [kind, values] of Object.entries(secrets)) {
-        for (const [index, value] of values.entries()) {
-          expect(value).not.toBe('');
-          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
-          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
-            false,
-          );
-        }
-      }
-    }
+    });
+  });
+
+  it('F14 T059 R-13, N-PRV-03, C14: FD-2 и FD-3 — успех, 400, 401, 403 — в логах и console нет имён, названий, email, cookie и неверного значения тела', async () => {
+    const { family, admin: owner } = await createFamily(ctx, {
+      familyName: FEED_FAMILY_NAME,
+      admin: { email: FEED_OWNER_EMAIL, displayName: FEED_OWNER_NAME },
+    });
+    const recipient = await addMember(ctx, family, {
+      email: FEED_RECIPIENT_EMAIL,
+      displayName: FEED_RECIPIENT_NAME,
+    });
+    const pool = { family, profileId: owner.profileId };
+    const list = await createWishlist(ctx, { ...pool, title: FEED_WISHLIST_TITLE });
+    const wish = await createWish(ctx, { ...pool, title: FEED_WISH_TITLE });
+    await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+    const { profileId } = recipient;
+    await shareWishlist(ctx, {
+      family,
+      wishlistId: list.id,
+      profileId,
+      createdAt: new Date(Date.now() - 100 * 24 * 60 * 60 * 1000),
+    });
+    await createFeedEntry(ctx, { family, wishlistId: list.id, wishId: wish.id, profileId });
+    const cookie = await sessionCookie(ctx, recipient);
+    const cookieName = cookie.slice(0, cookie.indexOf('='));
+    const bogusCookie = `${cookieName}=${FEED_BOGUS_SESSION_TOKEN}.leak-f14-bogus-signature`;
+    const countUrl = '/api/feed/count';
+    const viewedUrl = '/api/feed/viewed';
+    const body = { asOf: '2026-02-14T09:30:00.120Z' };
+
+    const counted = await request('GET', countUrl, cookie);
+    expect(counted.statusCode).toBe(200);
+    expect(counted.json<unknown>()).toEqual({ count: 1 });
+    expect((await request('PUT', viewedUrl, cookie, body)).statusCode).toBe(204);
+    const rejected = await request('PUT', viewedUrl, cookie, { asOf: FEED_BOGUS_AS_OF });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.body).not.toContain(FEED_BOGUS_AS_OF);
+    expect((await request('GET', countUrl, bogusCookie)).statusCode).toBe(401);
+    expect((await request('PUT', viewedUrl, bogusCookie, body)).statusCode).toBe(401);
+    const foreign = await ctx.app.inject({
+      method: 'PUT',
+      url: viewedUrl,
+      headers: { origin: 'https://evil.example.com', cookie },
+      remoteAddress: nextIp(),
+      payload: body,
+    });
+    expect(foreign.statusCode).toBe(403);
+
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expect(sessionRows.length).toBeGreaterThanOrEqual(1);
+    const lines = chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { level: number; msg?: string });
+    // Каждый запрос дошёл до логгера; ошибок нет.
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(6);
+    expect(lines.filter((line) => line.level >= 50)).toEqual([]);
+
+    expectNoLeaks({
+      email: [FEED_OWNER_EMAIL, FEED_RECIPIENT_EMAIL],
+      имя: [FEED_OWNER_NAME, FEED_RECIPIENT_NAME, FEED_FAMILY_NAME],
+      'название вишлиста': [FEED_WISHLIST_TITLE],
+      'название желания': [FEED_WISH_TITLE],
+      'неверное значение тела': [FEED_BOGUS_AS_OF],
+      'cookie сессии': cookieForms(cookie),
+      'поддельная cookie': [FEED_BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
   });
 });

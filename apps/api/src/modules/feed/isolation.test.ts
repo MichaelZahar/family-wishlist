@@ -17,15 +17,19 @@ import {
 } from '../../test/factories.js';
 import {
   expectStatus,
+  feedCount,
   feedPage,
   feedRows,
   HOUR_MS,
   longAgo,
+  markOf,
+  markViewed,
+  openFeed,
   requestFeed,
   updateWish,
 } from '../../test/feed-requests.js';
 
-// F14 T045 · изоляция семей для FD-1. Источник: specs/009-updates-feed/tasks.md T045; spec.md US2
+// F14 T045, T059 · изоляция семей для FD-1…FD-3. Источник: specs/009-updates-feed/tasks.md T045, T059; spec.md US2
 // (сценарий 8), FR-014, SC-003; contracts/api.md, «Изоляция»; research.md R-8; N-SEC-02, AC-10, D-01.
 // Параметров пути у FD-1 нет: `ISOLATION_COVERED_ROUTES` её не содержит. Доступ открыт 100 дней назад.
 // Данные вымышленные (C14).
@@ -85,6 +89,8 @@ describe('F14 T045 FD-1: данные другой семьи недоступн
     await setFeedMark(ctx, { family, profileId, viewedAt });
 
     return {
+      family,
+      recipient,
       owner,
       list,
       wishes,
@@ -176,5 +182,42 @@ describe('F14 T045 FD-1: данные другой семьи недоступн
     expect(rows).toHaveLength(2);
     expect(rows.filter(({ wishlistId }) => wishlistId === b.list.id)).toEqual(before.rows);
     expect((await feedPage(ctx, b.cookie)).entries).toEqual(before.entries);
+  });
+
+  it('F14 T059 FD-2 FR-014, SC-003, N-SEC-02, AC-10: у семей разное число новых записей → каждый получает своё; правка в семье А счётчик Б не меняет', async () => {
+    const now = Date.now();
+    const a = await familyWithEntries('Альфа', [
+      new Date(now - 3 * HOUR_MS),
+      new Date(now - 2 * HOUR_MS),
+    ]);
+    const b = await familyWithEntries('Бета', [new Date(now - HOUR_MS)]);
+    expect([await feedCount(ctx, a.cookie), await feedCount(ctx, b.cookie)]).toEqual([2, 1]);
+
+    const changed = await createWish(ctx, { family: a.family, profileId: a.owner.profileId });
+    await addToWishlist(ctx, { wishlistId: a.list.id, wishId: changed.id, familyId: a.family.id });
+    await expectStatus(updateWish(ctx, a.ownerCookie, changed, { description: 'Твёрдая' }), 200);
+
+    expect([await feedCount(ctx, a.cookie), await feedCount(ctx, b.cookie)]).toEqual([3, 1]);
+  });
+
+  it('F14 T059 FD-3 FR-014, N-SEC-02, AC-10: получатель А открыл ленту, в том числе с профилем и семьёй Б в теле → счётчик и отметка Б прежние', async () => {
+    const at = new Date(Date.now() - HOUR_MS);
+    const a = await familyWithEntries('Альфа', [at]);
+    const b = await familyWithEntries('Бета', [at]);
+
+    const { asOf } = await openFeed(ctx, a.cookie);
+    await expectStatus(
+      markViewed(ctx, a.cookie, {
+        asOf,
+        profileId: b.recipient.profileId,
+        recipientProfileId: b.recipient.profileId,
+        familyId: b.family.id,
+      }),
+      204,
+    );
+
+    expect(await markOf(ctx, a.recipient.profileId)).toEqual(new Date(asOf!));
+    expect(await markOf(ctx, b.recipient.profileId)).toEqual(b.viewedAt);
+    expect([await feedCount(ctx, a.cookie), await feedCount(ctx, b.cookie)]).toEqual([0, 1]);
   });
 });

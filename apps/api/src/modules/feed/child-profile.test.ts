@@ -25,15 +25,20 @@ import { send } from '../../test/family-requests.js';
 import {
   addWishes,
   closeTo,
+  databaseNow,
   deleteWish,
   excludeWish,
   expectStatus,
+  feedCount,
   feedEntries,
   feedPage,
   feedRows,
   HOUR_MS,
   longAgo,
+  markOf,
+  markViewed,
   openTo,
+  requestCount,
   requestFeed,
   updateWish,
 } from '../../test/feed-requests.js';
@@ -42,7 +47,7 @@ import { dbSnapshot } from '../../test/isolation.js';
 import { waitUntilBlockedBy } from '../../test/lock-wait.js';
 import { createRace } from '../../test/race.js';
 
-// F14 T047 · детский профиль и лента. Источник: specs/009-updates-feed/tasks.md T047; spec.md US2
+// F14 T047, T059 · детский профиль и лента. Источник: specs/009-updates-feed/tasks.md T047, T059; spec.md US2
 // (сценарии 11, 12), FR-014, FR-016; research.md R-3 (S-5, ✅ Q-101), R-13; AC-12, D-25. Доступ открыт
 // 100 дней назад: «вам открыли вишлист» US4 в ленте нет. Гонки — шаги `test/race.ts`.
 // Данные вымышленные (C14).
@@ -238,6 +243,34 @@ describe('F14 T047: лента и детский профиль (US2.11, US2.12,
         // `asOf` — момент загрузки: у каждого запроса свой.
         expect(response.json<unknown>()).toEqual({ ...own, asOf: expect.any(String) as unknown });
       }
+    });
+
+    it('F14 T059 US2.12, FR-016, R-13: X-Profile-Id «Маши», чужого профиля и не-UUID не меняет FD-2 и FD-3 — счётчик и отметка Б свои, у «Маши» и В отметок нет', async () => {
+      const s = await setup();
+      await entryFrom(s, s.admin, s.manager);
+      // У В две записи: число другое.
+      await priorEntries(s);
+      await entryFrom(s, s.admin, s.recipient);
+      expect(await feedCount(ctx, s.recipientCookie)).toBe(2);
+      const start = (await databaseNow(ctx)).getTime() - HOUR_MS;
+      const selected = [s.child.profileId, s.recipient.profileId, 'not-a-uuid'];
+
+      for (const [index, profileId] of selected.entries()) {
+        const counted = await requestCount(ctx, s.managerCookie, { profileId });
+        expect(counted.statusCode, profileId).toBe(200);
+        expect(counted.json<unknown>(), profileId).toEqual({ count: 1 });
+
+        const asOf = new Date(start + index);
+        await expectStatus(
+          markViewed(ctx, s.managerCookie, { asOf: asOf.toISOString() }, { profileId }),
+          204,
+        );
+        expect(await markOf(ctx, s.manager.profileId), profileId).toEqual(asOf);
+      }
+
+      expect(await markOf(ctx, s.child.profileId)).toBeNull();
+      expect(await markOf(ctx, s.recipient.profileId)).toBeNull();
+      expect(await feedCount(ctx, s.recipientCookie)).toBe(2);
     });
 
     it('F14 T047 FR-014, D-25: CH-4 на получателя В → его записей о вишлисте «Маши» нет, прочие его записи и записи Г целы', async () => {

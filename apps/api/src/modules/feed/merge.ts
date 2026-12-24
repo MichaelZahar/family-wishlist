@@ -66,14 +66,17 @@ function lazyEntryId(newEntryId: () => string): () => string {
   return () => (entryId ??= newEntryId());
 }
 
-// Строки «добавлено» этой пары «доступ, желание» не старше 24 часов.
-function freshAdded(rows: readonly FeedRow[], share: FeedShare, now: Date): FeedRow[] {
-  return rows.filter(
-    (row) =>
-      row.type === 'wish_added' &&
-      row.recipientProfileId === share.recipientProfileId &&
-      row.wishlistId === share.wishlistId &&
-      isFresh(row.createdAt, now),
+// Пара «получатель + вишлист».
+function shareKey({ recipientProfileId, wishlistId }: FeedShare): string {
+  return `${recipientProfileId}|${wishlistId}`;
+}
+
+// Строки «добавлено» желания не старше 24 часов по парам «получатель + вишлист» (SR-5): один проход
+// по строкам вместо прохода на каждый доступ.
+function freshAddedByShare(rows: readonly FeedRow[], now: Date): Map<string, FeedRow[]> {
+  return groupBy(
+    rows.filter((row) => row.type === 'wish_added' && isFresh(row.createdAt, now)),
+    shareKey,
   );
 }
 
@@ -157,9 +160,11 @@ export function mergeUpdated({
   now,
   newEntryId,
 }: WishContext & { changedFields: readonly WishField[] }): FeedRow[] {
+  const freshAdded = freshAddedByShare(rows, now);
+
   return [...sharesByRecipient(shares)].flatMap(([recipientProfileId, recipientShares]) => {
     // FR-032: «добавлено» моложе 24 часов — правка в этом вишлисте не показывается.
-    const targets = recipientShares.filter((share) => freshAdded(rows, share, now).length === 0);
+    const targets = recipientShares.filter((share) => !freshAdded.has(shareKey(share)));
     const entry = openEntry(
       rows.filter((row) => row.recipientProfileId === recipientProfileId),
       targets,
@@ -185,7 +190,8 @@ export function mergeUpdated({
   });
 }
 
-// W-5, L-8: `shares` — доступы к вишлистам, откуда желание исчезает. Фиксацию названия прочих строк
+// W-5, L-8: `shares` — доступы к вишлистам, откуда желание исчезает. Из `rows` нужны только
+// «добавлено» не старше 24 часов, прочие не влияют на результат (SR-5). Фиксацию названия прочих строк
 // выполняет запись в БД (R-7).
 export function mergeRemoved({
   shares,
@@ -196,14 +202,15 @@ export function mergeRemoved({
   newEntryId,
 }: WishContext & { wishTitle: string }): { insert: FeedRow[]; delete: FeedRowKey[] } {
   const result: { insert: FeedRow[]; delete: FeedRowKey[] } = { insert: [], delete: [] };
+  const freshAdded = freshAddedByShare(rows, now);
 
   for (const recipientShares of sharesByRecipient(shares).values()) {
     const entryId = lazyEntryId(newEntryId);
 
     for (const share of recipientShares) {
-      const added = freshAdded(rows, share, now);
+      const added = freshAdded.get(shareKey(share));
 
-      if (added.length > 0) {
+      if (added) {
         // FR-033: добавлено и исчезло за 24 часа — в ленте не остаётся ничего.
         result.delete.push(
           ...added.map((row) => ({
