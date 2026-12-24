@@ -225,7 +225,7 @@ US1 без US2 не выпускается: права, изоляцию и ли
 - [x] T064 [US3] Добавить FD-2 `GET /api/feed/count` и FD-3 `PUT /api/feed/viewed` в `apps/api/src/modules/feed/routes.ts` (`feed.view`, C19, FR-021); у FD-2 — `exposeHeadRoute: false` (SR-4). Тесты T056, T057, T058, T059 зелёные · `backend-dev`
 - [x] T065 [US3] Добавить `useFeedCount` и отметку просмотра в `apps/web/src/api/feed.ts` (R-14): ключ `feedCountQueryKey(profileId)`, `asOf` — из данных текущего ключа; `cancelQueries`, затем `invalidateFeedCount(queryClient)` — предикат на счётчик любого профиля, ленту не задевает. Вызвать `invalidateFeedCount` в `useChangeChildManager` и `useDeleteChildProfile` (`apps/web/src/api/children.ts`) и в `useRemoveMember`, кроме удаления себя (`apps/web/src/api/family.ts`). Тест T060 зелёный · `frontend-dev`
 - [x] T066 [US3] Добавить счётчик в `apps/web/src/pages/Layout.tsx`, пометки и отметку в `apps/web/src/pages/FeedPage.tsx` и `apps/web/src/components/FeedEntryRow.tsx`, стили в `apps/web/src/styles.css`, `invalidateFeedCount` в эффект `404` `apps/web/src/pages/SharedWishlistPage.tsx` (R-14, R-15). Тесты T061, T062 зелёные · `frontend-dev`
-- [ ] T067 [US3] Дополнить `e2e/feed.spec.ts` сценарием US3 (FR-025, FR-027, SC-006): admin открывает ленту — счётчика нет в двух контекстах; правка — счётчик 1 на `/wishes`; запись помечена, после ухода и возврата пометки нет. Ждать смены числа, а не его наличия (P-25) · `test-engineer`
+- [x] T067 [US3] Дополнить `e2e/feed.spec.ts` сценарием US3 (FR-025, FR-027, SC-006): admin открывает ленту — счётчика нет в двух контекстах; правка — счётчик 1 на `/wishes`; запись помечена, после ухода и возврата пометки нет. Ждать смены числа, а не его наличия (P-25) · `test-engineer`
 
 **Checkpoint**: US3 работает; C1 — код 0
 
@@ -247,7 +247,7 @@ US1 без US2 не выпускается: права, изоляцию и ли
 
 - [x] T071 [US4] Добавить открытия из `wishlist_share` в страницу и счётчик `apps/api/src/modules/feed/repository.ts` (`UNION ALL`, R-2, R-8, R-9), не старше 90 дней. Тесты T068, T069 зелёные · `backend-dev`
 - [x] T072 [US4] Добавить вид `wishlist_opened` в `apps/web/src/components/FeedEntryRow.tsx`. Тест T070 зелёный · `frontend-dev`
-- [ ] T073 [US4] Дополнить `e2e/feed.spec.ts` сценарием US4 (FR-022): `accessOwner` открывает вишлист admin — запись «вам открыли вишлист», счётчик, переход в вишлист · `test-engineer`
+- [x] T073 [US4] Дополнить `e2e/feed.spec.ts` сценарием US4 (FR-022): `accessOwner` открывает вишлист admin — запись «вам открыли вишлист», счётчик, переход в вишлист · `test-engineer`
 
 **Checkpoint**: US4 работает; C1 — код 0
 

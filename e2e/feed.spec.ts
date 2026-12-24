@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { expect, expectLoginPage, t, test, uniqueSuffix } from './support/app.ts';
+import { expect, expectLoginPage, LANGUAGE, t, test, uniqueSuffix } from './support/app.ts';
 import {
   readSharedFamily,
   SHARED_ACCESS_OWNER_STATE,
@@ -32,12 +32,20 @@ import {
 // Выход из общих сессий ЗАПРЕЩЁН: файлы `storageState` делят все воркеры.
 //
 // Расход лимитов (файл): 0 × E-1, 0 × E-10, 0 × B-1, 0 × G-1, 0 × L-14, 0 × W-6.
-// 60 в минуту на пользователя (R-17); FD-1 — до двух запросов на открытие (`StrictMode`):
+// 60 в минуту на пользователя (R-17), кроме FD-3 — у него лимита нет. Числа — по журналу API за
+// прогон; FD-1 и FD-3 — admin + `accessOwner`. В `pnpm dev` `StrictMode` может удвоить FD-1:
+// предел — вдвое больше.
 //
-// | Сценарий | W-4 | W-5 | L-7 | L-8 | FD-1 admin | FD-1 `accessOwner` |
-// | -------- | --- | --- | --- | --- | ---------- | ------------------ |
-// | US1      | 1   | 3   | 2   | 1   | ≤ 2        | 0                  |
-// | US2      | 2   | 1   | 1   | 0   | ≤ 4        | ≤ 2                |
+// | Сценарий | W-4 | W-5 | L-7 | L-8 | FD-1  | FD-3  |
+// | -------- | --- | --- | --- | --- | ----- | ----- |
+// | US1      | 1   | 3   | 2   | 1   | 1 + 0 | 1 + 0 |
+// | US2      | 2   | 1   | 1   | 0   | 2 + 1 | 2 + 1 |
+// | US3      | 2   | 1   | 1   | 0   | 3 + 0 | 3 + 0 |
+// | US4      | 0   | 0   | 0   | 0   | 1 + 0 | 1 + 0 |
+// | Итого    | 5   | 5   | 4   | 1   | 7 + 1 | 7 + 1 |
+//
+// Без лимита также FD-2 — 23 (US1 — 3, US2 — 7, US3 — 9, US4 — 4) и
+// L-12 — 4, по одному на сценарий.
 
 function navigation(page: Page): Locator {
   return page.getByRole('navigation', { name: t('nav.label') });
@@ -64,11 +72,69 @@ async function openFeed(page: Page) {
   await expectFeedLoaded(page);
 }
 
+// Доступное имя пункта «Обновления» при `count` новых записях (R-15); 0 — без счётчика.
+function feedLinkName(count: number): string {
+  if (count === 0) return t('nav.feed');
+  const suffix = new Intl.PluralRules(LANGUAGE).select(count);
+  return `${t('nav.feed')}, ${t(`feed.newCount_${suffix}`).replace('{{count}}', String(count))}`;
+}
+
+async function expectFeedCount(page: Page, count: number) {
+  await expect(
+    navigation(page).getByRole('link', { name: feedLinkName(count), exact: true }),
+  ).toBeVisible();
+}
+
+// Открывает `/wishes` полной загрузкой и возвращает число FD-2. Ожидание ответа обязательно:
+// до него счётчика нет, и проверка «счётчика нет» прошла бы сама.
+async function openPoolAndReadCount(page: Page): Promise<number> {
+  const loaded = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === '/api/feed/count',
+  );
+  await page.goto('/wishes');
+  const response = await loaded;
+  expect(response.status(), 'ответ FD-2 `GET /api/feed/count`').toBe(200);
+  const { count } = (await response.json()) as { count: number };
+  await page.waitForLoadState('networkidle');
+  await expectFeedCount(page, count);
+  return count;
+}
+
+// Переход в ленту по пункту навигации, без перезагрузки страницы.
+async function clickFeed(page: Page) {
+  await feedLink(page).click();
+  await expectFeedLoaded(page);
+}
+
+// Все записи вишлиста.
+function wishlistRows(page: Page, wishlistTitle: string): Locator {
+  return listItems(page).filter({
+    has: page.getByRole('link', { name: wishlistTitle, exact: true }),
+  });
+}
+
 // Записи об изменениях желаний вишлиста, без «вам открыли вишлист» (US4).
 function changeRows(page: Page, wishlistTitle: string): Locator {
-  return listItems(page)
-    .filter({ has: page.getByRole('link', { name: wishlistTitle, exact: true }) })
-    .filter({ hasNotText: t('feed.opened') });
+  return wishlistRows(page, wishlistTitle).filter({ hasNotText: t('feed.opened') });
+}
+
+function openedRows(page: Page, wishlistTitle: string): Locator {
+  return wishlistRows(page, wishlistTitle).filter({ hasText: t('feed.opened') });
+}
+
+// Пометка «Новое» (US3).
+function newMark(scope: Locator): Locator {
+  return scope.getByText(t('feed.new'), { exact: true });
+}
+
+// Строка с текстом записи: первая после пометки «Новое», если она есть.
+function entryLine(row: Locator): Locator {
+  return row
+    .locator('p')
+    .filter({ hasNotText: new RegExp(`^${t('feed.new')}$`) })
+    .first();
 }
 
 // Текст записи из локали: теги `<bdi>` в тексте страницы не видны.
@@ -206,7 +272,8 @@ test.describe.serial('F14: лента обновлений', () => {
 
       await test.step('FR-003: прежней и новой цены в записи нет', async () => {
         // Название и имя содержат случайные цифры прогона: проверяется только текст об изменении.
-        const text = await rows.nth(1).locator('p').first().innerText();
+        const text = await entryLine(rows.nth(1)).innerText();
+        expect(text).toContain(updated.title);
         expect(text.replace(updated.title, '')).not.toMatch(/\d/);
       });
 
@@ -249,9 +316,7 @@ test.describe.serial('F14: лента обновлений', () => {
         await openFeed(adminPage);
         const rows = changeRows(adminPage, wishlist.title);
         await expect(rows).toHaveCount(1);
-        await expect(rows.locator('p').first()).toHaveText(
-          entryText('feed.updated', wish.title, ['url']),
-        );
+        await expect(entryLine(rows)).toHaveText(entryText('feed.updated', wish.title, ['url']));
       });
 
       await test.step('AC-5, FR-010: у владельца записей своего вишлиста нет', async () => {
@@ -271,6 +336,122 @@ test.describe.serial('F14: лента обновлений', () => {
         const guestPage = await (await openContext()).newPage();
         await guestPage.goto('/feed');
         await expectLoginPage(guestPage);
+      });
+    } finally {
+      await data.remove();
+    }
+  });
+
+  // T067 · US3 (сценарии 2–5). Число сверяется после его смены на странице (P-25): открытие
+  // ленты обнуляет и записи, которые были у admin до сценария.
+  test('F14 US3 (AC-15, FR-025, FR-026, FR-027, SC-006): лента открыта на одном устройстве — счётчика нет на обоих; правка — счётчик 1 на `/wishes`, запись «Новое»; после ухода и возврата пометок нет', async ({
+    page,
+    openContext,
+  }) => {
+    const data = ownerData(page);
+    const [deviceA, deviceB] = await Promise.all(
+      [1, 2].map(async () => (await openContext({ storageState: SHARED_ADMIN_STATE })).newPage()),
+    );
+    if (!deviceA || !deviceB) throw new Error('страницы устройств admin не открыты');
+    const run = uniqueSuffix();
+
+    try {
+      const input: WishRequest = { title: `F14 счётчик ${run}`, price: '1111', currency: 'RUB' };
+      const wish = await data.createWish(input);
+      const wishlist = await data.createWishlist(`F14 вишлист US3 ${run}`);
+      await addWishesViaApi(page, wishlist.id, [wish.id]);
+      await shareWishlistViaApi(page, wishlist.id, [adminId]);
+      const firstEdit: WishRequest = { ...input, price: '2222' };
+      await updateWishViaApi(page, wish.id, firstEdit);
+
+      await test.step('FR-025: на обоих устройствах одинаковый счётчик — открытие вишлиста и правка', async () => {
+        const count = await openPoolAndReadCount(deviceA);
+        expect(count).toBeGreaterThanOrEqual(2);
+        expect(await openPoolAndReadCount(deviceB)).toBe(count);
+      });
+
+      await test.step('AC-15, FR-026, FR-027: лента открыта на устройстве 1 — записи «Новое», счётчика нет на обоих', async () => {
+        await clickFeed(deviceA);
+        await expect(newMark(changeRows(deviceA, wishlist.title))).toHaveCount(1);
+        await expect(newMark(openedRows(deviceA, wishlist.title))).toHaveCount(1);
+        await expectFeedCount(deviceA, 0);
+        expect(await openPoolAndReadCount(deviceB)).toBe(0);
+      });
+
+      await test.step('SC-006: владелец меняет желание — счётчик 1 на `/wishes` обоих устройств', async () => {
+        await updateWishViaApi(page, wish.id, {
+          ...firstEdit,
+          url: 'https://shop.example.test/f14',
+        });
+        expect(await openPoolAndReadCount(deviceB)).toBe(1);
+        expect(await openPoolAndReadCount(deviceA)).toBe(1);
+      });
+
+      await test.step('FR-026: «Новое» — только у записи о правке; просмотренное открытие вишлиста без пометки', async () => {
+        await clickFeed(deviceA);
+        const rows = changeRows(deviceA, wishlist.title);
+        await expect(rows).toHaveCount(1);
+        await expect(entryLine(rows)).toHaveText(
+          entryText('feed.updated', wish.title, ['url', 'price']),
+        );
+        await expect(newMark(rows)).toHaveCount(1);
+        await expect(openedRows(deviceA, wishlist.title)).toHaveCount(1);
+        await expect(newMark(deviceA.getByRole('main'))).toHaveCount(1);
+        await expectFeedCount(deviceA, 0);
+      });
+
+      await test.step('AC-15: уход со страницы и возврат — записи на месте, пометок нет', async () => {
+        await navigation(deviceA)
+          .getByRole('link', { name: t('nav.wishes'), exact: true })
+          .click();
+        await expect(deviceA).toHaveURL('/wishes');
+        await clickFeed(deviceA);
+        await expect(wishlistRows(deviceA, wishlist.title)).toHaveCount(2);
+        await expect(newMark(deviceA.getByRole('main'))).toHaveCount(0);
+      });
+    } finally {
+      await data.remove();
+    }
+  });
+
+  // T073 · US4 (сценарий 1). Вишлист пустой: в ленте только его открытие.
+  test('F14 US4 (AC-16, FR-022, FR-025, SC-001): владелец открыл вишлист — счётчик +1, запись «Вам открыли вишлист», переход в вишлист', async ({
+    page,
+    openContext,
+  }) => {
+    const data = ownerData(page);
+    const adminPage = await (await openContext({ storageState: SHARED_ADMIN_STATE })).newPage();
+
+    try {
+      const wishlist = await data.createWishlist(`F14 вишлист US4 ${uniqueSuffix()}`);
+      const before = await openPoolAndReadCount(adminPage);
+
+      await test.step('FR-025: вишлист открыт — счётчик больше на 1', async () => {
+        await shareWishlistViaApi(page, wishlist.id, [adminId]);
+        expect(await openPoolAndReadCount(adminPage)).toBe(before + 1);
+      });
+
+      await test.step('AC-16, FR-022: одна запись «Вам открыли вишлист», «Новое», владелец и время; счётчика нет', async () => {
+        await clickFeed(adminPage);
+        const row = wishlistRows(adminPage, wishlist.title);
+        await expect(row).toHaveCount(1);
+        await expect(entryLine(row)).toHaveText(t('feed.opened'));
+        await expect(newMark(row)).toHaveCount(1);
+        await expect(row).toContainText(
+          t('shared.owner').replace('{{name}}', readSharedFamily().accessOwner.displayName),
+        );
+        await expect(row.locator('time')).toBeVisible();
+        await expectFeedCount(adminPage, 0);
+      });
+
+      await test.step('FR-008, SC-001: ссылка записи открывает вишлист', async () => {
+        await wishlistRows(adminPage, wishlist.title)
+          .getByRole('link', { name: wishlist.title, exact: true })
+          .click();
+        await expect(adminPage).toHaveURL(`/shared/${wishlist.id}`);
+        await expect(
+          adminPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
       });
     } finally {
       await data.remove();
