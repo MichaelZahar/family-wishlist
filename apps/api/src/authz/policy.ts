@@ -36,7 +36,8 @@ export type Action =
   | 'wishlistShare.edit'
   | 'shareLink.edit'
   | 'reminder.view'
-  | 'reminder.hide';
+  | 'reminder.hide'
+  | 'feed.view';
 
 declare const guestBrand: unique symbol;
 
@@ -100,6 +101,10 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   // recipientOf, не право.
   'reminder.view': ['member', 'admin'],
   'reminder.hide': ['member', 'admin'],
+  // docs/permissions.md, «Вишлисты»: «Видеть ленту изменений» — FD-1…FD-3
+  // (specs/009-updates-feed/research.md, R-13). «Только если вишлист открыт ему» — область
+  // recipientOf, не право.
+  'feed.view': ['member', 'admin'],
 };
 
 export function can(subject: Subject, action: Action): boolean {

@@ -387,7 +387,7 @@ const F5_CELLS: SubjectCell[] = F5_ROWS.flatMap(({ row, action, allowed }) =>
   })),
 );
 
-// Все ключи Action F1–F5, F7, F8 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
+// Все ключи Action F1–F5, F7, F8, F14 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
 // строки здесь — ошибка tsc.
 const ALL_ACTIONS: Record<Action, true> = {
   'member.list': true,
@@ -416,6 +416,8 @@ const ALL_ACTIONS: Record<Action, true> = {
   // F15 T007: specs/008-event-reminders/research.md, R-6.
   'reminder.view': true,
   'reminder.hide': true,
+  // F14 T008: specs/009-updates-feed/research.md, R-13.
+  'feed.view': true,
 };
 
 function expectForbidden(run: () => void): void {
@@ -464,7 +466,7 @@ describe('F5 T012 N-SEC-01 матрица прав «Вишлисты», «Пу�
   });
 });
 
-describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5, F7, F8 и F15, кроме wishlist.view, запрещено', () => {
+describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F5, F7, F8, F14 и F15, кроме wishlist.view, запрещено', () => {
   const actions = Object.keys(ALL_ACTIONS) as Action[];
 
   it.each(actions.filter((action) => action !== 'wishlist.view'))(
@@ -479,8 +481,8 @@ describe('F5 T012 R-2 столбец «Гость»: каждое действи
     expect(actions.filter((action) => can(guestSubject(), action))).toEqual(['wishlist.view']);
   });
 
-  it('F5 T012, F8 T008, F15 T007 N-SEC-01: перебор — 24 действия F1–F5, F7, F8 и F15', () => {
-    expect(actions).toHaveLength(24);
+  it('F5 T012, F8 T008, F15 T007, F14 T008 N-SEC-01: перебор — 25 действий F1–F5, F7, F8, F14 и F15', () => {
+    expect(actions).toHaveLength(25);
   });
 });
 
@@ -767,4 +769,28 @@ describe('F15 T007 N-SEC-01 матрица прав «События и напо
       expectForbidden(() => assertCan(subjectOf(subject), action));
     },
   );
+});
+
+// F14 T008: docs/permissions.md, «Вишлисты», «Видеть ленту изменений»
+// (specs/009-updates-feed/research.md, R-13; FR-014, FR-015). «Только если вишлист открыт ему» —
+// область recipientOf и wishlist_share, не право: проверяется в тестах API.
+
+const FEED_ROW = 'Видеть ленту изменений (R-FEED-01)';
+
+describe('F14 T008 N-SEC-01 матрица прав «Вишлисты»: лента обновлений', () => {
+  it.each(['member', 'admin'] as const)(
+    `F14 T008 R-13 FR-014 «${FEED_ROW}» (feed.view), %s → can = true, assertCan не бросает`,
+    (role) => {
+      expect(can(actorWith(role), 'feed.view')).toBe(true);
+      expect(() => assertCan(actorWith(role), 'feed.view')).not.toThrow();
+    },
+  );
+
+  it(`F14 T008 R-13 FR-015 «Гость» ❌ «${FEED_ROW}» (feed.view) → can = false`, () => {
+    expect(can(guestSubject(), 'feed.view')).toBe(false);
+  });
+
+  it(`F14 T008 R-13 FR-015 «Гость» ❌ «${FEED_ROW}» (feed.view) → assertCan бросает AppError FORBIDDEN`, () => {
+    expectForbidden(() => assertCan(guestSubject(), 'feed.view'));
+  });
 });
