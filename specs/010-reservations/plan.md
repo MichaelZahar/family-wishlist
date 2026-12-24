@@ -143,11 +143,11 @@ apps/web/src/
 ├── auth/{session-channel,session-cache}.ts, auth/RequireAuth.tsx   # F-1, S-1 (R-13); отправители сигнала — страницы входа
 ├── observability/scrub.ts                      # `ui.*` (R-14)
 ├── guest/reservation-store.ts                   # localStorage (R-12)
-├── components/{SharedWishRow,WishReservation,GuestReservationForm,ReservationItem}.tsx
+├── components/{SharedWishRow,WishReservation,GuestReservationForm,ReservationItem,DateTime}.tsx
 ├── pages/{MyReservationsPage,GuestReservationPage}.tsx   # новые
 ├── pages/{SharedListPage,SharedWishlistPage,WishlistPage,GuestWishlistPage}.tsx
 ├── App.tsx                                      # /reservations, /s/reservation; замена QueryClient (R-13)
-├── i18n/{error-message.ts,locales/{ru,en}.json}
+├── i18n/{error-message.ts,browser-locale.ts,locales/{ru,en}.json}
 └── styles.css
 e2e/reservations.spec.ts, playwright.config.ts   # проект reservations (R-16)
 ```
@@ -169,7 +169,7 @@ e2e/reservations.spec.ts, playwright.config.ts   # проект reservations (R-
 | 8   | e2e, a11y, 360 px, производительность, бандл; `CLAUDE.md`; `docs/domain-model.md` и `docs/permissions.md` обновлены 2026-12-24 | 7          |
 | 9   | Ручной проход `quickstart.md` (P-14), ревью, `/verify-spec`, `docs/process-log.md`, PR                                         | 8          |
 
-- Шаги 5 и 6 — параллельно по фичам, но один агент на зону (P-7); тесты API в worktree запускает один агент.
+- Шаги 5 и 6 — параллельно по фичам, но один агент на зону (P-7); `ReservationItem` создаёт шаг 5, шаг 6 его использует; тесты API в worktree запускает один агент.
 - F14 смержена раньше — rebase перед шагом 2 или перед PR по R-17.
 
 ## Покрытие требований
@@ -217,21 +217,21 @@ e2e/reservations.spec.ts, playwright.config.ts   # проект reservations (R-
 | FR-051                 | Ключи контракта                             | `i18n/index.test.ts`                                                                       |
 | FR-052                 | Имена кнопок с названием, `role="status"`   | web, axe                                                                                   |
 
-| Критерий       | Проверка                                                                               |
-| -------------- | -------------------------------------------------------------------------------------- |
-| SC-001         | e2e: число действий                                                                    |
-| SC-002         | API: параллельные брони участников и гостей                                            |
-| SC-003, SC-004 | `owner-privacy.test.ts`, наборы ключей по субъектам; web: SH-3 в полёте при смене `me` |
-| SC-005         | API и e2e: G-2 до действия не вызывается; web: у вошедшего — и G-4                     |
-| SC-006         | API: 11-й запрос                                                                       |
-| SC-007, SC-008 | API: чтение после отмены, снятия, удаления, отзыва                                     |
-| SC-009         | API и web: поиск образцов в журнале, событиях и адресах; клик и последующая ошибка     |
-| SC-010         | e2e: запросы картинок на двух страницах                                                |
-| SC-011         | API: счёт строк после E-12, CH-5                                                       |
-| SC-012         | `performance.test.ts`: SH-3, L-16, RS-1, RS-2, RS-3; вишлист и 50 броней на странице   |
-| SC-013         | `mobile.spec.ts` или `reservations.spec.ts`: P-18                                      |
-| SC-014         | axe: четыре экрана                                                                     |
-| SC-015         | `i18n/index.test.ts`                                                                   |
+| Критерий       | Проверка                                                                                       |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| SC-001         | e2e: число действий                                                                            |
+| SC-002         | API: параллельные брони участников и гостей                                                    |
+| SC-003, SC-004 | `owner-privacy.test.ts`, наборы ключей по субъектам; web: SH-3 в полёте при смене `me`         |
+| SC-005         | API и e2e: G-2 до действия не вызывается; web: у вошедшего — и G-4                             |
+| SC-006         | API: 11-й запрос                                                                               |
+| SC-007, SC-008 | API: чтение после отмены, снятия, удаления, отзыва                                             |
+| SC-009         | API и web: поиск образцов в журнале, событиях и адресах; клик и последующая ошибка             |
+| SC-010         | e2e: запросы картинок на двух страницах                                                        |
+| SC-011         | API: счёт строк после E-12, CH-5                                                               |
+| SC-012         | `performance.test.ts`: SH-3, L-16, RS-1, RS-2, RS-3, G-2, G-3; вишлист и 50 броней на странице |
+| SC-013         | `mobile.spec.ts` или `reservations.spec.ts`: P-18                                              |
+| SC-014         | axe: четыре экрана                                                                             |
+| SC-015         | `i18n/index.test.ts`                                                                           |
 
 ## Риски
 

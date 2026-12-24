@@ -176,7 +176,7 @@ type CreateGuestReservationInput = {
 - Отмена — через `ConfirmDialog`; бронь — без подтверждения (FR-007).
 - `409` — сообщение в строке, состояние перечитывается. `404` RS-1 и G-3 — «Желание недоступно», список перечитывается.
 - `404` RS-3 и G-5 — состояние перечитывается без ошибки: брони уже нет.
-- Состояние — текст в строке, не только цвет; итог действия — `role="status"`, фокус остаётся в строке (FR-052).
+- Состояние — текст в строке, не только цвет; итог действия — `role="status"`, фокус — по таблице «Итог действия и фокус» (FR-052).
 - Имя дарящего и название желания — в `<bdi>`, метка «гость» — отдельным элементом; в диалоге отмены — в теле, не в заголовке (S-8).
 - Имени гостя в атрибутах элементов нет (R-14).
 - `/s`: «Вы забронировали» без действия — только при `401` E-2. Вошёл, загрузка или другая ошибка E-2 — после «Показать занятые»; до него G-4 не отправляется (R-12).
@@ -184,6 +184,26 @@ type CreateGuestReservationInput = {
 - G-2 — только после «Показать занятые»; смена фрагмента сбрасывает показ и гостевой кэш. `/s/reservation` — с учётом регистра.
 - Смена пользователя в любой вкладке убирает данные прежнего со всех открытых страниц (R-13).
 - Ссылка желания в «Мои брони» — `WishUrl`; картинки нет.
+- Даты и цены на `/s` и `/s/reservation` — по первой локали браузера, на остальных страницах — по языку интерфейса (R-12).
+
+### Итог действия и фокус
+
+| Событие                                  | `role="status"`          | Фокус после                                                           |
+| ---------------------------------------- | ------------------------ | --------------------------------------------------------------------- |
+| RS-1 — `204`                             | `reservations.mine`      | «Отменить» той же строки                                              |
+| G-3 — `204`                              | `reservations.mine`      | Поле личной ссылки: `SecretLinkPanel` открыта в той же строке         |
+| RS-3 или G-5 — `204`, строка желания     | `reservations.cancelled` | «Забронировать» той же строки                                         |
+| RS-3 — `204`, `/reservations`            | `reservations.cancelled` | `h1` страницы, `tabIndex={-1}`                                        |
+| G-5 — `204`, «Мои брони в этом браузере» | `reservations.cancelled` | Кнопка раскрытия блока                                                |
+| G-5 — `204`, `/s/reservation`            | `reservations.cancelled` | `h1` страницы, `tabIndex={-1}`                                        |
+| RS-3 или G-5 — `404`                     | —                        | Как при `204`; строка без действия — текст состояния, `tabIndex={-1}` |
+| RS-1 или G-3 — `409`, `404`              | —                        | Кнопка действия строки; её нет — текст состояния, `tabIndex={-1}`     |
+| «Показать личную ссылку»                 | —                        | Поле личной ссылки                                                    |
+| «Скрыть ссылку»                          | —                        | «Показать личную ссылку»                                              |
+
+- Элемент `role="status"` есть на странице до действия и не исчезает вместе со строкой брони.
+- `reservations.cancelled` — только при `204`: `404` не означает, что бронь отменена.
+- «Скопировать ссылку» объявляет `reservations.guest.linkCopied` в `role="status"` панели; буфер недоступен — ссылка выделена.
 
 ## Ключи i18n
 
@@ -220,12 +240,15 @@ type CreateGuestReservationInput = {
 | `reservations.guest.close`            | Закрыть                                                                               | Close                                                                             |
 | `reservations.guest.linkLabel`        | Личная ссылка брони                                                                   | Your reservation link                                                             |
 | `reservations.guest.linkHint`         | Сохраните ссылку: по ней можно отменить бронь с любого устройства.                    | Save this link: it lets you cancel from any device.                               |
+| `reservations.guest.copyLink`         | Скопировать ссылку                                                                    | Copy link                                                                         |
+| `reservations.guest.linkCopied`       | Ссылка скопирована.                                                                   | Link copied.                                                                      |
+| `reservations.guest.hideLink`         | Скрыть ссылку                                                                         | Hide link                                                                         |
 | `reservations.guest.showLink`         | Показать личную ссылку                                                                | Show reservation link                                                             |
 | `reservations.guest.browserList`      | Мои брони в этом браузере                                                             | My reservations in this browser                                                   |
 | `reservations.guest.browserListEmpty` | В этом браузере броней нет.                                                           | No reservations in this browser.                                                  |
 | `reservations.link.title`             | Ваша бронь                                                                            | Your reservation                                                                  |
 | `reservations.link.notFound`          | Брони нет. Она отменена или ссылка неверна.                                           | No reservation. It was cancelled or the link is invalid.                          |
-| `reservations.link.cancelled`         | Бронь отменена.                                                                       | Reservation cancelled.                                                            |
+| `reservations.cancelled`              | Бронь отменена.                                                                       | Reservation cancelled.                                                            |
 | `errors.wishAlreadyReserved`          | Желание уже занято.                                                                   | This wish is already taken.                                                       |
 
 `reservations.takenBy`: после текста — имя в `<bdi>`, у гостя затем `reservations.guestLabel`. Тело диалога отмены: название желания, у гостевой брони — имя с меткой, затем текст.
