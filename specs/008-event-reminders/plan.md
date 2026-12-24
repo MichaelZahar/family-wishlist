@@ -116,9 +116,9 @@ specs/008-event-reminders/
 ### Source Code (repository root)
 
 ```text
-packages/shared/src/reminders/schemas.ts        # новая: схемы RM-1, RM-2
+packages/shared/src/reminders/schemas.ts        # новая: схемы RM-1, RM-2; экспорт — src/index.ts
 apps/api/
-├── drizzle/                                    # две миграции после rebase
+├── drizzle/                                    # 0009_messy_boomer, 0010_lively_hemingway
 └── src/
     ├── app.ts                                  # подключение роутов RM-1, RM-2
     ├── authz/policy.ts                         # reminder.view, reminder.hide
@@ -126,8 +126,9 @@ apps/api/
     ├── db/schema/hidden-reminder.ts            # новая таблица
     ├── modules/events/occurrence.ts            # новый: наступление и срок
     ├── modules/reminders/{routes,repository}.ts # новые: RM-1, RM-2
-    ├── plugins/rate-limit.ts                   # лимит RM-2: limitByUser с хранилищем 100 000 (R-8)
-    ├── test/{factories,isolation}.ts
+    ├── plugins/rate-limit.ts                   # limitReminderHideByUser: хранилище 100 000 (R-8)
+    ├── test/{factories,isolation,settings-probe}.ts
+    ├── test/reminder-requests.ts               # новый: запросы и данные тестов RM-1, RM-2
     └── правки тестов: authz/policy, logging, performance, modules/public/guest-column, test/factories
 apps/web/src/
 ├── api/{reminders,query-keys}.ts               # useReminders, useHideReminder
@@ -135,8 +136,10 @@ apps/web/src/
 ├── pages/{Layout,SharedListPage}.tsx
 ├── i18n/locales/{ru,en}.json
 ├── styles.css
-└── правки тестов: App, pages/{Layout,SharedListPage,InvitationsPage,GuestWishlistPage}
+├── test/reminders.ts                           # новый: заглушки RM-1, RM-2
+└── правки тестов: App, pages/{Layout,SharedListPage,InvitationsPage,GuestWishlistPage}, profiles/ProfileRoute
 e2e/reminders.spec.ts                           # новый
+e2e/children.spec.ts                            # локатор «Открытые мне» (R-12)
 ```
 
 **Structure Decision**: монорепо ADR-001. `occurrence.ts` лежит в `modules/events`: правило относится к событию, его возьмёт F9.

@@ -196,12 +196,12 @@ US2 проверяет права на RM-1. Сценарии про скрыт�
 
 ### Implementation for User Story 5
 
-- [x] T050 [US5] Дополнить `apps/api/src/modules/reminders/repository.ts` скрытием (R-5): транзакция — `applyLockLimits` (`apps/api/src/db/lock-limits.ts`), выборка с основанием `FOR KEY SHARE OF` событие и профиль получателя, `restoreStatementTimeout`; `reminderFor(event, today)`, сверка `occurrenceDate`; вставка `ON CONFLICT DO NOTHING`. Условие основания — `exists(db.select()…)` (P-20)
+- [x] T050 [US5] Дополнить `apps/api/src/modules/reminders/repository.ts` скрытием (R-5): транзакция — `applyLockLimits` (`apps/api/src/db/lock-limits.ts`), выборка с основанием `FOR KEY SHARE OF` событие и профиль получателя, `restoreStatementTimeout`; `reminderFor(event, today)`, сверка `occurrenceDate`; вставка `ON CONFLICT DO NOTHING`. Основание — функция `selectGrounds` с `JOIN`, одна для RM-1 и RM-2: второй копии условий R-6 нет
 - [x] T051 [US5] Исключить скрытые напоминания из RM-1 в `apps/api/src/modules/reminders/repository.ts`: второй запрос по `hidden_reminder_recipient_idx` с наступлением `today…today + 14` (R-7)
-- [x] T052 [US5] Добавить RM-2 `POST /api/reminders/:eventId/hide` в `apps/api/src/modules/reminders/routes.ts`: `reminder.hide`, `limitByUser(60, '1 minute')` с хранилищем 100 000 записей (`apps/api/src/plugins/rate-limit.ts`, R-8, FR-036); запись в `ISOLATION_COVERED_ROUTES` `apps/api/src/test/isolation.ts` с файлом T043. Тесты T042–T047 и `route-coverage.test.ts` зелёные
+- [x] T052 [US5] Добавить RM-2 `POST /api/reminders/:eventId/hide` в `apps/api/src/modules/reminders/routes.ts`: `reminder.hide`, `limitReminderHideByUser(60, '1 minute')` с хранилищем 100 000 записей (`apps/api/src/plugins/rate-limit.ts`, R-8, FR-036); запись в `ISOLATION_COVERED_ROUTES` `apps/api/src/test/isolation.ts` с файлом T043. Тесты T042–T047 и `route-coverage.test.ts` зелёные
 - [x] T053 [US5] Добавить `useHideReminder` в `apps/web/src/api/reminders.ts` (R-9). Тест T048 зелёный
 - [x] T054 [US5] Добавить «Скрыть», управление фокусом и ошибку в `apps/web/src/components/RemindersBlock.tsx`, `apps/web/src/pages/SharedListPage.tsx` (фокус на `h1`) и `apps/web/src/styles.css`. Тест T049 зелёный
-- [ ] T055 [US5] Дополнить `e2e/reminders.spec.ts` сценарием US5 (FR-019, FR-020, SC-005): скрытие за 14 дней — нет в двух контекстах `parseMember2`, вишлист в списке; `page.clock` за 3 дня — напоминание снова есть. Не больше 5 × RM-2 на файл
+- [x] T055 [US5] Дополнить `e2e/reminders.spec.ts` сценарием US5 (FR-019, FR-020, SC-005): скрытие за 14 дней — нет в двух контекстах `parseMember2`, вишлист в списке; `page.clock` за 3 дня — напоминание снова есть. Не больше 5 × RM-2 на файл
 
 **Checkpoint**: US5 работает; US2.4 и US2.5 закрыты полностью; C1 — код 0
 
@@ -215,9 +215,9 @@ US2 проверяет права на RM-1. Сценарии про скрыт�
 
 US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после US5.
 
-- [ ] T056 [US6] Написать тест `apps/api/src/modules/reminders/multiple-wishlists.test.ts` (US6.1–US6.4; FR-015, FR-021, FR-029, SC-006, AC-10): два из трёх открыты — один элемент, два вишлиста, открытые последними первыми, третьего нет; отзыв одного оставляет второй; скрыто за 14 дней и открыт третий — нет, за 3 дня — три вишлиста; скрыто за 3 дня и открыт третий — нет, в SH-1 он есть
-- [ ] T057 [US6] Дополнить `e2e/reminders.spec.ts` сценарием US6 (FR-015, SC-006): два вишлиста — одно напоминание, две ссылки, счётчик 1; название третьего не показано
-- [ ] T058 [US6] По запросу `test-engineer` временно сломать `apps/api/src/modules/reminders/repository.ts` (без группировки по событию; скрытие сравнивается со временем открытия вишлиста). Тест T056 падает; откат, `git diff` пуст
+- [x] T056 [US6] Написать тест `apps/api/src/modules/reminders/multiple-wishlists.test.ts` (US6.1–US6.4; FR-015, FR-021, FR-029, SC-006, AC-10): два из трёх открыты — один элемент, два вишлиста, открытые последними первыми, третьего нет; отзыв одного оставляет второй; скрыто за 14 дней и открыт третий — нет, за 3 дня — три вишлиста; скрыто за 3 дня и открыт третий — нет, в SH-1 он есть
+- [x] T057 [US6] Дополнить `e2e/reminders.spec.ts` сценарием US6 (FR-015, SC-006): два вишлиста — одно напоминание, две ссылки, счётчик 1; название третьего не показано
+- [x] T058 [US6] По запросу `test-engineer` временно сломать `apps/api/src/modules/reminders/repository.ts` (без группировки по событию; скрытие сравнивается со временем открытия вишлиста). Тест T056 падает; откат, `git diff` пуст
 
 **Checkpoint**: все user stories работают; C1 — код 0
 
@@ -227,14 +227,14 @@ US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после 
 
 **Purpose**: нефункциональные требования, гейты, документы
 
-- [ ] T059 Добавить проверку доступности в `e2e/reminders.spec.ts` (SC-010, FR-035, N-UX-02): `/shared` с напоминаниями — 0 нарушений WCAG 2.1 AA; «Скрыть» и ссылки доступны с клавиатуры
-- [ ] T060 Добавить проверку 360 px в `e2e/reminders.spec.ts` для `ru` и `en` (SC-009, N-UX-01, P-18): названия из 200 символов, счётчик и переключатель профиля F8 — без горизонтальной прокрутки; «Скрыть» не уже содержимого, в одну строку, не пересекает текст
-- [ ] T061 [P] Дополнить `apps/api/src/performance.test.ts` замером RM-1 и RM-2 (SC-008, N-PERF-01, R-7): не меньше двух семей по 30 профилей, у получателей по 120 открытых вишлистов с близкими событиями, 50 одновременных запросов 50 разных пользователей; p95 RM-1 ≤ 300 мс, RM-2 ≤ 500 мс. RM-2 — не больше 60 запросов в минуту на пользователя вместе с прогревом, каждый ответ — `204`: иначе измеряется `429` (R-8)
-- [ ] T062 Запустить `RUN_PERF=1 pnpm vitest run --project api performance` (`apps/api/src/performance.test.ts`; SC-008, N-PERF-01), числа — в отчёт. Порог превышен — вопрос оркестратору: сужение `event.date ≤ today + 14` (R-7)
-- [ ] T063 Получить код 0 от `pnpm lint && pnpm typecheck && pnpm test` (C1)
-- [ ] T064 Проверить, что порты 3010 и 5183 свободны (P-19); получить код 0 от `pnpm format:check && pnpm build && pnpm e2e` (C1a). Фактический расход лимитов сверить с R-14
-- [ ] T065 [P] Обновить `docs/domain-model.md`: сущность Reminder вычисляется, хранится только скрытие `hidden_reminder` (R-1, R-2); статусы F15 в `docs/plan.md` и `docs/README.md`
-- [ ] T066 [P] Обновить `CLAUDE.md`: модуль `reminders`, `occurrence.ts`, `apps/web/src/api/reminders.ts`, `RemindersBlock`, `packages/shared/src/reminders`, фабрика `hideReminder`; раздел «Тесты» — близкие события создаёт только `e2e/reminders.spec.ts`, расход RM-2; «Состояние» — таблица и миграции
+- [x] T059 Добавить проверку доступности в `e2e/reminders.spec.ts` (SC-010, FR-035, N-UX-02): `/shared` с напоминаниями — 0 нарушений WCAG 2.1 AA; «Скрыть» и ссылки доступны с клавиатуры
+- [x] T060 Добавить проверку 360 px в `e2e/reminders.spec.ts` для `ru` и `en` (SC-009, N-UX-01, P-18): названия из 200 символов, счётчик и переключатель профиля F8 — без горизонтальной прокрутки; «Скрыть» не уже содержимого, в одну строку, не пересекает текст
+- [x] T061 [P] Дополнить `apps/api/src/performance.test.ts` замером RM-1 и RM-2 (SC-008, N-PERF-01, R-7): не меньше двух семей по 30 профилей, у получателей по 120 открытых вишлистов с близкими событиями, 50 одновременных запросов 50 разных пользователей; p95 RM-1 ≤ 300 мс, RM-2 ≤ 500 мс. RM-2 — не больше 60 запросов в минуту на пользователя вместе с прогревом, каждый ответ — `204`: иначе измеряется `429` (R-8)
+- [x] T062 Запустить `RUN_PERF=1 pnpm vitest run --project api performance` (`apps/api/src/performance.test.ts`; SC-008, N-PERF-01), числа — в отчёт. Порог превышен — вопрос оркестратору: сужение `event.date ≤ today + 14` (R-7)
+- [x] T063 Получить код 0 от `pnpm lint && pnpm typecheck && pnpm test` (C1)
+- [x] T064 Проверить, что порты 3010 и 5183 свободны (P-19); получить код 0 от `pnpm format:check && pnpm build && pnpm e2e` (C1a). Фактический расход лимитов сверить с R-14
+- [x] T065 [P] Обновить `docs/domain-model.md`: сущность Reminder вычисляется, хранится только скрытие `hidden_reminder` (R-1, R-2); статусы F15 в `docs/plan.md` и `docs/README.md`
+- [x] T066 [P] Обновить `CLAUDE.md`: модуль `reminders`, `occurrence.ts`, `apps/web/src/api/reminders.ts`, `RemindersBlock`, `packages/shared/src/reminders`, фабрика `hideReminder`; раздел «Тесты» — близкие события создаёт только `e2e/reminders.spec.ts`, расход RM-2; «Состояние» — таблица и миграции
 - [ ] T067 Организовать ручной проход `specs/008-event-reminders/quickstart.md` владельцем, шаги 1–19, до финального ревью (P-14); находки закрыты
 - [ ] T068 Финальное ревью `security-reviewer` всего диффа против `origin/main` (гейт 3): RM-1, RM-2, лимит, блокировки, `apps/api/src/modules/reminders`, миграции; critical и high закрыты
 - [ ] T069 Ревью `reviewer` всего диффа против `origin/main` (гейт 3): соответствие спеке, контракту и `CLAUDE.md`; находки закрыты

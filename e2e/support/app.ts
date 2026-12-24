@@ -255,9 +255,15 @@ export async function expectAccountDeletionProcedure(page: Page) {
 
 // Строка с кнопкой (N-UX-01, P-18): ширина кнопки не меньше ширины по содержимому, подпись в одну
 // строку и не обрезана, кнопка внутри строки и не перекрывает соседний элемент `neighbour`.
-// Отсутствия горизонтальной прокрутки для этого недостаточно. `label` — подпись в языке страницы.
-export async function expectRowButtonFits(row: Locator, neighbour: Locator, label: string) {
-  const button = row.getByRole('button', { name: label, exact: true });
+// Отсутствия горизонтальной прокрутки для этого недостаточно. `label` — подпись в языке страницы;
+// `accessibleName` — доступное имя, если оно длиннее подписи (F15: «Скрыть: {название}»).
+export async function expectRowButtonFits(
+  row: Locator,
+  neighbour: Locator,
+  label: string,
+  accessibleName: string = label,
+) {
+  const button = row.getByRole('button', { name: accessibleName, exact: true });
   await expect(button).toBeVisible();
   await expect(button).toHaveText(label);
   const measure = await button.evaluate((element) => {

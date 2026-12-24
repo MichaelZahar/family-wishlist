@@ -19,7 +19,8 @@
 | **Reservation** | Бронь | `id`, `family_id`, `wish_id`, `reserver_profile_id?`, `guest_name?`, `guest_token_hash?`, `share_link_id?`, `status` (active/cancelled/gifted), `created_at` |
 | **Event** | Повод профиля | `id`, `family_id`, `profile_id`, `type` (birthday/anniversary/custom; holiday — с Holiday, Q-31), `title`, `date`, `yearly`, `created_at`; с каталогом праздников: `holiday_id?` (Q-76) |
 | **Holiday** | Системный каталог праздников (без `family_id`, исключение из D-01); отдельная фича после F15 (Q-31, Q-76) | `id`, `title`, `date_rule`, `region?` |
-| **Reminder** | Напоминание получателю | `id`, `family_id`, `event_id`, `occurrence_date`, `recipient_profile_id`, `offset_days` (14/3), `hidden_at?` (Q-79); что хранится, а что вычисляется — plan F15 |
+| **Reminder** | Напоминание получателю; вычисляется при запросе, не хранится (`specs/008-event-reminders/research.md`, R-1) | `event_id`, `occurrence_date`, `recipient_profile_id`, `offset_days` (14/3) |
+| **HiddenReminder** | Скрытие напоминания получателем, таблица `hidden_reminder` (Q-79; `specs/008-event-reminders/data-model.md`) | `event_id`, `occurrence_date`, `recipient_profile_id`, `offset_days` (14/3), `family_id`, `hidden_at` |
 | **FeedEntry** | Запись ленты | `id`, `family_id`, `wishlist_id`, `wish_id`, `type` (wish_added/wish_updated/wish_removed), `created_at` |
 
 ## 2. Связи
@@ -39,6 +40,8 @@
 | Profile → Event | 1 : N |
 | Holiday → Event | 1 : N (профиль добавляет праздник из каталога себе) |
 | Event → Wishlist | 1 : N |
+| Event → HiddenReminder | 1 : N |
+| Profile (получатель) → HiddenReminder | 1 : N |
 
 ## 3. Инварианты
 
@@ -67,7 +70,7 @@
 - **D-23.** Управляющий детского профиля — взрослый профиль той же семьи: `user_id IS NOT NULL`, `family_id` совпадает. У детского профиля один управляющий (Q-67). Участник, который управляет хотя бы одним детским профилем, не удаляется (R-CHD-06; дополняет D-20 F7). Проверка: та же семья — составной FK `(managed_by_profile_id, family_id)` → `profile (id, family_id)`, не сам себе — `CHECK`; взрослость — путь записи создания и смены управляющего (`specs/007-child-profiles/research.md`, R-5).
 - **D-24.** Удаление детского профиля физическое: профиль, желания, вишлисты, события, WishlistShare и ShareLink его вишлистов стираются (D-14, D-22; Q-70). В семье ≤ 20 детских профилей (R-CHD-07, Q-73).
 - **D-25.** WishlistShare: получатель вишлиста детского профиля — не его управляющий (дополняет D-07). При смене управляющего WishlistShare нового управляющего на вишлисты ребёнка удаляются (Q-72).
-- **D-26.** На событие, дату наступления, получателя и срок — ≤ 1 Reminder (R-EVT-04, R-EVT-05).
+- **D-26.** На событие, дату наступления, получателя и срок — ≤ 1 Reminder и ≤ 1 HiddenReminder (R-EVT-04, R-EVT-05). HiddenReminder удаляется физически вместе с событием или профилем получателя; отзыв WishlistShare его не удаляет.
 - **D-27.** Напоминание существует, только пока у получателя есть WishlistShare на вишлист, привязанный к событию (R-EVT-02).
 
 ## 4. Жизненный цикл

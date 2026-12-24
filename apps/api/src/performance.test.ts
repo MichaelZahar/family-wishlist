@@ -15,6 +15,7 @@ import {
   type EventsResponse,
   type InvitationHistoryResponse,
   type MembersResponse,
+  type RemindersResponse,
   type ShareLinkCreated,
   type SharedWishlistPage,
   type SharedWishlistsResponse,
@@ -32,6 +33,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   event,
+  hiddenReminder,
   profile,
   shareLink,
   wish,
@@ -2799,6 +2801,257 @@ describe('F8 T068 время ответа детских профилей CH-1�
       for (const family of families) {
         expect(await childCount(family.family)).toBe(CHILD_PROFILES_MAX);
       }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F15 T061. Источник: specs/008-event-reminders/tasks.md T061; research.md R-7, R-8; spec.md SC-008;
+// docs/nfr.md N-PERF-01 (чтение p95 ≤ 300 мс, запись ≤ 500 мс). Только эта часть:
+// `RUN_PERF=1 pnpm vitest run --project api performance -t F15`.
+// Масштаб R-7: 2 семьи по 30 профилей, у профиля 5 вишлистов, у каждого своё событие; каждому из
+// 25 получателей семьи открыты 120 чужих вишлистов — 120 напоминаний, больше обычного ответа.
+// Все события — в пределах 14 дней; у получателя скрыты эти же события прошлого года. Профили —
+// фабриками, прочее — пачками многострочных INSERT, затем `ANALYZE`.
+// Методика: пачки по 50 одновременных запросов 50 разных пользователей идут одна за другой, p95 —
+// по всем запросам замера (метод ближайшего ранга); одна пачка каждого роута — прогрев вне замера.
+// RM-2 — не больше 60 запросов в минуту на пользователя вместе с прогревом: иначе измеряется 429
+// (R-8). RM-1 читает срок 14, RM-2 скрывает срок 3: замеры не влияют друг на друга.
+const REMINDER_FAMILIES = 2;
+const REMINDER_PROFILES_PER_FAMILY = 30;
+const REMINDER_WISHLISTS_PER_PROFILE = 5;
+const REMINDER_SHARED = 120;
+const REMINDER_READERS_PER_FAMILY = CONCURRENT / REMINDER_FAMILIES;
+const REMINDER_LIST_ROUNDS = 20;
+const REMINDER_HIDE_ROUNDS = 20;
+const REMINDER_REPEAT_ROUNDS = 10;
+const REMINDER_HIDE_LIMIT = 60;
+const REMINDER_BASE_MS = Date.parse('2026-05-01T00:00:00.000Z');
+// События — 12…15 марта: от REMINDER_LIST_DAY 11…14 дней, от REMINDER_HIDE_DAY 0…3 дня.
+const REMINDER_LIST_DAY = '2027-03-01';
+const REMINDER_HIDE_DAY = '2027-03-12';
+const REMINDER_MONTH_DAYS = ['03-12', '03-13', '03-14', '03-15'];
+// Фиктивный пароль только для тестов (C14).
+const REMINDER_PASSWORD = 'perf-reminder-password-0001';
+
+type ReminderTarget = { eventId: string; occurrenceDate: string };
+type ReminderReader = { cookie: string; targets: ReminderTarget[] };
+
+describe('F15 T061 время ответа напоминаний RM-1, RM-2 при 120 открытых вишлистах с близкими событиями (R-7, R-8, SC-008; N-PERF-01)', () => {
+  let ctx: TestApp;
+  const readers: ReminderReader[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    const eventRows: (typeof event.$inferInsert)[] = [];
+    const wishlistRows: (typeof wishlist.$inferInsert)[] = [];
+    const shareRows: (typeof wishlistShare.$inferInsert)[] = [];
+    const hiddenRows: (typeof hiddenReminder.$inferInsert)[] = [];
+
+    for (let index = 0; index < REMINDER_FAMILIES; index += 1) {
+      const { family, admin } = await createFamily(ctx, { admin: { password: REMINDER_PASSWORD } });
+      const users = [admin];
+      for (let seat = 1; seat < REMINDER_PROFILES_PER_FAMILY; seat += 1) {
+        users.push(await addMember(ctx, family, { password: REMINDER_PASSWORD }));
+      }
+
+      const opened: (ReminderTarget & { ownerProfileId: string; wishlistId: string })[] = [];
+      for (let list = 0; list < REMINDER_WISHLISTS_PER_PROFILE; list += 1) {
+        for (const [seat, { profileId }] of users.entries()) {
+          const monthDay = REMINDER_MONTH_DAYS[(seat + list) % REMINDER_MONTH_DAYS.length] ?? '';
+          const eventId = randomUUID();
+          const wishlistId = randomUUID();
+
+          eventRows.push({
+            id: eventId,
+            familyId: family.id,
+            profileId,
+            type: 'birthday',
+            title: `Perf reminder event ${seat}-${list}`,
+            date: `1990-${monthDay}`,
+            yearly: true,
+          });
+          wishlistRows.push({
+            id: wishlistId,
+            familyId: family.id,
+            ownerProfileId: profileId,
+            title: `Perf reminder wishlist ${seat}-${list}`,
+            eventId,
+          });
+          opened.push({
+            eventId,
+            occurrenceDate: `2027-${monthDay}`,
+            ownerProfileId: profileId,
+            wishlistId,
+          });
+        }
+      }
+
+      for (const user of users.slice(0, REMINDER_READERS_PER_FAMILY)) {
+        const targets = opened
+          .filter(({ ownerProfileId }) => ownerProfileId !== user.profileId)
+          .slice(0, REMINDER_SHARED);
+
+        targets.forEach(({ eventId, occurrenceDate, wishlistId }, order) => {
+          shareRows.push({
+            wishlistId,
+            recipientProfileId: user.profileId,
+            familyId: family.id,
+            createdAt: new Date(REMINDER_BASE_MS + order * 60_000),
+          });
+          hiddenRows.push({
+            eventId,
+            occurrenceDate: occurrenceDate.replace('2027', '2026'),
+            recipientProfileId: user.profileId,
+            offsetDays: 14,
+            familyId: family.id,
+          });
+        });
+        readers.push({ cookie: await sessionCookie(ctx, user), targets });
+      }
+    }
+
+    await insertInBatches(eventRows, (batch) => ctx.db.insert(event).values(batch));
+    await insertInBatches(wishlistRows, (batch) => ctx.db.insert(wishlist).values(batch));
+    await insertInBatches(shareRows, (batch) => ctx.db.insert(wishlistShare).values(batch));
+    await insertInBatches(hiddenRows, (batch) => ctx.db.insert(hiddenReminder).values(batch));
+    await ctx.db.execute(sql`ANALYZE event`);
+    await ctx.db.execute(sql`ANALYZE wishlist`);
+    await ctx.db.execute(sql`ANALYZE wishlist_share`);
+    await ctx.db.execute(sql`ANALYZE hidden_reminder`);
+
+    expect(readers).toHaveLength(CONCURRENT);
+    expect(shareRows).toHaveLength(CONCURRENT * REMINDER_SHARED);
+    console.info(
+      `T061 заполнение: ${REMINDER_FAMILIES * REMINDER_PROFILES_PER_FAMILY} профилей, ` +
+        `${wishlistRows.length} вишлистов, ${shareRows.length} доступов, ${hiddenRows.length} скрытий ` +
+        `за ${Math.round(performance.now() - startedAt)} мс`,
+    );
+
+    // Прогрев вне замера. Скрытие прогрева — цель 0, замера — цели с 1.
+    const listed = await burst(list);
+    expect(listed.map(({ response }) => response.statusCode)).toEqual(Array(CONCURRENT).fill(200));
+    const hidden = await burst((reader) => hide(reader, 0));
+    expect(hidden.map(({ response }) => response.statusCode)).toEqual(Array(CONCURRENT).fill(204));
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function list({ cookie }: ReminderReader): Promise<TestResponse> {
+    return ctx.app.inject({
+      method: 'GET',
+      url: `/api/reminders?today=${REMINDER_LIST_DAY}`,
+      headers: { cookie },
+    });
+  }
+
+  function hide({ cookie, targets }: ReminderReader, index: number): Promise<TestResponse> {
+    const target = targets[index];
+    if (!target) throw new Error(`T061: нет напоминания ${index}`);
+
+    return ctx.app.inject({
+      method: 'POST',
+      url: `/api/reminders/${target.eventId}/hide`,
+      headers: { cookie, origin: ctx.config.appUrl },
+      payload: { today: REMINDER_HIDE_DAY, occurrenceDate: target.occurrenceDate },
+    });
+  }
+
+  // Пачка: по одному одновременному запросу от каждого из 50 пользователей.
+  function burst(send: (reader: ReminderReader) => Promise<TestResponse>) {
+    return Promise.all(
+      readers.map(async (reader) => {
+        const startedAt = performance.now();
+        const response = await send(reader);
+
+        return { response, ms: performance.now() - startedAt };
+      }),
+    );
+  }
+
+  // Замер: `rounds` пачек подряд, все ответы — `status`, p95 всех запросов ≤ `limit`.
+  async function measure(
+    title: string,
+    rounds: number,
+    send: (reader: ReminderReader, round: number) => Promise<TestResponse>,
+    status: number,
+    limit: number,
+  ): Promise<TestResponse[]> {
+    const results: { response: TestResponse; ms: number }[] = [];
+    for (let round = 0; round < rounds; round += 1) {
+      results.push(...(await burst((reader) => send(reader, round))));
+    }
+    const samples = results.map(({ response, ms }) => ({ status: response.statusCode, ms }));
+    const result = summary(samples);
+
+    // Числа замера — в вывод прогона для `docs/process-log.md`. Данных пользователей нет.
+    console.info(`T061 ${title}: ${JSON.stringify(result)} мс (порог p95 ${limit})`);
+    expect(samples.map((sample) => sample.status)).toEqual(Array(rounds * CONCURRENT).fill(status));
+    expect(result.p95).toBeLessThanOrEqual(limit);
+
+    return results.map(({ response }) => response);
+  }
+
+  // Скрытия срока 3 — созданные RM-2; заполнение создаёт только срок 14.
+  async function hiddenCount(): Promise<number> {
+    const [row] = await ctx.db
+      .select({ value: count() })
+      .from(hiddenReminder)
+      .where(eq(hiddenReminder.offsetDays, 3));
+
+    return row?.value ?? 0;
+  }
+
+  it(
+    'F15 T061 SC-008, N-PERF-01: RM-1 GET /api/reminders, 20 пачек по 50 одновременных запросов 50 пользователей — все 200 по 120 напоминаний, p95 ≤ 300 мс',
+    async () => {
+      const responses = await measure(
+        'RM-1 напоминания',
+        REMINDER_LIST_ROUNDS,
+        list,
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const response of responses) {
+        expect(response.json<RemindersResponse>().reminders).toHaveLength(REMINDER_SHARED);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F15 T061 SC-008, N-PERF-01: RM-2 POST /api/reminders/:eventId/hide, пачки по 50 одновременных запросов 50 пользователей: 20 пачек новых скрытий, 10 — повторов — все 204, p95 ≤ 500 мс',
+    async () => {
+      // Прогрев, новые скрытия и повторы одного пользователя — в пределах лимита минуты (R-8).
+      expect(1 + REMINDER_HIDE_ROUNDS + REMINDER_REPEAT_ROUNDS).toBeLessThanOrEqual(
+        REMINDER_HIDE_LIMIT,
+      );
+      const created = CONCURRENT * (1 + REMINDER_HIDE_ROUNDS);
+
+      await measure(
+        'RM-2 новое скрытие',
+        REMINDER_HIDE_ROUNDS,
+        (reader, round) => hide(reader, 1 + round),
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+      expect(await hiddenCount()).toBe(created);
+
+      await measure(
+        'RM-2 повтор',
+        REMINDER_REPEAT_ROUNDS,
+        (reader, round) => hide(reader, 1 + round),
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+      expect(await hiddenCount()).toBe(created);
     },
     TEST_TIMEOUT_MS,
   );

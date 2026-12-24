@@ -565,6 +565,8 @@ body {
 
 .reminder-hide {
   flex: none;
+  /* У длинных названий — рядом с началом строки, а не по центру её высоты. */
+  align-self: flex-start;
   white-space: nowrap;
 }
 
