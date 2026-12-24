@@ -38,15 +38,15 @@ description: 'Task list for F14 · Лента обновлений'
 
 ## Исполнители
 
-| Агент                        | Задачи                                                                                                                            |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| оркестратор (главная сессия) | T001 (rebase), T003, T098 (сверка, rebase), T099–T101, T104–T106, T108                                                            |
-| `architect`                  | T001 (конфликты `docs/`), T002, T004, T005, T096, T097, T107                                                                      |
-| `test-engineer`              | T006, T008, T010, T012, T015, T016, T018, T020–T030, T042–T050, T054, T056–T062, T067–T070, T073–T076, T079–T085, T089, T092–T095 |
-| `backend-dev`                | T007, T009, T011, T013, T014, T017, T019, T031–T036, T051, T052, T063, T064, T071, T078, T086–T088, T091, T098 (миграции)         |
-| `frontend-dev`               | T037–T041, T053, T065, T066, T072, T077, T090                                                                                     |
-| `security-reviewer`          | T055, T102                                                                                                                        |
-| `reviewer`                   | T103                                                                                                                              |
+| Агент                        | Задачи                                                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| оркестратор (главная сессия) | T001 (rebase), T003, T098 (сверка, rebase), T099–T101, T104–T106, T108                                                                                    |
+| `architect`                  | T001 (конфликты `docs/`), T002, T004, T005, T096, T097, T107                                                                                              |
+| `test-engineer`              | T006, T008, T010, T012, T015, T016, T018, T020–T030, T042–T050, T054, T055-1, T055-3, T055-5, T056–T062, T067–T070, T073–T076, T079–T085, T089, T092–T095 |
+| `backend-dev`                | T007, T009, T011, T013, T014, T017, T019, T031–T036, T051, T052, T055-4, T055-6, T063, T064, T071, T078, T086–T088, T091, T098 (миграции)                 |
+| `frontend-dev`               | T037–T041, T053, T055-2, T065, T066, T072, T077, T090                                                                                                     |
+| `security-reviewer`          | T055, T102                                                                                                                                                |
+| `reviewer`                   | T103                                                                                                                                                      |
 
 ---
 
@@ -186,7 +186,18 @@ US1 без US2 не выпускается: права, изоляцию и ли
 ### Интеграция и гейт
 
 - [x] T054 [US2] Дополнить `e2e/feed.spec.ts` сценарием US2 (FR-010…FR-012, FR-015): у `accessOwner` записей своего вишлиста нет; правка до открытия не видна; отзыв доступа убирает записи без повторного входа; `/feed` без сессии — вход · `test-engineer`
-- [ ] T055 [US2] Ревью после US1 и US2 (гейт 3, P-3), дифф против `origin/main` (P-9): `apps/api/src/authz`, `apps/api/src/modules/feed`, `apps/api/src/modules/wishes`, `apps/api/src/modules/wishlists`, `apps/api/src/modules/wishlist-access`, миграции, лимиты; отдельно — порядок блокировок R-3 с кодом CH-4, CH-5, L-12 и L-13, `asOf`, проверка 30 с (N-1, N-3, N-5…N-8). Находки critical и high закрыты до фазы 5 · `security-reviewer`
+- [x] T055 [US2] Ревью после US1 и US2 (гейт 3, P-3), дифф против `origin/main` (P-9): `apps/api/src/authz`, `apps/api/src/modules/feed`, `apps/api/src/modules/wishes`, `apps/api/src/modules/wishlists`, `apps/api/src/modules/wishlist-access`, миграции, лимиты; отдельно — порядок блокировок R-3 с кодом CH-4, CH-5, L-12 и L-13, `asOf`, проверка 30 с (N-1, N-3, N-5…N-8). Находки critical и high закрыты до фазы 5 · `security-reviewer`
+
+### Исправления по ревью T055
+
+Находки — `research.md`, «Ревью после US1 и US2 (T055)». Выполняются до фазы 5: T060–T066 опираются на новый ключ. SR-1 и SR-2 ждут решения человека.
+
+- [ ] T055-1 [US2] Дополнить тесты `apps/web/src/api/feed.test.tsx` и `apps/web/src/pages/FeedPage.test.tsx` (SR-3, R-14, N-SEC-02): ключ — `['feed', profileId, 'list']`, без `me` запроса нет; `me` сменился с А на Б при открытой ленте — записи А исчезают в том же рендере, FD-1 запрошен снова без `cursor`; ответ «Показать ещё», начатый при А, в ленте Б не появляется. Прежнее ожидание ключа (T026) заменяется по R-14, прочие утверждения не ослабляются (C11). Тесты падают · `test-engineer`
+- [ ] T055-2 [US2] Добавить `profileId` в ключ ленты: `apps/web/src/api/query-keys.ts` (`feedListQueryKey(profileId)`, `feedCountQueryKey(profileId)`), `apps/web/src/api/feed.ts` — `useFeed` берёт профиль из `useMe`, `enabled` при загруженном `me` (SR-3, R-14). Тест T055-1 зелёный · `frontend-dev`
+- [ ] T055-3 [P] [US2] Дополнить тест `apps/api/src/modules/feed/limit.test.ts` (SR-4, R-13): `HEAD /api/feed` — `404`, счётчик FD-1 не расходует. Тест падает · `test-engineer`
+- [ ] T055-4 [US2] Добавить `exposeHeadRoute: false` FD-1 в `apps/api/src/modules/feed/routes.ts` (SR-4, R-13). Тест T055-3 зелёный · `backend-dev`
+- [ ] T055-5 [P] [US2] Написать тест `apps/api/src/modules/feed/removed-history.test.ts` (SR-5, R-3, R-7, FR-007, FR-033): у желания есть строки «изменено» и «добавлено» старше 24 часов и «добавлено» моложе; W-5 и L-8 удаляют только последнее, прочие фиксируют с названием; запросы операции не возвращают строк старше 24 часов. Тест падает на последнем утверждении · `test-engineer`
+- [ ] T055-6 [US2] Изменить `recordRemoved` в `apps/api/src/modules/feed/record.ts` и поиск строк в `apps/api/src/modules/feed/merge.ts` (SR-5, R-3): блокировка всех живых строк по первичному ключу, возврат только `wish_added` не старше 24 часов, `UPDATE` без возврата данных, `Map` по «получатель + вишлист». Порядок блокировок и предел ожидания не меняются. Тесты T055-5, T006, T022, T024, T025 зелёные · `backend-dev`
 
 **Checkpoint**: MVP — US1 и US2; C1 — код 0
 
@@ -203,17 +214,17 @@ US1 без US2 не выпускается: права, изоляцию и ли
 - [ ] T056 [P] [US3] Написать тест `apps/api/src/modules/feed/count.test.ts` для FD-2 (US3.4…US3.6; FR-025, FR-026, FR-029, SC-006): число равно числу записей FD-1 с `time > viewedAt`; отметки нет — все; объединённая запись — 1; отзыв доступа и S-1 (состав удалён прямым SQL) уменьшают счётчик вместе с лентой. Тест падает · `test-engineer`
 - [ ] T057 [P] [US3] Написать тест `apps/api/src/modules/feed/viewed.test.ts` для FD-3 (US3.2, US3.7, US3.9, US2.10; FR-019, FR-021, FR-026…FR-028, N-SEC-13): после `204` счётчик 0 в двух сессиях, у В не меняется; меньший `asOf` и повтор отметку не уменьшают; `asOf` из будущего не скрывает последующие изменения; `profileId` и `familyId` в теле не действуют; `400` по контракту; без `Origin` и с чужим — `403`, отметка прежняя; профиль удалён одновременно (E-12) — `401`; ответы владельца L-1, L-3, L-11 до и после FD-3 одинаковы. Тест падает · `test-engineer`
 - [ ] T058 [P] [US3] Написать тест `apps/api/src/modules/feed/viewed-race.test.ts` через FD-1 и FD-3 (R-5, N-1, N-3, FR-028; `apps/api/src/test/tx-gate.ts`): W-4 завершается между запросом `asOf` и чтением страницы — запись видна и остаётся новой; W-4 ставит метку после запроса `asOf` — остаётся новой; незавершённая W-4 не задерживает FD-1, её запись остаётся новой; держатель метки старше минуты — записи старше минуты просмотрены. Тест падает · `test-engineer`
-- [ ] T059 [P] [US3] Дополнить для FD-2 и FD-3 `apps/api/src/modules/feed/forbidden.test.ts` (C19), `apps/api/src/modules/feed/isolation.test.ts` (отметка и счётчик другой семьи не меняются, N-SEC-02), `apps/api/src/modules/feed/child-profile.test.ts` (`X-Profile-Id` ничего не меняет, FR-016), `apps/api/src/modules/public/guest-column.test.ts` (кандидат тела, `401`) и `apps/api/src/logging.test.ts`. Тесты падают · `test-engineer`
-- [ ] T060 [P] [US3] Дополнить тест `apps/web/src/api/feed.test.tsx` (US3.8; R-14, FR-027, FR-028): FD-3 уходит с `asOf` первой страницы после её загрузки; ошибка FD-1 — FD-3 не уходит; после FD-3 счётчик запрошен снова; FD-2, начатый до FD-3, прежнего числа не возвращает; ошибка FD-3 — лента работает; ключи `['profile', …]` F8 ленту не сбрасывают; после успешных CH-4, CH-5 и E-12 другого участника FD-2 запрошен снова, после CH-3 и удаления себя — нет. Тест падает · `test-engineer`
-- [ ] T061 [P] [US3] Дополнить тест `apps/web/src/pages/Layout.test.tsx` и добавить заглушку FD-2 в тесты web с `Layout`: `apps/web/src/App.test.tsx`, `apps/web/src/pages/InvitationsPage.test.tsx`, `apps/web/src/pages/GuestWishlistPage.test.tsx`, `apps/web/src/profiles/ProfileRoute.test.tsx` и найденные поиском; образец — `apps/web/src/test/reminders.ts` (US3.1, US3.5; FR-025, FR-030, R-15, R-16): 2 — «2 новые записи» для скринридера; 0 и ошибка — счётчика нет; 100 — «99+»; напоминание F15 и лента считаются отдельно; без `me` запроса нет. В `apps/web/src/pages/SharedWishlistPage.test.tsx`: `404` SH-2 — FD-2 запрошен снова (R-14). Новые тесты падают · `test-engineer`
-- [ ] T062 [P] [US3] Дополнить тест `apps/web/src/pages/FeedPage.test.tsx` (US3.2, US3.3; FR-026, FR-027): «Новое» — текстом, по `viewedAt` первой страницы, в том числе на второй; `viewedAt` `null` — все; возврат фокуса пометок не меняет; после ухода и возврата пометок нет. Тест падает · `test-engineer`
+- [ ] T059 [P] [US3] Дополнить для FD-2 и FD-3 `apps/api/src/modules/feed/forbidden.test.ts` (C19), `apps/api/src/modules/feed/isolation.test.ts` (отметка и счётчик другой семьи не меняются, N-SEC-02), `apps/api/src/modules/feed/child-profile.test.ts` (`X-Profile-Id` ничего не меняет, FR-016), `apps/api/src/modules/public/guest-column.test.ts` (кандидат тела, `401`), `apps/api/src/logging.test.ts` и `apps/api/src/modules/feed/limit.test.ts` (`HEAD /api/feed/count` — `404`, SR-4). Тесты падают · `test-engineer`
+- [ ] T060 [P] [US3] Дополнить тест `apps/web/src/api/feed.test.tsx` (US3.8; R-14, FR-027, FR-028): FD-3 уходит с `asOf` первой страницы после её загрузки; ошибка FD-1 — FD-3 не уходит; после FD-3 счётчик запрошен снова; FD-2, начатый до FD-3, прежнего числа не возвращает; ошибка FD-3 — лента работает; ключи `['profile', …]` F8 ленту не сбрасывают; после успешных CH-4, CH-5 и E-12 другого участника FD-2 запрошен снова, после CH-3 и удаления себя — нет; обновление счётчика открытую ленту не перезапрашивает; `me` сменился с А на Б — FD-3 уходит только с `asOf` ленты Б (SR-3). Ключи — `['feed', profileId, 'list']` и `['feed', profileId, 'count']`. Тест падает · `test-engineer`
+- [ ] T061 [P] [US3] Дополнить тест `apps/web/src/pages/Layout.test.tsx` и добавить заглушку FD-2 в тесты web с `Layout`: `apps/web/src/App.test.tsx`, `apps/web/src/pages/InvitationsPage.test.tsx`, `apps/web/src/pages/GuestWishlistPage.test.tsx`, `apps/web/src/profiles/ProfileRoute.test.tsx` и найденные поиском; образец — `apps/web/src/test/reminders.ts` (US3.1, US3.5; FR-025, FR-030, R-15, R-16): 2 — «2 новые записи» для скринридера; 0 и ошибка — счётчика нет; 100 — «99+»; напоминание F15 и лента считаются отдельно; без `me` запроса нет; `me` сменился — число прежнего пользователя не показано, FD-2 запрошен снова (SR-3). В `apps/web/src/pages/SharedWishlistPage.test.tsx`: `404` SH-2 — FD-2 запрошен снова (R-14). Новые тесты падают · `test-engineer`
+- [ ] T062 [P] [US3] Дополнить тест `apps/web/src/pages/FeedPage.test.tsx` (US3.2, US3.3; FR-026, FR-027): «Новое» — текстом, по `viewedAt` первой страницы, в том числе на второй; `viewedAt` `null` — все; возврат фокуса пометок не меняет; после ухода и возврата пометок нет; `me` сменился — пометки по `viewedAt` нового пользователя (SR-3). Тест падает · `test-engineer`
 
 ### Implementation for User Story 3
 
 - [ ] T063 [US3] Дополнить `apps/api/src/modules/feed/repository.ts` счётчиком и отметкой (R-9, R-5, R-13): `count(DISTINCT entry_id)` с `occurred_at > viewed_at`; `viewed_at = GREATEST(прежнее, LEAST(asOf, время БД))`; `INSERT … SELECT` из своего `profile` под `FOR KEY SHARE` · `backend-dev`
-- [ ] T064 [US3] Добавить FD-2 `GET /api/feed/count` и FD-3 `PUT /api/feed/viewed` в `apps/api/src/modules/feed/routes.ts` (`feed.view`, C19, FR-021). Тесты T056, T057, T058, T059 зелёные · `backend-dev`
-- [ ] T065 [US3] Добавить `useFeedCount` и отметку просмотра в `apps/web/src/api/feed.ts` (R-14): `cancelQueries`, затем `invalidateQueries`. Добавить `invalidateQueries(['feed', 'count'])` в `useChangeChildManager` и `useDeleteChildProfile` (`apps/web/src/api/children.ts`) и в `useRemoveMember`, кроме удаления себя (`apps/web/src/api/family.ts`). Тест T060 зелёный · `frontend-dev`
-- [ ] T066 [US3] Добавить счётчик в `apps/web/src/pages/Layout.tsx`, пометки и отметку в `apps/web/src/pages/FeedPage.tsx` и `apps/web/src/components/FeedEntryRow.tsx`, стили в `apps/web/src/styles.css`, `invalidateQueries(['feed', 'count'])` в эффект `404` `apps/web/src/pages/SharedWishlistPage.tsx` (R-14, R-15). Тесты T061, T062 зелёные · `frontend-dev`
+- [ ] T064 [US3] Добавить FD-2 `GET /api/feed/count` и FD-3 `PUT /api/feed/viewed` в `apps/api/src/modules/feed/routes.ts` (`feed.view`, C19, FR-021); у FD-2 — `exposeHeadRoute: false` (SR-4). Тесты T056, T057, T058, T059 зелёные · `backend-dev`
+- [ ] T065 [US3] Добавить `useFeedCount` и отметку просмотра в `apps/web/src/api/feed.ts` (R-14): ключ `feedCountQueryKey(profileId)`, `asOf` — из данных текущего ключа; `cancelQueries`, затем `invalidateFeedCount(queryClient)` — предикат на счётчик любого профиля, ленту не задевает. Вызвать `invalidateFeedCount` в `useChangeChildManager` и `useDeleteChildProfile` (`apps/web/src/api/children.ts`) и в `useRemoveMember`, кроме удаления себя (`apps/web/src/api/family.ts`). Тест T060 зелёный · `frontend-dev`
+- [ ] T066 [US3] Добавить счётчик в `apps/web/src/pages/Layout.tsx`, пометки и отметку в `apps/web/src/pages/FeedPage.tsx` и `apps/web/src/components/FeedEntryRow.tsx`, стили в `apps/web/src/styles.css`, `invalidateFeedCount` в эффект `404` `apps/web/src/pages/SharedWishlistPage.tsx` (R-14, R-15). Тесты T061, T062 зелёные · `frontend-dev`
 - [ ] T067 [US3] Дополнить `e2e/feed.spec.ts` сценарием US3 (FR-025, FR-027, SC-006): admin открывает ленту — счётчика нет в двух контекстах; правка — счётчик 1 на `/wishes`; запись помечена, после ухода и возврата пометки нет. Ждать смены числа, а не его наличия (P-25) · `test-engineer`
 
 **Checkpoint**: US3 работает; C1 — код 0
@@ -317,10 +328,10 @@ e2e у истории нет: сроки и 120 записей проверяю�
 
 - [ ] T092 Добавить проверку доступности в `e2e/feed.spec.ts` (SC-011, N-UX-02): `/feed` с записями каждого вида и пустая — 0 нарушений WCAG 2.1 AA; ссылки и «Показать ещё» доступны с клавиатуры. 51 запись не создаётся: `nextCursor` подменяет `page.route`, запрос следующей страницы до API не доходит (R-17) · `test-engineer`
 - [ ] T093 Добавить проверку 360 px в `e2e/feed.spec.ts` для `ru` и `en` (US1.8; SC-010, N-UX-01, P-18): название из 200 символов и на иврите, счётчики F14 и F15 и переключатель профиля F8 — без горизонтальной прокрутки; подписи в одну строку, элементы не пересекаются. Данные — один набор на оба языка (R-17). Переключатель у admin появляется подменой ответа CH-1 `GET /api/family/children` через `page.route`: добавлен ребёнок с именем 80 символов и управляющим admin, форма — по контракту F8 (R-19, п. 17). Счётчик F15 у admin — так же, подменой ответа RM-1 `GET /api/reminders`: одно напоминание, форма — по контракту F15 (R-19, п. 17). Это проверка вёрстки, а не прав F8 и напоминаний F15; ребёнок не выбирается, независимость счётчиков (FR-030) проверяет T061 · `test-engineer`
-- [ ] T094 [P] Дополнить `apps/api/src/performance.test.ts` (SC-009, N-PERF-01, R-10): 30 профилей, у получателя 20 000 строк (10 000 записей), желание в 50 вишлистах × 29 получателей; по 50 одновременных запросов. p95 FD-1, FD-2 ≤ 300 мс; FD-3, W-4, W-5, L-7, L-8, L-12 ≤ 500 мс; отдельно — W-4 при идущей очистке. На пользователя — ≤ 60 запросов в минуту к роуту вместе с прогревом, каждый ответ успешен: иначе измеряется `429` · `test-engineer`
-- [ ] T095 Запустить `RUN_PERF=1 pnpm vitest run --project api performance` (`apps/api/src/performance.test.ts`), числа — в отчёт и `specs/009-updates-feed/research.md`, R-10, через `architect`. Порог превышен — вопрос оркестратору · `test-engineer`
+- [ ] T094 [P] Дополнить `apps/api/src/performance.test.ts` (SC-009, N-PERF-01, R-10): 30 профилей, у получателя 20 000 строк (10 000 записей), желание в 50 вишлистах × 29 получателей; по 50 одновременных запросов. p95 FD-1, FD-2 ≤ 300 мс; FD-3, W-4, W-5, L-7, L-8, L-12 ≤ 500 мс; отдельно — W-4 при идущей очистке. Ещё два замера: (1) SR-5 — W-5 и L-8 желания с историей ленты за 90 дней, ≤ 500 мс; (2) SR-2 — пачка до 60 одновременных W-4 одного пользователя на одно желание и параллельный запрос другой семьи: время обоих и число `500`, без порога, для решения человека. На пользователя — ≤ 60 запросов в минуту к роуту вместе с прогревом, каждый ответ успешен: иначе измеряется `429` · `test-engineer`
+- [ ] T095 Запустить `RUN_PERF=1 pnpm vitest run --project api performance` (`apps/api/src/performance.test.ts`), числа — в отчёт и `specs/009-updates-feed/research.md`, R-10, через `architect`. Порог превышен — вопрос оркестратору. Числа SR-2 — в RK-6, решение принимает человек · `test-engineer`
 - [ ] T096 [P] Обновить `docs/domain-model.md`: FeedEntry — строка на получателя, удаляется и с WishlistShare (D-29, ADR-010); статусы F14 — в `docs/plan.md` и `docs/README.md` · `architect`
-- [ ] T097 Обновить `CLAUDE.md`: модуль `feed`, таблицы и миграции, `packages/shared/src/feed`, `api/feed.ts`, `FeedPage`, `FeedEntryRow`, фабрики; «Тесты» — ожидание очистки, проект Playwright `feed` (`setup` → `access` → `children` → `feed`) и причина; вишлисты admin открывают только `e2e/children.spec.ts` и `e2e/feed.spec.ts`, в `chromium` это ЗАПРЕЩЕНО; расход W-4, W-5, L-7, L-8, FD-1; «Состояние» · `architect`
+- [ ] T097 Обновить `CLAUDE.md`: модуль `feed`, таблицы и миграции, `packages/shared/src/feed`, `api/feed.ts`, `FeedPage`, `FeedEntryRow`; «Тесты» — фабрики ленты (`createFeedEntry`, `setFeedMark`, `ageFeed`), помощники API `apps/api/src/test/feed-requests.ts` (запросы FD-1, W-4, W-5, L-5, L-7, L-8, L-12, L-13, строки ленты) и `apps/api/src/test/race.ts` (шаги гонок поверх `tx-gate.ts`), таблицы `wish` и `feed_entry` в `apps/api/src/test/settings-probe.ts`, помощник web `apps/web/src/test/feed.ts`, ожидание очистки, проект Playwright `feed` (`setup` → `access` → `children` → `feed`) и причина; вишлисты admin открывают только `e2e/children.spec.ts` и `e2e/feed.spec.ts`, в `chromium` это ЗАПРЕЩЕНО; расход W-4, W-5, L-7, L-8, FD-1; «Состояние» · `architect`
 - [ ] T098 Сверить миграции в `apps/api/drizzle` с `origin/main` (P-17): · оркестратор, `backend-dev`
   - Оркестратор: `git fetch origin`; новых миграций в `origin/main` нет — задача закрыта. Есть — rebase; конфликты разрешает владелец зоны, в `apps/api/drizzle` — `backend-dev`
   - `backend-dev`: удалить обе миграции F14 и сгенерировать заново через `pnpm db:generate`, дописать `INSERT` отметок (T014); удалить строки прежних миграций F14 из `drizzle.__drizzle_migrations` обеих БД своего worktree или пересоздать БД (P-28, C4). Тесты T012 и T069 зелёные
@@ -334,23 +345,23 @@ e2e у истории нет: сроки и 120 записей проверяю�
 - [ ] T105 Повторить C1 и C1a в корне репозитория после правок ревью, если код менялся после T099 и T100 · оркестратор
 - [ ] T106 До выпуска получить от владельца по Railway (R-19, пункты 14 и 15): `SHOW track_activities` — `on`; размер тома PostgreSQL и занятое место — свободно больше 2,9 ГБ либо человек принял меньшее с наблюдением. `architect` записывает размер тома в `docs/adr.md`, ADR-002 (C22) · оркестратор
 - [ ] T107 Записать F14 в `docs/process-log.md`; Status `Implemented` в `specs/009-updates-feed/spec.md`; передать F6 проверку AC-11 и US2.13 с бронью · `architect`
-- [ ] T108 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); в описании — ADR-010, RK-1…RK-4 и остаток N-3 (P-5). Push и PR — только с согласия человека; merge — после зелёного CI · оркестратор
+- [ ] T108 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); RK-5 и RK-6 решены человеком (SR-1, SR-2); в описании — ADR-010, RK-1…RK-4 и остаток N-3 (P-5). Push и PR — только с согласия человека; merge — после зелёного CI · оркестратор
 
 ---
 
 ## Dependencies & Execution Order
 
-| Фаза            | Зависит от     | Порядок внутри                                                                 |
-| --------------- | -------------- | ------------------------------------------------------------------------------ |
-| 1. Setup        | Merge F8 и F15 | T001 → T002 → T003; блокирует всё                                              |
-| 2. Foundational | 1              | Тест → реализация в каждой паре; T013 → T014 → T015; T005, T014 → T007         |
-| 3. US1 (P1)     | 2              | T031 → T032 → T033 → T034; T035 → T036; T037, T038 → T039 → T040 → T041 → T042 |
-| 4. US2 (P1)     | 3              | Тесты → T051 → T052, T053 → T054 → T055                                        |
-| 5. US3 (P2)     | 4              | T063 → T064; T065 → T066; затем T067                                           |
-| 6. US4 (P2)     | 5              | T071, T072 → T073; счётчик — из US3                                            |
-| 7. US5 (P2)     | 4              | Счётчик в US5.2 и US5.5 — из US3                                               |
-| 8. US6 (P3)     | 5, 6           | T086 → T087 → T088 → T089 → T091                                               |
-| 9. Polish       | 5–8            | T094 → T095; T098 → T099 → T100 → T101 → T102, T103 → T104 → T105 → T106–T108  |
+| Фаза            | Зависит от     | Порядок внутри                                                                              |
+| --------------- | -------------- | ------------------------------------------------------------------------------------------- |
+| 1. Setup        | Merge F8 и F15 | T001 → T002 → T003; блокирует всё                                                           |
+| 2. Foundational | 1              | Тест → реализация в каждой паре; T013 → T014 → T015; T005, T014 → T007                      |
+| 3. US1 (P1)     | 2              | T031 → T032 → T033 → T034; T035 → T036; T037, T038 → T039 → T040 → T041 → T042              |
+| 4. US2 (P1)     | 3              | Тесты → T051 → T052, T053 → T054 → T055 → T055-1 → T055-2; T055-3 → T055-4; T055-5 → T055-6 |
+| 5. US3 (P2)     | 4              | T063 → T064; T065 → T066; затем T067                                                        |
+| 6. US4 (P2)     | 5              | T071, T072 → T073; счётчик — из US3                                                         |
+| 7. US5 (P2)     | 4              | Счётчик в US5.2 и US5.5 — из US3                                                            |
+| 8. US6 (P3)     | 5, 6           | T086 → T087 → T088 → T089 → T091                                                            |
+| 9. Polish       | 5–8            | T094 → T095; T098 → T099 → T100 → T101 → T102, T103 → T104 → T105 → T106–T108               |
 
 - US3–US6 меняют общие файлы: `repository.ts`, `FeedPage.tsx`, `FeedEntryRow.tsx`. Выполняются волнами «тесты → реализация → e2e», один агент на зону (P-7): волна A — US3 и US4, волна B — US5 и US6.
 - e2e-задачи T042, T054, T067, T073, T079, T092, T093 меняют один файл: только последовательно.
@@ -500,32 +511,36 @@ e2e у истории нет: сроки и 120 записей проверяю�
 | US6.3    | T081                |
 | US6.4    | T083                |
 
-| Тест R-16, находка или ограничение                 | Задачи                                   |
-| -------------------------------------------------- | ---------------------------------------- |
-| Объединение, R-4                                   | T006, T074                               |
-| Права, гость, другая семья, чужой курсор           | T008, T023, T043, T045, T059             |
-| Состав ответа, разные `id`                         | T046                                     |
-| Частичный отзыв                                    | T075                                     |
-| Гонки и удаления R-3                               | T024, T047                               |
-| Каскады                                            | T012, T044, T047                         |
-| S-1, S-2, D-09                                     | T012, T022, T056                         |
-| S-3, очистка по сроку                              | T082                                     |
-| S-4, FR-044, лимит                                 | T048, T050                               |
-| S-5, смена управляющего                            | T010, T047                               |
-| S-6, S-8, L-12                                     | T024                                     |
-| S-7, N-5, предел ожидания                          | T016, T025                               |
-| N-1, N-3, N-6, метка и `asOf`                      | T018, T025, T057, T058                   |
-| N-2, RK-3, предел 20 000 строк                     | T083                                     |
-| N-4, старт и остановка                             | T084                                     |
-| N-7, W-4 против L-5                                | T024, T031                               |
-| N-8, предел L-12                                   | T025, T034                               |
-| Q-101, L-13 против удаления профиля и предел       | T010, T011, T024, T025, T034, T047, T052 |
-| N-9, остановка очистки                             | T082, T083, T087                         |
-| Откат при ошибке ленты                             | T025                                     |
-| Изоляция FD-2, FD-3, тело, `X-Profile-Id`          | T047, T057, T059                         |
-| `Origin` у FD-3                                    | T057                                     |
-| Разметка в названии                                | T027                                     |
-| Выпуск, ответы владельца                           | T057, T069                               |
-| Web: ошибка FD-1, поздний FD-2, смена пользователя | T049, T060                               |
-| Влияние на существующие тесты                      | T025, T029, T061, T089                   |
-| RK-1…RK-4 и остаток N-3 в PR                       | T108                                     |
+| Тест R-16, находка или ограничение                 | Задачи                                       |
+| -------------------------------------------------- | -------------------------------------------- |
+| Объединение, R-4                                   | T006, T074                                   |
+| Права, гость, другая семья, чужой курсор           | T008, T023, T043, T045, T059                 |
+| Состав ответа, разные `id`                         | T046                                         |
+| Частичный отзыв                                    | T075                                         |
+| Гонки и удаления R-3                               | T024, T047                                   |
+| Каскады                                            | T012, T044, T047                             |
+| S-1, S-2, D-09                                     | T012, T022, T056                             |
+| S-3, очистка по сроку                              | T082                                         |
+| S-4, FR-044, лимит                                 | T048, T050                                   |
+| S-5, смена управляющего                            | T010, T047                                   |
+| S-6, S-8, L-12                                     | T024                                         |
+| S-7, N-5, предел ожидания                          | T016, T025                                   |
+| N-1, N-3, N-6, метка и `asOf`                      | T018, T025, T057, T058                       |
+| N-2, RK-3, предел 20 000 строк                     | T083                                         |
+| N-4, старт и остановка                             | T084                                         |
+| N-7, W-4 против L-5                                | T024, T031                                   |
+| N-8, предел L-12                                   | T025, T034                                   |
+| Q-101, L-13 против удаления профиля и предел       | T010, T011, T024, T025, T034, T047, T052     |
+| N-9, остановка очистки                             | T082, T083, T087                             |
+| SR-3, смена пользователя в соседней вкладке        | T055-1, T055-2, T060, T061, T062, T065, T066 |
+| SR-4, `HEAD`                                       | T055-3, T055-4, T059, T064                   |
+| SR-5, чтение истории при исчезновении              | T055-5, T055-6, T094                         |
+| SR-1, SR-2, открыты                                | T094, T095, T108                             |
+| Откат при ошибке ленты                             | T025                                         |
+| Изоляция FD-2, FD-3, тело, `X-Profile-Id`          | T047, T057, T059                             |
+| `Origin` у FD-3                                    | T057                                         |
+| Разметка в названии                                | T027                                         |
+| Выпуск, ответы владельца                           | T057, T069                                   |
+| Web: ошибка FD-1, поздний FD-2, смена пользователя | T049, T060                                   |
+| Влияние на существующие тесты                      | T025, T029, T061, T089                       |
+| RK-1…RK-4 и остаток N-3 в PR                       | T108                                         |
