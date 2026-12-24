@@ -403,6 +403,33 @@ describe('WishlistPage', () => {
       });
       expect(screen.getByRole('link', { name: 'Что-нибудь к чаю' })).toBeDefined();
     });
+
+    // F14 T050 (specs/009-updates-feed/spec.md FR-044; contracts/api.md, «Страницы web»).
+    it.each(['ru', 'en'] as const)(
+      'F14 T050 FR-044: 429 на L-8 — errors.rateLimited в role="alert", желания в списке, «Исключить» доступна (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const path = `${WISHES_PATH}/${CONCRETE_ID}`;
+        const { fetchMock } = renderWith({
+          [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
+          [`DELETE ${path}`]: () => errorResponse(429, 'RATE_LIMITED'),
+        });
+        await screen.findByRole('link', { name: 'Наушники' });
+        const removeButton = () =>
+          within(itemOf('Наушники')).getByRole<HTMLButtonElement>('button', {
+            name: text(language, 'wishlists.view.removeWish'),
+          });
+
+        fireEvent.click(removeButton());
+
+        await findAlert(text(language, 'errors.rateLimited'));
+        expect(titlesInOrder()).toEqual(['Наушники', 'Что-нибудь к чаю']);
+        await waitFor(() => {
+          expect(removeButton().disabled).toBe(false);
+        });
+        expect(writeRequests(fetchMock)).toEqual([`DELETE ${path}`]);
+      },
+    );
   });
 
   // --- F4 T055 · User Story 4, «Изменить» и «Удалить» (L-5; FR-022, FR-024, FR-026; SC-011;

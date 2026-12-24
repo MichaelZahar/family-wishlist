@@ -4,7 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App, AppRoutes } from './App';
 import i18n from './i18n';
-import { FEED_PATH, feedHandlers } from './test/feed';
+import {
+  FEED_PATH,
+  feedHandlers,
+  feedResponse,
+  makeAddedEntry,
+  makeRemovedEntry,
+  makeUpdatedEntry,
+} from './test/feed';
 import { allRequests, deferredResponse, requestsTo, text } from './test/page';
 import { LocationProbe } from './test/location';
 import {
@@ -585,19 +592,83 @@ describe('F8 T038 маршруты профиля без сессии', () => {
   );
 });
 
+// Смена сессии в одной вкладке: F15 T031, F14 T049. Данные вымышленные (C14).
+const SECOND_USER: Me = makeMe({
+  user: { id: '00000000-0000-4000-8000-000000000b01', email: 'boris@example.test' },
+  profile: {
+    id: '00000000-0000-4000-8000-000000000b02',
+    displayName: 'Борис',
+    language: 'ru',
+  },
+  family: { id: '00000000-0000-4000-8000-000000000b03', name: 'Примеровы' },
+  role: 'member',
+});
+
+// Сервер с одной сессией: B-2 её завершает, B-1 открывает сессию второго пользователя.
+function renderSession(
+  route: string,
+  reminders: (session: Me) => Response | Promise<Response>,
+  feed: (session: Me) => Response | Promise<Response> = () => jsonResponse(200, feedResponse()),
+) {
+  const server: { session: Me | null } = { session: MANAGER };
+  const unauthenticated = () => errorResponse(401, 'UNAUTHENTICATED');
+  const result = renderWithProviders(
+    <>
+      <AppRoutes />
+      <LocationProbe />
+    </>,
+    {
+      route,
+      handlers: {
+        'GET /api/me': () =>
+          server.session ? jsonResponse(200, server.session) : unauthenticated(),
+        'POST /api/auth/sign-out': () => {
+          server.session = null;
+          return jsonResponse(200, { success: true });
+        },
+        'POST /api/auth/sign-in/email': () => {
+          server.session = SECOND_USER;
+          return jsonResponse(200, {
+            redirect: false,
+            token: 'test-session-token',
+            user: { id: SECOND_USER.user.id, email: SECOND_USER.user.email, name: 'Борис' },
+          });
+        },
+        [CHILDREN_ROUTE]: childrenHandler(),
+        'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+        'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+        [REMINDERS_ROUTE]: () => (server.session ? reminders(server.session) : unauthenticated()),
+        ...feedHandlers(() => (server.session ? feed(server.session) : unauthenticated())),
+      },
+    },
+  );
+  return { ...result, server };
+}
+
+async function signOut() {
+  fireEvent.click(await screen.findByRole('button', { name: text('ru', 'nav.signOut') }));
+  await findLogin();
+}
+
+async function signInAsSecondUser() {
+  fireEvent.change(screen.getByLabelText(text('ru', 'login.email')), {
+    target: { value: SECOND_USER.user.email },
+  });
+  fireEvent.change(screen.getByLabelText(text('ru', 'login.password')), {
+    target: { value: 'abcdefghij' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: text('ru', 'login.submit') }));
+  await screen.findByRole('heading', { level: 1, name: text('ru', 'family.title') });
+}
+
+async function findLogin() {
+  await screen.findByRole('heading', { level: 1, name: text('ru', 'login.title') });
+  expect(currentPath()).toBe('/login');
+}
+
 // F15 T031 · смена пользователя в той же вкладке и отказ `401` (specs/008-event-reminders/spec.md
 // US2.8, FR-032; research.md, R-9, R-13, S-4; N-SEC-02). Данные вымышленные (C14).
 describe('F15 T031 напоминания и смена сессии', () => {
-  const SECOND_USER: Me = makeMe({
-    user: { id: '00000000-0000-4000-8000-000000000b01', email: 'boris@example.test' },
-    profile: {
-      id: '00000000-0000-4000-8000-000000000b02',
-      displayName: 'Борис',
-      language: 'ru',
-    },
-    family: { id: '00000000-0000-4000-8000-000000000b03', name: 'Примеровы' },
-    role: 'member',
-  });
   const FIRST_REMINDERS = [
     makeReminder({
       eventId: '00000000-0000-4000-8000-000000000b11',
@@ -630,63 +701,6 @@ describe('F15 T031 напоминания и смена сессии', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
-  // Сервер с одной сессией: B-2 её завершает, B-1 открывает сессию второго пользователя.
-  function renderSession(route: string, reminders: (session: Me) => Response | Promise<Response>) {
-    const server: { session: Me | null } = { session: MANAGER };
-    const unauthenticated = () => errorResponse(401, 'UNAUTHENTICATED');
-    const result = renderWithProviders(
-      <>
-        <AppRoutes />
-        <LocationProbe />
-      </>,
-      {
-        route,
-        handlers: {
-          'GET /api/me': () =>
-            server.session ? jsonResponse(200, server.session) : unauthenticated(),
-          'POST /api/auth/sign-out': () => {
-            server.session = null;
-            return jsonResponse(200, { success: true });
-          },
-          'POST /api/auth/sign-in/email': () => {
-            server.session = SECOND_USER;
-            return jsonResponse(200, {
-              redirect: false,
-              token: 'test-session-token',
-              user: { id: SECOND_USER.user.id, email: SECOND_USER.user.email, name: 'Борис' },
-            });
-          },
-          [CHILDREN_ROUTE]: childrenHandler(),
-          'GET /api/family/members': () => jsonResponse(200, { members: [] }),
-          'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
-          [REMINDERS_ROUTE]: () => (server.session ? reminders(server.session) : unauthenticated()),
-        },
-      },
-    );
-    return { ...result, server };
-  }
-
-  async function signOut() {
-    fireEvent.click(await screen.findByRole('button', { name: text('ru', 'nav.signOut') }));
-    await findLogin();
-  }
-
-  async function signInAsSecondUser() {
-    fireEvent.change(screen.getByLabelText(text('ru', 'login.email')), {
-      target: { value: SECOND_USER.user.email },
-    });
-    fireEvent.change(screen.getByLabelText(text('ru', 'login.password')), {
-      target: { value: 'abcdefghij' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: text('ru', 'login.submit') }));
-    await screen.findByRole('heading', { level: 1, name: text('ru', 'family.title') });
-  }
-
-  async function findLogin() {
-    await screen.findByRole('heading', { level: 1, name: text('ru', 'login.title') });
-    expect(currentPath()).toBe('/login');
-  }
 
   function expectNoFirstReminders() {
     const content = document.body.textContent;
@@ -800,5 +814,120 @@ describe('F15 T031 напоминания и смена сессии', () => {
     expect(sent).toBeGreaterThanOrEqual(2);
     await settle(100);
     expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(sent);
+  });
+});
+
+// F14 T049 · лента и смена сессии (US2.2; specs/009-updates-feed/spec.md FR-015, N-SEC-02;
+// research.md, R-14: «Очистка кэша при смене сессии и глобальный `401` действуют без правки»).
+describe('F14 T049 лента и смена сессии', () => {
+  const FIRST_FEED = feedResponse([makeAddedEntry(), makeUpdatedEntry()], {
+    nextCursor: 'cursor-1',
+  });
+  const FIRST_TEXTS = ['Атлас мира', 'Книги', 'Галина', 'Настольная игра', 'На Новый год'];
+  const SECOND_ENTRY = makeRemovedEntry();
+
+  // Выход переключает язык на язык браузера (FR-029 F1).
+  beforeEach(async () => {
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['ru-RU', 'ru']);
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function renderFeedSession(feed: (session: Me) => Response | Promise<Response>) {
+    return renderSession('/feed', () => jsonResponse(200, remindersResponse()), feed);
+  }
+
+  function expectNoFirstFeed() {
+    const content = document.body.textContent;
+    expect(FIRST_TEXTS.filter((value) => content.includes(value))).toEqual([]);
+  }
+
+  async function openFeed() {
+    fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.feed') }));
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'feed.title') });
+  }
+
+  function feedRequests(fetchMock: FetchMock) {
+    return requestsTo(fetchMock, 'GET', FEED_PATH);
+  }
+
+  it('F14 T049 US2.2, FR-015, N-SEC-02: выход и вход другого пользователя в той же вкладке — прежней ленты нет и до ответа его FD-1', async () => {
+    const second = deferredResponse();
+    const { fetchMock, queryClient } = renderFeedSession((session) =>
+      session === MANAGER ? jsonResponse(200, FIRST_FEED) : second.promise,
+    );
+    await screen.findByRole('link', { name: 'Книги' });
+
+    await signOut();
+    expectNoFirstFeed();
+    expect(queryClient.getQueryData(['feed', 'list'])).toBeUndefined();
+    await signInAsSecondUser();
+    await openFeed();
+    await settle();
+    expectNoFirstFeed();
+    expect(feedRequests(fetchMock)).toHaveLength(2);
+
+    second.resolve(jsonResponse(200, feedResponse([SECOND_ENTRY])));
+    await screen.findByRole('link', { name: 'Для дачи' });
+    expectNoFirstFeed();
+  });
+
+  it('F14 T049 US2.2, FR-015, N-SEC-02: ответ FD-1, начатый до выхода, пришёл в открытую ленту другого пользователя — прежних записей нет, показан ответ его FD-1', async () => {
+    const first = deferredResponse();
+    const second = deferredResponse();
+    const { fetchMock } = renderFeedSession((session) =>
+      session === MANAGER ? first.promise : second.promise,
+    );
+    await waitFor(() => {
+      expect(feedRequests(fetchMock)).toHaveLength(1);
+    });
+
+    await signOut();
+    await signInAsSecondUser();
+    await openFeed();
+    await settle();
+    first.resolve(jsonResponse(200, FIRST_FEED));
+    await settle();
+    expectNoFirstFeed();
+    expect(feedRequests(fetchMock)).toHaveLength(2);
+
+    second.resolve(jsonResponse(200, feedResponse([SECOND_ENTRY])));
+    await screen.findByRole('link', { name: 'Для дачи' });
+    expectNoFirstFeed();
+  });
+
+  it('F14 T049 US2.2, FR-015: 401 первой страницы FD-1 — переход на /login, запрос не повторяется', async () => {
+    const { fetchMock, server } = renderFeedSession(() => {
+      server.session = null;
+      return errorResponse(401, 'UNAUTHENTICATED');
+    });
+
+    await findLogin();
+    await settle(50);
+    expect(currentPath()).toBe('/login');
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(feedRequests(fetchMock)).toHaveLength(1);
+  });
+
+  it('F14 T049 US2.2, FR-015, N-SEC-02: 401 следующей страницы FD-1 — /login, загруженных записей нет ни на экране, ни в кэше', async () => {
+    let expired = false;
+    const { queryClient, server } = renderFeedSession(() => {
+      if (!expired) return jsonResponse(200, FIRST_FEED);
+      server.session = null;
+      return errorResponse(401, 'UNAUTHENTICATED');
+    });
+    await screen.findByRole('link', { name: 'Книги' });
+
+    expired = true;
+    fireEvent.click(screen.getByRole('button', { name: text('ru', 'feed.loadMore') }));
+
+    await findLogin();
+    await settle(50);
+    expect(currentPath()).toBe('/login');
+    expectNoFirstFeed();
+    expect(queryClient.getQueryData(['feed', 'list'])).toBeUndefined();
   });
 });

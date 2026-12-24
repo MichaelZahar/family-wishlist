@@ -234,6 +234,45 @@ describe('WishEditPage', () => {
     expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
+  // F14 T050 (specs/009-updates-feed/spec.md FR-044; contracts/api.md, «Страницы web»).
+  it.each(['ru', 'en'] as const)(
+    'F14 T050 FR-044: 429 на W-4 — errors.rateLimited в role="alert", введённое в форме, перехода нет; повтор сохраняет (%s)',
+    async (language) => {
+      let limited = true;
+      const { fetchMock, queryClient } = renderEdit(WISH_ID, {
+        get: () => jsonResponse(200, WISH),
+        put: () => (limited ? errorResponse(429, 'RATE_LIMITED') : jsonResponse(200, UPDATED)),
+      });
+      await findFilledForm();
+      await act(() => i18n.changeLanguage(language));
+      const field = (key: string) =>
+        screen.getByLabelText<HTMLInputElement>(text(language, `wishes.form.${key}`));
+      const submit = () => {
+        fireEvent.click(screen.getByRole('button', { name: text(language, 'wishes.form.save') }));
+      };
+
+      fireEvent.change(field('title'), { target: { value: 'Наушники беспроводные' } });
+      fireEvent.change(field('description'), { target: { value: 'С чехлом' } });
+      submit();
+
+      await findAlert(text(language, 'errors.rateLimited'));
+      expect(field('title').value).toBe('Наушники беспроводные');
+      expect(field('description').value).toBe('С чехлом');
+      expect(field('url').value).toBe(WISH.url);
+      expect(screen.queryByText(WISH_PAGE)).toBeNull();
+      expect(requestsTo(fetchMock, 'PUT', WISH_PATH)).toHaveLength(1);
+      expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
+
+      limited = false;
+      submit();
+      expect(await screen.findByText(WISH_PAGE)).toBeDefined();
+      expect(jsonBody(requestsTo(fetchMock, 'PUT', WISH_PATH)[1])).toMatchObject({
+        title: 'Наушники беспроводные',
+        description: 'С чехлом',
+      });
+    },
+  );
+
   it('T037, AC-7, AC-8, FR-029: 404 на W-3 — текст errors.notFound и ссылка на пул, формы нет', async () => {
     const { fetchMock } = renderEdit(FOREIGN_ID, {
       get: () => errorResponse(404, 'NOT_FOUND'),
