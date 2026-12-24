@@ -241,7 +241,7 @@ US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после 
 - [x] T070 Выполнить `/verify-spec` по `specs/008-event-reminders/spec.md` (гейт 2): каждый FR и SC подтверждён тестом
 - [x] T071 Повторить C1 и C1a после правок ревью, если код менялся после T063 и T064
 - [x] T072 Записать F15 в `docs/process-log.md`; сменить Status на `Implemented` в `specs/008-event-reminders/spec.md`; передать F6 проверку AC-15 с бронью
-- [ ] T073 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); в описании — RK-1…RK-6 (P-5). Push и PR — только с согласия человека; merge — после зелёного CI
+- [x] T073 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); в описании — RK-1…RK-6 (P-5). Push и PR — только с согласия человека; merge — после зелёного CI
 - [x] T074 Написать тесты web на повторный RM-1 (P-1, R-9): после CH-3, CH-4, CH-5, E-12 другого участника и `404` SH-2 запрос уходит, счётчик и имя владельца обновлены; после удаления себя (E-12) запроса нет. Тесты падают
 - [x] T075 Добавить инвалидацию `remindersQueryKey` (P-1, R-9): `useDeleteChildProfile`, `useRenameChildProfile`, `useChangeChildManager` в `apps/web/src/api/children.ts`; `useRemoveMember`, кроме удаления себя, в `apps/web/src/api/family.ts`; эффект `404` в `apps/web/src/pages/SharedWishlistPage.tsx`. Тесты T074 зелёные; T073 — после T075
 
