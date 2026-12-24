@@ -5,7 +5,7 @@
 ## Подготовка
 
 1. F8 и F15 смержены, ветка перебазирована на `main`, миграции применены (P-28).
-2. `pnpm install`, `pnpm db:up`, `pnpm db:migrate`.
+2. `pnpm install`, `pnpm db:migrate`; `pnpm db:up` — только если контейнер Postgres не запущен (P-38).
 3. Порты worktree свободны: `API_PORT=3030`, `WEB_PORT=5203` (P-19).
 4. `pnpm dev`. Семья: владелец А, получатели Б и В, admin; у Б — два браузера.
 5. Сдвиг времени — SQL в БД этого worktree: `UPDATE feed_entry SET created_at = created_at - interval '25 hours', occurred_at = occurred_at - interval '25 hours';`. Обозначение ниже — «+25 ч».

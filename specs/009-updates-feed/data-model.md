@@ -121,4 +121,4 @@ FK `(recipient_profile_id, family_id)` → `profile (id, family_id)`, `CASCADE` 
 1. `UNIQUE` на `wish` и `wishlist_share`.
 2. `feed_entry`, `feed_mark`, индексы; `INSERT INTO feed_mark` всем взрослым профилям с `now()` (R-12).
 
-Только добавление. Номера — после merge F8 и F15 и rebase (P-17, P-28).
+Только добавление. Номера — следующие после `0010_lively_hemingway` F15; перед PR сверяются с `origin/main` (P-17, P-28).
