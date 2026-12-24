@@ -40,6 +40,7 @@ import {
   type FetchHandlers,
 } from '../test/render';
 import { InvitationsPage } from './InvitationsPage';
+import { REMINDERS_ROUTE, remindersHandler } from '../test/reminders';
 import { Layout } from './Layout';
 
 // T050 · User Story 3 F1: E-6 `GET /api/invitations`, E-7 `POST /api/invitations`,
@@ -197,6 +198,8 @@ function deletePath(invitation: InvitationHistoryItem): string {
 function makeServer(initial: readonly InvitationHistoryItem[], overrides: FetchHandlers = {}) {
   const state = { invitations: [...initial] };
   const handlers: FetchHandlers = {
+    // F15 T018 (R-12): каркас запрашивает RM-1.
+    [REMINDERS_ROUTE]: remindersHandler(),
     [LIST_ROUTE]: () =>
       jsonResponse(
         200,

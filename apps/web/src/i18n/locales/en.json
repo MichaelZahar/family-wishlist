@@ -324,6 +324,20 @@
       "hideDescription": "Hide description"
     }
   },
+  "reminders": {
+    "title": "Reminders",
+    "today": "today",
+    "daysLeft_one": "in {{count}} day",
+    "daysLeft_few": "in {{count}} days",
+    "daysLeft_many": "in {{count}} days",
+    "daysLeft_other": "in {{count}} days",
+    "count_one": "{{count}} reminder",
+    "count_few": "{{count}} reminders",
+    "count_many": "{{count}} reminders",
+    "count_other": "{{count}} reminders",
+    "hide": "Hide",
+    "hideLabel": "Hide: {{title}}"
+  },
   "events": {
     "list": {
       "title": "Events",

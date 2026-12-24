@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { authClient } from '../api/auth-client';
+import { useReminders } from '../api/reminders';
 import { endSession } from '../auth/session-cache';
 import { useMe } from '../auth/use-me';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
@@ -21,6 +22,10 @@ export function Layout() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useMe();
+  // F15 (specs/008-event-reminders/research.md, R-9): без сессии RM-1 не уходит; при ошибке, в том
+  // числе повторного запроса, счётчика нет.
+  const reminders = useReminders({ enabled: Boolean(me) });
+  const reminderCount = me && reminders.isSuccess ? reminders.data.reminders.length : 0;
   const location = useLocation();
   // F8 (specs/007-child-profiles/research.md, R-11; FR-010): «Пул», «Вишлисты», «События» — в
   // выбранный профиль адреса; остальные пункты — без префикса. Адрес чужого профиля `ProfileRoute`
@@ -73,7 +78,22 @@ export function Layout() {
           {/* Вишлисты — сразу после пула (specs/003-wishlists/contracts/api.md, «Страницы web»). */}
           <Link to={profilePath(profileId, '/wishlists')}>{t('nav.wishlists')}</Link>
           {/* «Открытые мне» — после «Мои вишлисты» (specs/006-wishlist-access/contracts/api.md). */}
-          <Link to="/shared">{t('nav.shared')}</Link>
+          <Link to="/shared">
+            {t('nav.shared')}
+            {/* F15 R-11: доступное имя — «Открытые мне, 2 напоминания» (FR-035). Запятая — отдельно:
+                перед элементом с `position: absolute` браузер добавляет в имя пробел. */}
+            {reminderCount > 0 && (
+              <>
+                <span className="nav-count-separator">,</span>{' '}
+                <span aria-hidden="true" className="nav-count">
+                  {reminderCount}
+                </span>
+                <span className="visually-hidden">
+                  {t('reminders.count', { count: reminderCount })}
+                </span>
+              </>
+            )}
+          </Link>
           <Link to={profilePath(profileId, '/events')}>{t('nav.events')}</Link>
           {/* Приглашениями управляет только admin (`docs/permissions.md`, «Семья»). */}
           {me?.role === 'admin' && <Link to="/invitations">{t('nav.invitations')}</Link>}

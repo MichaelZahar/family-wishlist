@@ -2586,3 +2586,155 @@ describe('F8 T067 CH-1…CH-5 и W-1, W-2, L-12, L-14 с X-Profile-Id ребён
     },
   );
 });
+
+// F15 T015 (specs/008-event-reminders/tasks.md T015; research.md R-10; N-PRV-03, C14). RM-1: в журнале —
+// метод, URL с `today` и код; имён, названий события и вишлиста, email и cookie нет. Уникальные
+// фиктивные значения ищутся в выводе логгера приложения на уровне `trace` и в `console.*`.
+const REMINDER_OWNER_EMAIL = 'leak-f15-owner@example.test';
+const REMINDER_RECIPIENT_EMAIL = 'leak-f15-recipient@example.test';
+const REMINDER_OWNER_NAME = 'leak-f15-owner-name';
+const REMINDER_RECIPIENT_NAME = 'leak-f15-recipient-name';
+const REMINDER_FAMILY_NAME = 'leak-f15-family-name';
+const REMINDER_EVENT_TITLE = 'leak-f15-event-title';
+const REMINDER_WISHLIST_TITLE = 'leak-f15-wishlist-title';
+const REMINDER_BOGUS_SESSION_TOKEN = 'leak-f15-bogus-session-token-000000';
+
+describe('F15 T015 RM-1 GET /api/reminders: в логах нет имён, названий, email и cookie (R-10, N-PRV-03, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function getReminders(query: string, cookie?: string) {
+    return ctx.app.inject({
+      method: 'GET',
+      url: `/api/reminders${query}`,
+      headers: cookie ? { cookie } : {},
+      remoteAddress: nextIp(),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it('F15 T015 R-10, N-PRV-03, C14: RM-1 с напоминанием и без, отказы 400, 401 — в логах и console нет имён, названий события и вишлиста, email, значений cookie и токенов сессии', async () => {
+    const { family, admin: owner } = await createFamily(ctx, {
+      familyName: REMINDER_FAMILY_NAME,
+      admin: { email: REMINDER_OWNER_EMAIL, displayName: REMINDER_OWNER_NAME },
+    });
+    const recipient = await addMember(ctx, family, {
+      email: REMINDER_RECIPIENT_EMAIL,
+      displayName: REMINDER_RECIPIENT_NAME,
+    });
+    const event = await createEvent(ctx, {
+      family,
+      profileId: owner.profileId,
+      title: REMINDER_EVENT_TITLE,
+      date: '2027-02-28',
+      yearly: false,
+    });
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: owner.profileId,
+      eventId: event.id,
+      title: REMINDER_WISHLIST_TITLE,
+    });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
+    const cookie = await sessionCookie(ctx, recipient);
+    const cookieName = cookie.slice(0, cookie.indexOf('='));
+    const bogusCookie = `${cookieName}=${REMINDER_BOGUS_SESSION_TOKEN}.leak-f15-bogus-signature`;
+
+    const due = await getReminders('?today=2027-02-14', cookie);
+    expect(due.statusCode).toBe(200);
+    // Значения действительно прошли через роут: без этого их отсутствие в логе ничего не доказывает.
+    for (const value of [REMINDER_EVENT_TITLE, REMINDER_WISHLIST_TITLE, REMINDER_OWNER_NAME]) {
+      expect(due.body).toContain(value);
+    }
+    expect((await getReminders('?today=2027-01-01', cookie)).statusCode).toBe(200);
+    expect((await getReminders('', cookie)).statusCode).toBe(400);
+    expect((await getReminders('?today=2027-02-14')).statusCode).toBe(401);
+    expect((await getReminders('?today=2027-02-14', bogusCookie)).statusCode).toBe(401);
+
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expect(sessionRows.length).toBeGreaterThanOrEqual(1);
+
+    // Каждый запрос дошёл до логгера.
+    const lines = loggedLines();
+    expect(
+      lines.filter((line) => line.req !== undefined).map((l) => `${l.req?.method} ${l.req?.url}`),
+    ).toEqual([
+      'GET /api/reminders?today=2027-02-14',
+      'GET /api/reminders?today=2027-01-01',
+      'GET /api/reminders',
+      'GET /api/reminders?today=2027-02-14',
+      'GET /api/reminders?today=2027-02-14',
+    ]);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(5);
+
+    expectNoSecrets({
+      email: [REMINDER_OWNER_EMAIL, REMINDER_RECIPIENT_EMAIL],
+      имя: [REMINDER_OWNER_NAME, REMINDER_RECIPIENT_NAME, REMINDER_FAMILY_NAME],
+      'название события': [REMINDER_EVENT_TITLE],
+      'название вишлиста': [REMINDER_WISHLIST_TITLE],
+      'cookie сессии': cookieForms(cookie),
+      'поддельная cookie': [REMINDER_BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+});

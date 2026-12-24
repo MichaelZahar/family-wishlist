@@ -20,7 +20,13 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
-import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandler,
+} from '../test/render';
+import { makeReminder, REMINDERS_ROUTE, remindersHandler } from '../test/reminders';
 import { SharedListPage } from './SharedListPage';
 
 // F5 T023 · User Story 1 (сценарии 2, 5, 6), страница «Открытые мне» `/shared`: SH-1
@@ -69,7 +75,10 @@ function TestRoutes() {
 function renderList(list: SharedWishlistsResponse) {
   return renderWithProviders(<TestRoutes />, {
     route: '/shared',
-    handlers: { [`GET ${LIST_PATH}`]: () => jsonResponse(200, list) },
+    handlers: {
+      [`GET ${LIST_PATH}`]: () => jsonResponse(200, list),
+      [REMINDERS_ROUTE]: remindersHandler(),
+    },
   });
 }
 
@@ -221,7 +230,10 @@ describe('SharedListPage F5 T065: следующие страницы (FR-036)',
   function renderPaged(...responses: (() => Response | Promise<Response>)[]) {
     return renderWithProviders(<TestRoutes />, {
       route: '/shared',
-      handlers: { [`GET ${LIST_PATH}`]: respondInOrder(...responses) },
+      handlers: {
+        [`GET ${LIST_PATH}`]: respondInOrder(...responses),
+        [REMINDERS_ROUTE]: remindersHandler(),
+      },
     });
   }
 
@@ -345,4 +357,79 @@ describe('SharedListPage F5 T065: следующие страницы (FR-036)',
       },
     );
   }
+});
+
+// F15 T017 · блок напоминаний на «Открытые мне» (specs/008-event-reminders/contracts/api.md,
+// «Страницы web»; research.md, R-9; spec.md US1.2, US1.6, FR-012, FR-016). Содержание блока —
+// `components/RemindersBlock.test.tsx`. Данные вымышленные (C14).
+describe('SharedListPage F15 T017: напоминания', () => {
+  const REMINDERS_TITLE = 'Напоминания';
+  const REMINDER = makeReminder({ wishlists: [{ id: THIRD_ID, title: 'Подарки к празднику' }] });
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderShared(
+    reminders: FetchHandler,
+    list: FetchHandler = () => jsonResponse(200, LIST),
+  ) {
+    return renderWithProviders(<TestRoutes />, {
+      route: '/shared',
+      handlers: { [`GET ${LIST_PATH}`]: list, [REMINDERS_ROUTE]: reminders },
+    });
+  }
+
+  function findReminders(): Promise<HTMLElement> {
+    return screen.findByRole('heading', { level: 2, name: REMINDERS_TITLE });
+  }
+
+  function expectBefore(first: Element, second: Element) {
+    expect(
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'порядок элементов страницы',
+    ).toBeTruthy();
+  }
+
+  it('F15 T017 US1.2, FR-016: блок — между h1 и списком вишлистов', async () => {
+    renderShared(remindersHandler(REMINDER));
+
+    const heading = await findReminders();
+    const block = heading.closest('section');
+    if (!block) throw new Error('Заголовок напоминаний не в <section>');
+    const listLink = await screen.findByRole('link', { name: 'На Новый год' });
+    expect(block.contains(listLink)).toBe(false);
+    expectBefore(screen.getByRole('heading', { level: 1 }), block);
+    expectBefore(block, listLink);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+  it('F15 T017 US1.2, FR-012: ссылка напоминания открывает вишлист', async () => {
+    renderShared(remindersHandler(REMINDER));
+
+    fireEvent.click(await screen.findByRole('link', { name: 'Подарки к празднику' }));
+
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+  });
+
+  it('F15 T017 R-9: ошибка RM-1 — role="alert", блока нет, список вишлистов работает', async () => {
+    renderShared(() => errorResponse(500, 'INTERNAL_ERROR'));
+
+    await findAlert(text('ru', 'errors.generic'));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('heading', { name: REMINDERS_TITLE })).toBeNull();
+    fireEvent.click(await screen.findByRole('link', { name: 'На день рождения' }));
+    expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+  });
+
+  it('F15 T017 FR-016: список ещё загружается или ответил ошибкой — напоминания показаны', async () => {
+    const pending = deferredResponse();
+    renderShared(remindersHandler(REMINDER), () => pending.promise);
+
+    await findReminders();
+    pending.resolve(errorResponse(500, 'INTERNAL_ERROR'));
+
+    await findAlert(text('ru', 'errors.generic'));
+    expect(await findReminders()).toBeDefined();
+  });
 });

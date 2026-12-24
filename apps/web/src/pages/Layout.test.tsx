@@ -1,7 +1,8 @@
 import { APP_INFO, type Me, type Member } from '@family-wishlist/shared';
+import { focusManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppRoutes } from '../App';
 import { RequireAuth } from '../auth/RequireAuth';
@@ -14,6 +15,8 @@ import {
   makeMe,
   renderWithProviders,
   translation,
+  type FetchHandler,
+  type FetchHandlers,
   type FetchMock,
 } from '../test/render';
 import { LocationProbe } from '../test/location';
@@ -23,6 +26,7 @@ import {
   CHILDREN_ROUTE,
   childrenHandler,
   currentPath,
+  expectNoProfileHeaderOutsideScope,
   expectNoProfileLabel,
   expectProfileHeader,
   findProfileLabel,
@@ -31,6 +35,15 @@ import {
   requestCount,
   SECOND_CHILD,
 } from '../test/profiles';
+import {
+  makeReminder,
+  makeReminders,
+  refocusWindow,
+  REMINDERS_PATH,
+  REMINDERS_ROUTE,
+  remindersHandler,
+  settle,
+} from '../test/reminders';
 import { FamilyPage } from './FamilyPage';
 import { Layout } from './Layout';
 
@@ -78,6 +91,8 @@ function renderLayout(signOut: () => Response | Promise<Response>, me: Me = ME) 
   const result = renderWithProviders(<TestRoutes />, {
     route: '/',
     handlers: {
+      // F15 T018 (R-12): каркас запрашивает RM-1.
+      [REMINDERS_ROUTE]: remindersHandler(),
       'GET /api/me': () =>
         signedOut ? errorResponse(401, 'UNAUTHENTICATED') : jsonResponse(200, me),
       [SIGN_OUT_ROUTE]: async () => {
@@ -457,6 +472,7 @@ describe('Layout: смена своей роли (F7 US2)', () => {
         'GET /api/family/members': () => jsonResponse(200, { members }),
         // F8 T024 (P-21): блок «Детские профили» FamilyPage запрашивает CH-1.
         'GET /api/family/children': () => jsonResponse(200, { children: [] }),
+        [REMINDERS_ROUTE]: remindersHandler(),
         [`PUT /api/family/members/${SELF.profileId}/role`]: (init) => {
           const { role } = JSON.parse(init?.body as string) as { role: Member['role'] };
           me = { ...me, role: 'member' };
@@ -525,6 +541,7 @@ describe('F8 T032 Layout: выбранный профиль', () => {
   const EMPTY_PAGE = { wishes: [], nextCursor: null };
   const handlers = {
     [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
+    [REMINDERS_ROUTE]: remindersHandler(),
     'GET /api/wishes': () => jsonResponse(200, EMPTY_PAGE),
     'GET /api/wishlists': () => jsonResponse(200, { wishlists: [] }),
     'GET /api/events': () => jsonResponse(200, { events: [] }),
@@ -756,5 +773,226 @@ describe('F8 T032 Layout: выбранный профиль', () => {
     await findSwitcher('en');
     await findProfileLabel(text('en', 'profiles.label'), CHILD.displayName);
     expect(navigation('en')).toBeDefined();
+  });
+});
+
+// F15 T018 · счётчик напоминаний у «Открытые мне» (specs/008-event-reminders/contracts/api.md,
+// «Страницы web»; research.md, R-9, R-11, R-12; spec.md US1.1, US1.5, FR-017, FR-035, SC-006).
+// Разметка: внутри ссылки число — `aria-hidden`, рядом скрытый визуально текст; доступное имя —
+// «Открытые мне, 2 напоминания». Данные вымышленные (C14).
+describe('F15 T018 Layout: счётчик напоминаний', () => {
+  const NAMES: Record<Language, string> = { ru: 'Открытые мне', en: text('en', 'nav.shared') };
+  const PAGE_HANDLERS: FetchHandlers = {
+    [CHILDREN_ROUTE]: childrenHandler(CHILD),
+    'GET /api/wishes': () => jsonResponse(200, { wishes: [], nextCursor: null }),
+    'GET /api/wishlists': () => jsonResponse(200, { wishlists: [] }),
+    'GET /api/events': () => jsonResponse(200, { events: [] }),
+    'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+    'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+  });
+
+  function renderApp(route: string, reminders: FetchHandler, me: Me = MANAGER) {
+    return renderWithProviders(
+      <>
+        <AppRoutes />
+        <LocationProbe />
+      </>,
+      { route, me, handlers: { ...PAGE_HANDLERS, [REMINDERS_ROUTE]: reminders } },
+    );
+  }
+
+  function reminderRequests(fetchMock: FetchMock): number {
+    return requestCount(fetchMock, 'GET', REMINDERS_PATH);
+  }
+
+  // Ссылка по точному доступному имени; видимое число — отдельный элемент `aria-hidden`.
+  async function expectCounter(name: string, count: number) {
+    const link = await screen.findByRole('link', { name });
+    expect(link.getAttribute('href')).toBe('/shared');
+    const hidden = [...link.querySelectorAll('[aria-hidden="true"]')];
+    expect(hidden.map((element) => element.textContent.trim())).toEqual([String(count)]);
+  }
+
+  // Счётчика нет: доступное имя и весь текст ссылки — только `nav.shared`.
+  function expectNoCounter() {
+    const link = screen.getByRole('link', { name: NAMES.ru });
+    expect(link.textContent.trim()).toBe(NAMES.ru);
+  }
+
+  it.each<[Language, number, string]>([
+    ['ru', 1, '1 напоминание'],
+    ['ru', 2, '2 напоминания'],
+    ['ru', 5, '5 напоминаний'],
+    ['en', 1, '1 reminder'],
+    ['en', 2, '2 reminders'],
+  ])(
+    'F15 T018 US1.1, FR-017, FR-035: доступное имя ссылки (%s, %i) — «…, %s»',
+    async (language, count, counter) => {
+      await i18n.changeLanguage(language);
+      renderApp('/wishes', remindersHandler(...makeReminders(count)), {
+        ...MANAGER,
+        profile: { ...MANAGER.profile, language },
+      });
+
+      await expectCounter(`${NAMES[language]}, ${counter}`, count);
+    },
+  );
+
+  it('F15 T018 SC-006: три вишлиста одного события — счётчик 1', async () => {
+    const wishlists = makeReminders(3).flatMap((reminder) => reminder.wishlists);
+    renderApp('/wishes', remindersHandler(makeReminder({ wishlists })));
+
+    await expectCounter('Открытые мне, 1 напоминание', 1);
+  });
+
+  // Ответ обработан — счётчика нет; следующий ответ с напоминаниями — счётчик есть.
+  it.each<[string, 'success' | 'error', FetchHandler]>([
+    ['0 напоминаний', 'success', remindersHandler()],
+    ['ошибка RM-1', 'error', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])(
+    'F15 T018 US1.5, FR-017, R-9: %s — имя ссылки прежнее, счётчика и сообщения нет',
+    async (_title, status, first) => {
+      let handler = first;
+      const { queryClient } = renderApp('/wishes', (init) => handler(init));
+
+      await waitFor(() => {
+        expect(queryClient.getQueryState(['reminders'])?.status).toBe(status);
+      });
+      await settle();
+      expectNoCounter();
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      handler = remindersHandler(...makeReminders(2));
+      refocusWindow();
+      await expectCounter('Открытые мне, 2 напоминания', 2);
+    },
+  );
+
+  it('F15 T018 R-9: первый RM-1 успешен, повторный — ошибка при данных в кэше: счётчика и сообщения нет; следующий успешный возвращает счётчик', async () => {
+    let handler: FetchHandler = remindersHandler(...makeReminders(2));
+    const { queryClient } = renderApp('/wishes', (init) => handler(init));
+    await expectCounter('Открытые мне, 2 напоминания', 2);
+
+    handler = () => errorResponse(500, 'INTERNAL_ERROR');
+    refocusWindow();
+    await waitFor(() => {
+      expect(queryClient.getQueryState(['reminders'])?.status).toBe('error');
+    });
+    await settle();
+    expect(queryClient.getQueryData(['reminders'])).toBeDefined();
+    expectNoCounter();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    handler = remindersHandler(...makeReminders(2));
+    refocusWindow();
+    await expectCounter('Открытые мне, 2 напоминания', 2);
+  });
+
+  it('F15 T018 FR-017: напоминаний не стало — счётчик исчезает', async () => {
+    let handler = remindersHandler(...makeReminders(2));
+    renderApp('/wishes', (init) => handler(init));
+    await expectCounter('Открытые мне, 2 напоминания', 2);
+
+    handler = remindersHandler();
+    refocusWindow();
+
+    await waitFor(expectNoCounter);
+  });
+
+  it.each([
+    '/',
+    '/wishes',
+    '/wishlists',
+    '/events',
+    '/settings',
+    '/shared',
+    `/profiles/${CHILD.id}/wishes`,
+  ])('F15 T018 US1.1, FR-017: счётчик на %s; один запрос RM-1 без X-Profile-Id', async (route) => {
+    const { fetchMock } = renderApp(route, remindersHandler(...makeReminders(2)));
+
+    await expectCounter('Открытые мне, 2 напоминания', 2);
+    await settle();
+    expect(currentPath()).toBe(route);
+    expect(reminderRequests(fetchMock)).toBe(1);
+    expectNoProfileHeaderOutsideScope(fetchMock);
+  });
+
+  it('F15 T018 R-9, SC-006, FR-005: переход между страницами RM-1 не повторяет, открытие /shared — повторяет; счётчик равен числу напоминаний блока', async () => {
+    let handler = remindersHandler(...makeReminders(1));
+    const { fetchMock } = renderApp('/wishes', (init) => handler(init));
+    await expectCounter('Открытые мне, 1 напоминание', 1);
+
+    handler = remindersHandler(...makeReminders(3));
+    fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.events') }));
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'events.list.title') });
+    await settle();
+    expect(reminderRequests(fetchMock)).toBe(1);
+    await expectCounter('Открытые мне, 1 напоминание', 1);
+
+    fireEvent.click(screen.getByRole('link', { name: 'Открытые мне, 1 напоминание' }));
+
+    await expectCounter('Открытые мне, 3 напоминания', 3);
+    expect(reminderRequests(fetchMock)).toBe(2);
+    const block = (await screen.findByRole('heading', { level: 2, name: 'Напоминания' })).closest(
+      'section',
+    );
+    expect(block?.querySelectorAll('a[href^="/shared/"]')).toHaveLength(3);
+  });
+
+  // `Layout` без `RequireAuth`: каркас виден и до ответа E-2.
+  function renderBareLayout(meHandler: FetchHandler) {
+    return renderWithProviders(
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/" element={<p>{HOME}</p>} />
+        </Route>
+      </Routes>,
+      {
+        handlers: {
+          ...PAGE_HANDLERS,
+          'GET /api/me': meHandler,
+          [REMINDERS_ROUTE]: remindersHandler(...makeReminders(2)),
+        },
+      },
+    );
+  }
+
+  it('F15 T018 R-9: пока me не загружен, RM-1 не уходит; после загрузки — один запрос', async () => {
+    const pending = deferredResponse();
+    const { fetchMock } = renderBareLayout(() => pending.promise);
+
+    await settle();
+    expectNoCounter();
+    expect(reminderRequests(fetchMock)).toBe(0);
+
+    pending.resolve(jsonResponse(200, MANAGER));
+    await expectCounter('Открытые мне, 2 напоминания', 2);
+    expect(reminderRequests(fetchMock)).toBe(1);
+  });
+
+  it('F15 T018 R-9, FR-032: без сессии (me = null) RM-1 не уходит; с появлением сессии — уходит', async () => {
+    let me: Me | null = null;
+    const { fetchMock, queryClient } = renderBareLayout(() =>
+      me ? jsonResponse(200, me) : errorResponse(401, 'UNAUTHENTICATED'),
+    );
+
+    await waitFor(() => {
+      expect(queryClient.getQueryData(meQueryKey)).toBeNull();
+    });
+    await settle();
+    expectNoCounter();
+    expect(reminderRequests(fetchMock)).toBe(0);
+
+    me = MANAGER;
+    refocusWindow();
+    await expectCounter('Открытые мне, 2 напоминания', 2);
   });
 });

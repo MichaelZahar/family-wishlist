@@ -324,6 +324,20 @@
       "hideDescription": "Скрыть описание"
     }
   },
+  "reminders": {
+    "title": "Напоминания",
+    "today": "сегодня",
+    "daysLeft_one": "через {{count}} день",
+    "daysLeft_few": "через {{count}} дня",
+    "daysLeft_many": "через {{count}} дней",
+    "daysLeft_other": "через {{count}} дня",
+    "count_one": "{{count}} напоминание",
+    "count_few": "{{count}} напоминания",
+    "count_many": "{{count}} напоминаний",
+    "count_other": "{{count}} напоминания",
+    "hide": "Скрыть",
+    "hideLabel": "Скрыть: {{title}}"
+  },
   "events": {
     "list": {
       "title": "События",
