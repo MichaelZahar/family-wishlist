@@ -10,6 +10,7 @@ import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
+import { FeedPage } from './pages/FeedPage';
 import { GuestWishlistPage } from './pages/GuestWishlistPage';
 import { InvitationsPage } from './pages/InvitationsPage';
 import { InvitePage } from './pages/InvitePage';
@@ -73,6 +74,7 @@ export function AppRoutes() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/shared" element={<SharedListPage />} />
           <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
+          <Route path="/feed" element={<FeedPage />} />
           {profileRoutes}
           {/* F8 (R-11): те же страницы детского профиля под управлением вошедшего. */}
           <Route path="/profiles/:profileId" element={<ProfileRoute />}>

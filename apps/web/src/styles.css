@@ -577,3 +577,8 @@ body {
 .reminder-error {
   flex-basis: 100%;
 }
+
+/* F14: запись ленты — текст, вишлист, владелец, время (specs/009-updates-feed/research.md, R-15). */
+.feed-entry {
+  gap: 0.25rem;
+}

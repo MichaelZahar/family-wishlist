@@ -152,11 +152,11 @@ type FeedViewedInput = { asOf: string };
 | `feed.new`                           | Новое                                                                | New                                                     |
 | `feed.loadMore`                      | Показать ещё                                                         | Show more                                               |
 | `feed.opened`                        | Вам открыли вишлист                                                  | A wishlist was shared with you                          |
-| `feed.addedOne`                      | Добавлено: «{{title}}»                                               | Added: “{{title}}”                                      |
+| `feed.addedOne`                      | Добавлено: «<bdi>{{title}}</bdi>»                                    | Added: “<bdi>{{title}}</bdi>”                           |
 | `feed.added_{one,few,many,other}`    | Добавлено {{count}} желание / желания / желаний / желания            | {{count}} wish / wishes / wishes / wishes added         |
-| `feed.updated`                       | «{{title}}». Изменено: {{fields}}                                    | “{{title}}”. Changed: {{fields}}                        |
-| `feed.removed`                       | Желания «{{title}}» больше нет в вишлисте                            | “{{title}}” is no longer in the wishlist                |
+| `feed.updated`                       | «<bdi>{{title}}</bdi>». Изменено: {{fields}}                         | “<bdi>{{title}}</bdi>”. Changed: {{fields}}             |
+| `feed.removed`                       | Желания «<bdi>{{title}}</bdi>» больше нет в вишлисте                 | “<bdi>{{title}}</bdi>” is no longer in the wishlist     |
 | `feed.field.*` (7)                   | название, описание, ссылка, цена, валюта, картинка, магазин          | title, description, link, price, currency, image, store |
 
-- `{{title}}` выводится в `<bdi>` через `Trans` (FR-043); экранирование не отключается (R-15).
+- Название желания выводится в `<bdi>` через `Trans` (FR-043): тег в строке — место компонента, название рисует он сам (R-15). Экранирование не отключается. В остальных ключах текста пользователя нет: названия вишлистов, имя владельца и названия `wishTitles` выводятся в `<bdi>` вне строк перевода.
 - Набор ключей в локалях одинаков (`i18n/index.test.ts`).

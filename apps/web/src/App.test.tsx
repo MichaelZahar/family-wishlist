@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App, AppRoutes } from './App';
 import i18n from './i18n';
+import { FEED_PATH, feedHandlers } from './test/feed';
 import { allRequests, deferredResponse, requestsTo, text } from './test/page';
 import { LocationProbe } from './test/location';
 import {
@@ -222,6 +223,25 @@ describe('AppRoutes', () => {
     });
 
     await expectPage('shared.list.title');
+  });
+
+  // F14 T028 (FR-001; specs/009-updates-feed/contracts/api.md, «Страницы web»): `/feed` под
+  // `RequireAuth`. Случай с сессией — в том же тесте: без маршрута `/feed` тоже ведёт на `/login`,
+  // через `*` и `/`.
+  it('F14 T028 FR-001, FR-015: /feed с сессией открывает «Обновления»; без сессии ведёт на /login, FD-1 не уходит', async () => {
+    const withSession = renderRoutes({ route: '/feed', me: makeMe(), handlers: feedHandlers() });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Обновления' })).toBeDefined();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    await waitFor(() => {
+      expect(requestsTo(withSession.fetchMock, 'GET', FEED_PATH)).toHaveLength(1);
+    });
+    withSession.unmount();
+
+    const { fetchMock } = renderRoutes({ route: '/feed', me: null, handlers: feedHandlers() });
+    await expectPage('login.title');
+    expect(
+      allRequests(fetchMock).filter((request) => request.url.pathname.startsWith(FEED_PATH)),
+    ).toEqual([]);
   });
 
   it.each([

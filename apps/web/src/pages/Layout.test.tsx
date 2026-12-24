@@ -365,7 +365,7 @@ describe('Layout: навигация F4, события', () => {
   });
 
   it.each(['ru', 'en'] as const)(
-    'F4 T064, T065, F5 T022, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.shared, nav.events на /events (%s)',
+    'F4 T064, T065, F5 T022, F14 T029, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.shared, nav.feed, nav.events на /events (%s)',
     async (language) => {
       await i18n.changeLanguage(language);
       renderLayout(signOutSuccess, { ...ME, profile: { ...ME.profile, language } });
@@ -374,13 +374,16 @@ describe('Layout: навигация F4, события', () => {
       const links = within(nav).getAllByRole('link');
       // F5 T022: «Открытые мне» (`/shared`) — между «Мои вишлисты» и «События»
       // (specs/006-wishlist-access/contracts/api.md, «Страницы web»; ✅ Q-58).
-      expect(links.slice(1, 5).map((link) => link.getAttribute('href'))).toEqual([
+      // F14 T029: «Обновления» (`/feed`) — сразу после «Открытые мне» (FR-001;
+      // specs/009-updates-feed/contracts/api.md, «Страницы web»).
+      expect(links.slice(1, 6).map((link) => link.getAttribute('href'))).toEqual([
         '/wishes',
         '/wishlists',
         '/shared',
+        '/feed',
         '/events',
       ]);
-      expect(links[4]?.textContent.trim()).toBe(text(language, 'nav.events'));
+      expect(links[5]?.textContent.trim()).toBe(text(language, 'nav.events'));
     },
   );
 
@@ -431,6 +434,52 @@ describe('Layout: навигация F5', () => {
 
   it('F5 T022 N-UX-04: подпись nav.shared различается между ru и en', () => {
     expect(text('ru', 'nav.shared')).not.toBe(text('en', 'nav.shared'));
+  });
+});
+
+// F14 T029 · пункт навигации «Обновления» (specs/009-updates-feed/spec.md FR-001, FR-016;
+// contracts/api.md, «Страницы web»). Счётчик — T061.
+describe('Layout: навигация F14', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    ['ru', 'member', 'Обновления'],
+    ['ru', 'admin', 'Обновления'],
+    ['en', 'member', 'Updates'],
+  ] as const)(
+    'F14 T029 FR-001: ссылка nav.feed на /feed — сразу после nav.shared (%s, %s)',
+    async (language, role, label) => {
+      await i18n.changeLanguage(language);
+      renderLayout(signOutSuccess, { ...ME, role, profile: { ...ME.profile, language } });
+
+      const nav = await screen.findByRole('navigation', { name: text(language, 'nav.label') });
+      const links = within(nav).getAllByRole('link');
+      const shared = links.findIndex((link) => link.getAttribute('href') === '/shared');
+      expect(shared).toBeGreaterThan(0);
+      const feed = links[shared + 1];
+      expect(feed?.getAttribute('href')).toBe('/feed');
+      expect(feed?.textContent.trim()).toBe(label);
+    },
+  );
+
+  it('F14 T029 FR-016: на странице ребёнка ссылка nav.feed — без префикса профиля', async () => {
+    renderWithProviders(<AppRoutes />, {
+      route: `/profiles/${CHILD.id}/wishes`,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD),
+        [REMINDERS_ROUTE]: remindersHandler(),
+        'GET /api/wishes': () => jsonResponse(200, { wishes: [], nextCursor: null }),
+      },
+    });
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+    const nav = screen.getByRole('navigation', { name: text('ru', 'nav.label') });
+    expect(within(nav).getByRole('link', { name: 'Обновления' }).getAttribute('href')).toBe(
+      '/feed',
+    );
   });
 });
 

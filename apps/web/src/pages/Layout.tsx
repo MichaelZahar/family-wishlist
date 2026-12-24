@@ -94,6 +94,8 @@ export function Layout() {
               </>
             )}
           </Link>
+          {/* «Обновления» — сразу после «Открытые мне» (specs/009-updates-feed/contracts/api.md). */}
+          <Link to="/feed">{t('nav.feed')}</Link>
           <Link to={profilePath(profileId, '/events')}>{t('nav.events')}</Link>
           {/* Приглашениями управляет только admin (`docs/permissions.md`, «Семья»). */}
           {me?.role === 'admin' && <Link to="/invitations">{t('nav.invitations')}</Link>}

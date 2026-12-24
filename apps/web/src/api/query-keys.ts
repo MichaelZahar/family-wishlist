@@ -42,6 +42,9 @@ export const sharedWishlistQueryKey = (wishlistId: string) => ['shared', wishlis
 // Напоминания RM-1 (F15, specs/008-event-reminders/research.md, R-9): всегда вошедшего взрослого —
 // отдельно от `['shared']` и вне префикса профиля.
 export const remindersQueryKey = ['reminders'] as const;
+// Лента обновлений FD-1 (F14, specs/009-updates-feed/research.md, R-14): всегда вошедшего взрослого —
+// вне префикса профиля.
+export const feedListQueryKey = ['feed', 'list'] as const;
 // Гостевой просмотр G-1 (F5, R-17): ключ без токена — токен не попадает в кэш запросов (R-15).
 export const publicWishlistQueryKey = ['public-wishlist'] as const;
 // Детские профили семьи (F8 CH-1, specs/007-child-profiles/research.md, R-11).
