@@ -1,0 +1,475 @@
+import { eq, sql } from 'drizzle-orm';
+import pg from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import type { Db } from '../../db/client.js';
+import { wish as wishTable, wishlistItem, wishlistShare } from '../../db/schema/index.js';
+import { buildLoggerOptions } from '../../plugins/errors.js';
+import { createTestApp, type TestApp } from '../../test/app.js';
+import {
+  addMember,
+  addToWishlist,
+  createFamily,
+  createWish,
+  createWishlist,
+  resetDb,
+  sessionCookie,
+  shareWishlist,
+  type TestFamily,
+  type TestUser,
+  type TestWish,
+  type TestWishlist,
+} from '../../test/factories.js';
+import {
+  addWishes,
+  closeTo,
+  deleteWish,
+  excludeWish,
+  feedRows,
+  longAgo,
+  openTo,
+  updateWish,
+} from '../../test/feed-requests.js';
+import { expectEnvelope, type TestResponse } from '../../test/http.js';
+import { waitUntilBlockedBy } from '../../test/lock-wait.js';
+import { sessionSettings, withSettingsProbe } from '../../test/settings-probe.js';
+
+// F14 T025 · пределы записи ленты. Источник: specs/009-updates-feed/tasks.md T025; research.md R-3,
+// «Предел ожидания» (S-7, N-3, N-5, N-8, ✅ Q-101); contracts/api.md, «Уточнения» (500 по пределу);
+// spec.md SC-002; data-model.md I-9. Пределы уменьшены через `overrides.feedLimits`; ожиданий 5 с и
+// 30 с нет. Данные вымышленные (C14).
+//
+// Держатель — отдельное соединение. Запрос, который ДОЛЖЕН прерваться по пределу, ждётся не дольше
+// `ANSWER_LIMIT_MS`: без предела он ждал бы держателя до конца теста.
+
+const TIMEOUT_MS = 30_000;
+const ANSWER_LIMIT_MS = 3_000;
+const RECIPIENTS = 29;
+const WISHES = 50;
+
+type FeedLimits = { lockBudgetMs?: number; recordMaxAgeMs?: number };
+
+type Setup = {
+  family: TestFamily;
+  owner: TestUser;
+  recipient: TestUser;
+  cookie: string;
+  list: TestWishlist;
+  // Давно в вишлисте.
+  wish: TestWish;
+};
+
+const DELAY_TRIGGER = 'f14_insert_trigger';
+
+// `run` выполняется с триггером `BEFORE INSERT` на `feed_entry`; `body` — тело функции plpgsql до
+// `RETURN`. Триггер существует только внутри вызова.
+async function withInsertTrigger<T>(db: Db, body: string, run: () => Promise<T>): Promise<T> {
+  const drop = async () => {
+    await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${DELAY_TRIGGER} ON feed_entry`));
+    await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${DELAY_TRIGGER}_fn()`));
+  };
+
+  await drop();
+  try {
+    await db.execute(
+      sql.raw(`CREATE FUNCTION ${DELAY_TRIGGER}_fn() RETURNS trigger LANGUAGE plpgsql AS $body$
+        BEGIN
+          ${body}
+          RETURN NULL;
+        END
+      $body$`),
+    );
+    await db.execute(
+      sql.raw(`CREATE TRIGGER ${DELAY_TRIGGER} BEFORE INSERT ON feed_entry
+        FOR EACH STATEMENT EXECUTE FUNCTION ${DELAY_TRIGGER}_fn()`),
+    );
+
+    return await run();
+  } finally {
+    await drop();
+  }
+}
+
+// Задерживает только первую вставку транзакции: признак — параметр до конца транзакции.
+function delayFirstInsert(seconds: number): string {
+  return `IF current_setting('f14.delayed', true) IS DISTINCT FROM 'yes' THEN
+            PERFORM set_config('f14.delayed', 'yes', true);
+            PERFORM pg_sleep(${String(seconds)});
+          END IF;`;
+}
+
+// `current_setting('statement_timeout')` в миллисекундах: `0`, `1998ms`, `5s`, `1min`.
+function toMs(setting: string): number {
+  const match = /^(\d+)(ms|s|min)?$/.exec(setting);
+  if (!match) throw new Error(`Неизвестный формат statement_timeout: ${setting}`);
+  return Number(match[1]) * { ms: 1, s: 1_000, min: 60_000 }[match[2] ?? 'ms']!;
+}
+
+describe('F14 T025: пределы записи ленты (R-3)', () => {
+  let ctx: TestApp | undefined;
+  let cleaner: TestApp;
+  const holders: pg.Client[] = [];
+  let started: Promise<unknown>[] = [];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    cleaner = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    chunks.length = 0;
+    await resetDb(cleaner.db);
+  });
+
+  // Держатели отпускают строки и запросы завершаются и после упавшего теста: иначе TRUNCATE ждал бы.
+  afterEach(async () => {
+    for (const holder of holders.splice(0)) await holder.end();
+    await Promise.allSettled(started);
+    started = [];
+    await ctx?.close();
+    ctx = undefined;
+  });
+
+  afterAll(async () => {
+    await resetDb(cleaner.db);
+    await cleaner.close();
+  });
+
+  // Приложение с пределами теста; без `feedLimits` — пределы по умолчанию.
+  async function appWith(feedLimits?: FeedLimits): Promise<TestApp> {
+    ctx = await createTestApp(
+      {
+        logger: {
+          ...buildLoggerOptions(),
+          stream: {
+            write(chunk: string) {
+              chunks.push(chunk);
+            },
+          },
+        },
+      },
+      feedLimits === undefined ? {} : { feedLimits },
+    );
+    return ctx;
+  }
+
+  async function setup(app: TestApp): Promise<Setup> {
+    const { family } = await createFamily(app);
+    const owner = await addMember(app, family);
+    const recipient = await addMember(app, family);
+    const list = await createWishlist(app, { family, profileId: owner.profileId });
+    const wish = await createWish(app, {
+      family,
+      profileId: owner.profileId,
+      title: 'Прежнее название',
+    });
+    await addToWishlist(app, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+    await open(app, family, list, recipient);
+
+    return { family, owner, recipient, cookie: await sessionCookie(app, owner), list, wish };
+  }
+
+  async function open(app: TestApp, family: TestFamily, list: TestWishlist, user: TestUser) {
+    const { profileId } = user;
+    await shareWishlist(app, { family, wishlistId: list.id, profileId, createdAt: longAgo() });
+  }
+
+  function start<T>(pending: Promise<T>): Promise<T> {
+    started.push(pending);
+    return pending;
+  }
+
+  // Отдельное соединение с открытой транзакцией, в которой выполнен `text`.
+  async function hold(text: string, values: string[]): Promise<pg.Client> {
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
+    await client.connect();
+    holders.push(client);
+    await client.query('BEGIN');
+    const { rowCount } = await client.query(text, values);
+    expect(rowCount, 'строка держателя').toBe(1);
+
+    return client;
+  }
+
+  const holdOwner = (s: Setup) =>
+    hold('SELECT id FROM profile WHERE id = $1 FOR UPDATE', [s.owner.profileId]);
+
+  function pause(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  // Ответ, пока держатель ещё держит строку.
+  async function answered(pending: Promise<TestResponse>): Promise<TestResponse> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Нет ответа ${String(ANSWER_LIMIT_MS)} мс: ожидание не ограничено`)),
+        ANSWER_LIMIT_MS,
+      );
+    });
+    try {
+      return await Promise.race([pending, limit]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function expectInternalError(response: TestResponse): void {
+    expect(response.statusCode, response.body).toBe(500);
+    expectEnvelope(response, 500, 'INTERNAL_ERROR');
+  }
+
+  async function titleOf(app: TestApp, wishId: string): Promise<string | undefined> {
+    const [row] = await app.db
+      .select({ title: wishTable.title })
+      .from(wishTable)
+      .where(eq(wishTable.id, wishId));
+    return row?.title;
+  }
+
+  async function sharesOf(app: TestApp, wishlistId: string): Promise<string[]> {
+    const rows = await app.db
+      .select({ profileId: wishlistShare.recipientProfileId })
+      .from(wishlistShare)
+      .where(eq(wishlistShare.wishlistId, wishlistId));
+    return rows.map(({ profileId }) => profileId);
+  }
+
+  const rename = (app: TestApp, s: Setup) =>
+    updateWish(app, s.cookie, s.wish, { title: 'Новое название' });
+
+  it(
+    'F14 T025 SC-002, R-3: ошибка записи ленты → W-4 500, желание прежнее, строк ленты нет; без ошибки тот же запрос → 200',
+    async () => {
+      const app = await appWith();
+      const s = await setup(app);
+
+      const failed = await withInsertTrigger(app.db, `RAISE EXCEPTION 'f14 test failure';`, () =>
+        rename(app, s),
+      );
+
+      expectInternalError(failed);
+      expect(await titleOf(app, s.wish.id)).toBe('Прежнее название');
+      expect(await feedRows(app)).toEqual([]);
+
+      expect((await rename(app, s)).statusCode).toBe(200);
+      expect(await feedRows(app)).toHaveLength(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  describe('бюджет ожидания (S-7, N-5, N-8, Q-101)', () => {
+    it(
+      'F14 T025 S-7: бюджет 2 с, W-4 ждёт строку владельца, затем строку желания, каждую ≥ 1,2 с → 500, изменение не сохранено',
+      async () => {
+        const app = await appWith({ lockBudgetMs: 2_000 });
+        const s = await setup(app);
+        const ownerHolder = await holdOwner(s);
+        const wishHolder = await hold('SELECT id FROM wish WHERE id = $1 FOR UPDATE', [s.wish.id]);
+
+        const pending = start(rename(app, s));
+        await waitUntilBlockedBy(app, ownerHolder);
+        await pause(1_200);
+        await ownerHolder.query('ROLLBACK');
+        // Медленная машина могла исчерпать бюджет ещё на первой строке: ответ — тоже 500.
+        await Promise.race([waitUntilBlockedBy(app, wishHolder), pending]);
+        await pause(1_200);
+        await wishHolder.query('ROLLBACK');
+
+        expectInternalError(await pending);
+        expect(await titleOf(app, s.wish.id)).toBe('Прежнее название');
+        expect(await feedRows(app)).toEqual([]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it('F14 T025 N-5: бюджет 2 с, ожидание 0,3 с, затем первая вставка L-7 длится 2,5 с → 204, строк ленты 1 450', async () => {
+      const app = await appWith({ lockBudgetMs: 2_000 });
+      const s = await setup(app);
+      for (let index = 1; index < RECIPIENTS; index += 1) {
+        await open(app, s.family, s.list, await addMember(app, s.family));
+      }
+      const wishIds: string[] = [];
+      for (let index = 0; index < WISHES; index += 1) {
+        const { id } = await createWish(app, {
+          family: s.family,
+          profileId: s.owner.profileId,
+        });
+        wishIds.push(id);
+      }
+
+      await withInsertTrigger(app.db, delayFirstInsert(2.5), async () => {
+        const holder = await holdOwner(s);
+        const pending = start(addWishes(app, s.cookie, s.list.id, wishIds));
+        await waitUntilBlockedBy(app, holder);
+        await pause(300);
+        await holder.query('ROLLBACK');
+
+        const response = await pending;
+        expect(response.statusCode, response.body).toBe(204);
+      });
+
+      const rows = await feedRows(app);
+      expect(rows).toHaveLength(RECIPIENTS * WISHES);
+      // FR-035, FR-017: одна запись у каждого получателя.
+      expect(new Set(rows.map(({ entryId }) => entryId)).size).toBe(RECIPIENTS);
+    }, 60_000);
+
+    it.each<[string, (app: TestApp, s: Setup, added: TestWish) => Promise<TestResponse>, number]>([
+      ['W-4', (app, s) => rename(app, s), 200],
+      ['W-5', (app, s) => deleteWish(app, s.cookie, s.wish.id), 204],
+      ['L-7', (app, s, added) => addWishes(app, s.cookie, s.list.id, [added.id]), 204],
+      ['L-8', (app, s) => excludeWish(app, s.cookie, s.list.id, s.wish.id), 204],
+    ])(
+      'F14 T025 N-5: %s — при вставке в feed_entry statement_timeout равен пределу соединения',
+      async (_route, run, status) => {
+        const app = await appWith({ lockBudgetMs: 2_000 });
+        const s = await setup(app);
+        const added = await createWish(app, { family: s.family, profileId: s.owner.profileId });
+        const { statementTimeout } = await sessionSettings(app.db);
+
+        const { result, settings } = await withSettingsProbe(app.db, 'feed_entry', 'INSERT', () =>
+          run(app, s, added),
+        );
+
+        expect(result.statusCode).toBe(status);
+        expect(settings.map((row) => row.statementTimeout)).toEqual([statementTimeout]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 T025 N-8: бюджет 0,5 с, L-12 ждёт незавершённый отзыв того же доступа → 500 при ещё открытом отзыве, доступ не создан',
+      async () => {
+        const app = await appWith({ lockBudgetMs: 500 });
+        const s = await setup(app);
+        const { profileId } = s.recipient;
+        // Блокировки L-13 по таблице R-3: строка владельца, затем строка доступа.
+        const holder = await hold('SELECT id FROM profile WHERE id = $1 FOR KEY SHARE', [
+          s.owner.profileId,
+        ]);
+        await holder.query(
+          'DELETE FROM wishlist_share WHERE wishlist_id = $1 AND recipient_profile_id = $2',
+          [s.list.id, profileId],
+        );
+
+        const response = await answered(start(openTo(app, s.cookie, s.list.id, [profileId])));
+        await holder.query('COMMIT');
+
+        expectInternalError(response);
+        expect(chunks.join('')).toContain('57014');
+        expect(await sharesOf(app, s.list.id)).toEqual([]);
+        expect((await openTo(app, s.cookie, s.list.id, [profileId])).statusCode).toBe(204);
+        expect(await sharesOf(app, s.list.id)).toEqual([profileId]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it.each<[string, (s: Setup) => Promise<pg.Client>]>([
+      ['строку владельца', holdOwner],
+      [
+        'строку доступа',
+        (s) =>
+          hold(
+            `SELECT wishlist_id FROM wishlist_share
+              WHERE wishlist_id = $1 AND recipient_profile_id = $2 FOR KEY SHARE`,
+            [s.list.id, s.recipient.profileId],
+          ),
+      ],
+    ])(
+      'F14 T025 Q-101: бюджет 0,5 с, L-13 ждёт %s → 500, доступ на месте; после отпускания повтор → 204',
+      async (_title, holdRow) => {
+        const app = await appWith({ lockBudgetMs: 500 });
+        const s = await setup(app);
+        const { profileId } = s.recipient;
+        const holder = await holdRow(s);
+
+        const response = await answered(start(closeTo(app, s.cookie, s.list.id, profileId)));
+        await holder.query('ROLLBACK');
+
+        expectInternalError(response);
+        expect(chunks.join('')).toContain('57014');
+        expect(await sharesOf(app, s.list.id)).toEqual([profileId]);
+
+        expect((await closeTo(app, s.cookie, s.list.id, profileId)).statusCode).toBe(204);
+        expect(await sharesOf(app, s.list.id)).toEqual([]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 T025 R-3: без feedLimits бюджет — 5 с: при UPDATE желания в W-4 statement_timeout больше 0 и ≤ 5 000 мс',
+      async () => {
+        const app = await appWith();
+        const s = await setup(app);
+
+        const { result, settings } = await withSettingsProbe(app.db, 'wish', 'UPDATE', () =>
+          rename(app, s),
+        );
+
+        expect(result.statusCode).toBe(200);
+        expect(settings).toHaveLength(1);
+        const limitMs = toMs(settings[0]!.statementTimeout);
+        expect(limitMs).toBeGreaterThan(0);
+        expect(limitMs).toBeLessThanOrEqual(5_000);
+      },
+      TIMEOUT_MS,
+    );
+  });
+
+  describe('возраст записи перед COMMIT (N-3, I-9)', () => {
+    it(
+      'F14 T025 N-3: предел 100 мс, вставка длится 300 мс → W-4 500, откат',
+      async () => {
+        const app = await appWith({ recordMaxAgeMs: 100 });
+        const s = await setup(app);
+
+        const response = await withInsertTrigger(app.db, delayFirstInsert(0.3), () =>
+          rename(app, s),
+        );
+
+        expectInternalError(response);
+        expect(chunks.join('')).toContain('RecordTooOldError');
+        expect(await titleOf(app, s.wish.id)).toBe('Прежнее название');
+        expect(await feedRows(app)).toEqual([]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 T025 N-3: предел 100 мс, вставка L-7 длится 300 мс → 500, желание в вишлист не добавлено',
+      async () => {
+        const app = await appWith({ recordMaxAgeMs: 100 });
+        const s = await setup(app);
+        const added = await createWish(app, { family: s.family, profileId: s.owner.profileId });
+
+        const response = await withInsertTrigger(app.db, delayFirstInsert(0.3), () =>
+          addWishes(app, s.cookie, s.list.id, [added.id]),
+        );
+
+        expectInternalError(response);
+        expect(
+          await app.db.select().from(wishlistItem).where(eq(wishlistItem.wishId, added.id)),
+        ).toEqual([]);
+        expect(await feedRows(app)).toEqual([]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 T025 N-3: предел по умолчанию, та же задержка 300 мс → W-4 200, запись есть',
+      async () => {
+        const app = await appWith();
+        const s = await setup(app);
+
+        const response = await withInsertTrigger(app.db, delayFirstInsert(0.3), () =>
+          rename(app, s),
+        );
+
+        expect(response.statusCode, response.body).toBe(200);
+        expect(await feedRows(app)).toHaveLength(1);
+      },
+      TIMEOUT_MS,
+    );
+  });
+});

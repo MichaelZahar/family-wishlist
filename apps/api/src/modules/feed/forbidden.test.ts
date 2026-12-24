@@ -1,0 +1,147 @@
+import pg from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as Policy from '../../authz/policy.js';
+import * as policy from '../../authz/policy.js';
+import { AppError } from '../../plugins/errors.js';
+import { createTestApp, type TestApp } from '../../test/app.js';
+import {
+  addMember,
+  addToWishlist,
+  createFamily,
+  createFeedEntry,
+  createWish,
+  createWishlist,
+  resetDb,
+  sessionCookie,
+  shareWishlist,
+} from '../../test/factories.js';
+import { longAgo, requestFeed } from '../../test/feed-requests.js';
+import { expectEnvelope } from '../../test/http.js';
+import { dbSnapshot } from '../../test/isolation.js';
+
+// F14 T023, C19 (FD-1). Источник: specs/009-updates-feed/tasks.md T023; contracts/api.md, «Роуты»
+// (`assertCan` — `feed.view`), «Порядок отказов»; research.md R-13. Мок действует на файл целиком.
+// Отказ ДОЛЖЕН наступать до обращения к репозиторию, в том числе до запроса `asOf` (R-5):
+// проверяется по тексту SQL, который ушёл в Postgres.
+
+vi.mock('../../authz/policy.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof Policy>()),
+  assertCan: vi.fn(),
+}));
+
+const actual = await vi.importActual<typeof Policy>('../../authz/policy.js');
+const assertCan = vi.mocked(policy.assertCan);
+
+const FORBIDDEN_BODY = { error: { code: 'FORBIDDEN', message: 'FORBIDDEN' } };
+// Таблицы FD-1 (R-8) и запрос `asOf`; чтение сессии их не касается.
+const FEED_QUERIES = /"(?:feed_entry|feed_mark|wishlist_share|wishlist|wish)"|\bpg_locks\b/;
+
+describe('F14 T023 C19, R-13: FD-1 — отказ assertCan → 403 FORBIDDEN без обращения к репозиторию', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    assertCan.mockImplementation(actual.assertCan);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    assertCan.mockReset();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Актор — получатель вишлиста admin с одной записью в ленте.
+  async function setup() {
+    const { family, admin } = await createFamily(ctx);
+    const recipient = await addMember(ctx, family);
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: admin.profileId,
+      title: 'Вишлист ленты',
+    });
+    const wish = await createWish(ctx, {
+      family,
+      profileId: admin.profileId,
+      title: 'Желание ленты',
+    });
+    await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+    const { profileId } = recipient;
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId, createdAt: longAgo() });
+    const entry = await createFeedEntry(ctx, {
+      family,
+      wishlistId: list.id,
+      wishId: wish.id,
+      profileId,
+    });
+
+    return { entry, list, wish, cookie: await sessionCookie(ctx, recipient) };
+  }
+
+  // Ответ FD-1 и тексты SQL, отправленные за время запроса; без `cookie` — без сессии.
+  async function capture(cookie = '') {
+    const query = vi.spyOn(pg.Client.prototype, 'query');
+    const response = await requestFeed(ctx, cookie);
+    const statements = (query.mock.calls as unknown[][]).map(([config]) =>
+      typeof config === 'string' ? config : ((config as { text?: string }).text ?? ''),
+    );
+    query.mockRestore();
+
+    return { response, statements };
+  }
+
+  it('F14 T023 контроль: с настоящим assertCan → 200 с записью; проверено действие feed.view; выборка и запрос asOf видны в перехвате SQL', async () => {
+    const { entry, cookie } = await setup();
+
+    const { response, statements } = await capture(cookie);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json<unknown>()).toMatchObject({ entries: [{ id: entry.entryId }] });
+    expect(assertCan).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'member' }),
+      'feed.view',
+    );
+    expect(statements.some((text) => text.includes('"feed_entry"'))).toBe(true);
+    expect(statements.some((text) => text.includes('pg_locks'))).toBe(true);
+  });
+
+  it('F14 T023 C19: assertCan отказывает → 403 FORBIDDEN, запросов к таблицам ленты нет, данных нет, БД без изменений', async () => {
+    const { entry, list, wish, cookie } = await setup();
+    const before = await dbSnapshot(ctx.db);
+    assertCan.mockImplementation(() => {
+      throw new AppError('FORBIDDEN');
+    });
+
+    const { response, statements } = await capture(cookie);
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json<unknown>()).toEqual(FORBIDDEN_BODY);
+    for (const value of [entry.entryId, list.id, list.title, wish.id, wish.title]) {
+      expect(response.body).not.toContain(value);
+    }
+    expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'feed.view');
+    // Сессия прочитана — перехват SQL работает.
+    expect(statements.length).toBeGreaterThan(0);
+    expect(statements.filter((text) => FEED_QUERIES.test(text))).toEqual([]);
+    expect(await dbSnapshot(ctx.db)).toEqual(before);
+  });
+
+  it('F14 T023 FR-015, R-13 (401 раньше 403): без сессии, assertCan отказывал бы → 401 UNAUTHENTICATED, assertCan не вызван', async () => {
+    assertCan.mockImplementation(() => {
+      throw new AppError('FORBIDDEN');
+    });
+
+    const { response } = await capture();
+
+    expectEnvelope(response, 401, 'UNAUTHENTICATED');
+    expect(assertCan).not.toHaveBeenCalled();
+  });
+});

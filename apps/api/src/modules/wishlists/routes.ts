@@ -18,6 +18,7 @@ import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from '../wishes/cursor.js';
 import { poolQuerySchema } from '../wishes/routes.js';
 import { decodePositionCursor } from './cursor.js';
@@ -53,8 +54,11 @@ function wishlistValues(body: z.output<typeof wishlistInputSchema>): WishlistInp
   return { title: body.title, eventId: body.eventId, newEvent: body.newEvent };
 }
 
-export const wishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
-  const wishlists = createWishlistRepository(db);
+export const wishlistRoutes: FastifyPluginCallbackZod<{
+  db: Db;
+  feedLimits?: FeedLimits | undefined;
+}> = (app, { db, feedLimits }, done) => {
+  const wishlists = createWishlistRepository(db, feedLimits);
 
   // L-1. Все вишлисты профиля актора (R-4).
   app.get(

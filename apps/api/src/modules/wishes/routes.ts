@@ -14,6 +14,7 @@ import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from './cursor.js';
 import { createWishRepository } from './repository.js';
 
@@ -39,8 +40,11 @@ export const poolQuerySchema = wishPoolQuerySchema.superRefine(({ cursor }, ctx)
   }
 });
 
-export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
-  const wishes = createWishRepository(db);
+export const wishRoutes: FastifyPluginCallbackZod<{
+  db: Db;
+  feedLimits?: FeedLimits | undefined;
+}> = (app, { db, feedLimits }, done) => {
+  const wishes = createWishRepository(db, feedLimits);
 
   // W-1. Без cursor — первая страница; с cursor — продолжение после желания курсора (FR-017).
   app.get(

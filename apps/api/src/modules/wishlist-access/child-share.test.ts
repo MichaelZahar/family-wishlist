@@ -419,9 +419,11 @@ describe('F8 T044 US5: доступ к вишлисту ребёнка (FR-017�
   });
 });
 
-// R-7, P-23 (решение владельца 2026-12-22): ожидание `FOR SHARE` строки ребёнка в L-12 ограничено
-// `lock_timeout` 5 с — 500 INTERNAL_ERROR, доступ не создан; в журнале — код 55P03 без SQL (образец —
-// `modules/family/last-admin.test.ts`, T027 R-4, S-6).
+// R-7, P-23 (решение владельца 2026-12-22): ожидание строки ребёнка в L-12 ограничено 5 с —
+// 500 INTERNAL_ERROR, доступ не создан; в журнале — код без SQL (образец —
+// `modules/family/last-admin.test.ts`, T027 R-4, S-6). F14 T025 (specs/009-updates-feed/research.md,
+// R-3, R-16): L-12 идёт под общим бюджетом ожидания `statement_timeout`, поэтому код — 57014 вместо
+// 55P03; ответ и предел прежние.
 describe('F8 T044 R-7, P-23: предел ожидания блокировки строки ребёнка в L-12', () => {
   let ctx: TestApp;
   const chunks: string[] = [];
@@ -450,7 +452,7 @@ describe('F8 T044 R-7, P-23: предел ожидания блокировки 
     await ctx.close();
   });
 
-  it('F8 T044 R-7, P-23: второе соединение держит строку ребёнка FOR UPDATE дольше 5 с → L-12 в области ребёнка → 500 INTERNAL_ERROR через 5…7 с, строк wishlist_share не добавлено, в журнале 55P03 без SQL; после ROLLBACK повтор → 204', async () => {
+  it('F8 T044 R-7, P-23: второе соединение держит строку ребёнка FOR UPDATE дольше 5 с → L-12 в области ребёнка → 500 INTERNAL_ERROR через 5…7 с, строк wishlist_share не добавлено, в журнале 57014 без SQL; после ROLLBACK повтор → 204', async () => {
     const s = await setup(ctx);
     const holder = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
 
@@ -474,9 +476,11 @@ describe('F8 T044 R-7, P-23: предел ожидания блокировки 
 
     const output = chunks.join('');
 
-    expect(output).toContain('55P03');
+    expect(output).toContain('57014');
     expect(output.toLowerCase()).not.toContain('for share');
+    expect(output.toLowerCase()).not.toContain('for no key update');
     expect(output.toLowerCase()).not.toContain('lock_timeout');
+    expect(output.toLowerCase()).not.toContain('statement_timeout');
     expect(output).not.toContain('"params"');
     expect(output).not.toContain('"query"');
     expect(output).not.toContain(s.child.profileId);

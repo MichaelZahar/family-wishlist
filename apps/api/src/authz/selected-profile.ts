@@ -5,7 +5,13 @@ import { applyLockLimits, restoreStatementTimeout, type Tx } from '../db/lock-li
 import { profile } from '../db/schema/index.js';
 import { isUuid } from '../db/uuid.js';
 import { AppError } from '../plugins/errors.js';
-import type { Actor, ProfileScope, SelectedProfile, WishScope } from './policy.js';
+import {
+  ownerProfileIdOf,
+  type Actor,
+  type ProfileScope,
+  type SelectedProfile,
+  type WishScope,
+} from './policy.js';
 
 // Выбранный профиль (specs/007-child-profiles/research.md, R-2, R-3, R-7, R-9; contracts/api.md,
 // «Выбранный профиль»). Проверка управления — право, поэтому живёт в authz (C12). Единственные
@@ -86,12 +92,10 @@ export async function lockOwnerProfile(
   scope: ProfileScope | WishScope,
   strength: OwnerLockStrength,
 ): Promise<void> {
-  const profileId = 'ownerProfileId' in scope ? scope.ownerProfileId : scope.profileId;
-
   const [row] = await tx
     .select({ managedByProfileId: profile.managedByProfileId })
     .from(profile)
-    .where(and(eq(profile.id, profileId), eq(profile.familyId, scope.familyId)))
+    .where(and(eq(profile.id, ownerProfileIdOf(scope)), eq(profile.familyId, scope.familyId)))
     .for(strength);
 
   // Отдельно от сравнения: отсутствие строки — не «управляющего нет».

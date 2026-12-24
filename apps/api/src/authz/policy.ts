@@ -159,7 +159,7 @@ declare const profileScopeBrand: unique symbol;
 // ✅ Q-40, ✅ Q-41; F8 R-3). Брендированный тип — значение создаёт только authz через profileScope;
 // репозитории вишлистов и событий принимают его первым аргументом.
 // F8 R-3, R-7: `managerProfileId` — управляющий, если выбран детский профиль; `null` — свой профиль.
-// Используется в L-12 (lockSelectedProfile, исключение управляющего из получателей).
+// Используется в lockOwnerProfile (F14 R-3) и в L-12 (исключение управляющего из получателей).
 export type ProfileScope = {
   readonly familyId: string;
   readonly profileId: string;
@@ -175,6 +175,11 @@ export function profileScope(selected: SelectedProfile): ProfileScope {
     profileId: selected.profileId,
     managerProfileId: selected.managerProfileId,
   } as ProfileScope;
+}
+
+// Профиль — владелец области пула или вишлистов.
+export function ownerProfileIdOf(scope: ProfileScope | WishScope): string {
+  return 'ownerProfileId' in scope ? scope.ownerProfileId : scope.profileId;
 }
 
 declare const childScopeBrand: unique symbol;

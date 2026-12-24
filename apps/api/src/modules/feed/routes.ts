@@ -1,0 +1,50 @@
+import { feedQuerySchema, feedResponseSchema } from '@family-wishlist/shared';
+import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
+
+import { requireActor } from '../../auth/session.js';
+import { assertCan, recipientOf } from '../../authz/policy.js';
+import type { Db } from '../../db/client.js';
+import { decodeCursor } from '../wishes/cursor.js';
+import { createFeedRepository } from './repository.js';
+
+// Лента обновлений: specs/009-updates-feed/contracts/api.md, FD-1. Порядок (R-13, C19):
+// requireActor → assertCan → recipientOf → поиск в области. `X-Profile-Id` не читается: лента —
+// всегда вошедшего взрослого (FR-016).
+
+// Курсор — формат W-1 F2 (R-8); проверяет схема query до обработчика: невалидный — 400 и без сессии.
+// Ошибка длины (too_big) — единственная: invalid_format к ней не добавляется. Значение курсора
+// в issue не попадает.
+const FEED_CURSOR_MAX = 128;
+const cursorQuerySchema = feedQuerySchema.superRefine(({ cursor }, ctx) => {
+  if (cursor === undefined || cursor.length === 0 || cursor.length > FEED_CURSOR_MAX) return;
+  if (decodeCursor(cursor) === null) {
+    ctx.addIssue({
+      code: 'invalid_format',
+      format: 'cursor',
+      path: ['cursor'],
+      message: 'Invalid cursor',
+    });
+  }
+});
+
+export const feedRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
+  const feed = createFeedRepository(db);
+
+  // FD-1. Без cursor — первая страница с asOf; с cursor — продолжение после записи курсора (FR-040).
+  app.get(
+    '/api/feed',
+    { schema: { querystring: cursorQuerySchema, response: { 200: feedResponseSchema } } },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'feed.view');
+
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const { cursor } = request.query;
+      const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
+
+      return feed.feedPage(recipientOf(actor), after);
+    },
+  );
+
+  done();
+};

@@ -23,9 +23,9 @@ export type LockBudget = {
 };
 
 type LockBudgetOptions = {
-  budgetMs?: number;
+  budgetMs?: number | undefined;
   // Часы в миллисекундах; по умолчанию — монотонные часы процесса.
-  now?: () => number;
+  now?: (() => number) | undefined;
 };
 
 // Отсчёт начинается с вызова.

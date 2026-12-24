@@ -15,6 +15,7 @@ import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitShareLinkByUser } from '../../plugins/rate-limit.js';
+import type { FeedLimits } from '../feed/record.js';
 import { generateToken, hashToken } from '../invitations/token.js';
 import { createWishlistAccessRepository } from './repository.js';
 
@@ -33,8 +34,9 @@ const LINK_ISSUE_LIMIT = limitShareLinkByUser(30, '1 hour');
 export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
   db: Db;
   config: Pick<Config, 'appUrl'>;
-}> = (app, { db, config }, done) => {
-  const access = createWishlistAccessRepository(db);
+  feedLimits?: FeedLimits | undefined;
+}> = (app, { db, config, feedLimits }, done) => {
+  const access = createWishlistAccessRepository(db, feedLimits);
 
   // L-11. Получатели и признак активной ссылки; только владелец (FR-002).
   app.get(
