@@ -238,7 +238,7 @@ US6.3 и US6.4 требуют RM-2, поэтому фаза идёт после 
 - [ ] T067 Организовать ручной проход `specs/008-event-reminders/quickstart.md` владельцем, шаги 1–19, до финального ревью (P-14); находки закрыты
 - [x] T068 Финальное ревью `security-reviewer` всего диффа против `origin/main` (гейт 3): RM-1, RM-2, лимит, блокировки, `apps/api/src/modules/reminders`, миграции; critical и high закрыты
 - [x] T069 Ревью `reviewer` всего диффа против `origin/main` (гейт 3): соответствие спеке, контракту и `CLAUDE.md`; находки закрыты
-- [ ] T070 Выполнить `/verify-spec` по `specs/008-event-reminders/spec.md` (гейт 2): каждый FR и SC подтверждён тестом
+- [x] T070 Выполнить `/verify-spec` по `specs/008-event-reminders/spec.md` (гейт 2): каждый FR и SC подтверждён тестом
 - [ ] T071 Повторить C1 и C1a после правок ревью, если код менялся после T063 и T064
 - [ ] T072 Записать F15 в `docs/process-log.md`; сменить Status на `Implemented` в `specs/008-event-reminders/spec.md`; передать F6 проверку AC-15 с бронью
 - [ ] T073 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); в описании — RK-1…RK-4 (P-5). Push и PR — только с согласия человека; merge — после зелёного CI
