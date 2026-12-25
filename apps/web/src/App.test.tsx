@@ -113,6 +113,7 @@ const WISH = {
   store: null,
   parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
+  gifted: false,
 };
 
 // Вишлист для маршрутов `/wishlists/:wishlistId` (F4 T042). Данные вымышленные (C14).
@@ -449,6 +450,8 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
     event: null,
     createdAt: '2026-12-05T10:00:00.000Z',
     isOpen: false,
+    archivesOn: null,
+    archive: null,
   };
   const EMPTY_PAGE = { wishes: [], nextCursor: null };
 
@@ -1182,6 +1185,8 @@ describe('F6 T070 вишлисты детских профилей: имена �
     event: null,
     createdAt: '2026-12-05T10:00:00.000Z',
     isOpen: true,
+    archivesOn: null,
+    archive: null,
   };
   const navigateInApp = createRef<NavigateFunction>();
 

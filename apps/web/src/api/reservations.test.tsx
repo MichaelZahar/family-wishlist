@@ -553,12 +553,14 @@ describe('F6 T070 useWishlistReservations (L-16)', () => {
     expect(requestsTo(fetchMock, 'GET', L16_PATH)).toEqual([]);
   });
 
-  it('F6 T070 contracts/api.md, «Типы»: taken в ответе L-16 — ошибка разбора', async () => {
+  // F9: L-16 получает вариант taken — обезличенная бронь (specs/011-gift-history/contracts/api.md,
+  // «Типы»; research.md, R-11). До F9 такой ответ был ошибкой разбора.
+  it('F9 T010 FR-041: taken в ответе L-16 — состояние taken, не ошибка разбора', async () => {
     renderChild({
-      [L16_ROUTE]: () => jsonResponse(200, { reservations: [taken(WISH_ID)] }),
+      [L16_ROUTE]: () => jsonResponse(200, { reservations: [{ ...taken(WISH_ID), gifted: true }] }),
     });
 
-    await expectOutput('state', 'error|idle|');
+    await expectOutput('state', 'success|idle|21:taken');
   });
 
   it.each<[string, string, string, FetchHandlers]>([

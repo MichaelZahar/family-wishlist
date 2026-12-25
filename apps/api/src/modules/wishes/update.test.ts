@@ -206,6 +206,7 @@ describe('F2 T036 W-4 PUT /api/wishes/:wishId', () => {
         store: null,
         parseStatus: 'not_parsed',
         createdAt: target.createdAt.toISOString(),
+        gifted: false,
       });
       expect(await row(target.id)).toMatchObject({
         familyId: family.id,

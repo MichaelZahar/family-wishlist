@@ -31,6 +31,9 @@ const KEY_BY_CODE: Record<ErrorCode, string> = {
   MANAGES_CHILD_PROFILE: 'errors.managesChildProfile',
   // F6: specs/010-reservations/contracts/api.md.
   WISH_ALREADY_RESERVED: 'errors.wishAlreadyReserved',
+  // F9: specs/011-gift-history/contracts/api.md, «Общие правила», «Ключи i18n».
+  WISHLIST_ARCHIVED: 'errors.wishlistArchived',
+  WISH_GIFTED: 'errors.wishGifted',
 };
 
 const FIELD_CODES_WITH_OWN_KEY = ['too_small', 'too_big', 'invalid_format'] as const;
@@ -130,6 +133,13 @@ describe('errorMessageKey', () => {
       expect(translation(language, 'errors.wishAlreadyReserved')).toBe(message);
     },
   );
+
+  it.each([
+    ['WISHLIST_ARCHIVED', 'errors.wishlistArchived'],
+    ['WISH_GIFTED', 'errors.wishGifted'],
+  ] as const)('F9 T004 FR-020, FR-028, P-30: ApiError 409 %s → ключ %s', async (code, key) => {
+    expect(errorMessageKey(await apiErrorFor(409, code))).toBe(key);
+  });
 
   it('T024: ApiError с кодом UNKNOWN → errors.generic', async () => {
     vi.stubGlobal(

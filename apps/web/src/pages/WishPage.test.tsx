@@ -68,6 +68,7 @@ const CONCRETE: Wish = wishSchema.parse({
   store: null,
   parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
+  gifted: false,
 });
 
 const ABSTRACT: Wish = wishSchema.parse({
@@ -81,6 +82,7 @@ const ABSTRACT: Wish = wishSchema.parse({
   store: null,
   parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:01.000Z',
+  gifted: false,
 });
 
 // F4 T048: блок «Вишлисты» читает L-1 и L-10 (R-14).
@@ -93,6 +95,8 @@ const WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:00.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
   ],
 });
@@ -498,6 +502,7 @@ const IMAGE_WISH: Wish = wishSchema.parse({
   store: STORE,
   parseStatus: 'success',
   createdAt: '2026-12-06T10:00:00.000Z',
+  gifted: false,
 });
 
 const STORE_ONLY: Wish = wishSchema.parse({
@@ -511,6 +516,7 @@ const STORE_ONLY: Wish = wishSchema.parse({
   store: PARTIAL_STORE,
   parseStatus: 'partial',
   createdAt: '2026-12-06T10:00:01.000Z',
+  gifted: false,
 });
 
 function placeholdersIn(root: HTMLElement): HTMLElement[] {

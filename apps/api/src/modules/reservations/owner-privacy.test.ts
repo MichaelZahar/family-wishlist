@@ -731,12 +731,14 @@ describe('F6 T034: тайна брони в ответах владельцу и
                   wishId: world.first.id,
                   state: 'takenByMember',
                   reserverName: world.giver.displayName,
+                  gifted: false,
                 }
               : {
                   wishId: world.first.id,
                   state: 'takenByGuest',
                   reserverName: GUEST_NAME,
                   reservationId,
+                  gifted: false,
                 },
           ]);
         } else {

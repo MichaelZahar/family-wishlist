@@ -122,6 +122,9 @@ describe('F4 T023 L-2 POST /api/wishlists без события', () => {
         createdAt: expect.stringMatching(ISO_MS_PATTERN) as unknown,
         // F5 T015, R-10: новый вишлист никому не открыт.
         isOpen: false,
+        // F9 T008, FR-006, FR-009: без события дня архива нет, вишлист активен.
+        archivesOn: null,
+        archive: null,
       });
     });
 

@@ -53,6 +53,8 @@ const F3_WISH_KEYS = [
   'store',
   'parseStatus',
   'createdAt',
+  // F9 T008, FR-016.
+  'gifted',
 ].sort();
 const SHOP_URL = 'https://shop.test/1';
 const IMAGE_URL = 'HTTPS://Img.test/A.png';
@@ -147,6 +149,7 @@ describe('F2 T016 W-2 POST /api/wishes', () => {
         store: null,
         parseStatus: 'not_parsed',
         createdAt: expect.stringMatching(ISO_MS_PATTERN) as unknown,
+        gifted: false,
       });
     });
 
@@ -395,7 +398,7 @@ describe('F2 T016 W-2 POST /api/wishes', () => {
     );
   });
   describe('F3 T012: imageUrl, store, parseStatus (R-17, R-18, FR-009…FR-015)', () => {
-    it('F3 T012 C13, I-8: ключи Wish ровно id, title, description, url, price, currency, imageUrl, store, parseStatus, createdAt', async () => {
+    it('F3 T012 C13, I-8: ключи Wish ровно id, title, description, url, price, currency, imageUrl, store, parseStatus, createdAt, gifted', async () => {
       const { cookie } = await actor();
 
       const body = expectCreated(await postWish({ title: 'Ключи' }, { cookie }));

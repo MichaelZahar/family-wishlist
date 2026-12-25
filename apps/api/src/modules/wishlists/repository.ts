@@ -12,6 +12,7 @@ import { and, asc, count, desc, eq, exists, gt, inArray, isNull, or, sql } from 
 import type { ProfileScope } from '../../authz/policy.js';
 import { lockOwnerProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
+import type { Tx } from '../../db/lock-limits.js';
 import {
   event,
   shareLink,
@@ -27,11 +28,9 @@ import {
   eventColumns,
   findEventForBinding,
   insertEventWithinLimit,
-  lockProfile,
   toEvent,
   type EventRow,
   type EventValues,
-  type Tx,
 } from '../events/repository.js';
 import { lockBudget } from '../feed/lock-budget.js';
 import type { FeedRecipient } from '../feed/purge.js';
@@ -115,23 +114,49 @@ function wishlistColumns(qb: Executor, scope: ProfileScope) {
     title: wishlist.title,
     createdAt: wishlist.createdAt,
     isOpen: isOpenOf(qb, scope),
+    status: wishlist.status,
+    archiveOn: wishlist.archiveOn,
+    archivedEventTitle: wishlist.archivedEventTitle,
+    archivedEventDate: wishlist.archivedEventDate,
     event: eventColumns,
   };
 }
 
-function toWishlist(row: {
+type WishlistRow = {
   id: string;
   title: string;
   createdAt: Date;
   isOpen: boolean;
+  status: 'active' | 'archived';
+  archiveOn: string | null;
+  archivedEventTitle: string | null;
+  archivedEventDate: string | null;
   event: EventRow | null;
-}): Wishlist {
+};
+
+// Снимок события (F9 FR-009, D-44): задан у архивного, и только у него.
+function archiveOf(row: WishlistRow): Wishlist['archive'] {
+  if (row.status !== 'archived') return null;
+  // Исключает CHECK wishlist_archived_check.
+  if (row.archivedEventTitle === null || row.archivedEventDate === null) {
+    throw new Error('wishlists: архивный вишлист без снимка события');
+  }
+
+  return { eventTitle: row.archivedEventTitle, eventDate: row.archivedEventDate };
+}
+
+// archivesOn — только у активного вишлиста с событием (F9 FR-006, FR-007).
+function toWishlist(row: WishlistRow): Wishlist {
+  const activeEvent = row.status === 'active' ? row.event : null;
+
   return {
     id: row.id,
     title: row.title,
-    event: row.event ? toEvent(row.event) : null,
+    event: activeEvent ? toEvent(activeEvent) : null,
     createdAt: row.createdAt.toISOString(),
     isOpen: row.isOpen,
+    archivesOn: activeEvent ? row.archiveOn : null,
+    archive: archiveOf(row),
   };
 }
 
@@ -211,12 +236,13 @@ async function readWishlist(tx: Tx, scope: ProfileScope, wishlistId: string): Pr
   return toWishlist(row);
 }
 
-// L-2 (R-7, R-10): блокировка строки профиля упорядочивает одновременные создания вишлистов
-// и событий одного профиля. Порядок отказов: событие вне области — 404, прошедшая дата — 400,
+// L-2 (R-7, R-10): блокировка строки профиля владельца упорядочивает одновременные создания вишлистов
+// и событий одного профиля; управляющий сверяется под ней, ожидание — в пределе операции (F9 R-5). Порядок отказов: событие вне области — 404, прошедшая дата — 400,
 // 50 вишлистов — 409 WISHLIST_LIMIT_REACHED, 50 событий при newEvent — 409 EVENT_LIMIT_REACHED.
 // Отказ — ничего не создано.
 async function createWishlist(
   db: Db,
+  feedLimits: FeedLimits,
   scope: ProfileScope,
   input: WishlistInputValues,
   now: Date,
@@ -227,11 +253,17 @@ async function createWishlist(
   }
 
   return db.transaction(async (tx) => {
-    await lockProfile(tx, scope);
+    const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    await budget.beforeLock();
+    await lockOwnerProfile(tx, scope, 'no key update');
 
+    let bound: Event | null = null;
     if (binding.kind === 'existing') {
-      checkEventDate(await lockBoundEvent(tx, scope, binding.eventId), null, now);
+      await budget.beforeLock();
+      bound = await lockBoundEvent(tx, scope, binding.eventId);
     }
+    await budget.restore();
+    if (bound) checkEventDate(bound, null, now);
 
     const [counted] = await tx
       .select({ total: count() })
@@ -416,13 +448,14 @@ async function poolPage(
 }
 
 // L-4 (FR-022, FR-023, FR-036, R-10): полная замена названия и события; created_at не меняется.
-// Блокировки — профиль (только при newEvent) → событие из eventId (KEY SHARE) → строка вишлиста,
+// Блокировки (F9 R-5) — профиль владельца (NO KEY UPDATE: L-4 и EV-4 исключают друг друга) → событие из eventId (KEY SHARE) → строка вишлиста,
 // как в L-2 и EV-5 (S-5). Новое событие вставляется после блокировки вишлиста: строки ещё нет,
 // ждать её никто не может. Порядок отказов: событие или вишлист вне области — 404 (один ответ),
 // прошедшая дата — 400, 50 событий — 409.
 // Вишлист вне области — null.
 async function updateWishlist(
   db: Db,
+  feedLimits: FeedLimits,
   scope: ProfileScope,
   wishlistId: string,
   input: WishlistInputValues,
@@ -431,15 +464,23 @@ async function updateWishlist(
   const binding = eventBinding(input);
 
   return db.transaction(async (tx) => {
-    if (binding.kind === 'new') await lockProfile(tx, scope);
-    const bound =
-      binding.kind === 'existing' ? await lockBoundEvent(tx, scope, binding.eventId) : null;
+    const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    await budget.beforeLock();
+    await lockOwnerProfile(tx, scope, 'no key update');
 
+    let bound: Event | null = null;
+    if (binding.kind === 'existing') {
+      await budget.beforeLock();
+      bound = await lockBoundEvent(tx, scope, binding.eventId);
+    }
+
+    await budget.beforeLock();
     const [current] = await tx
       .select({ id: wishlist.id, eventId: wishlist.eventId })
       .from(wishlist)
       .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
       .for('no key update');
+    await budget.restore();
     if (!current) return null;
 
     let eventId: string | null = null;
@@ -602,10 +643,10 @@ export interface WishlistRepository {
 export function createWishlistRepository(db: Db, feedLimits: FeedLimits = {}): WishlistRepository {
   return {
     listWishlists: (scope) => listWishlists(db, scope),
-    createWishlist: (scope, input, now) => createWishlist(db, scope, input, now),
+    createWishlist: (scope, input, now) => createWishlist(db, feedLimits, scope, input, now),
     findWishlist: (scope, wishlistId) => findWishlist(db, scope, wishlistId),
     updateWishlist: (scope, wishlistId, input, now) =>
-      updateWishlist(db, scope, wishlistId, input, now),
+      updateWishlist(db, feedLimits, scope, wishlistId, input, now),
     deleteWishlist: (scope, wishlistId) => deleteWishlist(db, feedLimits, scope, wishlistId),
     listWishes: (scope, wishlistId, afterPosition) =>
       listWishes(db, scope, wishlistId, afterPosition),

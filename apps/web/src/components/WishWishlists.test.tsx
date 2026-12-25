@@ -43,6 +43,8 @@ const WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:01.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
     {
       id: NEW_YEAR_ID,
@@ -50,6 +52,8 @@ const WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:00.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
   ],
 });

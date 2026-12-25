@@ -1,5 +1,6 @@
 import {
   WISHLIST_WISHES_PAGE_SIZE,
+  type RecipientWishlistPage,
   type SharedWish,
   type SharedWishlistPage,
 } from '@family-wishlist/shared';
@@ -92,13 +93,18 @@ function guestAccess(db: Db, scope: GuestWishlistScope): Access {
 }
 
 // Заголовок: название, текущее имя владельца (FR-032), событие вишлиста владельца той же семьи
-// без id, type, createdAt (✅ Q-59, D-13). Нет доступа — null.
-async function readHeader(db: Db, access: Access): Promise<SharedWishlistPage['wishlist'] | null> {
+// без id, type, createdAt (✅ Q-59, D-13); archived — только для SH-2 (F9 FR-018, FR-026). Нет доступа —
+// null.
+async function readHeader(
+  db: Db,
+  access: Access,
+): Promise<RecipientWishlistPage['wishlist'] | null> {
   const [row] = await db
     .select({
       title: wishlist.title,
       ownerDisplayName: profile.displayName,
       event: { title: event.title, date: event.date, yearly: event.yearly },
+      status: wishlist.status,
     })
     .from(wishlist)
     .innerJoin(
@@ -116,7 +122,10 @@ async function readHeader(db: Db, access: Access): Promise<SharedWishlistPage['w
     .where(access.condition)
     .limit(1);
 
-  return row ?? null;
+  if (!row) return null;
+  const { status, ...header } = row;
+
+  return { ...header, archived: status === 'archived' };
 }
 
 // Валюту в БД ограничивает CHECK, список — sharedWishSchema при сериализации ответа.
@@ -188,7 +197,7 @@ async function readPage(
   db: Db,
   access: Access,
   afterPosition: number | undefined,
-): Promise<SharedWishlistPage | null> {
+): Promise<RecipientWishlistPage | null> {
   const header = await readHeader(db, access);
   if (!header) return null;
 
@@ -201,15 +210,20 @@ export function recipientWishlistPage(
   scope: RecipientScope,
   wishlistId: string,
   afterPosition?: number,
-): Promise<SharedWishlistPage | null> {
+): Promise<RecipientWishlistPage | null> {
   return readPage(db, recipientAccess(db, scope, wishlistId), afterPosition);
 }
 
 // G-1: вишлист активной ссылки гостя. Ссылка отозвана, вишлист удалён — null (404).
-export function guestWishlistPage(
+// Признака архива в ответе нет (F9 FR-018).
+export async function guestWishlistPage(
   db: Db,
   scope: GuestWishlistScope,
   afterPosition?: number,
 ): Promise<SharedWishlistPage | null> {
-  return readPage(db, guestAccess(db, scope), afterPosition);
+  const page = await readPage(db, guestAccess(db, scope), afterPosition);
+  if (!page) return null;
+  const { title, ownerDisplayName, event: wishlistEvent } = page.wishlist;
+
+  return { ...page, wishlist: { title, ownerDisplayName, event: wishlistEvent } };
 }

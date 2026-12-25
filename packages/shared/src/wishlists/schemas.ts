@@ -17,6 +17,12 @@ const ADD_WISHES_MAX = 50;
 // R-5: курсор L-6 — base64url номера позиции, ≤ 32 символов.
 const WISHLIST_WISHES_CURSOR_MAX = 32;
 
+// L-17: архивных вишлистов на странице (F9, contracts/api.md, «Новые роуты»).
+export const ARCHIVED_WISHLISTS_PAGE_SIZE = 50;
+
+// L-17: курсор — формат W-1 F2, ≤ 128 символов (F9 R-11).
+const ARCHIVED_WISHLISTS_CURSOR_MAX = 128;
+
 // --- Поля WishlistInput ---
 
 // FR-005: правила названия желания F2 — обрезка, 1…200, без управляющих символов ASCII.
@@ -57,17 +63,34 @@ export const wishlistWishesQuerySchema = z.object({
 });
 export type WishlistWishesQuery = z.infer<typeof wishlistWishesQuerySchema>;
 
+// L-17 · GET /wishlists/archive. Содержимое курсора проверяет API.
+export const archivedWishlistsQuerySchema = z.object({
+  cursor: z.string().min(1).max(ARCHIVED_WISHLISTS_CURSOR_MAX).optional(),
+});
+export type ArchivedWishlistsQuery = z.infer<typeof archivedWishlistsQuerySchema>;
+
 // --- Ответы ---
 
-// L-1…L-4. Без .transform(): сериализатор вызывает encode (F2, R-13).
+// Снимок события архивного вишлиста: название и дата наступления (F9 FR-009, D-44).
+export const wishlistArchiveSchema = z.object({
+  eventTitle: eventSchema.shape.title,
+  eventDate: z.iso.date(),
+});
+export type WishlistArchive = z.infer<typeof wishlistArchiveSchema>;
+
+// L-1…L-4, L-17. Без .transform(): сериализатор вызывает encode (F2, R-13).
 // Полей familyId, ownerProfileId нет.
 // F5 R-10, FR-007: isOpen — есть получатель или активная ссылка; вычисляется, не хранится.
+// F9 FR-006: archivesOn — день архива активного вишлиста с событием, иначе null.
+// F9 FR-009: archive задан ⇔ вишлист в архиве; event у архивного — null.
 export const wishlistSchema = z.object({
   id: z.uuid(),
   title: z.string().min(1).max(200),
   event: eventSchema.nullable(),
   createdAt: z.iso.datetime({ precision: 3 }),
   isOpen: z.boolean(),
+  archivesOn: z.iso.date().nullable(),
+  archive: wishlistArchiveSchema.nullable(),
 });
 export type Wishlist = z.infer<typeof wishlistSchema>;
 
@@ -76,6 +99,13 @@ export const wishlistsResponseSchema = z.object({
   wishlists: z.array(wishlistSchema).max(WISHLIST_LIMIT),
 });
 export type WishlistsResponse = z.infer<typeof wishlistsResponseSchema>;
+
+// L-17: день архива по убыванию, при равенстве — id по убыванию (F9 FR-026).
+export const archivedWishlistsResponseSchema = z.object({
+  wishlists: z.array(wishlistSchema).max(ARCHIVED_WISHLISTS_PAGE_SIZE),
+  nextCursor: z.string().min(1).max(ARCHIVED_WISHLISTS_CURSOR_MAX).nullable(),
+});
+export type ArchivedWishlistsResponse = z.infer<typeof archivedWishlistsResponseSchema>;
 
 // L-6: желания F2 в порядке добавления (R-5). Данных о бронях нет (C13, R-17).
 export const wishlistWishesResponseSchema = z.object({

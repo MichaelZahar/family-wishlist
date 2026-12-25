@@ -6,7 +6,7 @@ import {
   type ReservationView,
   type SharedReservation,
 } from '@family-wishlist/shared';
-import { and, desc, eq, exists, isNull, lt, ne, or, type SQL } from 'drizzle-orm';
+import { and, desc, eq, exists, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import type {
@@ -40,6 +40,17 @@ import { reservationView } from './view.js';
 
 type Executor = Db | Tx;
 
+// Метка броней семьи (specs/011-gift-history/research.md, R-4, R-5): переход в архив берёт её
+// монопольно, RS-1, RS-3, G-3, G-5 — разделяемо, до COMMIT и раньше прочих блокировок. Друг друга брони
+// не ждут. Предел ожидания ставит applyLockLimits до вызова.
+const RESERVATION_MARK = 0xf09;
+
+async function lockReservationMark(tx: Tx, familyId: string): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock_shared(${RESERVATION_MARK}::int, hashtext(${familyId}::text))`,
+  );
+}
+
 // Состояния без имён: других вариантов SH-3 выборка listTaken не строит (FR-019).
 type UnnamedReservation = Extract<SharedReservation, { state: 'mine' | 'taken' }>;
 
@@ -52,6 +63,7 @@ function takenWishes(db: Db, familyId: string, wishlistId: string) {
       wishId: reservation.wishId,
       reserverProfileId: reservation.reserverProfileId,
       ownerProfileId: wish.ownerProfileId,
+      status: reservation.status,
     })
     .from(wishlistItem)
     .innerJoin(
@@ -85,6 +97,7 @@ async function listTaken(
       reservationId: taken.reservationId,
       wishId: taken.wishId,
       reserverProfileId: taken.reserverProfileId,
+      status: taken.status,
     })
     .from(wishlistShare)
     .innerJoin(
@@ -103,11 +116,15 @@ async function listTaken(
     );
   if (rows.length === 0) return null;
 
-  return rows.flatMap(({ reservationId, wishId, reserverProfileId }): UnnamedReservation[] => {
+  return rows.flatMap((row): UnnamedReservation[] => {
+    const { reservationId, wishId, reserverProfileId } = row;
     if (reservationId === null || wishId === null) return [];
-    if (reserverProfileId === scope.profileId) return [{ wishId, state: 'mine', reservationId }];
+    const gifted = row.status === 'gifted';
+    if (reserverProfileId === scope.profileId) {
+      return [{ wishId, state: 'mine', reservationId, gifted }];
+    }
 
-    return [{ wishId, state: 'taken' }];
+    return [{ wishId, state: 'taken', gifted }];
   });
 }
 
@@ -167,6 +184,7 @@ async function selectNamed(
       reserverProfileId: taken.reserverProfileId,
       memberName: profile.displayName,
       guestName: reservation.guestName,
+      status: taken.status,
     })
     .from(wishlist)
     .leftJoin(taken, eq(taken.ownerProfileId, wishlist.ownerProfileId))
@@ -181,16 +199,23 @@ async function selectNamed(
   return rows.flatMap((row): NamedReservation[] => {
     const { reservationId, wishId, reserverProfileId } = row;
     if (reservationId === null || wishId === null) return [];
-    if (reserverProfileId === viewerProfileId) return [{ wishId, state: 'mine', reservationId }];
+    const gifted = row.status === 'gifted';
+    if (reserverProfileId === viewerProfileId) {
+      return [{ wishId, state: 'mine', reservationId, gifted }];
+    }
 
     const reserverName = reserverProfileId === null ? row.guestName : row.memberName;
+    // Обезличенная: дарящий удалён, имени нет (F9 FR-041, I-7).
+    if (gifted && reserverProfileId === null && reserverName === null) {
+      return [{ wishId, state: 'taken', gifted }];
+    }
     // Исключают CHECK и FK таблицы reservation (data-model.md, I-1).
     if (reserverName === null) throw new Error('reservations: бронь без имени дарящего');
 
     // Бронь участника — без reservationId: отменить её может только он (FR-036).
     return reserverProfileId === null
-      ? [{ wishId, state: 'takenByGuest', reserverName, reservationId }]
-      : [{ wishId, state: 'takenByMember', reserverName }];
+      ? [{ wishId, state: 'takenByGuest', reserverName, reservationId, gifted }]
+      : [{ wishId, state: 'takenByMember', reserverName, gifted }];
   });
 }
 
@@ -289,6 +314,7 @@ export type ReserveResult = 'reserved' | 'not_found' | 'taken';
 async function reserve(db: Db, scope: ReserverScope, wishId: string): Promise<ReserveResult> {
   return db.transaction(async (tx) => {
     await applyLockLimits(tx);
+    await lockReservationMark(tx, scope.familyId);
     const [locked] = await tx
       .select({
         title: wish.title,
@@ -369,6 +395,7 @@ async function reserveAsGuest(
 
   return db.transaction(async (tx) => {
     await applyLockLimits(tx);
+    await lockReservationMark(tx, scope.familyId);
     const [locked] = await tx
       .select({
         title: wish.title,
@@ -442,6 +469,7 @@ function selectViews(db: Db, visible: SQL | undefined) {
         wishTitle: reservation.wishTitle,
         wishFingerprint: reservation.wishFingerprint,
         createdAt: reservation.createdAt,
+        status: reservation.status,
       },
       wish: {
         title: wish.title,
@@ -489,7 +517,10 @@ async function listOwn(
   const last = page.at(-1);
 
   return {
-    reservations: page.map(({ id, ...row }) => ({ id, ...reservationView(row) })),
+    reservations: page.map(({ id, ...row }) => ({
+      id,
+      ...reservationView({ ...row, viewer: 'member' }),
+    })),
     nextCursor:
       rows.length > MY_RESERVATIONS_PAGE_SIZE && last
         ? encodeCursor({ createdAt: last.reservation.createdAt, id: last.id })
@@ -528,7 +559,7 @@ async function findForGuest(db: Db, guest: ReservationGuest): Promise<Reservatio
     .where(and(eq(reservation.id, guest.reservationId), eq(reservation.familyId, guest.familyId)))
     .limit(1);
 
-  return row ? reservationView(row) : null;
+  return row ? reservationView({ ...row, viewer: 'guest' }) : null;
 }
 
 // Чужая гостевая бронь, которую вправе снять актор (R-7, FR-035): желание живое и видимое —
@@ -567,6 +598,7 @@ async function deleteReservation(
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     await applyLockLimits(tx);
+    await lockReservationMark(tx, familyId);
     const deleted = await tx
       .delete(reservation)
       .where(

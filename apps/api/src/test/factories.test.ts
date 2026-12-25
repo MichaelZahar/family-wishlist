@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   event,
@@ -19,6 +19,7 @@ import {
   wishlistItem,
   wishlistShare,
 } from '../db/schema/index.js';
+import { todayUtcMinus12 } from '../modules/events/dates.js';
 import { hashToken } from '../modules/invitations/token.js';
 import { wishFingerprint } from '../modules/reservations/fingerprint.js';
 import {
@@ -362,6 +363,12 @@ describe('T013 тестовые фабрики', () => {
       title: 'На юбилей',
       eventId: linked.id,
       createdAt,
+      // F9 T006: активный, отсчёт — «сегодня», день архива не рассчитан (R-2).
+      status: 'active',
+      countFrom: todayUtcMinus12(new Date()),
+      archiveOn: null,
+      archivedEventTitle: null,
+      archivedEventDate: null,
     });
   });
 
@@ -404,9 +411,11 @@ describe('T013 тестовые фабрики', () => {
       familyId: family.id,
     });
 
-    expect(a).toEqual({ wishlistId: list.id, wishId: first.id, familyId: family.id, position: 1 });
-    expect(b).toEqual({ wishlistId: list.id, wishId: second.id, familyId: family.id, position: 2 });
-    expect(c).toEqual({ wishlistId: other.id, wishId: first.id, familyId: family.id, position: 1 });
+    // F9 T006: день добавления — «сегодня» (R-15).
+    const common = { familyId: family.id, addedOn: todayUtcMinus12(new Date()) };
+    expect(a).toEqual({ ...common, wishlistId: list.id, wishId: first.id, position: 1 });
+    expect(b).toEqual({ ...common, wishlistId: list.id, wishId: second.id, position: 2 });
+    expect(c).toEqual({ ...common, wishlistId: other.id, wishId: first.id, position: 1 });
     expect(await ctx.db.select().from(wishlistItem)).toHaveLength(3);
   });
 
@@ -918,6 +927,7 @@ describe('T013 тестовые фабрики', () => {
       wishTitle: 'Велосипед',
       wishFingerprint: wishFingerprint(target),
       createdAt: expect.any(Date) as Date,
+      status: 'active',
     });
   });
 
@@ -960,10 +970,139 @@ describe('T013 тестовые фабрики', () => {
       wishTitle: first.title,
       wishFingerprint: wishFingerprint(first),
       createdAt: expect.any(Date) as Date,
+      status: 'active',
     });
     // Токен брони — свой у каждой брони и не равен токену ссылки.
     expect(new Set([created.token, other.token, link.token]).size).toBe(3);
     // Открытый токен в БД не хранится (D-08).
     expect(JSON.stringify(rows)).not.toContain(created.token);
+  });
+
+  // F9 T006: specs/011-gift-history/research.md, R-2, R-9, R-15; data-model.md, «Изменения таблиц».
+  describe('F9 T006 архив и «подарено»', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ['2030-06-10T11:59:59.000Z', '2030-06-09'],
+      ['2030-06-10T12:00:00.000Z', '2030-06-10'],
+    ])(
+      'F9 T006 R-15: часы процесса %s — countFrom и addedOn = %s, часы БД не используются',
+      async (now, expected) => {
+        const { family, admin } = await createFamily(ctx);
+        const wanted = await createWish(ctx, { family, profileId: admin.profileId });
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) });
+
+        const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+        const item = await addToWishlist(ctx, {
+          wishlistId: list.id,
+          wishId: wanted.id,
+          familyId: family.id,
+        });
+
+        expect(list.countFrom).toBe(expected);
+        expect(item.addedOn).toBe(expected);
+      },
+    );
+
+    it('F9 T006 R-15: countFrom, archiveOn и addedOn переопределяются', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const linked = await createEvent(ctx, { family, profileId: admin.profileId });
+      const wanted = await createWish(ctx, { family, profileId: admin.profileId });
+
+      const list = await createWishlist(ctx, {
+        family,
+        profileId: admin.profileId,
+        eventId: linked.id,
+        countFrom: '2027-01-10',
+        archiveOn: '2027-03-22',
+      });
+      const item = await addToWishlist(ctx, {
+        wishlistId: list.id,
+        wishId: wanted.id,
+        familyId: family.id,
+        addedOn: '2027-03-15',
+      });
+
+      expect(list).toMatchObject({
+        status: 'active',
+        eventId: linked.id,
+        countFrom: '2027-01-10',
+        archiveOn: '2027-03-22',
+        archivedEventTitle: null,
+        archivedEventDate: null,
+      });
+      expect(item.addedOn).toBe('2027-03-15');
+    });
+
+    it('F9 T006 D-44, R-HIS-01: archived — без события, со снимком; день архива — наступление + 7 дней или заданный', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const opts = {
+        family,
+        profileId: admin.profileId,
+        archived: { eventTitle: 'День рождения', eventDate: '2027-02-26' },
+      };
+
+      const list = await createWishlist(ctx, opts);
+      const later = await createWishlist(ctx, { ...opts, archiveOn: '2027-04-01' });
+
+      expect(list).toMatchObject({
+        status: 'archived',
+        eventId: null,
+        countFrom: '2027-02-26',
+        archiveOn: '2027-03-05',
+        archivedEventTitle: 'День рождения',
+        archivedEventDate: '2027-02-26',
+      });
+      expect(later).toMatchObject({ status: 'archived', archiveOn: '2027-04-01' });
+    });
+
+    it('F9 T006 D-46, FR-041: createReservation — status gifted с дарящим и без дарящего', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const reserver = await addMember(ctx, family);
+      const first = await createWish(ctx, { family, profileId: admin.profileId });
+      const second = await createWish(ctx, { family, profileId: admin.profileId });
+
+      const named = await createReservation(ctx, { wish: first, reserver, status: 'gifted' });
+      const anonymous = await createReservation(ctx, {
+        wish: second,
+        reserver: null,
+        status: 'gifted',
+      });
+
+      expect(named).toMatchObject({ status: 'gifted', reserverProfileId: reserver.profileId });
+      expect(anonymous).toMatchObject({
+        status: 'gifted',
+        reserverProfileId: null,
+        guestName: null,
+        guestTokenHash: null,
+        shareLinkId: null,
+        wishTitle: second.title,
+      });
+    });
+
+    it('F9 T006 D-43, P-49: createGuestReservation — status gifted и createdAt', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+      const link = await createShareLink(ctx, { family, wishlistId: list.id });
+      const wanted = await createWish(ctx, { family, profileId: admin.profileId });
+      const createdAt = new Date('2026-04-05T06:07:08.901Z');
+
+      const created = await createGuestReservation(ctx, {
+        wish: wanted,
+        link,
+        guestName: 'Гость',
+        createdAt,
+        status: 'gifted',
+      });
+
+      expect(created.reservation).toMatchObject({
+        status: 'gifted',
+        guestName: 'Гость',
+        reserverProfileId: null,
+        createdAt,
+      });
+    });
   });
 });

@@ -236,6 +236,8 @@ export type WishInput = z.input<typeof wishInputSchema>;
 // W-2…W-4. Без .transform(): сериализатор вызывает encode (R-13).
 // Полей брони, familyId, ownerProfileId, deletedAt нет (FR-031, N-PRV-01, C13).
 // F3: imageUrl, store — значение или null; parseStatus задан всегда (R-18, FR-020).
+// F9 FR-016: gifted — «Подарено», единственные данные о брони в ответе владельцу (C13);
+// источник — gifted_wish (specs/011-gift-history/research.md, R-8). В W-2 — всегда false.
 export const wishSchema = z.object({
   id: z.uuid(),
   title: z.string().min(1).max(200),
@@ -247,6 +249,7 @@ export const wishSchema = z.object({
   store: z.string().min(1).max(WISH_STORE_MAX_LENGTH).nullable(),
   parseStatus: parseStatusSchema,
   createdAt: z.iso.datetime({ precision: 3 }),
+  gifted: z.boolean(),
 });
 export type Wish = z.infer<typeof wishSchema>;
 

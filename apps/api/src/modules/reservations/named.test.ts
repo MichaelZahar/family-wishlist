@@ -119,6 +119,7 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
     wishId: wish.id,
     state: 'takenByMember',
     reserverName,
+    gifted: false,
   });
 
   describe('кто видит имя (US5.1–US5.3, SC-004, AC-3, AC-4)', () => {
@@ -134,7 +135,9 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
       }
 
       const member = await getSharedReservations(ctx, s.list.id, { cookie: s.cookies.recipient });
-      expect(reservationsOf(member)).toEqual([{ wishId: s.wish.id, state: 'taken' }]);
+      expect(reservationsOf(member)).toEqual([
+        { wishId: s.wish.id, state: 'taken', gifted: false },
+      ]);
       const guest = await getReservedWishes(ctx, { token: s.link.token });
       expect(reservedWishIds(guest)).toEqual([s.wish.id]);
       for (const response of [member, guest]) {
@@ -155,6 +158,7 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
           state: 'takenByGuest',
           reserverName: GUEST_NAME,
           reservationId: row.id,
+          gifted: false,
         },
       ]);
       for (const hidden of [
@@ -166,7 +170,9 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
       }
 
       const member = await getSharedReservations(ctx, s.list.id, { cookie: s.cookies.recipient });
-      expect(reservationsOf(member)).toEqual([{ wishId: s.wish.id, state: 'taken' }]);
+      expect(reservationsOf(member)).toEqual([
+        { wishId: s.wish.id, state: 'taken', gifted: false },
+      ]);
       const guest = await getReservedWishes(ctx, { token: s.link.token });
       expect(reservedWishIds(guest)).toEqual([s.wish.id]);
       for (const { body } of [member, guest]) {
@@ -185,13 +191,14 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
 
       expect(await reservationsFor(ctx, s.list.id, s.cookies.admin)).toEqual(
         byWishId([
-          { wishId: s.wish.id, state: 'mine', reservationId: own.id },
+          { wishId: s.wish.id, state: 'mine', reservationId: own.id, gifted: false },
           named(byMember),
           ...[first, second].map((wish, index) => ({
             wishId: wish.id,
             state: 'takenByGuest',
             reserverName: 'Борис',
             reservationId: guests[index]!.reservation.id,
+            gifted: false,
           })),
         ]),
       );
@@ -268,6 +275,7 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
             state: 'takenByGuest',
             reserverName: 'Борис',
             reservationId: guest.id,
+            gifted: false,
           },
         ]),
       );
@@ -306,7 +314,7 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
       const own = await createReservation(ctx, { wish: s.wish, reserver: s.users.admin });
       await byGiver(s, other);
       const expected = byWishId([
-        { wishId: s.wish.id, state: 'mine', reservationId: own.id },
+        { wishId: s.wish.id, state: 'mine', reservationId: own.id, gifted: false },
         named(other),
       ]);
 
@@ -361,13 +369,14 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
         expect(response.statusCode, response.body).toBe(200);
       };
       const asAdmin = byWishId([
-        { wishId: mine.id, state: 'mine', reservationId: own.id },
+        { wishId: mine.id, state: 'mine', reservationId: own.id, gifted: false },
         named(s.wish),
         {
           wishId: guests.id,
           state: 'takenByGuest',
           reserverName: GUEST_NAME,
           reservationId: guest.id,
+          gifted: false,
         },
       ]);
       expect(reservationsOf(await read())).toEqual(asAdmin);
@@ -377,9 +386,9 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
       const demoted = await read();
       expect(reservationsOf(demoted)).toEqual(
         byWishId([
-          { wishId: mine.id, state: 'mine', reservationId: own.id },
-          { wishId: s.wish.id, state: 'taken' },
-          { wishId: guests.id, state: 'taken' },
+          { wishId: mine.id, state: 'mine', reservationId: own.id, gifted: false },
+          { wishId: s.wish.id, state: 'taken', gifted: false },
+          { wishId: guests.id, state: 'taken', gifted: false },
         ]),
       );
       for (const hidden of ['Борис', GUEST_NAME, guest.id]) {

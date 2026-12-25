@@ -171,6 +171,7 @@ describe('F2 T017 W-1 GET /api/wishes, первая страница', () => {
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-05-01T10:20:30.456Z',
+      gifted: false,
     });
   });
 
@@ -196,6 +197,7 @@ describe('F2 T017 W-1 GET /api/wishes, первая страница', () => {
         store: null,
         parseStatus: 'not_parsed',
         createdAt: plain.createdAt.toISOString(),
+        gifted: false,
       },
     ]);
   });
@@ -264,6 +266,7 @@ describe('F2 T017 W-1 GET /api/wishes, первая страница', () => {
         store: 'Shop',
         parseStatus: 'success',
         createdAt: '2026-05-02T00:00:00.000Z',
+        gifted: false,
       },
     ]);
     expect(Object.keys(body.wishes[0] ?? {}).sort()).toEqual(WISH_KEYS);

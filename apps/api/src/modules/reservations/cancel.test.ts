@@ -108,7 +108,7 @@ describe('F6 T024 RS-3: отмена своей брони', () => {
       }
       expectNoContent(await reserve(ctx, s.wish.id, { cookie: s.cookies.second }));
       expect(await reservationsFor(ctx, s.list.id, s.cookies.giver)).toEqual([
-        { wishId: s.wish.id, state: 'taken' },
+        { wishId: s.wish.id, state: 'taken', gifted: false },
       ]);
     });
 

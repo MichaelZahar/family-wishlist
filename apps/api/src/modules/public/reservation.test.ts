@@ -144,6 +144,8 @@ describe('F6 T047 G-4: бронь по личной ссылке', () => {
       url: fields.url,
       ownerDisplayName: 'Анна',
       reservedAt: row.createdAt.toISOString(),
+      // F9 T008, FR-037.
+      gifted: false,
     };
   }
 
@@ -153,6 +155,8 @@ describe('F6 T047 G-4: бронь по личной ссылке', () => {
       title: FIELDS.title,
       ownerDisplayName: 'Анна',
       reservedAt: row.createdAt.toISOString(),
+      // F9 T008, FR-037.
+      gifted: false,
     };
   }
 

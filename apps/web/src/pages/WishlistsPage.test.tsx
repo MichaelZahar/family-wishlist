@@ -41,6 +41,8 @@ const LIST: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:01.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
     {
       id: SECOND_ID,
@@ -48,6 +50,8 @@ const LIST: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:00.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
   ],
 });
@@ -163,6 +167,8 @@ describe('WishlistsPage', () => {
             event: null,
             createdAt: '2026-12-05T09:00:00.000Z',
             isOpen: false,
+            archivesOn: null,
+            archive: null,
           },
         ],
       });

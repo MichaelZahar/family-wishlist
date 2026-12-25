@@ -130,6 +130,9 @@ describe('F4 T023 L-1 GET /api/wishlists', () => {
         createdAt: '2026-05-01T10:20:30.456Z',
         // F5 T015, R-10: без доступов и ссылок вишлист не открыт.
         isOpen: false,
+        // F9 T008, FR-006, FR-009: без события дня архива нет, вишлист активен.
+        archivesOn: null,
+        archive: null,
       },
     ]);
   });

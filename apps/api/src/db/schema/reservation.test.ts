@@ -153,6 +153,8 @@ describe('F6 T008 таблица reservation', () => {
         wishTitle: 'Настольная игра',
         wishFingerprint: FINGERPRINT,
         createdAt: expect.any(Date) as Date,
+        // F9 D-46: состояние по умолчанию.
+        status: 'active',
       });
       expect(row!.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
       expect(row!.createdAt.getTime()).toBeLessThanOrEqual(after + 1000);
@@ -496,6 +498,130 @@ describe('F6 T008 таблица reservation', () => {
 
       await expect(rows()).resolves.toEqual(before);
       expect(before[0]!.shareLinkId).toBe(link.id);
+    });
+  });
+
+  // F9 T005: specs/011-gift-history/data-model.md, «reservation», «gifted_wish»; I-2, I-7; D-04, D-46;
+  // R-8, R-9, R-13; FR-016, FR-041; N-BAK-03.
+  describe('F9 T005 status и gifted_wish', () => {
+    function statuses() {
+      return ctx.db.execute<{ status: string }>(sql`SELECT status FROM reservation`);
+    }
+
+    function giftedWishes() {
+      return ctx.db.execute<{ wish_id: string; family_id: string }>(
+        sql`SELECT * FROM gifted_wish ORDER BY wish_id`,
+      );
+    }
+
+    it('F9 T005 N-BAK-03: вставка без status — active', async () => {
+      await ctx.db.execute(
+        sql`INSERT INTO reservation (family_id, wish_id, reserver_profile_id, wish_title, wish_fingerprint)
+            VALUES (${family.id}, ${wishId}, ${reserver.profileId}, ${'Книга'}, ${FINGERPRINT})`,
+      );
+
+      expect((await statuses()).rows).toEqual([{ status: 'active' }]);
+    });
+
+    it.each<[string, () => ReservationInput]>([
+      ['участника', () => ({})],
+      ['гостя', () => guestFields()],
+      ['без дарящего', () => ({ reserverProfileId: null })],
+    ])('F9 T005 D-04, I-7, FR-041: gifted — бронь %s — принимается', async (_label, fields) => {
+      await expect(failureOf(insertReservation({ ...fields(), status: 'gifted' }))).resolves.toBe(
+        'inserted',
+      );
+      expect((await statuses()).rows).toEqual([{ status: 'gifted' }]);
+    });
+
+    it.each<[string, 'active' | 'gifted', () => ReservationInput]>([
+      ['без дарящего', 'active', () => ({ reserverProfileId: null })],
+      ['с двумя дарящими', 'active', () => guestFields({ reserverProfileId: reserver.profileId })],
+      ['с двумя дарящими', 'gifted', () => guestFields({ reserverProfileId: reserver.profileId })],
+    ])('F9 T005 D-04, I-7: %s при status %s отклоняется CHECK', async (_label, status, fields) => {
+      // Допустимая бронь того же состояния проходит: причина отказа — дарящий.
+      await expect(failureOf(insertReservation({ status }))).resolves.toBe('inserted');
+      expect((await statuses()).rows).toEqual([{ status }]);
+      await ctx.db.delete(reservation);
+
+      const failure = await failureOf(insertReservation({ ...fields(), status }));
+
+      expect(failure).toMatchObject({ code: '23514' });
+      await expect(definitionOf(failure)).resolves.toContain('reserver_profile_id');
+      await expect(rows()).resolves.toEqual([]);
+    });
+
+    it.each(['', 'GIFTED', 'archived'])(
+      'F9 T005 D-46: status «%s» вне списка отклоняется CHECK',
+      async (status) => {
+        const failure = await failureOf(insertReservation({ status } as ReservationInput));
+
+        expect(failure).toMatchObject({ code: '23514' });
+        await expect(definitionOf(failure)).resolves.toContain('status');
+        await expect(rows()).resolves.toEqual([]);
+      },
+    );
+
+    it.each<[string, () => ReservationInput, () => ReservationInput]>([
+      ['active при gifted', () => ({ status: 'gifted' }), () => ({ status: 'active' })],
+      ['gifted при active', () => ({ status: 'active' }), () => ({ status: 'gifted' })],
+      ['gifted при gifted', () => ({ status: 'gifted' }), () => ({ status: 'gifted' })],
+      [
+        'active при обезличенной',
+        () => ({ status: 'gifted', reserverProfileId: null }),
+        () => ({ status: 'active' }),
+      ],
+    ])(
+      'F9 T005 I-2, D-46, FR-019: вторая бронь желания — %s — отклоняется',
+      async (_label, first, second) => {
+        const [kept] = await insertReservation(first());
+        // Первая строка действительно в этом состоянии.
+        expect((await statuses()).rows).toEqual([{ status: first().status }]);
+
+        const failure = await failureOf(insertReservation(guestFields(second())));
+
+        expect(failure).toMatchObject({ code: '23505' });
+        await expect(definitionOf(failure)).resolves.toBe('UNIQUE (wish_id)');
+        await expect(rows()).resolves.toEqual([kept]);
+      },
+    );
+
+    it('F9 T005 FR-016, R-8, C13: столбцы gifted_wish — ровно wish_id и family_id', async () => {
+      const { rows: columns } = await ctx.db.execute<{ column_name: string }>(
+        sql`SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'gifted_wish'`,
+      );
+
+      expect(columns.map(({ column_name }) => column_name).sort()).toEqual([
+        'family_id',
+        'wish_id',
+      ]);
+    });
+
+    it('F9 T005 FR-022, I-5: в gifted_wish — только gifted, с family_id своей семьи', async () => {
+      const other = await otherFamily();
+      const activeWishId = await newWish({ family, profileId: owner.profileId });
+      const anonymousWishId = await newWish({ family, profileId: owner.profileId });
+      await insertReservation({ status: 'gifted' });
+      await insertReservation({ wishId: activeWishId });
+      await insertReservation({
+        wishId: anonymousWishId,
+        status: 'gifted',
+        reserverProfileId: null,
+      });
+      await insertReservation({
+        familyId: other.family.id,
+        wishId: other.wishId,
+        reserverProfileId: other.member.profileId,
+        status: 'gifted',
+      });
+
+      const expected = [
+        { wish_id: wishId, family_id: family.id },
+        { wish_id: anonymousWishId, family_id: family.id },
+        { wish_id: other.wishId, family_id: other.family.id },
+      ].sort((a, b) => (a.wish_id < b.wish_id ? -1 : 1));
+      expect((await giftedWishes()).rows).toEqual(expected);
     });
   });
 });

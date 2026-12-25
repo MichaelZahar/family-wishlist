@@ -445,11 +445,14 @@ describe('T004 коды и конверт ошибки', () => {
     'MANAGES_CHILD_PROFILE',
     // F6: specs/010-reservations/contracts/api.md, «Общие правила» (R-8, FR-004).
     'WISH_ALREADY_RESERVED',
+    // F9: specs/011-gift-history/contracts/api.md, «Общие правила» (FR-020, FR-028).
+    'WISHLIST_ARCHIVED',
+    'WISH_GIFTED',
   ];
 
-  it('F8 T004, F6 T004 FR-004: ERROR_CODES содержит ровно 19 кодов контракта — 18 после F8 и WISH_ALREADY_RESERVED, без повторов (F6 R-8)', () => {
-    expect(ERROR_CODES).toHaveLength(19);
-    expect(new Set(ERROR_CODES).size).toBe(19);
+  it('F8 T004, F6 T004 FR-004, F9 T003 FR-020 FR-028: ERROR_CODES содержит ровно 21 код контракта — 19 после F6, WISHLIST_ARCHIVED и WISH_GIFTED, без повторов', () => {
+    expect(ERROR_CODES).toHaveLength(21);
+    expect(new Set(ERROR_CODES).size).toBe(21);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 

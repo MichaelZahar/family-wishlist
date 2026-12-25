@@ -170,14 +170,21 @@ describe('F6 T003 createGuestReservationInputSchema (G-3)', () => {
   );
 });
 
-const mine = { wishId: WISH_ID, state: 'mine', reservationId: RESERVATION_ID };
-const taken = { wishId: WISH_ID, state: 'taken' };
-const takenByMember = { wishId: WISH_ID, state: 'takenByMember', reserverName: 'Борис' };
+// F9 T003: gifted — обязательное поле каждого варианта (specs/011-gift-history/contracts/api.md, FR-017).
+const mine = { wishId: WISH_ID, state: 'mine', reservationId: RESERVATION_ID, gifted: false };
+const taken = { wishId: WISH_ID, state: 'taken', gifted: false };
+const takenByMember = {
+  wishId: WISH_ID,
+  state: 'takenByMember',
+  reserverName: 'Борис',
+  gifted: false,
+};
 const takenByGuest = {
   wishId: WISH_ID,
   state: 'takenByGuest',
   reserverName: 'Вера',
   reservationId: RESERVATION_ID,
+  gifted: false,
 };
 
 // Всё, что могла бы выбрать из БД ошибочная реализация.
@@ -245,7 +252,7 @@ describe.each([
 });
 
 describe('F6 T003 вариант taken (FR-019)', () => {
-  it('F6 T003 FR-019: SH-3 — только wishId и state, имя и reservationId отбрасываются', () => {
+  it('F6 T003 FR-019: SH-3 — только wishId, state и gifted, имя и reservationId отбрасываются', () => {
     const encoded = sharedReservationsResponseSchema.encode({
       reservations: [{ ...LEAKS, ...taken }],
     } as z.input<typeof sharedReservationsResponseSchema>);
@@ -253,10 +260,14 @@ describe('F6 T003 вариант taken (FR-019)', () => {
     expect(encoded).toEqual({ reservations: [taken] });
   });
 
-  it('F6 T003 R-6: L-16 не принимает taken', () => {
-    expect(wishlistReservationsResponseSchema.safeParse({ reservations: [taken] }).success).toBe(
-      false,
-    );
+  // F9 FR-041: обезличенная подаренная бронь — taken и в L-16. Прежнее ожидание «L-16 не принимает
+  // taken» заменено контрактом F9, «Схемы `packages/shared`».
+  it('F6 T003 R-6, F9 T003 FR-041: L-16 — taken без имени и reservationId', () => {
+    const encoded = wishlistReservationsResponseSchema.encode({
+      reservations: [{ ...LEAKS, ...taken, gifted: true }],
+    } as z.input<typeof wishlistReservationsResponseSchema>);
+
+    expect(encoded).toEqual({ reservations: [{ ...taken, gifted: true }] });
   });
 });
 
@@ -270,6 +281,7 @@ const available = {
   url: 'https://example.test/game',
   ownerDisplayName: 'Анна',
   reservedAt: RESERVED_AT,
+  gifted: false,
 } as const;
 
 const unavailable = {
@@ -277,6 +289,7 @@ const unavailable = {
   title: 'Настольная игра',
   ownerDisplayName: 'Анна',
   reservedAt: RESERVED_AT,
+  gifted: false,
 } as const;
 
 const deleted = { ...unavailable, status: 'deleted' } as const;
@@ -412,5 +425,51 @@ describe('F6 T003 reservedWishesResponseSchema (G-2)', () => {
   it('F6 T003: пустой список принимается, не uuid отклоняется', () => {
     expect(reservedWishesResponseSchema.parse({ wishIds: [] })).toEqual({ wishIds: [] });
     expect(reservedWishesResponseSchema.safeParse({ wishIds: ['x'] }).success).toBe(false);
+  });
+});
+
+// F9 T003: specs/011-gift-history/contracts/api.md, «Типы»; FR-017, FR-037, FR-041.
+describe('F9 T003 gifted в SH-3 и L-16 (FR-017)', () => {
+  it.each([mine, taken, takenByMember, takenByGuest])(
+    'F9 T003 FR-017: $state — gifted true кодируется, без gifted отклоняется',
+    (item) => {
+      const gifted = { reservations: [{ ...item, gifted: true }] };
+
+      for (const schema of [
+        sharedReservationsResponseSchema,
+        wishlistReservationsResponseSchema,
+      ] as const) {
+        expect(schema.parse(gifted)).toEqual(gifted);
+        expect(schema.safeParse({ reservations: [without(item, 'gifted')] }).success).toBe(false);
+      }
+    },
+  );
+});
+
+describe('F9 T003 gifted в RS-2, RS-4 и G-4 (FR-037)', () => {
+  it.each([available, unavailable, deleted])(
+    'F9 T003 FR-037: $status — gifted true кодируется, без gifted отклоняется',
+    (view) => {
+      const gifted = { ...view, gifted: true };
+
+      expect(encodeView(gifted)).toEqual(gifted);
+      expect(reservationViewSchema.safeParse(without(view, 'gifted')).success).toBe(false);
+
+      const page = { reservations: [{ id: RESERVATION_ID, ...gifted }], nextCursor: null };
+      expect(myReservationsResponseSchema.parse(page)).toEqual(page);
+      expect(
+        myReservationsResponseSchema.safeParse({
+          reservations: [{ id: RESERVATION_ID, ...without(view, 'gifted') }],
+          nextCursor: null,
+        }).success,
+      ).toBe(false);
+    },
+  );
+
+  it('F9 T003 FR-016: дата перевода в «подарено» отбрасывается', () => {
+    expect(encodeView({ ...unavailable, gifted: true, giftedAt: RESERVED_AT })).toEqual({
+      ...unavailable,
+      gifted: true,
+    });
   });
 });

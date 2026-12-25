@@ -60,6 +60,7 @@ const CHILD_POOL: WishPoolResponse = {
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:00.000Z',
+      gifted: false,
     },
   ],
   nextCursor: null,

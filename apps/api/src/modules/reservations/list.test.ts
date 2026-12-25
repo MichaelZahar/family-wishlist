@@ -140,6 +140,8 @@ describe('F6 T061 RS-2: «Мои брони»', () => {
       url: fields.url,
       ownerDisplayName: 'Анна',
       reservedAt: row.createdAt.toISOString(),
+      // F9 T008, FR-037.
+      gifted: false,
     };
   }
 
@@ -150,6 +152,8 @@ describe('F6 T061 RS-2: «Мои брони»', () => {
       title: FIELDS.title,
       ownerDisplayName: 'Анна',
       reservedAt: row.createdAt.toISOString(),
+      // F9 T008, FR-037.
+      gifted: false,
     };
   }
 
@@ -210,6 +214,8 @@ describe('F6 T061 RS-2: «Мои брони»', () => {
           url: null,
           ownerDisplayName: 'Анна Новая',
           reservedAt: expect.any(String) as string,
+          // F9 T008, FR-037.
+          gifted: false,
         },
       ]);
     });
@@ -321,7 +327,7 @@ describe('F6 T061 RS-2: «Мои брони»', () => {
       // Отмена после потери доступа освобождает желание (✅ Q-104).
       expectNoContent(await cancelReservation(ctx, s.row.id, { cookie: s.cookies.giver }));
       expect(await reservationsFor(ctx, s.list.id, s.cookies.second)).toEqual([
-        { wishId: wasted.id, state: 'taken' },
+        { wishId: wasted.id, state: 'taken', gifted: false },
       ]);
 
       await byOwner(s, 'DELETE', `/api/wishes/${wasted.id}`, 204);

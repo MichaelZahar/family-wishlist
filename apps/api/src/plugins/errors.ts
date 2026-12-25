@@ -39,6 +39,9 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   MANAGES_CHILD_PROFILE: 409,
   // specs/010-reservations/research.md, R-8: желание уже занято (FR-004).
   WISH_ALREADY_RESERVED: 409,
+  // specs/011-gift-history/research.md, R-10: вишлист в архиве; подаренное желание в L-7.
+  WISHLIST_ARCHIVED: 409,
+  WISH_GIFTED: 409,
 };
 
 export class AppError extends Error {

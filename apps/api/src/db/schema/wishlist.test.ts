@@ -9,6 +9,7 @@ import {
   type TestContext,
   type TestFamily,
 } from '../../test/factories.js';
+import { todayUtcMinus12 } from '../../modules/events/dates.js';
 import { event } from './event.js';
 import { organization, profile } from './index.js';
 import { wishlist, wishlistItem } from './wishlist.js';
@@ -355,6 +356,174 @@ describe('F4 T008 ограничения таблиц wishlist и wishlist_item'
       await ctx.db.delete(organization).where(eq(organization.id, familyId));
 
       await expect(remaining()).resolves.toEqual({ events: [], wishlists: [], items: [] });
+    });
+  });
+
+  // F9 T005: specs/011-gift-history/data-model.md, «Изменения таблиц», «Миграция»; research.md, R-2,
+  // R-13; D-44, D-46, N-BAK-03. Имена CHECK и индексов спека не задаёт: проверяются определения. Новые
+  // столбцы — сырым SQL: так вставляет и прежний код, который о них не знает.
+  describe('F9 T005 архив: столбцы wishlist и wishlist_item', () => {
+    const ARCHIVED = {
+      status: 'archived',
+      archive_on: '2027-03-22',
+      archived_event_title: 'День рождения',
+      archived_event_date: '2027-03-15',
+    };
+
+    function insertRaw(fields: Record<string, string | null>) {
+      const names = Object.keys(fields).map((name) => sql`, ${sql.identifier(name)}`);
+      const values = Object.values(fields).map((value) => sql`, ${value}`);
+
+      return ctx.db.execute(
+        sql`INSERT INTO wishlist (family_id, owner_profile_id, title${sql.join(names)})
+            VALUES (${familyId}, ${profileId}, ${'На день рождения'}${sql.join(values)})`,
+      );
+    }
+
+    /** Определение нарушенного CHECK таблицы wishlist. */
+    async function checkOf(failure: DbFailure | 'inserted'): Promise<string | undefined> {
+      if (failure === 'inserted') return undefined;
+      const { rows } = await ctx.db.execute<{ definition: string }>(
+        sql`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+            WHERE conrelid = 'public.wishlist'::regclass AND contype = 'c'
+              AND conname = ${failure.constraint}`,
+      );
+      return rows[0]?.definition;
+    }
+
+    async function wishlistCount(): Promise<number> {
+      return (await ctx.db.select({ id: wishlist.id }).from(wishlist)).length;
+    }
+
+    it('F9 T005 N-BAK-03, D-48: вставка без новых столбцов — active, count_from «сегодня» UTC−12, дня архива и снимка нет', async () => {
+      const before = todayUtcMinus12(new Date());
+      await insertRaw({});
+      const after = todayUtcMinus12(new Date());
+
+      const { rows } = await ctx.db.execute<{ count_from: string }>(
+        sql`SELECT status, count_from::text, archive_on::text, archived_event_title,
+              archived_event_date::text FROM wishlist`,
+      );
+
+      expect(rows).toEqual([
+        {
+          status: 'active',
+          count_from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as string,
+          archive_on: null,
+          archived_event_title: null,
+          archived_event_date: null,
+        },
+      ]);
+      // Два значения — на случай полуночи UTC−12 между запросами.
+      expect([before, after]).toContain(rows[0]!.count_from);
+    });
+
+    it('F9 T005 N-BAK-03, FR-015: вставка в состав без added_on — «сегодня» UTC−12', async () => {
+      const wishlistId = await newWishlistId();
+      const wishId = await newWishId();
+      const before = todayUtcMinus12(new Date());
+      await ctx.db.execute(
+        sql`INSERT INTO wishlist_item (wishlist_id, wish_id, family_id, position)
+            VALUES (${wishlistId}, ${wishId}, ${familyId}, 1)`,
+      );
+      const after = todayUtcMinus12(new Date());
+
+      const { rows } = await ctx.db.execute<{ added_on: string }>(
+        sql`SELECT added_on::text FROM wishlist_item`,
+      );
+
+      expect(rows).toHaveLength(1);
+      expect([before, after]).toContain(rows[0]!.added_on);
+    });
+
+    // «Сегодня» UTC−12 и дата в UTC совпадают половину суток: выражение по умолчанию вычисляется на
+    // заданный момент, результат не зависит от времени прогона и пояса соединения.
+    it.each([
+      ['wishlist', 'count_from'],
+      ['wishlist_item', 'added_on'],
+    ])(
+      'F9 T005 D-16, R-2: %s.%s — date NOT NULL, день по умолчанию меняется в 12:00 UTC',
+      async (table, column) => {
+        const { rows } = await ctx.db.execute<{
+          data_type: string;
+          is_nullable: string;
+          column_default: string;
+        }>(
+          sql`SELECT data_type, is_nullable, column_default FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = ${table} AND column_name = ${column}`,
+        );
+        expect(rows).toMatchObject([{ data_type: 'date', is_nullable: 'NO' }]);
+
+        const clock =
+          /(now|statement_timestamp|transaction_timestamp|clock_timestamp)\(\)|CURRENT_TIMESTAMP/i;
+        const expression = rows[0]!.column_default;
+        expect(expression).toMatch(clock);
+
+        const dayAt = async (moment: string) => {
+          const at = expression.replace(clock, `'${moment}'::timestamptz`);
+          return ctx.db.transaction(async (tx) => {
+            // Дальше всего от UTC−12: дата в поясе соединения всегда другая.
+            await tx.execute(sql`SET LOCAL TIME ZONE 'Pacific/Kiritimati'`);
+            const result = await tx.execute<{ day: string }>(
+              sql.raw(`SELECT (${at})::text AS day`),
+            );
+            return result.rows[0]!.day;
+          });
+        };
+
+        await expect(dayAt('2027-03-22T11:59:59Z')).resolves.toBe('2027-03-21');
+        await expect(dayAt('2027-03-22T12:00:00Z')).resolves.toBe('2027-03-22');
+      },
+    );
+
+    it('F9 T005 D-44: архивный вишлист с днём архива и снимком события принимается', async () => {
+      await expect(failureOf(insertRaw(ARCHIVED))).resolves.toBe('inserted');
+    });
+
+    it.each(['archive_on', 'archived_event_title', 'archived_event_date'])(
+      'F9 T005 D-44, FR-009: archived без %s отклоняется CHECK',
+      async (column) => {
+        const failure = await failureOf(insertRaw({ ...ARCHIVED, [column]: null }));
+
+        expect(failure).toMatchObject({ code: '23514' });
+        await expect(checkOf(failure)).resolves.toContain(column);
+        await expect(wishlistCount()).resolves.toBe(0);
+      },
+    );
+
+    it.each(['', 'ARCHIVED', 'gifted'])(
+      'F9 T005 D-44: status «%s» вне списка отклоняется CHECK',
+      async (status) => {
+        const failure = await failureOf(insertRaw({ ...ARCHIVED, status }));
+
+        expect(failure).toMatchObject({ code: '23514' });
+        await expect(checkOf(failure)).resolves.toContain('status');
+        await expect(wishlistCount()).resolves.toBe(0);
+      },
+    );
+
+    it('F9 T005: status NULL отклоняется', async () => {
+      await expect(failureOf(insertRaw({ status: null }))).resolves.toMatchObject({
+        code: '23502',
+      });
+    });
+
+    it('F9 T005 R-3, L-17: два частичных индекса — проверка просроченных и список архива', async () => {
+      const { rows } = await ctx.db.execute<{ indexdef: string }>(
+        sql`SELECT indexdef FROM pg_indexes
+            WHERE schemaname = 'public' AND tablename = 'wishlist' AND indexdef LIKE '%archive_on%'`,
+      );
+
+      const shapes = rows.map(({ indexdef }) =>
+        indexdef.replace(/^CREATE INDEX \S+ ON \S+ USING btree /, '').replace(/[()]|::text/g, ''),
+      );
+      expect(shapes).toHaveLength(2);
+      expect(shapes).toContainEqual(
+        "family_id, owner_profile_id, archive_on DESC, id DESC WHERE status = 'archived'",
+      );
+      const due = shapes.find((shape) => shape.startsWith('family_id, archive_on WHERE '));
+      expect(due).toContain("status = 'active'");
+      expect(due).toContain('event_id IS NOT NULL');
     });
   });
 });

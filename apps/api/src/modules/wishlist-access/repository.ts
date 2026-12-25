@@ -4,9 +4,9 @@ import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, sql } from 'drizz
 import type { ProfileScope } from '../../authz/policy.js';
 import { lockOwnerProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
+import type { Tx } from '../../db/lock-limits.js';
 import { member, profile, shareLink, wishlist, wishlistShare } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
-import type { Tx } from '../events/repository.js';
 import { assertRecordAge, stampRecordTime } from '../feed/clock.js';
 import { lockBudget } from '../feed/lock-budget.js';
 import type { FeedLimits } from '../feed/record.js';
@@ -195,18 +195,27 @@ async function unshareWishlist(
   });
 }
 
-// Строка вишлиста области FOR NO KEY UPDATE (R-9, S-3): одновременные L-14 и L-15 одного вишлиста
-// выполняются по очереди. Вишлист вне области — null.
+// Блокировки L-14 и L-15: строка владельца FOR SHARE — переход в архив ждёт либо его ждут, управление
+// ребёнком снято — 404 (F9 R-5); затем строка вишлиста области FOR NO KEY UPDATE (R-9, S-3):
+// одновременные L-14 и L-15 одного вишлиста выполняются по очереди. Предел ожидания один, истёк — 500.
+// Вишлист вне области — null.
 async function lockWishlist(
   tx: Tx,
+  feedLimits: FeedLimits,
   scope: ProfileScope,
   wishlistId: string,
 ): Promise<{ id: string } | null> {
+  const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+  await budget.beforeLock();
+  await lockOwnerProfile(tx, scope, 'share');
+
+  await budget.beforeLock();
   const [locked] = await tx
     .select({ id: wishlist.id })
     .from(wishlist)
     .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
     .for('no key update');
+  await budget.restore();
 
   return locked ?? null;
 }
@@ -227,16 +236,17 @@ async function revokeActive(tx: Tx, scope: ProfileScope, wishlistId: string): Pr
     );
 }
 
-// L-14 (R-4, R-9; D-21, I-3), одна транзакция: блокировка вишлиста области, отзыв активной
+// L-14 (R-4, R-9; D-21, I-3), одна транзакция: блокировка владельца и вишлиста области, отзыв активной
 // ссылки, вставка новой с хешем токена. Токен в БД не попадает (I-4). Вишлист вне области — false.
 async function issueLink(
   db: Db,
+  feedLimits: FeedLimits,
   scope: ProfileScope,
   wishlistId: string,
   tokenHash: string,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const locked = await lockWishlist(tx, scope, wishlistId);
+    const locked = await lockWishlist(tx, feedLimits, scope, wishlistId);
     if (!locked) return false;
 
     await revokeActive(tx, scope, locked.id);
@@ -248,11 +258,16 @@ async function issueLink(
   });
 }
 
-// L-15 (R-9, S-3), одна транзакция: блокировка вишлиста области, отзыв активной ссылки. Активной
+// L-15 (R-9, S-3), одна транзакция: блокировка владельца и вишлиста области, отзыв активной ссылки. Активной
 // ссылки нет — true, состояние не меняется. Вишлист вне области — false.
-async function revokeLink(db: Db, scope: ProfileScope, wishlistId: string): Promise<boolean> {
+async function revokeLink(
+  db: Db,
+  feedLimits: FeedLimits,
+  scope: ProfileScope,
+  wishlistId: string,
+): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const locked = await lockWishlist(tx, scope, wishlistId);
+    const locked = await lockWishlist(tx, feedLimits, scope, wishlistId);
     if (!locked) return false;
 
     await revokeActive(tx, scope, locked.id);
@@ -284,7 +299,8 @@ export function createWishlistAccessRepository(
       shareWishlist(db, feedLimits, scope, wishlistId, profileIds),
     unshareWishlist: (scope, wishlistId, profileId) =>
       unshareWishlist(db, feedLimits, scope, wishlistId, profileId),
-    issueLink: (scope, wishlistId, tokenHash) => issueLink(db, scope, wishlistId, tokenHash),
-    revokeLink: (scope, wishlistId) => revokeLink(db, scope, wishlistId),
+    issueLink: (scope, wishlistId, tokenHash) =>
+      issueLink(db, feedLimits, scope, wishlistId, tokenHash),
+    revokeLink: (scope, wishlistId) => revokeLink(db, feedLimits, scope, wishlistId),
   };
 }

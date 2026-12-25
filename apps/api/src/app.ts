@@ -65,6 +65,10 @@ export interface AppDeps {
   feedMaintenance?: FeedMaintenance | undefined;
 }
 
+// Приём запроса — не дольше 30 с (specs/011-gift-history/research.md, R-6; S-2): придержанное тело
+// откладывало бы изменение после проверки архива. Обработку пределы не ограничивают.
+const RECEIVE_TIMEOUT_MS = 30_000;
+
 // `logger: true` заменяется настройкой с `redact` (N-PRV-03, C14).
 function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOptions['logger'] {
   return logger === true ? buildLoggerOptions() : logger;
@@ -79,6 +83,7 @@ export async function buildApp(
   const base = Fastify({
     ...options,
     logger: loggerOption(options.logger),
+    requestTimeout: RECEIVE_TIMEOUT_MS,
     // Адрес клиента для лимитов: `X-Forwarded-For` учитывается только от доверенного прокси.
     trustProxy: config.trustProxy,
     // Ошибки маршрутизатора до выбора роута — в том же конверте и с теми же заголовками
@@ -88,6 +93,9 @@ export async function buildApp(
       reportError,
     }),
   });
+
+  // Незавершённое тело Node.js обрывает по большему из двух пределов (R-6): по умолчанию — 60 с.
+  base.server.headersTimeout = RECEIVE_TIMEOUT_MS;
 
   // R-12: включённый обход loopback виден в журнале при старте — при сборке приложения,
   // до первого запроса, чтобы запись не попадала в журнал первого запроса.

@@ -23,6 +23,8 @@ const reservation = {
   wishTitle: ORIGINAL.title,
   wishFingerprint: wishFingerprint(ORIGINAL),
   createdAt: RESERVED_AT,
+  // F9 T008: состояние брони (specs/011-gift-history/data-model.md, «reservation»).
+  status: 'active' as const,
 };
 
 const wish = {
@@ -34,12 +36,21 @@ const wish = {
 // Правка владельца после брони: новое название и цена.
 const edited = { ...wish, title: 'Новое название', price: '2000.00' };
 
-const base = { reservation, wish, ownerDisplayName: 'Анна', visible: true };
+// F9 T008: `viewer` — кто смотрит бронь: участник (RS-2, RS-4) или гость (G-4). У активной брони показ
+// одинаков, у подаренной — разный (specs/011-gift-history/research.md, R-11).
+const base = {
+  reservation,
+  wish,
+  ownerDisplayName: 'Анна',
+  visible: true,
+  viewer: 'member' as const,
+};
 
 const snapshot = {
   title: 'Настольная игра',
   ownerDisplayName: 'Анна',
   reservedAt: '2026-01-01T10:00:00.123Z',
+  gifted: false,
 };
 
 describe('F6 T014 reservationView (R-11)', () => {
@@ -56,6 +67,7 @@ describe('F6 T014 reservationView (R-11)', () => {
       url: 'https://example.test/game',
       ownerDisplayName: 'Анна',
       reservedAt: '2026-01-01T10:00:00.123Z',
+      gifted: false,
     });
     expect(reservationViewSchema.parse(view)).toEqual(view);
   });
@@ -71,6 +83,7 @@ describe('F6 T014 reservationView (R-11)', () => {
       url: 'https://example.test/game',
       ownerDisplayName: 'Анна',
       reservedAt: '2026-01-01T10:00:00.123Z',
+      gifted: false,
     });
   });
 
@@ -98,6 +111,7 @@ describe('F6 T014 reservationView (R-11)', () => {
 
       expect(view).toEqual({ status: 'unavailable', ...snapshot });
       expect(Object.keys(view).sort()).toEqual([
+        'gifted',
         'ownerDisplayName',
         'reservedAt',
         'status',
@@ -120,6 +134,7 @@ describe('F6 T014 reservationView (R-11)', () => {
 
       expect(view).toEqual({ status: 'deleted', ...snapshot });
       expect(Object.keys(view).sort()).toEqual([
+        'gifted',
         'ownerDisplayName',
         'reservedAt',
         'status',
@@ -153,4 +168,82 @@ describe('F6 T014 reservationView (R-11)', () => {
       url: null,
     });
   });
+});
+
+// F9 T008: specs/011-gift-history/research.md, R-11; contracts/api.md, «Типы», «Уточнения»; FR-037;
+// находка S-3.
+describe('F9 T008 reservationView: подаренная бронь (R-11, FR-037)', () => {
+  const gifted = { ...base, reservation: { ...reservation, status: 'gifted' as const } };
+  const deletedWish = { ...edited, deletedAt: DELETED_AT };
+
+  describe('участнику — пометки F6', () => {
+    it.each([
+      ['без правок', wish],
+      ['с правками', edited],
+    ])(
+      'F9 T008 FR-037, R-11: видимое желание %s — available, текущие данные, changed всегда false',
+      (_label, current) => {
+        const view = reservationView({ ...gifted, wish: current });
+
+        expect(view).toEqual({
+          status: 'available',
+          changed: false,
+          gifted: true,
+          title: current.title,
+          price: current.price,
+          currency: 'RUB',
+          store: 'Example',
+          url: 'https://example.test/game',
+          ownerDisplayName: 'Анна',
+          reservedAt: '2026-01-01T10:00:00.123Z',
+        });
+        expect(reservationViewSchema.parse(view)).toEqual(view);
+      },
+    );
+
+    it.each([
+      ['невидимое', { wish: edited, visible: false }, 'unavailable'],
+      ['удалённое', { wish: deletedWish, visible: false }, 'deleted'],
+      ['удалённое с признаком видимости', { wish: deletedWish, visible: true }, 'deleted'],
+    ] as const)(
+      'F9 T008 FR-037, R-RES-07, R-RES-11: %s желание — название на момент брони, без новых правок',
+      (_label, fields, status) => {
+        const view = reservationView({ ...gifted, ...fields });
+
+        expect(view).toEqual({ status, ...snapshot, gifted: true });
+        expect(reservationViewSchema.parse(view)).toEqual(view);
+      },
+    );
+  });
+
+  // S-3: после архива гость не читает правок владельца, в том числе факта удаления.
+  it.each([
+    ['видимое без правок', { wish, visible: true }],
+    ['видимое с правками', { wish: edited, visible: true }],
+    ['невидимое', { wish: edited, visible: false }],
+    ['удалённое', { wish: deletedWish, visible: false }],
+    ['удалённое с признаком видимости', { wish: deletedWish, visible: true }],
+  ] as const)(
+    'F9 T008 FR-037, S-3: гостю %s желание — unavailable и название на момент брони',
+    (_label, fields) => {
+      const view = reservationView({ ...gifted, ...fields, viewer: 'guest' });
+
+      expect(view).toEqual({ status: 'unavailable', ...snapshot, gifted: true });
+      expect(reservationViewSchema.parse(view)).toEqual(view);
+    },
+  );
+
+  it.each([
+    ['видимое с правками', { wish: edited, visible: true }],
+    ['невидимое', { wish: edited, visible: false }],
+    ['удалённое', { wish: deletedWish, visible: false }],
+  ] as const)(
+    'F9 T008 FR-037, F6 R-11: активная бронь, %s желание — гостю то же, что участнику, gifted false',
+    (_label, fields) => {
+      const view = reservationView({ ...base, ...fields, viewer: 'guest' });
+
+      expect(view.gifted).toBe(false);
+      expect(view).toEqual(reservationView({ ...base, ...fields }));
+    },
+  );
 });

@@ -164,6 +164,7 @@ describe('F4 T025 L-6 GET /api/wishlists/:wishlistId/wishes, первая стр
         store: null,
         parseStatus: 'not_parsed',
         createdAt: '2026-05-01T10:20:30.456Z',
+        gifted: false,
       },
     ]);
   });

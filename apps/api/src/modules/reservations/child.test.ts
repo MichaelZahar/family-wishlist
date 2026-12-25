@@ -144,11 +144,13 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
     wishId: wish.id,
     state: 'mine',
     reservationId: row.id,
+    gifted: false,
   });
   const byMember = (wish: TestWish, reserver: TestUser) => ({
     wishId: wish.id,
     state: 'takenByMember',
     reserverName: reserver.displayName,
+    gifted: false,
   });
 
   describe('управляющий видит имена (US5.4, FR-005, FR-006, FR-018, FR-020, AC-12)', () => {
@@ -182,6 +184,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
               state: 'takenByGuest',
               reserverName: GUEST_NAME,
               reservationId: guest.id,
+              gifted: false,
             },
           ]),
         );
@@ -219,7 +222,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
         byMember(s.wish, s.manager),
       ]);
       expect(await reservationsFor(ctx, s.list.id, s.cookies.recipient)).toEqual([
-        { wishId: s.wish.id, state: 'taken' },
+        { wishId: s.wish.id, state: 'taken', gifted: false },
       ]);
     });
 
@@ -294,7 +297,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
         });
         expect(wishlistReservationsOf(await readChild(s))).toEqual([mine(s.wish, row!)]);
         expect(await reservationsFor(ctx, s.list.id, s.cookies.recipient)).toEqual([
-          { wishId: s.wish.id, state: 'taken' },
+          { wishId: s.wish.id, state: 'taken', gifted: false },
         ]);
         const list = await getMyReservations(ctx, options);
         expect(list.json<unknown>()).toMatchObject({

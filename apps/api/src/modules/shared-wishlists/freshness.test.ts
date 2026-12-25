@@ -125,7 +125,12 @@ describe('F5 T057 US5: актуальность и удаление', () => {
   }
 
   async function recipientView(wishlistId: string, cookie: string): Promise<View> {
-    return viewOf(await get(`/api/shared-wishlists/${wishlistId}`, cookie));
+    const view = viewOf(await get(`/api/shared-wishlists/${wishlistId}`, cookie));
+    // F9: `archived` — только в SH-2 (specs/011-gift-history/contracts/api.md); остальной заголовок
+    // сравнивается с SH-1 и G-1 целиком.
+    const { archived, ...header } = view.header as View['header'] & { archived: boolean };
+    expect(archived).toBe(false);
+    return { ...view, header };
   }
 
   async function guestView(token: string): Promise<View> {

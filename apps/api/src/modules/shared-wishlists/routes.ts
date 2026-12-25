@@ -1,5 +1,5 @@
 import {
-  sharedWishlistPageSchema,
+  recipientWishlistPageSchema,
   sharedWishlistsQuerySchema,
   sharedWishlistsResponseSchema,
 } from '@family-wishlist/shared';
@@ -72,7 +72,7 @@ export const sharedWishlistRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, 
       schema: {
         params: wishlistParamsSchema,
         querystring: wishesQuerySchema,
-        response: { 200: sharedWishlistPageSchema },
+        response: { 200: recipientWishlistPageSchema },
       },
     },
     async (request) => {

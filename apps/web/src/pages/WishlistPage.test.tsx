@@ -93,6 +93,8 @@ const WISHLIST: Wishlist = wishlistSchema.parse({
   event: null,
   createdAt: '2026-12-05T10:00:00.000Z',
   isOpen: false,
+  archivesOn: null,
+  archive: null,
 });
 
 const EMPTY: WishlistWishesResponse = { wishes: [], nextCursor: null };
@@ -111,6 +113,7 @@ const WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:02.000Z',
+      gifted: false,
     },
     {
       id: ABSTRACT_ID,
@@ -123,6 +126,7 @@ const WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:01.000Z',
+      gifted: false,
     },
   ],
   nextCursor: null,
@@ -327,6 +331,7 @@ describe('WishlistPage', () => {
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:00.000Z',
+      gifted: false,
     };
   }
 
@@ -782,6 +787,7 @@ const F3_WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
       store: F3_IMAGE_STORE,
       parseStatus: 'success',
       createdAt: '2026-12-06T10:00:02.000Z',
+      gifted: false,
     },
     {
       // Картинка не найдена: заглушка, магазин есть.
@@ -795,6 +801,7 @@ const F3_WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
       store: F3_PARTIAL_STORE,
       parseStatus: 'partial',
       createdAt: '2026-12-06T10:00:01.000Z',
+      gifted: false,
     },
     {
       // Желание F2: без ссылки, картинки и магазина (FR-020).
@@ -808,6 +815,7 @@ const F3_WISHES: WishlistWishesResponse = wishlistWishesResponseSchema.parse({
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-06T10:00:00.000Z',
+      gifted: false,
     },
   ],
   nextCursor: null,

@@ -7,6 +7,7 @@ import { sharedWishSchema } from '../wishlists/shared.js';
 
 // Контракт F6: specs/010-reservations/contracts/api.md, «Типы» и «Схемы `packages/shared`»;
 // research.md, R-3, R-5, R-6, R-11.
+// F9: specs/011-gift-history/contracts/api.md, «Типы» — gifted во всех вариантах, taken в L-16.
 // Схемы ответа — без преобразований: сериализатор вызывает encode и отбрасывает поля вне схемы
 // (F2 R-13).
 
@@ -55,29 +56,35 @@ export type CreateGuestReservationInput = z.infer<typeof createGuestReservationI
 
 // reserverName — значение как хранится: имя профиля ≤ 80, имя гостя ≤ 50.
 // Времени брони нет ни в одном варианте (FR-019, FR-020).
+// gifted — бронь подарена (F9 FR-017).
 const mineSchema = z.object({
   wishId: z.uuid(),
   state: z.literal('mine'),
   reservationId: z.uuid(),
+  gifted: z.boolean(),
 });
 const takenSchema = z.object({
   wishId: z.uuid(),
   state: z.literal('taken'),
+  gifted: z.boolean(),
 });
 const takenByMemberSchema = z.object({
   wishId: z.uuid(),
   state: z.literal('takenByMember'),
   reserverName: displayNameValueSchema,
+  gifted: z.boolean(),
 });
 const takenByGuestSchema = z.object({
   wishId: z.uuid(),
   state: z.literal('takenByGuest'),
   reserverName: displayNameValueSchema,
   reservationId: z.uuid(),
+  gifted: z.boolean(),
 });
 
 // SH-3 · GET /shared-wishlists/:wishlistId/reservations: только занятые желания, без страниц.
-// taken получает только member, takenByMember и takenByGuest — только admin (R-6).
+// takenByMember и takenByGuest — только admin (R-6). taken — member; admin — только у
+// обезличенной подаренной брони (F9 FR-041).
 export const sharedReservationsResponseSchema = z.object({
   reservations: z.array(
     z.discriminatedUnion('state', [
@@ -91,10 +98,16 @@ export const sharedReservationsResponseSchema = z.object({
 export type SharedReservationsResponse = z.infer<typeof sharedReservationsResponseSchema>;
 export type SharedReservation = SharedReservationsResponse['reservations'][number];
 
-// L-16 · GET /wishlists/:wishlistId/reservations: управляющий детским профилем, без taken.
+// L-16 · GET /wishlists/:wishlistId/reservations: управляющий детским профилем.
+// taken — только обезличенная подаренная бронь: дарящий удалён (F9 FR-041).
 export const wishlistReservationsResponseSchema = z.object({
   reservations: z.array(
-    z.discriminatedUnion('state', [mineSchema, takenByMemberSchema, takenByGuestSchema]),
+    z.discriminatedUnion('state', [
+      mineSchema,
+      takenSchema,
+      takenByMemberSchema,
+      takenByGuestSchema,
+    ]),
   ),
 });
 export type WishlistReservationsResponse = z.infer<typeof wishlistReservationsResponseSchema>;
@@ -111,6 +124,7 @@ export type ReservedWishesResponse = z.infer<typeof reservedWishesResponseSchema
 const reservedAtSchema = z.iso.datetime({ precision: 3 });
 
 // R-11: title — текущее название; адреса картинки нет (FR-040).
+// У подаренной changed — всегда false (F9 R-11).
 const availableViewSchema = sharedWishSchema
   .pick({ title: true, price: true, currency: true, store: true, url: true })
   .extend({
@@ -118,6 +132,7 @@ const availableViewSchema = sharedWishSchema
     changed: z.boolean(),
     ownerDisplayName: displayNameValueSchema,
     reservedAt: reservedAtSchema,
+    gifted: z.boolean(),
   });
 
 // R-11: title — на момент брони; текущих полей желания и changed нет (FR-043).
@@ -126,6 +141,7 @@ const closedViewSchema = z.object({
   title: sharedWishSchema.shape.title,
   ownerDisplayName: displayNameValueSchema,
   reservedAt: reservedAtSchema,
+  gifted: z.boolean(),
 });
 
 // G-4 · GET /public/reservation: id, имени гостя и wishId нет.
@@ -135,7 +151,7 @@ export const reservationViewSchema = z.discriminatedUnion('status', [
 ]);
 export type ReservationView = z.infer<typeof reservationViewSchema>;
 
-// RS-2: reservedAt по убыванию, при равенстве — id по убыванию.
+// RS-2, RS-4 (F9): reservedAt по убыванию, при равенстве — id по убыванию.
 export const myReservationsResponseSchema = z.object({
   reservations: z
     .array(

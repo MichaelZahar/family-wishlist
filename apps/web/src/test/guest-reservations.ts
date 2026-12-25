@@ -75,6 +75,8 @@ export function availableView(
     url: 'https://shop.example.test/item/7',
     ownerDisplayName: 'Галина',
     reservedAt: '2027-03-14T09:26:00.000Z',
+    // F9: обязательное поле обоих вариантов (specs/011-gift-history/contracts/api.md).
+    gifted: false,
     ...overrides,
   });
 }
@@ -88,6 +90,7 @@ export function closedView(
     title,
     ownerDisplayName: 'Галина',
     reservedAt: '2027-03-14T09:26:00.000Z',
+    gifted: false,
   });
 }
 

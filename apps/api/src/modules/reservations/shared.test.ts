@@ -116,11 +116,11 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
       });
 
       expect(await reservationsFor(ctx, s.list.id, s.cookies.giver)).toEqual([
-        { wishId: s.wish.id, state: 'mine', reservationId: row.id },
+        { wishId: s.wish.id, state: 'mine', reservationId: row.id, gifted: false },
       ]);
 
       const other = await getSharedReservations(ctx, s.list.id, { cookie: s.cookies.recipient });
-      expect(reservationsOf(other)).toEqual([{ wishId: s.wish.id, state: 'taken' }]);
+      expect(reservationsOf(other)).toEqual([{ wishId: s.wish.id, state: 'taken', gifted: false }]);
       for (const hidden of [
         s.users.giver.displayName,
         s.users.giver.profileId,
@@ -142,7 +142,9 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
       for (const who of ['giver', 'recipient'] as const) {
         const response = await getSharedReservations(ctx, s.list.id, { cookie: s.cookies[who] });
 
-        expect(reservationsOf(response)).toEqual([{ wishId: s.wish.id, state: 'taken' }]);
+        expect(reservationsOf(response)).toEqual([
+          { wishId: s.wish.id, state: 'taken', gifted: false },
+        ]);
         for (const hidden of ['Тётя Зоя', row.id, link.id])
           expect(response.body).not.toContain(hidden);
       }
@@ -159,7 +161,7 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
       const row = await createReservation(ctx, { wish: s.wish, reserver: admin });
 
       expect(await reservationsFor(ctx, s.list.id, s.cookies.admin)).toEqual([
-        { wishId: s.wish.id, state: 'mine', reservationId: row.id },
+        { wishId: s.wish.id, state: 'mine', reservationId: row.id, gifted: false },
       ]);
     });
 
@@ -197,7 +199,7 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
       });
       await createReservation(ctx, { wish: s.wish, reserver: s.users.giver });
 
-      const taken = [{ wishId: s.wish.id, state: 'taken' }];
+      const taken = [{ wishId: s.wish.id, state: 'taken', gifted: false }];
       expect(await reservationsFor(ctx, s.list.id, s.cookies.recipient)).toEqual(taken);
       expect(await reservationsFor(ctx, second.id, s.cookies.outsider)).toEqual(taken);
     });
@@ -215,8 +217,8 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
         });
         expected.push(
           mine
-            ? { wishId: wish.id, state: 'mine', reservationId: row.id }
-            : { wishId: wish.id, state: 'taken' },
+            ? { wishId: wish.id, state: 'mine', reservationId: row.id, gifted: false }
+            : { wishId: wish.id, state: 'taken', gifted: false },
         );
       }
 
@@ -242,7 +244,7 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
       }
 
       expect(await reservationsFor(ctx, s.list.id, s.cookies.giver)).toEqual([
-        { wishId: s.wish.id, state: 'mine', reservationId: row.id },
+        { wishId: s.wish.id, state: 'mine', reservationId: row.id, gifted: false },
       ]);
     });
 
@@ -268,7 +270,7 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
       const s = await setup();
       const child = await createChildProfile(ctx, s.family, s.users.giver);
       const row = await createReservation(ctx, { wish: s.wish, reserver: s.users.giver });
-      const mine = [{ wishId: s.wish.id, state: 'mine', reservationId: row.id }];
+      const mine = [{ wishId: s.wish.id, state: 'mine', reservationId: row.id, gifted: false }];
 
       for (const profileId of [child.profileId, s.users.recipient.profileId, 'not-a-uuid']) {
         const response = await getSharedReservations(ctx, s.list.id, {
@@ -298,7 +300,7 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
         });
       }
       expect(await reservationsFor(ctx, list.id, s.cookies.recipient)).toEqual([
-        { wishId: wish.id, state: 'taken' },
+        { wishId: wish.id, state: 'taken', gifted: false },
       ]);
     });
   });
@@ -357,7 +359,7 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
         profileId: s.users.recipient.profileId,
       });
       expect(await reservationsFor(ctx, personal.list.id, s.cookies.recipient)).toEqual([
-        { wishId: personal.wish.id, state: 'taken' },
+        { wishId: personal.wish.id, state: 'taken', gifted: false },
       ]);
     });
 
@@ -380,7 +382,7 @@ describe('F6 T022 SH-3: занятые желания открытого виш�
         });
 
         expect(await reservationsFor(ctx, list.id, await sessionCookie(ctx, b.member))).toEqual([
-          { wishId: wish.id, state: 'mine', reservationId: row.id },
+          { wishId: wish.id, state: 'mine', reservationId: row.id, gifted: false },
         ]);
       },
     );

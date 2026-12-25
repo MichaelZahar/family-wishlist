@@ -13,6 +13,8 @@ import {
 // research.md, R-11, R-12. DTO получателя (SH-1, SH-2) и гостя (G-1).
 // Без .transform() и .overwrite(): сериализатор вызывает encode и отбрасывает поля вне схемы
 // (F2 R-13, F5 R-16). Данных о бронях, получателей, ссылки, isOpen нет (C13, FR-013, FR-040).
+// F9: gifted, archivesOn, archive нет ни в одном DTO; archived — только в SH-2
+// (specs/011-gift-history/contracts/api.md, «Типы»).
 
 // SH-1: вишлистов на странице (R-11).
 export const SHARED_WISHLISTS_PAGE_SIZE = 50;
@@ -46,7 +48,7 @@ export const sharedWishlistHeaderSchema = z.object({
 });
 export type SharedWishlistHeader = z.infer<typeof sharedWishlistHeaderSchema>;
 
-// SH-2 · GET /shared-wishlists/:wishlistId, G-1 · GET /public/wishlist.
+// G-1 · GET /public/wishlist. SH-2 — recipientWishlistPageSchema (F9).
 // Желания — порядок position, ≤ 50; курсор L-6 F4, ≤ 32 (R-11). Query — wishlistWishesQuerySchema F4.
 export const sharedWishlistPageSchema = z.object({
   wishlist: sharedWishlistHeaderSchema,
@@ -54,6 +56,18 @@ export const sharedWishlistPageSchema = z.object({
   nextCursor: wishlistWishesResponseSchema.shape.nextCursor,
 });
 export type SharedWishlistPage = z.infer<typeof sharedWishlistPageSchema>;
+
+// Заголовок SH-2: archived — вишлист в архиве (F9 FR-026). У гостя поля нет (F9 FR-018).
+export const recipientWishlistHeaderSchema = sharedWishlistHeaderSchema.extend({
+  archived: z.boolean(),
+});
+export type RecipientWishlistHeader = z.infer<typeof recipientWishlistHeaderSchema>;
+
+// SH-2 · GET /shared-wishlists/:wishlistId: страница G-1 с заголовком участника (F9).
+export const recipientWishlistPageSchema = sharedWishlistPageSchema.extend({
+  wishlist: recipientWishlistHeaderSchema,
+});
+export type RecipientWishlistPage = z.infer<typeof recipientWishlistPageSchema>;
 
 // Элемент SH-1: id нужен ссылке на /shared/:wishlistId (R-12).
 export const sharedWishlistSummarySchema = sharedWishlistHeaderSchema.extend({
