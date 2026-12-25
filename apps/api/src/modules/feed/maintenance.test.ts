@@ -436,6 +436,25 @@ describe('F14 T084: запуск и остановка очистки ленты
       },
     );
 
+    it('F14 T084 R-11, FR-031: W-4 только дополнила запись, новых строк нет → один запуск после COMMIT: срок — да, предел — ни для кого', async () => {
+      const { app, s } = await appWith();
+      const wish = await s.longIn(s.list2);
+      await expectStatus(updateWish(app, s.ownerCookie, wish, { description: 'Твёрдая' }), 200);
+      const before = await countRows(app);
+      run.mockClear();
+      gate = pauseTransaction(app.db, { at: 'commit', match: /insert into "feed_entry"/i });
+
+      const pending = updateWish(app, s.ownerCookie, wish, { description: 'Мягкая' });
+      await gate.paused;
+      expect(run, 'до COMMIT').not.toHaveBeenCalled();
+      gate.release();
+      await expectStatus(pending, 200);
+
+      expect(before, 'строки Б и В').toBe(2);
+      expect(await countRows(app), 'запись дополнена, а не создана').toBe(before);
+      expect(recipientsOfRun()).toEqual([]);
+    });
+
     it('F14 T084 R-11: FD-3 → один запуск, только срок', async () => {
       const { app, s } = await appWith();
       const asOf = new Date(Date.now() - HOUR_MS).toISOString();

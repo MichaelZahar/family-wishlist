@@ -8,7 +8,8 @@ import type { TestFamily, TestUser, TestWishlist } from './factories.js';
 // одним запросом, учёт пачек удаления, приложение с журналом в памяти. Данные вымышленные (C14).
 
 // `entries` записей «изменена цена» одного желания у одного получателя, по строке на вишлист. Первая
-// запись — `newestAt`, каждая следующая на 1 мс раньше. Желание уже в вишлистах, доступ открыт.
+// запись — `newestAt`, каждая следующая раньше на `stepMs`, по умолчанию 1 мс. Желание уже в вишлистах,
+// доступ открыт.
 export async function fillFeed(
   ctx: Pick<TestApp, 'db'>,
   opts: {
@@ -18,9 +19,10 @@ export async function fillFeed(
     wishId: string;
     entries: number;
     newestAt: Date;
+    stepMs?: number;
   },
 ): Promise<void> {
-  const { family, recipient, lists, wishId, entries, newestAt } = opts;
+  const { family, recipient, lists, wishId, entries, newestAt, stepMs = 1 } = opts;
   const listIds = sql.join(
     lists.map(({ id }) => sql`(${id}::uuid)`),
     sql`, `,
@@ -32,7 +34,7 @@ export async function fillFeed(
     SELECT e.id, l.id, ${wishId}::uuid, ${recipient.profileId}::uuid, ${family.id}::uuid,
            'wish_updated', e.at, e.at, ARRAY['price'], ${wishId}::uuid
       FROM (SELECT gen_random_uuid() AS id,
-                   ${newestAt.toISOString()}::timestamptz - n * interval '1 millisecond' AS at
+                   ${newestAt.toISOString()}::timestamptz - n * ${stepMs}::float8 * interval '1 millisecond' AS at
               FROM generate_series(0, ${entries}::int - 1) AS n) AS e
      CROSS JOIN (VALUES ${listIds}) AS l(id)`);
 }
