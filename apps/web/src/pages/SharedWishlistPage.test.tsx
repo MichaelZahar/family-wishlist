@@ -9,10 +9,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { useFeedCount } from '../api/feed';
 import { sharedWishlistQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
 import { useReminders } from '../api/reminders';
 import { App } from '../App';
 import i18n from '../i18n';
+import { FEED_COUNT_PATH, FEED_COUNT_ROUTE, feedCountHandler, FIRST_ME } from '../test/feed';
 import {
   deferredResponse,
   eventDateText,
@@ -357,6 +359,63 @@ describe('SharedWishlistPage', () => {
         });
         await settle();
         expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(2);
+      },
+    );
+
+    // F14 T061 (specs/009-updates-feed/research.md, R-14): записи закрытого вишлиста из ленты исчезли,
+    // счётчик устарел. `Layout` здесь заменяет `NewCount`.
+    function NewCount() {
+      const { data } = useFeedCount();
+      return <output data-testid="new-count">{data?.count ?? 'нет данных'}</output>;
+    }
+
+    it.each([
+      ['первый SH-2', false],
+      ['повторный SH-2 при открытой странице', true],
+    ])(
+      'F14 T061 R-14, FR-029: %s — 404 → FD-2 запрошен снова один раз, число новое',
+      async (_title, opened) => {
+        const denied = deferredResponse();
+        const { queryClient, fetchMock } = renderWithProviders(
+          <>
+            <NewCount />
+            <TestRoutes />
+          </>,
+          {
+            route: `/shared/${WISHLIST_ID}`,
+            me: FIRST_ME,
+            handlers: {
+              [`GET ${PAGE_PATH}`]: respondInOrder(
+                ...(opened ? [() => jsonResponse(200, PAGE)] : []),
+                () => denied.promise,
+              ),
+              [FEED_COUNT_ROUTE]: respondInOrder(
+                () => feedCountHandler(1)(undefined),
+                () => feedCountHandler(0)(undefined),
+              ),
+            },
+          },
+        );
+        const count = () => screen.getByTestId('new-count').textContent;
+        await waitFor(() => {
+          expect(count()).toBe('1');
+        });
+        if (opened) {
+          await screen.findByText('Наушники');
+          act(() => {
+            void queryClient.refetchQueries({ queryKey: sharedWishlistQueryKey(WISHLIST_ID) });
+          });
+        }
+        expect(requestsTo(fetchMock, 'GET', FEED_COUNT_PATH)).toHaveLength(1);
+
+        denied.resolve(errorResponse(404, 'NOT_FOUND'));
+        await screen.findByText(text('ru', 'shared.view.unavailable'));
+
+        await waitFor(() => {
+          expect(count()).toBe('0');
+        });
+        await settle();
+        expect(requestsTo(fetchMock, 'GET', FEED_COUNT_PATH)).toHaveLength(2);
       },
     );
   });

@@ -6,6 +6,7 @@ import { createAuth } from './auth/auth.js';
 import { createDeferredAuthLogger } from './auth/logger.js';
 import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
+import { createFeedMaintenance } from './modules/feed/maintenance.js';
 import { buildLoggerOptions, describeForLog } from './plugins/errors.js';
 import { registerShutdown } from './shutdown.js';
 
@@ -22,11 +23,28 @@ const reportError = Sentry.isInitialized()
       Sentry.captureException(error);
     }
   : undefined;
-const app = await buildApp({ db, auth, config, reportError }, { logger: buildLoggerOptions() });
+// Журнал приложения берётся в момент записи: очистка нужна `buildApp` раньше, чем он создаёт журнал.
+const feedMaintenance = createFeedMaintenance({
+  db,
+  log: {
+    error: (details, message) => {
+      app.log.error(details, message);
+    },
+  },
+});
+const app = await buildApp(
+  { db, auth, config, reportError, feedMaintenance },
+  { logger: buildLoggerOptions() },
+);
 authLogger.bind(app.log);
 
+// Один хук: текущая пачка очистки ленты завершается до закрытия пула (F14 N-4).
 app.addHook('onClose', async () => {
-  await pool.end();
+  try {
+    await feedMaintenance.stop();
+  } finally {
+    await pool.end();
+  }
 });
 
 // SIGTERM (Railway) и SIGINT: закрытие приложения и пула соединений (R4).
@@ -39,6 +57,8 @@ try {
   // Порт — `API_PORT`, иначе `PORT` (Railway, D3).
   await app.listen({ port: config.apiPort, host: config.apiHost });
   app.log.info(`${APP_INFO.name} API запущен`);
+  // Просроченное за время простоя (F14 N-4); запуск сервера очистку не ждёт.
+  feedMaintenance.run();
 } catch (error) {
   app.log.error(error);
   process.exit(1);

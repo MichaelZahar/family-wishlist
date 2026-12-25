@@ -1,6 +1,6 @@
 {
-  "id": "b5fd0f3b-0f9e-4a49-9603-bfe3fa0758d4",
-  "prevId": "c858dbd0-2d38-48c7-af3a-8ff2d8989cdf",
+  "id": "ce297e5b-886f-4079-9a0f-78da09b442bc",
+  "prevId": "0e248e4e-40a8-4e5d-8361-e15d7be3472a",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1851,7 +1851,17 @@
           ]
         }
       },
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "wishlist_share_recipient_family_uidx": {
+          "name": "wishlist_share_recipient_family_uidx",
+          "nullsNotDistinct": false,
+          "columns": [
+            "wishlist_id",
+            "recipient_profile_id",
+            "family_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1993,19 +2003,18 @@
       },
       "isRLSEnabled": false
     },
-    "public.reservation": {
-      "name": "reservation",
+    "public.feed_entry": {
+      "name": "feed_entry",
       "schema": "",
       "columns": {
-        "id": {
-          "name": "id",
+        "entry_id": {
+          "name": "entry_id",
           "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
+          "primaryKey": false,
+          "notNull": true
         },
-        "family_id": {
-          "name": "family_id",
+        "wishlist_id": {
+          "name": "wishlist_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2016,38 +2025,20 @@
           "primaryKey": false,
           "notNull": true
         },
-        "reserver_profile_id": {
-          "name": "reserver_profile_id",
+        "recipient_profile_id": {
+          "name": "recipient_profile_id",
           "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "guest_name": {
-          "name": "guest_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "guest_token_hash": {
-          "name": "guest_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "share_link_id": {
-          "name": "share_link_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "wish_title": {
-          "name": "wish_title",
-          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "wish_fingerprint": {
-          "name": "wish_fingerprint",
+        "family_id": {
+          "name": "family_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -2056,13 +2047,48 @@
           "name": "created_at",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_fields": {
+          "name": "changed_fields",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "live_wish_id": {
+          "name": "live_wish_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wish_title": {
+          "name": "wish_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "title_frozen_at": {
+          "name": "title_frozen_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
-        "reservation_reserver_idx": {
-          "name": "reservation_reserver_idx",
+        "feed_entry_recipient_idx": {
+          "name": "feed_entry_recipient_idx",
           "columns": [
             {
               "expression": "family_id",
@@ -2071,22 +2097,119 @@
               "nulls": "last"
             },
             {
-              "expression": "reserver_profile_id",
+              "expression": "recipient_profile_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "created_at",
+              "expression": "occurred_at",
               "isExpression": false,
-              "asc": false,
-              "nulls": "first"
+              "asc": true,
+              "nulls": "last"
             },
             {
-              "expression": "id",
+              "expression": "entry_id",
               "isExpression": false,
-              "asc": false,
-              "nulls": "first"
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "feed_entry_wish_idx": {
+          "name": "feed_entry_wish_idx",
+          "columns": [
+            {
+              "expression": "wish_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "wishlist_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_profile_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "feed_entry_share_idx": {
+          "name": "feed_entry_share_idx",
+          "columns": [
+            {
+              "expression": "wishlist_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_profile_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "feed_entry_live_idx": {
+          "name": "feed_entry_live_idx",
+          "columns": [
+            {
+              "expression": "wishlist_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "live_wish_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"feed_entry\".\"live_wish_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "feed_entry_occurred_idx": {
+          "name": "feed_entry_occurred_idx",
+          "columns": [
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
           "isUnique": false,
@@ -2096,22 +2219,26 @@
         }
       },
       "foreignKeys": {
-        "reservation_family_id_organization_id_fk": {
-          "name": "reservation_family_id_organization_id_fk",
-          "tableFrom": "reservation",
-          "tableTo": "organization",
+        "feed_entry_share_fk": {
+          "name": "feed_entry_share_fk",
+          "tableFrom": "feed_entry",
+          "tableTo": "wishlist_share",
           "columnsFrom": [
+            "wishlist_id",
+            "recipient_profile_id",
             "family_id"
           ],
           "columnsTo": [
-            "id"
+            "wishlist_id",
+            "recipient_profile_id",
+            "family_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "reservation_wish_family_fk": {
-          "name": "reservation_wish_family_fk",
-          "tableFrom": "reservation",
+        "feed_entry_wish_family_fk": {
+          "name": "feed_entry_wish_family_fk",
+          "tableFrom": "feed_entry",
           "tableTo": "wish",
           "columnsFrom": [
             "wish_id",
@@ -2124,12 +2251,105 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "reservation_reserver_family_fk": {
-          "name": "reservation_reserver_family_fk",
-          "tableFrom": "reservation",
+        "feed_entry_live_item_fk": {
+          "name": "feed_entry_live_item_fk",
+          "tableFrom": "feed_entry",
+          "tableTo": "wishlist_item",
+          "columnsFrom": [
+            "wishlist_id",
+            "live_wish_id"
+          ],
+          "columnsTo": [
+            "wishlist_id",
+            "wish_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "feed_entry_pkey": {
+          "name": "feed_entry_pkey",
+          "columns": [
+            "entry_id",
+            "wishlist_id",
+            "wish_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "feed_entry_live_xor_title_check": {
+          "name": "feed_entry_live_xor_title_check",
+          "value": "(\"feed_entry\".\"live_wish_id\" IS NULL) = (\"feed_entry\".\"wish_title\" IS NOT NULL)"
+        },
+        "feed_entry_live_wish_check": {
+          "name": "feed_entry_live_wish_check",
+          "value": "\"feed_entry\".\"live_wish_id\" IS NULL OR \"feed_entry\".\"live_wish_id\" = \"feed_entry\".\"wish_id\""
+        },
+        "feed_entry_title_frozen_check": {
+          "name": "feed_entry_title_frozen_check",
+          "value": "(\"feed_entry\".\"wish_title\" IS NULL) = (\"feed_entry\".\"title_frozen_at\" IS NULL)"
+        },
+        "feed_entry_occurred_check": {
+          "name": "feed_entry_occurred_check",
+          "value": "\"feed_entry\".\"occurred_at\" >= \"feed_entry\".\"created_at\""
+        },
+        "feed_entry_type_check": {
+          "name": "feed_entry_type_check",
+          "value": "\"feed_entry\".\"type\" IN ('wish_added', 'wish_updated', 'wish_removed')"
+        },
+        "feed_entry_type_changed_fields_check": {
+          "name": "feed_entry_type_changed_fields_check",
+          "value": "(\"feed_entry\".\"type\" = 'wish_updated') = (\"feed_entry\".\"changed_fields\" IS NOT NULL)"
+        },
+        "feed_entry_changed_fields_check": {
+          "name": "feed_entry_changed_fields_check",
+          "value": "\"feed_entry\".\"changed_fields\" IS NULL OR (cardinality(\"feed_entry\".\"changed_fields\") > 0 AND \"feed_entry\".\"changed_fields\" <@ ARRAY['title', 'description', 'url', 'price', 'currency', 'imageUrl', 'store']::text[])"
+        },
+        "feed_entry_type_position_check": {
+          "name": "feed_entry_type_position_check",
+          "value": "(\"feed_entry\".\"type\" = 'wish_added') = (\"feed_entry\".\"position\" IS NOT NULL)"
+        },
+        "feed_entry_removed_title_check": {
+          "name": "feed_entry_removed_title_check",
+          "value": "\"feed_entry\".\"type\" <> 'wish_removed' OR \"feed_entry\".\"wish_title\" IS NOT NULL"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.feed_mark": {
+      "name": "feed_mark",
+      "schema": "",
+      "columns": {
+        "recipient_profile_id": {
+          "name": "recipient_profile_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "family_id": {
+          "name": "family_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "viewed_at": {
+          "name": "viewed_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "feed_mark_profile_family_fk": {
+          "name": "feed_mark_profile_family_fk",
+          "tableFrom": "feed_mark",
           "tableTo": "profile",
           "columnsFrom": [
-            "reserver_profile_id",
+            "recipient_profile_id",
             "family_id"
           ],
           "columnsTo": [
@@ -2141,49 +2361,9 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "reservation_wish_uidx": {
-          "name": "reservation_wish_uidx",
-          "nullsNotDistinct": false,
-          "columns": [
-            "wish_id"
-          ]
-        },
-        "reservation_guest_token_hash_uidx": {
-          "name": "reservation_guest_token_hash_uidx",
-          "nullsNotDistinct": false,
-          "columns": [
-            "guest_token_hash"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "reservation_reserver_check": {
-          "name": "reservation_reserver_check",
-          "value": "num_nonnulls(\"reservation\".\"reserver_profile_id\", \"reservation\".\"guest_name\") = 1"
-        },
-        "reservation_guest_check": {
-          "name": "reservation_guest_check",
-          "value": "num_nonnulls(\"reservation\".\"guest_name\", \"reservation\".\"guest_token_hash\", \"reservation\".\"share_link_id\") IN (0, 3)"
-        },
-        "reservation_guest_name_check": {
-          "name": "reservation_guest_name_check",
-          "value": "\"reservation\".\"guest_name\" IS NULL OR char_length(\"reservation\".\"guest_name\") BETWEEN 1 AND 50"
-        },
-        "reservation_guest_token_hash_check": {
-          "name": "reservation_guest_token_hash_check",
-          "value": "\"reservation\".\"guest_token_hash\" IS NULL OR \"reservation\".\"guest_token_hash\" ~ '^[0-9a-f]{64}$'"
-        },
-        "reservation_wish_title_check": {
-          "name": "reservation_wish_title_check",
-          "value": "char_length(\"reservation\".\"wish_title\") BETWEEN 1 AND 200"
-        },
-        "reservation_wish_fingerprint_check": {
-          "name": "reservation_wish_fingerprint_check",
-          "value": "\"reservation\".\"wish_fingerprint\" ~ '^[0-9a-f]{64}$'"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

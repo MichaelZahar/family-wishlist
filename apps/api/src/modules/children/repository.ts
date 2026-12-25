@@ -114,9 +114,9 @@ export async function createChildProfile(
 
 // CH-4 (R-6, R-7): одна транзакция под блокировкой строки семьи F7 — актор перечитан, детский
 // профиль (`404`), управляющий как шаг 1 CH-2 (`404`), тот же — ответ без записи. Иначе `UPDATE`
-// отдельным запросом раньше `DELETE` доступов: `UPDATE` ждёт `FOR SHARE` строки ребёнка у L-12
-// (гонка D-25), а `DELETE` — новый запрос `READ COMMITTED` — видит вставленный L-12 доступ.
-// `share_link` не трогается (FR-042).
+// отдельным запросом раньше `DELETE` доступов: `UPDATE` ждёт блокировку строки ребёнка у L-12
+// (`lockOwnerProfile`, `FOR NO KEY UPDATE`; гонка D-25), а `DELETE` — новый запрос
+// `READ COMMITTED` — видит вставленный L-12 доступ. `share_link` не трогается (FR-042).
 export async function changeChildManager(
   db: Db,
   actor: Actor,

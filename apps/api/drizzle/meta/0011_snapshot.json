@@ -1,5 +1,5 @@
 {
-  "id": "c858dbd0-2d38-48c7-af3a-8ff2d8989cdf",
+  "id": "0e248e4e-40a8-4e5d-8361-e15d7be3472a",
   "prevId": "373fa8f8-7cfb-4373-91ea-d94cc874e84b",
   "version": "7",
   "dialect": "postgresql",
@@ -1851,7 +1851,17 @@
           ]
         }
       },
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "wishlist_share_recipient_family_uidx": {
+          "name": "wishlist_share_recipient_family_uidx",
+          "nullsNotDistinct": false,
+          "columns": [
+            "wishlist_id",
+            "recipient_profile_id",
+            "family_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

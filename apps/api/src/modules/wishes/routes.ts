@@ -14,12 +14,18 @@ import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
+import type { ChangeQueue } from '../feed/change-queue.js';
+import type { FeedMaintenance } from '../feed/maintenance.js';
+import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from './cursor.js';
 import { createWishRepository } from './repository.js';
 
 // Пул желаний: specs/002-wish-pool/contracts/api.md, W-1…W-5. Порядок в обработчике:
 // requireActor → assertCan → resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) →
 // репозиторий (C12, C19, R-2). Область — только poolScope выбранного профиля.
+// W-4 и W-5 после assertCan ждут очереди изменений пользователя, resolveSelectedProfile и поиск — внутри
+// неё (F14 FR-045, R-20).
 // Формат wishId проверяется в обработчике после assertCan (C19): не-UUID — 404, как чужое желание.
 const wishParamsSchema = z.object({ wishId: z.string() });
 
@@ -39,8 +45,15 @@ export const poolQuerySchema = wishPoolQuerySchema.superRefine(({ cursor }, ctx)
   }
 });
 
-export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
-  const wishes = createWishRepository(db);
+export const wishRoutes: FastifyPluginCallbackZod<{
+  db: Db;
+  changeQueue: ChangeQueue;
+  feedLimits?: FeedLimits | undefined;
+  feedMaintenance?: FeedMaintenance | undefined;
+}> = (app, { db, changeQueue, feedLimits, feedMaintenance }, done) => {
+  // Очистка ленты (F14 R-11) — после COMMIT каждой W-4 и W-5: срок всегда, предел — для получателей, которым
+  // добавлены строки (список может быть пуст). Ответ её не ждёт.
+  const wishes = createWishRepository(db, feedLimits);
 
   // W-1. Без cursor — первая страница; с cursor — продолжение после желания курсора (FR-017).
   app.get(
@@ -101,43 +114,56 @@ export const wishRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
   );
 
   // W-4. Полная замена полей (R-10). Тело проверяет схема роута: невалидное — 400 и без сессии.
+  // Лимит W-4 и W-5 — 60 в минуту на пользователя у каждого роута (F14 FR-044).
   // Чужое, удалённое, несуществующее желание и не-UUID — один ответ 404 (R-2, R-18).
   app.put(
     '/api/wishes/:wishId',
-    { schema: { params: wishParamsSchema, body: wishInputSchema, response: { 200: wishSchema } } },
+    {
+      schema: { params: wishParamsSchema, body: wishInputSchema, response: { 200: wishSchema } },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.edit');
 
-      const scope = poolScope(
-        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
-      );
-      const { wishId } = request.params;
-      if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
+      const updated = await changeQueue.run(actor.userId, async () => {
+        const scope = poolScope(
+          await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+        );
+        const { wishId } = request.params;
+        if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
 
-      const updated = await wishes.updateWish(scope, wishId, request.body);
+        return wishes.updateWish(scope, wishId, request.body);
+      });
       if (!updated) throw new AppError('NOT_FOUND');
+      feedMaintenance?.run(updated.recipients);
 
-      return updated;
+      return updated.wish;
     },
   );
 
   // W-5. Мягкое удаление (D-09); повторное — 404 (FR-024). Ответ 204 без тела.
   app.delete(
     '/api/wishes/:wishId',
-    { schema: { params: wishParamsSchema } },
+    {
+      schema: { params: wishParamsSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishPool.edit');
 
-      const scope = poolScope(
-        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
-      );
-      const { wishId } = request.params;
-      if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
+      const recipients = await changeQueue.run(actor.userId, async () => {
+        const scope = poolScope(
+          await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+        );
+        const { wishId } = request.params;
+        if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
 
-      const deleted = await wishes.deleteWish(scope, wishId);
-      if (!deleted) throw new AppError('NOT_FOUND');
+        return wishes.deleteWish(scope, wishId);
+      });
+      if (!recipients) throw new AppError('NOT_FOUND');
+      feedMaintenance?.run(recipients);
 
       return reply.code(204).send();
     },

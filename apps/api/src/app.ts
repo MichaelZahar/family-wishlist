@@ -13,6 +13,10 @@ import type { Db } from './db/client.js';
 import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
 import { eventRoutes } from './modules/events/routes.js';
+import { createChangeQueue } from './modules/feed/change-queue.js';
+import type { FeedMaintenance } from './modules/feed/maintenance.js';
+import type { FeedLimits } from './modules/feed/record.js';
+import { feedRoutes } from './modules/feed/routes.js';
 import { familyRoutes } from './modules/family/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { invitationAdminRoutes } from './modules/invitations/admin-routes.js';
@@ -53,6 +57,12 @@ export interface AppDeps {
   // DNS разбора ссылок (F3 R-12, L-2): только для тестов API, из env не читается. Не задана —
   // c-ares `createResolveHost()`.
   resolveHost?: ResolveHost | undefined;
+  // Пределы записи ленты и очереди изменений (F14 R-3, R-20): только для тестов API, из env не
+  // читаются. Не заданы — LOCK_BUDGET_MS, RECORD_MAX_AGE_MS и CHANGE_QUEUE_WAIT_MS.
+  feedLimits?: FeedLimits | undefined;
+  // Очистка ленты (F14 R-11). Создаёт и останавливает server.ts: остановка — до закрытия пула. Не
+  // задана — очистка не запускается (тесты).
+  feedMaintenance?: FeedMaintenance | undefined;
 }
 
 // `logger: true` заменяется настройкой с `redact` (N-PRV-03, C14).
@@ -61,7 +71,7 @@ function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOpti
 }
 
 export async function buildApp(
-  { db, auth, config, reportError, resolveHost }: AppDeps,
+  { db, auth, config, reportError, resolveHost, feedLimits, feedMaintenance }: AppDeps,
   options: FastifyServerOptions = {},
 ) {
   const helmetOptions = buildHelmetOptions(config);
@@ -106,6 +116,14 @@ export async function buildApp(
 
   const app = base.withTypeProvider<ZodTypeProvider>();
 
+  // Одна очередь на W-4, W-5, L-5, L-7, L-8, L-12, L-13 (F14 R-20). Хук — `preClose`: до `onClose` сервер
+  // ждёт начатые запросы, в том числе стоящие в очереди.
+  const changeQueue = createChangeQueue({ waitMs: feedLimits?.queueWaitMs });
+  app.addHook('preClose', (done) => {
+    changeQueue.close();
+    done();
+  });
+
   app.register(healthRoutes, { db });
   app.register(registrationRoutes, { db, auth });
   app.register(meRoutes, { db });
@@ -114,17 +132,18 @@ export async function buildApp(
   app.register(passwordResetRoutes, { db, auth, config });
   app.register(invitationAdminRoutes, { db, config });
   app.register(invitationPublicRoutes, { db, auth });
-  app.register(wishRoutes, { db });
+  app.register(wishRoutes, { db, changeQueue, feedLimits, feedMaintenance });
   app.register(linkParseRoutes, {
     allowLoopback: config.linkParseAllowLoopback,
     resolveHost: resolveHost ?? createResolveHost(),
   });
-  app.register(wishlistRoutes, { db });
+  app.register(wishlistRoutes, { db, changeQueue, feedLimits, feedMaintenance });
   app.register(eventRoutes, { db });
-  app.register(wishlistAccessRoutes, { db, config });
+  app.register(wishlistAccessRoutes, { db, config, changeQueue, feedLimits });
   app.register(publicRoutes, { db });
   app.register(sharedWishlistRoutes, { db });
   app.register(reminderRoutes, { db });
+  app.register(feedRoutes, { db, feedMaintenance });
   app.register(reservationRoutes, { db });
 
   // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.

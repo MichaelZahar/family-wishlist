@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRoutes } from '../App';
 import i18n from '../i18n';
+import { FEED_COUNT_ROUTE, FEED_PATH, feedCountHandler, feedHandlers } from '../test/feed';
 import {
   availableView,
   bearerOf,
@@ -515,6 +516,7 @@ describe('GuestWishlistPage /s', () => {
         me,
         handlers: {
           [REMINDERS_ROUTE]: remindersHandler(makeReminder()),
+          [FEED_COUNT_ROUTE]: feedCountHandler(),
           'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
           'GET /api/family/children': () => jsonResponse(200, { children: [] }),
         },
@@ -532,6 +534,43 @@ describe('GuestWishlistPage /s', () => {
       fireEvent.click(screen.getByRole('link', { name: text('ru', 'guest.openInApp') }));
       await waitFor(() => {
         expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toHaveLength(1);
+      });
+    },
+  );
+
+  // F14 T049 (specs/009-updates-feed/spec.md FR-015; contracts/api.md, «Страницы web»): гостевая
+  // страница роуты FD-1…FD-3 не вызывает, в том числе у вошедшего. Контроль — лента в приложении.
+  it.each<[string, Me | null]>([
+    ['без сессии', null],
+    ['с сессией', makeMe()],
+  ])(
+    'F14 T049 US2.2, FR-015: /s %s — запросов FD- нет, в том числе после возврата фокуса',
+    async (_title, me) => {
+      const { fetchMock } = renderGuest(`/s#${TOKEN}`, {
+        me,
+        handlers: {
+          ...feedHandlers(),
+          [REMINDERS_ROUTE]: remindersHandler(),
+          'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+          'GET /api/family/children': () => jsonResponse(200, { children: [] }),
+        },
+      });
+      await screen.findByText('Наушники');
+      if (me) await screen.findByRole('link', { name: text('ru', 'guest.openInApp') });
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await settle(50);
+      expect(
+        allRequests(fetchMock).filter((request) => request.url.pathname.startsWith(FEED_PATH)),
+      ).toEqual([]);
+
+      if (!me) return;
+      fireEvent.click(screen.getByRole('link', { name: text('ru', 'guest.openInApp') }));
+      fireEvent.click(await screen.findByRole('link', { name: text('ru', 'nav.feed') }));
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'GET', FEED_PATH)).toHaveLength(1);
       });
     },
   );

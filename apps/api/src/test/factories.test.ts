@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   event,
   familyInvitation,
+  feedEntry,
+  feedMark,
   hiddenReminder,
   member,
   organization,
@@ -22,9 +24,11 @@ import { wishFingerprint } from '../modules/reservations/fingerprint.js';
 import {
   addMember,
   addToWishlist,
+  ageFeed,
   createChildProfile,
   createEvent,
   createFamily,
+  createFeedEntry,
   createGuestReservation,
   createInvitation,
   createReservation,
@@ -38,6 +42,7 @@ import {
   invitationTokenHash,
   resetDb,
   sessionCookie,
+  setFeedMark,
   shareWishlist,
   type TestContext,
 } from './factories.js';
@@ -728,6 +733,158 @@ describe('T013 тестовые фабрики', () => {
       familyId: family.id,
       ownerProfileId: child.profileId,
       eventId: childEvent.id,
+    });
+  });
+
+  // F14 T015: specs/009-updates-feed/research.md R-16; data-model.md, «feed_entry», «feed_mark».
+  describe('F14 T015 лента обновлений', () => {
+    const AT = new Date('2027-02-14T09:00:00.000Z');
+    const LATER = new Date('2027-02-14T10:00:00.123Z');
+
+    async function sharedWish(createdAt?: Date) {
+      const { family, admin } = await createFamily(ctx);
+      const recipient = await addMember(ctx, family);
+      const list = await createWishlist(ctx, { family, profileId: admin.profileId });
+      const item = await createWish(ctx, { family, profileId: admin.profileId });
+      await addToWishlist(ctx, { wishlistId: list.id, wishId: item.id, familyId: family.id });
+      await shareWishlist(ctx, {
+        family,
+        wishlistId: list.id,
+        profileId: recipient.profileId,
+        ...(createdAt ? { createdAt } : {}),
+      });
+
+      return { family, wishlistId: list.id, wishId: item.id, profileId: recipient.profileId };
+    }
+
+    it('F14 T015 createFeedEntry: без переопределений — «изменена цена» сейчас, желание в вишлисте', async () => {
+      const target = await sharedWish();
+      const before = Date.now();
+
+      const entry = await createFeedEntry(ctx, target);
+      const second = await createFeedEntry(ctx, target);
+
+      expect(entry).toMatchObject({
+        wishlistId: target.wishlistId,
+        wishId: target.wishId,
+        recipientProfileId: target.profileId,
+        familyId: target.family.id,
+        type: 'wish_updated',
+        changedFields: ['price'],
+        position: null,
+        liveWishId: target.wishId,
+        wishTitle: null,
+        titleFrozenAt: null,
+      });
+      expect(entry.createdAt.getTime()).toBeGreaterThanOrEqual(before);
+      expect(entry.occurredAt).toEqual(entry.createdAt);
+      expect(second.entryId).not.toBe(entry.entryId);
+      expect(await ctx.db.select().from(feedEntry)).toHaveLength(2);
+    });
+
+    it('F14 T015 createFeedEntry: wish_added — position; wish_removed — зафиксированное название', async () => {
+      const target = await sharedWish();
+
+      const added = await createFeedEntry(ctx, { ...target, type: 'wish_added', createdAt: AT });
+      const removed = await createFeedEntry(ctx, {
+        ...target,
+        type: 'wish_removed',
+        occurredAt: AT,
+      });
+
+      expect(added).toMatchObject({
+        changedFields: null,
+        position: 1,
+        liveWishId: target.wishId,
+        createdAt: AT,
+        occurredAt: AT,
+      });
+      expect(removed).toMatchObject({
+        changedFields: null,
+        position: null,
+        liveWishId: null,
+        wishTitle: expect.any(String) as string,
+        titleFrozenAt: AT,
+        createdAt: AT,
+        occurredAt: AT,
+      });
+    });
+
+    it('F14 T015 createFeedEntry: поля переопределяются; wishTitle фиксирует строку любого вида (R-7)', async () => {
+      const target = await sharedWish();
+      const fields = {
+        entryId: '00000000-0000-4000-8000-0000000000e1',
+        createdAt: AT,
+        occurredAt: LATER,
+      };
+
+      const updated = await createFeedEntry(ctx, {
+        ...target,
+        ...fields,
+        changedFields: ['title', 'url'],
+        wishTitle: 'Атлас',
+        titleFrozenAt: LATER,
+      });
+      const added = await createFeedEntry(ctx, { ...target, type: 'wish_added', position: 7 });
+
+      expect(updated).toMatchObject({
+        ...fields,
+        changedFields: ['title', 'url'],
+        liveWishId: null,
+        wishTitle: 'Атлас',
+        titleFrozenAt: LATER,
+      });
+      expect(added.position).toBe(7);
+    });
+
+    it('F14 T015 setFeedMark: создаёт отметку и заменяет её, в том числе на более раннюю', async () => {
+      const { family, profileId } = await sharedWish();
+      await ctx.db.delete(feedMark);
+      const before = Date.now();
+
+      const first = await setFeedMark(ctx, { family, profileId });
+      const second = await setFeedMark(ctx, { family, profileId, viewedAt: AT });
+
+      expect(first.viewedAt.getTime()).toBeGreaterThanOrEqual(before);
+      expect(second).toEqual({ recipientProfileId: profileId, familyId: family.id, viewedAt: AT });
+      expect(await ctx.db.select().from(feedMark)).toEqual([second]);
+    });
+
+    it('F14 T015 ageFeed: сдвигает время ленты и доступов ровно на ms; отметка — только с marks', async () => {
+      const ageMs = 24 * 3_600_000 + 1;
+      const target = await sharedWish(LATER);
+      const { family, profileId } = target;
+      await createFeedEntry(ctx, { ...target, createdAt: AT, occurredAt: LATER });
+      await createFeedEntry(ctx, { ...target, type: 'wish_removed', createdAt: LATER });
+      await setFeedMark(ctx, { family, profileId, viewedAt: LATER });
+
+      await ageFeed(ctx, ageMs);
+
+      const back = (date: Date, times = 1) => new Date(date.getTime() - times * ageMs);
+      const rows = await ctx.db.select().from(feedEntry);
+      const updated = rows.find(({ type }) => type === 'wish_updated');
+      const removed = rows.find(({ type }) => type === 'wish_removed');
+      expect(updated).toMatchObject({
+        createdAt: back(AT),
+        occurredAt: back(LATER),
+        titleFrozenAt: null,
+      });
+      expect(removed).toMatchObject({
+        createdAt: back(LATER),
+        occurredAt: back(LATER),
+        titleFrozenAt: back(LATER),
+      });
+      const [share] = await ctx.db.select().from(wishlistShare);
+      expect(share!.createdAt).toEqual(back(LATER));
+      const [mark] = await ctx.db.select().from(feedMark);
+      expect(mark!.viewedAt).toEqual(LATER);
+
+      await ageFeed(ctx, ageMs, { marks: true });
+
+      const [agedMark] = await ctx.db.select().from(feedMark);
+      const [agedShare] = await ctx.db.select().from(wishlistShare);
+      expect(agedMark!.viewedAt).toEqual(back(LATER));
+      expect(agedShare!.createdAt).toEqual(back(LATER, 2));
     });
   });
 

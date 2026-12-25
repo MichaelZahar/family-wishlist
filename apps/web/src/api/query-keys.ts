@@ -51,6 +51,15 @@ export const reservationsQueryKey = ['reservations'] as const;
 // Напоминания RM-1 (F15, specs/008-event-reminders/research.md, R-9): всегда вошедшего взрослого —
 // отдельно от `['shared']` и вне префикса профиля.
 export const remindersQueryKey = ['reminders'] as const;
+// Лента обновлений FD-1 и счётчик FD-2 (F14, specs/009-updates-feed/research.md, R-14): всегда
+// вошедшего взрослого — вне префикса профиля. `profileId` — `me.profile.id`: при смене
+// пользователя в другой вкладке ключ другой, данные прежнего не показываются (SR-3). `undefined` —
+// `me` не загружен, запрос выключен.
+export const feedRootQueryKey = ['feed'] as const;
+export const feedListQueryKey = (profileId: string | undefined) =>
+  [...feedRootQueryKey, profileId, 'list'] as const;
+export const feedCountQueryKey = (profileId: string | undefined) =>
+  [...feedRootQueryKey, profileId, 'count'] as const;
 // Гостевой просмотр G-1 (F5, R-17): ключ без токена — токен не попадает в кэш запросов (R-15).
 export const publicWishlistQueryKey = ['public-wishlist'] as const;
 // Гостевые брони (F6, specs/010-reservations/research.md, R-12, S-5): префикс отдельно от G-1,

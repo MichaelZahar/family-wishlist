@@ -2,11 +2,14 @@ import type { WishlistAccess } from '@family-wishlist/shared';
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 
 import type { ProfileScope } from '../../authz/policy.js';
-import { lockSelectedProfile } from '../../authz/selected-profile.js';
+import { lockOwnerProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { member, profile, shareLink, wishlist, wishlistShare } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
 import type { Tx } from '../events/repository.js';
+import { assertRecordAge, stampRecordTime } from '../feed/clock.js';
+import { lockBudget } from '../feed/lock-budget.js';
+import type { FeedLimits } from '../feed/record.js';
 
 // Доступ к вишлисту владельца (specs/006-wishlist-access/research.md, R-2, R-8, R-10;
 // data-model.md, «wishlist_share», «share_link»). Каждый метод принимает ProfileScope первым
@@ -65,16 +68,20 @@ async function getAccess(
 }
 
 // L-12 (R-8, S-9), одна транзакция:
-// 0. в области ребёнка управление сверяется под блокировкой строки ребёнка (F8 R-7,
-//    lockSelectedProfile, authz); управление снято — 404, ничего не создано;
+// 0. строка владельца FOR NO KEY UPDATE (F14 R-3, S-8): изменения желаний этого владельца завершены до
+//    открытия либо видят новый доступ; L-12 одного владельца идут по очереди (S-6). Управление
+//    ребёнком сверяется под этой блокировкой (F8 R-7): снято — 404, ничего не создано;
 // 1. строка вишлиста области FOR KEY SHARE — L-5 не удалит вишлист до вставки (иначе FK → 500);
 // 2. допустимые получатели: взрослый профиль семьи актора, не владелец, с участием в семье
 //    (строка member), не управляющий в области ребёнка (F8 D-25); найдено меньше различных profileIds — 404, ничего не создано (FR-005, AC-9);
-// 3. вставка без изменения существующих доступов: created_at сохраняется (FR-004).
+// 3. вставка без изменения существующих доступов: created_at сохраняется (FR-004). Время нового
+//    доступа — время записи ленты (F14 R-2, R-5), а не начало транзакции. Вставка ждёт
+//    незавершённый L-13 того же доступа, поэтому предел соединения возвращается после неё (N-8).
 // Вишлист вне области — false. Недопустимый получатель — исключение `AppError('NOT_FOUND')`,
 // транзакция откатывается. true — все получатели допустимы, доступы созданы или уже были.
 async function shareWishlist(
   db: Db,
+  feedLimits: FeedLimits,
   scope: ProfileScope,
   wishlistId: string,
   profileIds: readonly string[],
@@ -82,8 +89,11 @@ async function shareWishlist(
   const ids = [...new Set(profileIds)];
 
   return db.transaction(async (tx) => {
-    await lockSelectedProfile(tx, scope);
+    const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    await budget.beforeLock();
+    await lockOwnerProfile(tx, scope, 'no key update');
 
+    await budget.beforeLock();
     const [locked] = await tx
       .select({ id: wishlist.id })
       .from(wishlist)
@@ -91,6 +101,7 @@ async function shareWishlist(
       .for('key share');
     if (!locked) return false;
 
+    await budget.beforeLock();
     const allowed = await tx
       .select({ id: profile.id })
       .from(profile)
@@ -111,9 +122,12 @@ async function shareWishlist(
           ),
         ),
       )
+      .orderBy(asc(profile.id))
       .for('key share', { of: profile });
     if (allowed.length < ids.length) throw new AppError('NOT_FOUND');
 
+    const openedAt = await stampRecordTime(tx, scope.familyId);
+    await budget.beforeLock();
     await tx
       .insert(wishlistShare)
       .values(
@@ -121,42 +135,64 @@ async function shareWishlist(
           wishlistId: locked.id,
           recipientProfileId: row.id,
           familyId: scope.familyId,
+          createdAt: openedAt,
         })),
       )
       .onConflictDoNothing({
         target: [wishlistShare.wishlistId, wishlistShare.recipientProfileId],
       });
+    await budget.restore();
+    await assertRecordAge(tx, openedAt, feedLimits.recordMaxAgeMs);
 
     return true;
   });
 }
 
-// L-13 (FR-006, R-8): условный DELETE доступа вишлиста области. Профиль не получатель этого
-// вишлиста, вишлист вне области — false; обработчик отвечает 404.
+// L-13 (FR-006, R-8). Профиль не получатель этого вишлиста, вишлист вне области — false;
+// обработчик отвечает 404. F14 R-3, ✅ Q-101, одна транзакция: строка владельца FOR KEY SHARE — E-12
+// владельца и CH-5 ждут L-13 либо L-13 ждёт их, ещё не держа строк; иначе доступ и строки ленты
+// берутся в порядке, встречном каскаду от wish. Затем доступ FOR UPDATE и DELETE: строки ленты удаляет
+// каскад, предел ожидания на него не действует. Предел истёк — 500, доступ не отозван.
 async function unshareWishlist(
   db: Db,
+  feedLimits: FeedLimits,
   scope: ProfileScope,
   wishlistId: string,
   profileId: string,
 ): Promise<boolean> {
-  const deleted = await db
-    .delete(wishlistShare)
-    .where(
-      and(
-        eq(wishlistShare.wishlistId, wishlistId),
-        eq(wishlistShare.familyId, scope.familyId),
-        eq(wishlistShare.recipientProfileId, profileId),
-        exists(
-          db
-            .select({ id: wishlist.id })
-            .from(wishlist)
-            .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId))),
-        ),
-      ),
-    )
-    .returning({ profileId: wishlistShare.recipientProfileId });
+  return db.transaction(async (tx) => {
+    const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    await budget.beforeLock();
+    await lockOwnerProfile(tx, scope, 'key share');
 
-  return deleted.length > 0;
+    const share = and(
+      eq(wishlistShare.wishlistId, wishlistId),
+      eq(wishlistShare.familyId, scope.familyId),
+      eq(wishlistShare.recipientProfileId, profileId),
+    );
+    await budget.beforeLock();
+    const [locked] = await tx
+      .select({ profileId: wishlistShare.recipientProfileId })
+      .from(wishlistShare)
+      .where(
+        and(
+          share,
+          exists(
+            tx
+              .select({ id: wishlist.id })
+              .from(wishlist)
+              .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId))),
+          ),
+        ),
+      )
+      .for('update');
+    await budget.restore();
+    if (!locked) return false;
+
+    await tx.delete(wishlistShare).where(share);
+
+    return true;
+  });
 }
 
 // Строка вишлиста области FOR NO KEY UPDATE (R-9, S-3): одновременные L-14 и L-15 одного вишлиста
@@ -238,13 +274,16 @@ export interface WishlistAccessRepository {
 }
 
 // Методы принимают ProfileScope первым аргументом; соединение с БД связано заранее.
-export function createWishlistAccessRepository(db: Db): WishlistAccessRepository {
+export function createWishlistAccessRepository(
+  db: Db,
+  feedLimits: FeedLimits = {},
+): WishlistAccessRepository {
   return {
     getAccess: (scope, wishlistId) => getAccess(db, scope, wishlistId),
     shareWishlist: (scope, wishlistId, profileIds) =>
-      shareWishlist(db, scope, wishlistId, profileIds),
+      shareWishlist(db, feedLimits, scope, wishlistId, profileIds),
     unshareWishlist: (scope, wishlistId, profileId) =>
-      unshareWishlist(db, scope, wishlistId, profileId),
+      unshareWishlist(db, feedLimits, scope, wishlistId, profileId),
     issueLink: (scope, wishlistId, tokenHash) => issueLink(db, scope, wishlistId, tokenHash),
     revokeLink: (scope, wishlistId) => revokeLink(db, scope, wishlistId),
   };

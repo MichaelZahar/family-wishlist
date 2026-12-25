@@ -9,8 +9,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { wishlistPoolQueryKey, wishlistsQueryKey, wishlistWishesQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
-import { deferredResponse, jsonBody, requestsTo, text, urlOf } from '../test/page';
-import { errorResponse, jsonResponse, renderWithProviders, type FetchMock } from '../test/render';
+import { deferredResponse, findAlert, jsonBody, requestsTo, text, urlOf } from '../test/page';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandler,
+  type FetchMock,
+} from '../test/render';
 import { ProfileRoute } from '../profiles/ProfileRoute';
 import { LocationProbe } from '../test/location';
 import {
@@ -103,7 +109,10 @@ function TestRoutes() {
 }
 
 // Страницы пула по `cursor` запроса: `''` — первая страница. Функция — отложенный ответ (T072).
-function renderAdd(pages: Record<string, WishlistPoolResponse | (() => Promise<Response>)>) {
+function renderAdd(
+  pages: Record<string, WishlistPoolResponse | (() => Promise<Response>)>,
+  add: FetchHandler = () => new Response(null, { status: 204 }),
+) {
   const result = renderWithProviders(<TestRoutes />, {
     route: `/wishlists/${WISHLIST_ID}/add`,
     handlers: {
@@ -115,7 +124,7 @@ function renderAdd(pages: Record<string, WishlistPoolResponse | (() => Promise<R
         if (typeof response === 'function') return response();
         return response ? jsonResponse(200, response) : errorResponse(404, 'NOT_FOUND');
       },
-      [`POST ${ADD_PATH}`]: () => new Response(null, { status: 204 }),
+      [`POST ${ADD_PATH}`]: add,
     },
   });
   result.queryClient.setQueryData(wishlistWishesQueryKey(undefined, WISHLIST_ID), CACHED_PAGES);
@@ -234,6 +243,40 @@ describe('WishlistAddPage', () => {
     });
     expect(jsonBody(requestsTo(fetchMock, 'POST', ADD_PATH)[0]).wishIds).toEqual([idOf(3)]);
   });
+
+  // F14 T050 (specs/009-updates-feed/spec.md FR-044; contracts/api.md, «Страницы web»).
+  it.each(['ru', 'en'] as const)(
+    'F14 T050 FR-044: 429 на L-7 — errors.rateLimited в role="alert", список и отметки на месте, перехода нет; повтор отправляет тот же выбор (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      let limited = true;
+      const { fetchMock } = renderAdd({ '': POOL }, () =>
+        limited ? errorResponse(429, 'RATE_LIMITED') : new Response(null, { status: 204 }),
+      );
+      await screen.findByText('Наушники');
+      fireEvent.click(checkboxOf('Наушники'));
+      const submit = screen.getByRole<HTMLButtonElement>('button', {
+        name: text(language, 'wishlists.add.submit'),
+      });
+      fireEvent.click(submit);
+
+      await findAlert(text(language, 'errors.rateLimited'));
+      expect(checkboxOf('Наушники').checked).toBe(true);
+      expect(checkboxOf('Кружка').checked).toBe(false);
+      expect(checkboxOf('Кружка').disabled).toBe(false);
+      expect(screen.getAllByRole('checkbox')).toHaveLength(POOL.wishes.length);
+      expect(screen.queryByText(WISHLIST_PAGE)).toBeNull();
+      expect(requestsTo(fetchMock, 'POST', ADD_PATH)).toHaveLength(1);
+
+      limited = false;
+      await waitFor(() => {
+        expect(unavailable(submit)).toBe(false);
+      });
+      fireEvent.click(submit);
+      expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+      expect(jsonBody(requestsTo(fetchMock, 'POST', ADD_PATH)[1])).toEqual({ wishIds: [idOf(1)] });
+    },
+  );
 
   it.each(['ru', 'en'] as const)(
     'F4 T032 «Страницы web»: выбрано 50 — остальные флажки неактивны, сообщение wishlists.add.selectionLimit, в L-7 ≤ 50 wishIds (%s)',

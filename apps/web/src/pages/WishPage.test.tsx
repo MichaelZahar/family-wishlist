@@ -5,7 +5,7 @@ import {
   type WishlistsResponse,
 } from '@family-wishlist/shared';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
@@ -364,6 +364,30 @@ describe('WishPage', () => {
     expect(requestsTo(fetchMock, 'DELETE', `/api/wishes/${CONCRETE_ID}`)).toHaveLength(1);
     expect(screen.queryByText(POOL_PAGE)).toBeNull();
   });
+
+  // F14 T050 (specs/009-updates-feed/spec.md FR-044; contracts/api.md, «Страницы web»).
+  it.each(['ru', 'en'] as const)(
+    'F14 T050 FR-044: 429 на W-5 — errors.rateLimited в role="alert", желание и действия на месте, перехода нет (%s)',
+    async (language) => {
+      const { fetchMock, queryClient } = renderWithDelete(() => errorResponse(429, 'RATE_LIMITED'));
+      const { dialog } = await openDeleteDialog();
+      await act(() => i18n.changeLanguage(language));
+
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: text(language, 'wishes.delete.confirm') }),
+      );
+
+      await findAlert(text(language, 'errors.rateLimited'));
+      expect(queryDialog()).toBeNull();
+      expect(screen.getByRole('heading', { level: 1, name: CONCRETE.title })).toBeDefined();
+      expect(screen.getByText(CONCRETE.description ?? '')).toBeDefined();
+      const trigger = await findButton(text(language, 'wishes.view.delete'));
+      expect(trigger.disabled).toBe(false);
+      expect(screen.queryByText(POOL_PAGE)).toBeNull();
+      expect(requestsTo(fetchMock, 'DELETE', `/api/wishes/${CONCRETE_ID}`)).toHaveLength(1);
+      expect(queryClient.getQueryState(wishesQueryKey(undefined))?.isInvalidated).toBe(false);
+    },
+  );
 
   it.each(['ru', 'en'] as const)(
     'F4 T048 R-14, SC-002: на странице желания — блок wishlists.wishBlock.title с флажком на каждый вишлист L-1, отмечены вишлисты из L-10 (%s)',

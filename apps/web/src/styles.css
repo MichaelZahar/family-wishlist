@@ -46,7 +46,8 @@ body {
   white-space: nowrap;
 }
 
-/* F15: число напоминаний у «Открытые мне» (specs/008-event-reminders/research.md, R-11). */
+/* Число у пункта навигации: напоминания F15 (specs/008-event-reminders/research.md, R-11), новые
+   записи F14 (specs/009-updates-feed/research.md, R-15). */
 .layout-nav a:has(.nav-count) {
   position: relative;
 }
@@ -680,7 +681,8 @@ body {
   font-size: 1rem;
 }
 
-/* F15: блок напоминаний на «Открытые мне»; несколько ссылок на вишлисты переносятся (N-UX-01). */
+/* F15: блок напоминаний на «Открытые мне»; здесь и в записи ленты F14 несколько
+   ссылок на вишлисты переносятся (N-UX-01). */
 .reminders {
   margin-bottom: 1.5rem;
 }
@@ -689,14 +691,16 @@ body {
   font-weight: 700;
 }
 
-.reminder-wishlists {
+.reminder-wishlists,
+.feed-wishlists {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 1rem;
   min-width: 0;
 }
 
-.reminder-wishlists a {
+.reminder-wishlists a,
+.feed-wishlists a {
   min-width: 0;
 }
 
@@ -719,4 +723,29 @@ body {
 
 .reminder-error {
   flex-basis: 100%;
+}
+
+/* F14: запись ленты — текст, вишлист, владелец, время (specs/009-updates-feed/research.md, R-15). */
+.feed-entry {
+  gap: 0.25rem;
+}
+
+/* F14: названия пакетного добавления. Длинные переносятся внутри пункта (N-UX-01). */
+.feed-titles {
+  min-width: 0;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* F14: пометка «Новое» — текст, цвет только дополняет (FR-026). */
+.feed-new {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  color: #fff;
+  background: #1a4fd6;
+  border-radius: 0.75rem;
 }

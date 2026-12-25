@@ -54,6 +54,7 @@ import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../..
 // Реализация уже есть: падение подтверждает временная поломка продукта, T040 (P-8, P-10).
 // T048 — G-2…G-4: вход владельца прав гостя не расширяет (FR-028, РК-1). T062 — RS-2: в списке владельца
 // броней на его желания нет. T069 — L-16: владельцу — 404, управляющему — имена. T075 — G-5.
+// FD-1…FD-3 F14 — после merge F14 (R-15, R-17).
 
 // Роуты, ответы которых сравниваются. Новый роут приложения ДОЛЖЕН получить строку здесь и шаг в
 // `steps` либо причину в `EXCLUDED_ROUTES`: иначе падает тест перечня.
@@ -95,6 +96,9 @@ const COMPARED_ROUTES = {
   'E-4': 'GET /api/family/members',
   'E-12': 'DELETE /api/family/members/:profileId',
   'RM-1': 'GET /api/reminders',
+  'FD-1': 'GET /api/feed',
+  'FD-2': 'GET /api/feed/count',
+  'FD-3': 'PUT /api/feed/viewed',
 } as const;
 
 type RouteCode = keyof typeof COMPARED_ROUTES;
@@ -165,6 +169,8 @@ vi.mock('fastify', async (importOriginal) => {
 });
 
 const TODAY = '2027-02-14';
+// FD-3: отметка раньше записей ленты — FD-2 после неё не обнуляется.
+const FEED_VIEWED_AS_OF = '2026-03-04T05:06:07.000Z';
 const GUEST_NAME = 'Тётя Зоя';
 const PAGE_HOST = 'www.shop.test';
 
@@ -398,6 +404,9 @@ describe('F6 T034: тайна брони в ответах владельцу и
       { code: 'SH-2', label: `${label}, свой`, status: 404, params: list },
       { code: 'SH-2', label, status: 200, params: { wishlistId: w.giverList.id } },
       { code: 'RM-1', label, status: 200, query: `?today=${TODAY}` },
+      // Лента актора: ему открыт вишлист дарящего (F14). О своих желаниях записей нет ни с бронью, ни без.
+      { code: 'FD-1', label, status: 200 },
+      { code: 'FD-2', label, status: 200 },
       { code: 'E-4', label, status: 200 },
       { code: 'CH-1', label, status: 200 },
     ];
@@ -407,6 +416,7 @@ describe('F6 T034: тайна брони в ответах владельцу и
       ...reads('до изменений'),
       // РК-1: владелец открывает свою ссылку как гость.
       { code: 'G-1', status: 200, guestToken: w.link.token },
+      { code: 'FD-3', status: 204, payload: { asOf: FEED_VIEWED_AS_OF } },
       { code: 'W-6', status: 200, payload: { url: pages.url('/full', PAGE_HOST) } },
       { code: 'W-2', status: 201, payload: TWIN },
       { code: 'L-2', status: 201, payload: { title: 'Новый' } },

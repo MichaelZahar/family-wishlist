@@ -46,7 +46,12 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['setup'],
-      testIgnore: [/access\.spec\.ts/, /children\.spec\.ts/, /reservations\.spec\.ts/],
+      testIgnore: [
+        /access\.spec\.ts/,
+        /children\.spec\.ts/,
+        /feed\.spec\.ts/,
+        /reservations\.spec\.ts/,
+      ],
     },
     {
       name: 'children',
@@ -54,13 +59,23 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['access'],
     },
-    // F6 (specs/010-reservations/research.md, R-16): аккаунты те же, что у `access` и `children`,
-    // поэтому проект идёт после них. Запуск одного файла тянет `setup`, `access`, `children`.
+    // F14 (R-17): получатель `feed.spec.ts` — admin общей семьи. `children.spec.ts` (US5–US7)
+    // временно открывает admin вишлист ребёнка: параллельно с ним лента и счётчик admin
+    // не однозначны. Запуск одного файла тянет `setup`, `access` и `children` — 5 × E-10.
+    {
+      name: 'feed',
+      testMatch: /feed\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['children'],
+    },
+    // F6 (specs/010-reservations/research.md, R-16): аккаунты те же, что у `access`, `children` и
+    // `feed` (владелец — `accessOwner`), поэтому проект идёт последним. Запуск одного файла тянет
+    // `setup`, `access`, `children`, `feed`.
     {
       name: 'reservations',
       testMatch: /reservations\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
-      dependencies: ['children'],
+      dependencies: ['feed'],
     },
   ],
   webServer: {

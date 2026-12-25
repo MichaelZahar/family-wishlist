@@ -26,6 +26,9 @@ export * from './profiles/selected.js';
 // Контракт F15 «Напоминания» — specs/008-event-reminders/contracts/api.md.
 export * from './reminders/schemas.js';
 
+// Контракт F14 «Лента обновлений» — specs/009-updates-feed/contracts/api.md.
+export * from './feed/schemas.js';
+
 // Контракт F6 «Бронирование» — specs/010-reservations/contracts/api.md.
 export * from './reservations/schemas.js';
 

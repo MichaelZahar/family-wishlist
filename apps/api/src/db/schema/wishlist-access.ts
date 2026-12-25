@@ -7,6 +7,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -38,6 +39,13 @@ export const wishlistShare = pgTable(
       name: 'wishlist_share_pkey',
       columns: [table.wishlistId, table.recipientProfileId],
     }),
+    // F14, D-01, D-28: цель составного FK feed_entry_share_fk (specs/009-updates-feed/data-model.md,
+    // «Изменения таблиц»).
+    unique('wishlist_share_recipient_family_uidx').on(
+      table.wishlistId,
+      table.recipientProfileId,
+      table.familyId,
+    ),
     // D-01, D-22.
     foreignKey({
       name: 'wishlist_share_wishlist_family_fk',

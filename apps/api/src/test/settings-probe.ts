@@ -10,8 +10,10 @@ import type { Db } from '../db/client.js';
 // тестов их не видит.
 
 // `hidden_reminder`, `INSERT` — F15 RM-2 (specs/008-event-reminders/research.md, R-5).
+// `wish`, `feed_entry` — F14 W-4 и запись ленты (specs/009-updates-feed/research.md, R-3, N-5).
 // `reservation` — F6 (specs/010-reservations/tasks.md, T011).
-export type ProbedTable = 'organization' | 'member' | 'user' | 'hidden_reminder' | 'reservation';
+export type ProbedTable =
+  'organization' | 'member' | 'user' | 'hidden_reminder' | 'wish' | 'feed_entry' | 'reservation';
 export type ProbedEvent = 'INSERT' | 'UPDATE' | 'DELETE';
 
 export type ProbedSettings = { statementTimeout: string; lockTimeout: string };

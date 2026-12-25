@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 
 import { ApiError } from '../api/client';
+import { invalidateFeedCount } from '../api/feed';
 import { remindersQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
 import { useSharedReservations } from '../api/reservations';
 import { useSharedWishlist } from '../api/shared';
@@ -41,11 +42,12 @@ export function SharedWishlistPage() {
 
   // Список «Открытые мне» устарел. Только точный ключ `['shared']`: префикс задел бы и текущий
   // `['shared', wishlistId]` с активным наблюдателем — повторный SH-2 и снова `404`.
-  // Напоминания RM-1 об этом вишлисте тоже устарели (F15, R-9).
+  // Напоминания RM-1 об этом вишлисте (F15, R-9) и счётчик ленты FD-2 (F14, R-14) тоже устарели.
   useEffect(() => {
     if (!unavailable) return;
     void queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey, exact: true });
     void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
+    void invalidateFeedCount(queryClient);
   }, [unavailable, queryClient]);
 
   if (query.status === 'pending') {

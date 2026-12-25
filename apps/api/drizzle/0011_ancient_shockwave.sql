@@ -1,1 +1,0 @@
-ALTER TABLE "wish" ADD CONSTRAINT "wish_id_family_uidx" UNIQUE("id","family_id");

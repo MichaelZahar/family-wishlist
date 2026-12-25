@@ -11,6 +11,7 @@ import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
+import { FeedPage } from './pages/FeedPage';
 import { GuestReservationPage } from './pages/GuestReservationPage';
 import { GuestWishlistPage } from './pages/GuestWishlistPage';
 import { InvitationsPage } from './pages/InvitationsPage';
@@ -76,6 +77,7 @@ export function AppRoutes() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/shared" element={<SharedListPage />} />
           <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
+          <Route path="/feed" element={<FeedPage />} />
           {/* F6 (R-12): дарящий — всегда вошедший взрослый, поэтому вне `/profiles`. */}
           <Route path="/reservations" element={<MyReservationsPage />} />
           {profileRoutes}

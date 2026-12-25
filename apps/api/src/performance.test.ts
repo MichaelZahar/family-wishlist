@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { loadavg } from 'node:os';
 import { performance } from 'node:perf_hooks';
 
 import {
@@ -38,6 +39,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   event,
+  feedEntry,
   hiddenReminder,
   profile,
   reservation,
@@ -47,6 +49,7 @@ import {
   wishlistItem,
   wishlistShare,
 } from './db/schema/index.js';
+import { createFeedMaintenance, type FeedMaintenance } from './modules/feed/maintenance.js';
 import { generateToken, hashToken } from './modules/invitations/token.js';
 import { wishFingerprint } from './modules/reservations/fingerprint.js';
 import { createTestApp, type TestApp } from './test/app.js';
@@ -60,7 +63,25 @@ import {
   sessionCookie,
   type TestFamily,
   type TestUser,
+  type TestWish,
 } from './test/factories.js';
+import { send } from './test/family-requests.js';
+import { countRows, fillFeed } from './test/feed-cleanup.js';
+import {
+  addWishes,
+  closeTo,
+  DAY_MS,
+  deleteWish,
+  deleteWishlist,
+  excludeWish,
+  HOUR_MS,
+  longAgo,
+  markViewed,
+  openTo,
+  requestCount,
+  requestFeed,
+  updateWish,
+} from './test/feed-requests.js';
 import type { TestResponse } from './test/http.js';
 
 // T074. Источник: specs/001-auth-family/tasks.md T074; spec.md SC-010 — вход, регистрация
@@ -3059,6 +3080,1305 @@ describe('F15 T061 время ответа напоминаний RM-1, RM-2 п�
         WRITE_P95_LIMIT_MS,
       );
       expect(await hiddenCount()).toBe(created);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F14 T094, T103-11. Источник: specs/009-updates-feed/tasks.md T094, T103-11; research.md R-10, R-11, RK-6,
+// RK-8; spec.md SC-009, US2.15; docs/nfr.md N-PERF-01. Пороги p95 — решение пользователя 2026-12-25:
+// чтение ≤ 300 мс; отметка, открытие доступа и изменение до 58 строк ленты ≤ 500 мс; до 290 строк
+// ≤ 1 с; больше, до предельного объёма 1 450 строк, ≤ 3 с. Замер «без порога» — числа для решения человека. Только эта часть:
+// `RUN_PERF=1 pnpm vitest run --project api performance -t F14`.
+// Очистка ленты включена, как в server.ts: тот же пул из 10 соединений, запуск после каждого изменения и
+// FD-3. Между замерами тест ждёт её окончания. Профили — фабриками, прочее — пачками INSERT, затем
+// `ANALYZE`. Пачка — 50 одновременных запросов 50 разных владельцев или получателей; p95 — метод
+// ближайшего ранга. В выводе — load average за минуту до и после замера: на занятой машине числа
+// недействительны. На пользователя — меньше 60 запросов в минуту к роуту: иначе измеряется 429.
+const FEED_PROFILES = 30;
+const FEED_LISTS = WISHLIST_LIMIT;
+const FEED_ROWS_PER_CHANGE = FEED_LISTS * (FEED_PROFILES - 1);
+const FEED_READ_ROUNDS = 10;
+// Изменение больше 58 и до 290 строк; больше 290 и до предельного объёма (SC-009).
+const FEED_MIDDLE_CHANGE_P95_LIMIT_MS = 1_000;
+const FEED_MAX_CHANGE_P95_LIMIT_MS = 3_000;
+// Фиктивный пароль только для тестов (C14).
+const FEED_PASSWORD = 'perf-feed-password-0001';
+
+type CleaningApp = TestApp & {
+  maintenance: FeedMaintenance;
+  // Сбои очистки: только текст сообщения (C20).
+  cleanupErrors: string[];
+};
+
+async function createCleaningApp(reportError?: (error: unknown) => void): Promise<CleaningApp> {
+  const cleanupErrors: string[] = [];
+  // Очистке нужен пул приложения, который создаёт `createTestApp`: цель задаётся ниже.
+  const target: { maintenance?: FeedMaintenance } = {};
+  const ctx = await createTestApp(
+    {},
+    {
+      reportError,
+      feedMaintenance: {
+        run: (recipients) => target.maintenance?.run(recipients),
+        idle: async () => target.maintenance?.idle(),
+        stop: async () => target.maintenance?.stop(),
+      },
+    },
+  );
+  const maintenance = createFeedMaintenance({
+    db: ctx.db,
+    log: {
+      error: (_details, message) => {
+        cleanupErrors.push(message);
+      },
+    },
+  });
+  target.maintenance = maintenance;
+
+  return {
+    ...ctx,
+    maintenance,
+    cleanupErrors,
+    close: async () => {
+      await maintenance.stop();
+      await resetDb(ctx.db);
+      await ctx.close();
+    },
+  };
+}
+
+async function feedFamily(ctx: TestApp): Promise<{ family: TestFamily; users: TestUser[] }> {
+  const { family, admin } = await createFamily(ctx, { admin: { password: FEED_PASSWORD } });
+  const users = [admin];
+  for (let seat = 1; seat < FEED_PROFILES; seat += 1) {
+    users.push(await addMember(ctx, family, { password: FEED_PASSWORD }));
+  }
+
+  return { family, users };
+}
+
+type FeedOwner = {
+  family: TestFamily;
+  user: TestUser;
+  cookie: string;
+  // Остальные 29 профилей семьи.
+  recipients: TestUser[];
+  // Вишлисты, каждый давно открыт всем получателям.
+  lists: { id: string }[];
+  // Желания, которые есть в первых `wishLists` вишлистах.
+  wishes: TestWish[];
+};
+
+async function feedOwner(
+  ctx: TestApp,
+  { family, users }: { family: TestFamily; users: TestUser[] },
+  user: TestUser,
+  wishCount: number,
+  {
+    listCount = FEED_LISTS,
+    wishLists = listCount,
+  }: { listCount?: number; wishLists?: number } = {},
+): Promise<FeedOwner> {
+  const recipients = users.filter(({ profileId }) => profileId !== user.profileId);
+  const lists = Array.from({ length: listCount }, () => ({ id: randomUUID() }));
+  const wishes = await insertFeedWishes(ctx, family, user, wishCount);
+
+  await ctx.db.insert(wishlist).values(
+    lists.map(({ id }, index) => ({
+      id,
+      familyId: family.id,
+      ownerProfileId: user.profileId,
+      title: `Perf feed wishlist ${index}`,
+    })),
+  );
+  await insertInBatches(
+    lists.slice(0, wishLists).flatMap(({ id }) =>
+      wishes.map((item, index) => ({
+        wishlistId: id,
+        wishId: item.id,
+        familyId: family.id,
+        position: index + 1,
+      })),
+    ),
+    (batch) => ctx.db.insert(wishlistItem).values(batch),
+  );
+  await insertInBatches(
+    lists.flatMap(({ id }) =>
+      recipients.map(({ profileId }) => ({
+        wishlistId: id,
+        recipientProfileId: profileId,
+        familyId: family.id,
+        createdAt: longAgo(),
+      })),
+    ),
+    (batch) => ctx.db.insert(wishlistShare).values(batch),
+  );
+
+  return { family, user, cookie: await sessionCookie(ctx, user), recipients, lists, wishes };
+}
+
+function insertFeedWishes(
+  ctx: TestApp,
+  family: TestFamily,
+  user: TestUser,
+  total: number,
+): Promise<TestWish[]> {
+  return ctx.db
+    .insert(wish)
+    .values(
+      Array.from({ length: total }, (_, index) => ({
+        familyId: family.id,
+        ownerProfileId: user.profileId,
+        title: `Perf feed wish ${index}`,
+      })),
+    )
+    .returning();
+}
+
+async function analyzeFeed(ctx: TestApp): Promise<void> {
+  for (const table of [feedEntry, wish, wishlist, wishlistItem, wishlistShare]) {
+    await ctx.db.execute(sql`VACUUM (ANALYZE) ${table}`);
+  }
+}
+
+async function timed(send: () => Promise<TestResponse>): Promise<Sample> {
+  const startedAt = performance.now();
+  const response = await send();
+
+  return { status: response.statusCode, ms: performance.now() - startedAt };
+}
+
+const loadNow = () => loadavg()[0] ?? Number.NaN;
+
+// Числа — в вывод прогона для research.md, R-10. Данных пользователей нет.
+function reportFeed(title: string, value: object, loadBefore: number, note: string): void {
+  console.info(
+    `T094 ${title}: ${JSON.stringify(value)} мс (${note}); ` +
+      `load average ${loadBefore.toFixed(1)} → ${loadNow().toFixed(1)}`,
+  );
+}
+
+type MeasureOptions = {
+  status: number;
+  // Порог p95, мс.
+  limit: number;
+  rounds?: number;
+};
+
+// Пачки по одному запросу от каждого из 50 пользователей; затем — ожидание очистки вне замера.
+async function measureFeed(
+  ctx: CleaningApp,
+  owners: readonly FeedOwner[],
+  title: string,
+  send: (owner: FeedOwner, round: number) => Promise<TestResponse>,
+  { status, limit, rounds = 1 }: MeasureOptions,
+): Promise<void> {
+  await ctx.maintenance.idle();
+  const loadBefore = loadNow();
+  const samples: Sample[] = [];
+  for (let round = 0; round < rounds; round += 1) {
+    samples.push(...(await Promise.all(owners.map((owner) => timed(() => send(owner, round))))));
+  }
+  const result = summary(samples);
+  reportFeed(title, result, loadBefore, `порог p95 ${limit}`);
+  await ctx.maintenance.idle();
+
+  expect(owners).toHaveLength(CONCURRENT);
+  expect(samples.map((sample) => sample.status)).toEqual(Array(rounds * CONCURRENT).fill(status));
+  expect(ctx.cleanupErrors).toEqual([]);
+  expect(result.p95).toBeLessThanOrEqual(limit);
+}
+
+const FEED_FAMILIES = 2;
+const FEED_ACTIVE = CONCURRENT / FEED_FAMILIES;
+// 10 желаний × 1 000 записей × 2 вишлиста: 10 000 записей, 20 000 строк у получателя.
+const FEED_SOURCES = 10;
+const FEED_ENTRIES_PER_SOURCE = 1_000;
+const FEED_HISTORY_LISTS = 2;
+const FEED_ENTRIES = FEED_SOURCES * FEED_ENTRIES_PER_SOURCE;
+const FEED_ROWS = FEED_ENTRIES * FEED_HISTORY_LISTS;
+// Записи одного желания — за 85 дней, желания вперемешку.
+const FEED_ENTRY_STEP_MS = 7_344_000;
+const FEED_SOURCE_SHIFT_MS = 720_000;
+// Просроченные строки для W-4 при идущей очистке: 300 000 на всех.
+const FEED_EXPIRED_ENTRIES = 3_000;
+const FEED_EXPIRED_ROWS = CONCURRENT * FEED_EXPIRED_ENTRIES * FEED_HISTORY_LISTS;
+// L-7: наибольшая пачка.
+const FEED_ADDED_WISHES = 50;
+// Желания владельца во всех вишлистах.
+const FEED_HISTORY_WISH = 0;
+const FEED_UPDATE_WISH = 1;
+const FEED_DELETE_WISH = 2;
+const FEED_EXCLUDE_WISH = 3;
+const FEED_CLEANUP_WISH = 4;
+const FEED_WISHES = 5;
+// История — в вишлистах 0 и 1.
+const FEED_ADD_LIST = 48;
+const FEED_OPEN_LIST = 49;
+
+describe('F14 T094 время ответа ленты FD-1…FD-3 и изменений W-4, W-5, L-7, L-8, L-12: 20 000 строк у получателя, желание в 50 вишлистах × 29 получателей (R-10, SC-009; N-PERF-01)', () => {
+  let ctx: CleaningApp;
+  const owners: FeedOwner[] = [];
+
+  beforeAll(async () => {
+    ctx = await createCleaningApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    for (let index = 0; index < FEED_FAMILIES; index += 1) {
+      const members = await feedFamily(ctx);
+      for (const user of members.users.slice(0, FEED_ACTIVE)) {
+        owners.push(await feedOwner(ctx, members, user, FEED_WISHES));
+      }
+    }
+    const newestMs = Date.now() - 26 * HOUR_MS;
+    await fillHistory({
+      entries: FEED_ENTRIES_PER_SOURCE,
+      stepMs: FEED_ENTRY_STEP_MS,
+      sources: FEED_SOURCES,
+      newestMs,
+    });
+    await analyzeFeed(ctx);
+
+    expect(owners).toHaveLength(CONCURRENT);
+    expect(await countRows(ctx)).toBe(CONCURRENT * FEED_ROWS);
+    console.info(
+      `T094 заполнение: ${FEED_FAMILIES} семьи × ${FEED_PROFILES} профилей, ${CONCURRENT} получателей по ` +
+        `${FEED_ROWS} строк, ${CONCURRENT * FEED_LISTS} вишлистов × ${FEED_PROFILES - 1} получателей ` +
+        `за ${Math.round(performance.now() - startedAt)} мс`,
+    );
+
+    // Прогрев вне замера.
+    const warmUp = await Promise.all(
+      owners.flatMap(({ cookie }) => [requestFeed(ctx, cookie), requestCount(ctx, cookie)]),
+    );
+    expect(new Set(warmUp.map(({ statusCode }) => statusCode))).toEqual(new Set([200]));
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ctx.close();
+  }, SEED_TIMEOUT_MS);
+
+  // Каждому получателю — записи о желаниях `sources` соседних владельцев его семьи.
+  async function fillHistory({
+    entries,
+    stepMs,
+    sources,
+    newestMs,
+  }: {
+    entries: number;
+    stepMs: number;
+    sources: number;
+    newestMs: number;
+  }): Promise<void> {
+    for (const [index, recipient] of owners.entries()) {
+      const familyStart = index - (index % FEED_ACTIVE);
+      for (let source = 0; source < sources; source += 1) {
+        const owner = owners[familyStart + ((index + 1 + source) % FEED_ACTIVE)]!;
+        await fillFeed(ctx, {
+          family: owner.family,
+          recipient: recipient.user,
+          lists: owner.lists.slice(0, FEED_HISTORY_LISTS),
+          wishId: owner.wishes[FEED_HISTORY_WISH]!.id,
+          entries,
+          newestAt: new Date(newestMs - source * FEED_SOURCE_SHIFT_MS),
+          stepMs,
+        });
+      }
+    }
+  }
+
+  const measure = (
+    title: string,
+    send: (owner: FeedOwner, round: number) => Promise<TestResponse>,
+    options: MeasureOptions,
+  ) => measureFeed(ctx, owners, title, send, options);
+
+  const read = { status: 200, limit: READ_P95_LIMIT_MS, rounds: FEED_READ_ROUNDS };
+  const write = { status: 204, limit: WRITE_P95_LIMIT_MS };
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: FD-1 GET /api/feed, 10 пачек по 50 одновременных, 10 000 записей у получателя — все 200, p95 ≤ 300 мс',
+    () => measure('FD-1 первая страница', ({ cookie }) => requestFeed(ctx, cookie), read),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: FD-2 GET /api/feed/count, 10 пачек по 50 одновременных, все 10 000 записей новые — все 200, p95 ≤ 300 мс',
+    async () => {
+      const first = await requestCount(ctx, owners[0]!.cookie);
+      expect(first.json<{ count: number }>().count).toBe(FEED_ENTRIES);
+
+      await measure('FD-2 счётчик', ({ cookie }) => requestCount(ctx, cookie), read);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: FD-3 PUT /api/feed/viewed, 10 пачек по 50 одновременных — все 204, p95 ≤ 500 мс',
+    async () => {
+      const base = Date.now() - HOUR_MS;
+
+      await measure(
+        'FD-3 отметка просмотра',
+        ({ cookie }, round) =>
+          markViewed(ctx, cookie, { asOf: new Date(base + round * 1_000).toISOString() }),
+        { ...write, rounds: FEED_READ_ROUNDS },
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: 50 одновременных W-4, у каждого 1 450 новых строк — все 200, p95 ≤ 3 с',
+    () =>
+      measure(
+        'W-4 новая запись, 1 450 строк',
+        ({ cookie, wishes }) =>
+          updateWish(ctx, cookie, wishes[FEED_UPDATE_WISH]!, { description: 'Первая правка' }),
+        { status: 200, limit: FEED_MAX_CHANGE_P95_LIMIT_MS },
+      ),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: 50 одновременных W-4, каждая дополняет запись из 1 450 строк — все 200, p95 ≤ 3 с',
+    async () => {
+      // Запись создаётся вне замера: тест не зависит от предыдущего.
+      for (const { cookie, wishes } of owners) {
+        const { status } = await timed(() =>
+          updateWish(ctx, cookie, wishes[FEED_UPDATE_WISH]!, { description: 'Вторая правка' }),
+        );
+        expect(status).toBe(200);
+      }
+
+      await measure(
+        'W-4 дополнение записи, 1 450 строк',
+        ({ cookie, wishes }) =>
+          updateWish(ctx, cookie, wishes[FEED_UPDATE_WISH]!, { description: 'Третья правка' }),
+        { status: 200, limit: FEED_MAX_CHANGE_P95_LIMIT_MS },
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: 50 одновременных W-5 желания из 50 вишлистов — все 204, p95 ≤ 3 с',
+    () =>
+      measure(
+        'W-5 удаление, 1 450 строк',
+        ({ cookie, wishes }) => deleteWish(ctx, cookie, wishes[FEED_DELETE_WISH]!.id),
+        { ...write, limit: FEED_MAX_CHANGE_P95_LIMIT_MS },
+      ),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: 50 одновременных L-7 по 50 желаний в вишлист 29 получателей — все 204, p95 ≤ 3 с',
+    async () => {
+      const added = new Map<FeedOwner, string[]>();
+      for (const owner of owners) {
+        const rows = await insertFeedWishes(ctx, owner.family, owner.user, FEED_ADDED_WISHES);
+        added.set(
+          owner,
+          rows.map(({ id }) => id),
+        );
+      }
+
+      await measure(
+        'L-7 50 желаний, 1 450 строк',
+        (owner) => addWishes(ctx, owner.cookie, owner.lists[FEED_ADD_LIST]!.id, added.get(owner)!),
+        { ...write, limit: FEED_MAX_CHANGE_P95_LIMIT_MS },
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: 50 одновременных L-8 из вишлиста 29 получателей — все 204, p95 ≤ 500 мс',
+    () =>
+      measure(
+        'L-8 исключение, 29 строк',
+        ({ cookie, lists, wishes }) =>
+          excludeWish(ctx, cookie, lists[0]!.id, wishes[FEED_EXCLUDE_WISH]!.id),
+        write,
+      ),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, N-PERF-01: 50 одновременных L-12, вишлист открывается 29 получателям — все 204, p95 ≤ 500 мс',
+    async () => {
+      await ctx.db.delete(wishlistShare).where(
+        inArray(
+          wishlistShare.wishlistId,
+          owners.map(({ lists }) => lists[FEED_OPEN_LIST]!.id),
+        ),
+      );
+
+      await measure(
+        'L-12 открытие 29 получателям',
+        ({ cookie, lists, recipients }) =>
+          openTo(
+            ctx,
+            cookie,
+            lists[FEED_OPEN_LIST]!.id,
+            recipients.map(({ profileId }) => profileId),
+          ),
+        write,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094 SC-009, R-11: 50 одновременных W-4 при идущей очистке 300 000 просроченных строк — все 200, p95 ≤ 3 с',
+    async () => {
+      await ctx.maintenance.idle();
+      await fillHistory({
+        entries: FEED_EXPIRED_ENTRIES,
+        stepMs: 1,
+        sources: 1,
+        newestMs: Date.now() - 91 * DAY_MS,
+      });
+      await ctx.db.execute(sql`VACUUM (ANALYZE) ${feedEntry}`);
+      const expired = async () => {
+        const [row] = await ctx.db
+          .select({ value: count() })
+          .from(feedEntry)
+          .where(sql`${feedEntry.occurredAt} < now() - interval '90 days'`);
+        return row!.value;
+      };
+      expect(await expired()).toBe(FEED_EXPIRED_ROWS);
+
+      const loadBefore = loadNow();
+      const cleaningStartedAt = performance.now();
+      ctx.maintenance.run();
+      const samples = await Promise.all(
+        owners.map(({ cookie, wishes }) =>
+          timed(() =>
+            updateWish(ctx, cookie, wishes[FEED_CLEANUP_WISH]!, { description: 'При очистке' }),
+          ),
+        ),
+      );
+      const left = await expired();
+      const result = summary(samples);
+      reportFeed(
+        'W-4 при идущей очистке, 1 450 строк',
+        result,
+        loadBefore,
+        `порог p95 ${FEED_MAX_CHANGE_P95_LIMIT_MS}; просроченных строк ${FEED_EXPIRED_ROWS}, после пачки ${left}`,
+      );
+      await ctx.maintenance.idle();
+      console.info(
+        `T094 очистка целиком, срок и предел: ${Math.round(performance.now() - cleaningStartedAt)} мс`,
+      );
+
+      expect(samples.map((sample) => sample.status)).toEqual(Array(CONCURRENT).fill(200));
+      expect(left, 'очистка закончилась раньше пачки: замер не о ней').toBeGreaterThan(0);
+      expect(await expired()).toBe(0);
+      expect(ctx.cleanupErrors).toEqual([]);
+      expect(result.p95).toBeLessThanOrEqual(FEED_MAX_CHANGE_P95_LIMIT_MS);
+    },
+    SEED_TIMEOUT_MS,
+  );
+});
+
+// F14 T103-11, обычный объём (R-10, SC-009): верхние границы docs/nfr.md, раздел 1, — 10 семей × 30
+// профилей, 50 владельцев по 500 желаний. Желание — в 2 вишлистах × 29 получателей, история желания —
+// одна запись, 58 строк. Изменение пишет 58 строк.
+const NORMAL_FAMILIES = 10;
+const NORMAL_OWNERS_PER_FAMILY = CONCURRENT / NORMAL_FAMILIES;
+const NORMAL_WISHES = 500;
+const NORMAL_WISH_LISTS = 2;
+const NORMAL_ROWS_PER_CHANGE = NORMAL_WISH_LISTS * (FEED_PROFILES - 1);
+const NORMAL_HISTORY_ROWS = CONCURRENT * NORMAL_WISHES * NORMAL_ROWS_PER_CHANGE;
+// Верхняя граница среднего объёма (T103-16): желание в 10 вишлистах, 290 строк.
+const MIDDLE_WISH_LISTS = 10;
+const MIDDLE_ROWS_PER_CHANGE = MIDDLE_WISH_LISTS * (FEED_PROFILES - 1);
+// Истории — от 26 часов до 88 дней: запись не дополняется (окно 24 часа) и не просрочена.
+const NORMAL_HISTORY_NEWEST_HOURS = 26;
+const NORMAL_HISTORY_STEP_MINUTES = 250;
+
+const NORMAL_UPDATE_WISH = 0;
+const NORMAL_EXTEND_WISH = 1;
+const NORMAL_DELETE_WISH = 2;
+const NORMAL_MIDDLE_WISH = 3;
+
+describe('F14 T103-11 обычный объём: W-4, W-5, L-7 по 58 строк ленты, 10 семей × 30 профилей, 50 владельцев по 500 желаний (R-10, SC-009; N-PERF-01)', () => {
+  let ctx: CleaningApp;
+  const owners: FeedOwner[] = [];
+
+  beforeAll(async () => {
+    ctx = await createCleaningApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    for (let index = 0; index < NORMAL_FAMILIES; index += 1) {
+      const members = await feedFamily(ctx);
+      for (const user of members.users.slice(0, NORMAL_OWNERS_PER_FAMILY)) {
+        const owner = await feedOwner(ctx, members, user, NORMAL_WISHES, {
+          listCount: MIDDLE_WISH_LISTS,
+          wishLists: NORMAL_WISH_LISTS,
+        });
+        await fillOneEntryPerWish(owner);
+        owners.push(owner);
+      }
+    }
+    // Одно желание каждого владельца — ещё в 8 вишлистах, без записей ленты о них.
+    await insertInBatches(
+      owners.flatMap(({ family, lists, wishes }) =>
+        lists.slice(NORMAL_WISH_LISTS).map(({ id }) => ({
+          wishlistId: id,
+          wishId: wishes[NORMAL_MIDDLE_WISH]!.id,
+          familyId: family.id,
+          position: 1,
+        })),
+      ),
+      (batch) => ctx.db.insert(wishlistItem).values(batch),
+    );
+    await analyzeFeed(ctx);
+
+    expect(await countRows(ctx)).toBe(NORMAL_HISTORY_ROWS);
+    console.info(
+      `T103-11 заполнение: ${NORMAL_FAMILIES} семей × ${FEED_PROFILES} профилей, ${CONCURRENT} владельцев по ` +
+        `${NORMAL_WISHES} желаний, ${NORMAL_HISTORY_ROWS} строк ленты ` +
+        `за ${Math.round(performance.now() - startedAt)} мс`,
+    );
+
+    // Прогрев вне замера.
+    const warmUp = await Promise.all(owners.map(({ cookie }) => requestCount(ctx, cookie)));
+    expect(new Set(warmUp.map(({ statusCode }) => statusCode))).toEqual(new Set([200]));
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ctx.close();
+  }, SEED_TIMEOUT_MS);
+
+  // Каждому получателю — одна запись «изменена цена» о каждом желании владельца, по строке на вишлист.
+  async function fillOneEntryPerWish({ family, user, lists }: FeedOwner): Promise<void> {
+    const wishLists = lists.slice(0, NORMAL_WISH_LISTS).map(({ id }) => id);
+    await ctx.db.execute(sql`
+      INSERT INTO feed_entry (entry_id, wishlist_id, wish_id, recipient_profile_id, family_id, type,
+                              created_at, occurred_at, changed_fields, live_wish_id)
+      SELECT e.entry_id, i.wishlist_id, e.wish_id, e.recipient_profile_id, ${family.id}::uuid,
+             'wish_updated', e.at, e.at, ARRAY['price'], e.wish_id
+        FROM (SELECT gen_random_uuid() AS entry_id, w.id AS wish_id, s.recipient_profile_id,
+                     now() - ${NORMAL_HISTORY_NEWEST_HOURS}::int * interval '1 hour'
+                           - w.n * ${NORMAL_HISTORY_STEP_MINUTES}::int * interval '1 minute' AS at
+                FROM (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n
+                        FROM wish WHERE owner_profile_id = ${user.profileId}::uuid) AS w
+               CROSS JOIN (SELECT recipient_profile_id FROM wishlist_share
+                            WHERE wishlist_id = ${wishLists[0]}::uuid) AS s) AS e
+        JOIN wishlist_item AS i ON i.wish_id = e.wish_id
+         AND i.wishlist_id IN (${sql.join(
+           wishLists.map((id) => sql`${id}::uuid`),
+           sql`, `,
+         )})`);
+  }
+
+  // Замер и число новых строк ленты на изменение: объём — тот, что в названии.
+  async function measureRows(
+    title: string,
+    send: (owner: FeedOwner) => Promise<TestResponse>,
+    options: MeasureOptions,
+    newRows: number,
+  ): Promise<void> {
+    await ctx.maintenance.idle();
+    const before = await countRows(ctx);
+
+    await measureFeed(ctx, owners, title, send, options);
+
+    expect((await countRows(ctx)) - before, 'новых строк ленты').toBe(CONCURRENT * newRows);
+  }
+
+  it(
+    'F14 T103-11 SC-009, N-PERF-01: 50 одновременных W-4, у каждого 58 новых строк — все 200, p95 ≤ 500 мс',
+    () =>
+      measureRows(
+        'обычный объём, W-4 новая запись, 58 строк',
+        ({ cookie, wishes }) =>
+          updateWish(ctx, cookie, wishes[NORMAL_UPDATE_WISH]!, { description: 'Первая правка' }),
+        { status: 200, limit: WRITE_P95_LIMIT_MS },
+        NORMAL_ROWS_PER_CHANGE,
+      ),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T103-11 SC-009, N-PERF-01: 50 одновременных W-4, каждая дополняет запись из 58 строк — все 200, p95 ≤ 500 мс',
+    async () => {
+      // Запись создаётся вне замера.
+      for (const { cookie, wishes } of owners) {
+        const { status } = await timed(() =>
+          updateWish(ctx, cookie, wishes[NORMAL_EXTEND_WISH]!, { description: 'Первая правка' }),
+        );
+        expect(status).toBe(200);
+      }
+
+      await measureRows(
+        'обычный объём, W-4 дополнение записи, 58 строк',
+        ({ cookie, wishes }) =>
+          updateWish(ctx, cookie, wishes[NORMAL_EXTEND_WISH]!, { description: 'Вторая правка' }),
+        { status: 200, limit: WRITE_P95_LIMIT_MS },
+        0,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T103-11 SC-009, N-PERF-01: 50 одновременных W-5 желания из 2 вишлистов, 58 строк — все 204, p95 ≤ 500 мс',
+    () =>
+      measureRows(
+        'обычный объём, W-5 удаление, 58 строк',
+        ({ cookie, wishes }) => deleteWish(ctx, cookie, wishes[NORMAL_DELETE_WISH]!.id),
+        { status: 204, limit: WRITE_P95_LIMIT_MS },
+        NORMAL_ROWS_PER_CHANGE,
+      ),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T103-11 SC-009, N-PERF-01: 50 одновременных L-7 по 2 желания в вишлист 29 получателей, 58 строк — все 204, p95 ≤ 500 мс',
+    async () => {
+      const added = new Map<FeedOwner, string[]>();
+      for (const owner of owners) {
+        const rows = await insertFeedWishes(ctx, owner.family, owner.user, 2);
+        added.set(
+          owner,
+          rows.map(({ id }) => id),
+        );
+      }
+
+      await measureRows(
+        'обычный объём, L-7 2 желания, 58 строк',
+        (owner) => addWishes(ctx, owner.cookie, owner.lists[0]!.id, added.get(owner)!),
+        { status: 204, limit: WRITE_P95_LIMIT_MS },
+        NORMAL_ROWS_PER_CHANGE,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T103-11, T103-16 SC-009, N-PERF-01: 50 одновременных W-4 желания из 10 вишлистов, 290 новых строк — все 200, p95 ≤ 1 с',
+    () =>
+      measureRows(
+        'средний объём, W-4 новая запись, 290 строк',
+        ({ cookie, wishes }) =>
+          updateWish(ctx, cookie, wishes[NORMAL_MIDDLE_WISH]!, { description: 'Первая правка' }),
+        { status: 200, limit: FEED_MIDDLE_CHANGE_P95_LIMIT_MS },
+        MIDDLE_ROWS_PER_CHANGE,
+      ),
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F14 T094, SR-5. Желание в 50 вишлистах × 29 получателей с правкой каждый день: 90 записей у
+// получателя, 130 500 строк. Запросы идут по одному: замер — о размере истории, а не о нагрузке.
+const HISTORY_DAYS = 90;
+const HISTORY_ROWS = HISTORY_DAYS * FEED_ROWS_PER_CHANGE;
+const HISTORY_FAMILIES = 2;
+// Желаний с историей в семье: у получателя 13 500 строк, меньше предела 20 000.
+const HISTORY_WISHES_PER_FAMILY = 3;
+const HISTORY_EXCLUSIONS = 20;
+
+type QueryTime = { text: string; ms: number };
+
+// Части W-5 по тексту запроса; ожидание блокировок входит в запрос.
+const HISTORY_PARTS: [string, RegExp][] = [
+  ['блокировка и чтение истории', /^with "locked"/i],
+  ['фиксация названия', /^update "feed_entry"/i],
+  ['вставка «больше нет»', /^insert into "feed_entry"/i],
+  ['COMMIT', /^commit/i],
+];
+
+describe('F14 T094 SR-5: W-5 и L-8 желания с историей ленты за 90 дней, 130 500 строк (R-10, SC-009; N-PERF-01)', () => {
+  let ctx: CleaningApp;
+  const owners: FeedOwner[] = [];
+  // Запросы к БД текущего замера, до COMMIT включительно.
+  let queries: QueryTime[] | undefined;
+
+  beforeAll(async () => {
+    ctx = await createCleaningApp();
+    recordQueries();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    for (let index = 0; index < HISTORY_FAMILIES; index += 1) {
+      const members = await feedFamily(ctx);
+      for (const user of members.users.slice(0, HISTORY_WISHES_PER_FAMILY)) {
+        const owner = await feedOwner(ctx, members, user, 1);
+        for (const recipient of owner.recipients) {
+          await fillFeed(ctx, {
+            family: owner.family,
+            recipient,
+            lists: owner.lists,
+            wishId: owner.wishes[0]!.id,
+            entries: HISTORY_DAYS,
+            // Самая старая запись — 89,5 дня: срок не вышел.
+            newestAt: new Date(Date.now() - DAY_MS / 2),
+            stepMs: DAY_MS,
+          });
+        }
+        owners.push(owner);
+      }
+    }
+    await analyzeFeed(ctx);
+    expect(await countRows(ctx)).toBe(owners.length * HISTORY_ROWS);
+    console.info(
+      `T094 SR-5 заполнение: ${owners.length} желаний по ${HISTORY_ROWS} строк истории ` +
+        `за ${Math.round(performance.now() - startedAt)} мс`,
+    );
+
+    // Прогрев вне замера: желание без истории.
+    const spare = owners[0]!;
+    const [extra] = await insertFeedWishes(ctx, spare.family, spare.user, 1);
+    const listId = spare.lists[0]!.id;
+    expect((await addWishes(ctx, spare.cookie, listId, [extra!.id])).statusCode).toBe(204);
+    expect((await excludeWish(ctx, spare.cookie, listId, extra!.id)).statusCode).toBe(204);
+    expect((await deleteWish(ctx, spare.cookie, extra!.id)).statusCode).toBe(204);
+    await ctx.maintenance.idle();
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ctx.close();
+  }, SEED_TIMEOUT_MS);
+
+  // Время запросов транзакций: подменяется `query` каждого нового соединения пула.
+  function recordQueries(): void {
+    ctx.db.$client.on('connect', (client) => {
+      const query = Reflect.get(client, 'query') as (...args: unknown[]) => unknown;
+      Reflect.set(client, 'query', (...args: unknown[]) => {
+        const [config] = args;
+        const text = typeof config === 'string' ? config : (config as { text: string }).text;
+        const target = queries;
+        const startedAt = performance.now();
+        const running = query.apply(client, args);
+        // Колбэк-форма — запросы вне транзакций: они входят в «прочее».
+        if (target && running instanceof Promise) {
+          void running.then(
+            () => {
+              target.push({ text: text.trim(), ms: performance.now() - startedAt });
+              // После COMMIT идут запросы очистки.
+              if (/^commit/i.test(text.trim())) queries = undefined;
+            },
+            () => undefined,
+          );
+        }
+        return running;
+      });
+    });
+  }
+
+  async function measureParts(
+    send: () => Promise<TestResponse>,
+  ): Promise<{ sample: Sample; parts: Record<string, number> }> {
+    await ctx.maintenance.idle();
+    const recorded: QueryTime[] = [];
+    queries = recorded;
+    const sample = await timed(send);
+    queries = undefined;
+    await ctx.maintenance.idle();
+
+    const parts: Record<string, number> = {};
+    let rest = sample.ms;
+    for (const [name, pattern] of HISTORY_PARTS) {
+      const matched = recorded.filter(({ text }) => pattern.test(text));
+      expect(matched.length, name).toBeGreaterThan(0);
+      const ms = matched.reduce((total, item) => total + item.ms, 0);
+      parts[name] = Math.round(ms);
+      rest -= ms;
+    }
+    parts['прочее'] = Math.round(rest);
+
+    return { sample, parts };
+  }
+
+  it(
+    'F14 T094 SR-5: 20 последовательных L-8 желания с историей, 2 610 строк истории в вишлисте — все 204, p95 ≤ 500 мс',
+    async () => {
+      const { cookie, lists, wishes } = owners[0]!;
+      const loadBefore = loadNow();
+      const samples: Sample[] = [];
+      for (const { id } of lists.slice(0, HISTORY_EXCLUSIONS)) {
+        const { sample } = await measureParts(() => excludeWish(ctx, cookie, id, wishes[0]!.id));
+        samples.push(sample);
+      }
+      const result = summary(samples);
+      reportFeed(
+        'SR-5 L-8 желания с историей',
+        result,
+        loadBefore,
+        `порог p95 ${WRITE_P95_LIMIT_MS}`,
+      );
+
+      expect(samples.map(({ status }) => status)).toEqual(Array(HISTORY_EXCLUSIONS).fill(204));
+      expect(ctx.cleanupErrors).toEqual([]);
+      expect(result.p95).toBeLessThanOrEqual(WRITE_P95_LIMIT_MS);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F14 T094, T103-11 SR-5, RK-8: 5 последовательных W-5 желаний со 130 500 строками истории — все 204, вся история зафиксирована; время — в вывод, без порога',
+    async () => {
+      const measured = owners.slice(1);
+      const loadBefore = loadNow();
+      const samples: Sample[] = [];
+      for (const { cookie, wishes } of measured) {
+        const { sample, parts } = await measureParts(() => deleteWish(ctx, cookie, wishes[0]!.id));
+        samples.push(sample);
+        console.info(
+          `T094 SR-5 W-5 части: всего ${Math.round(sample.ms)} мс, ${JSON.stringify(parts)}`,
+        );
+      }
+      const result = summary(samples);
+      reportFeed(
+        'SR-5 W-5 желания с историей',
+        result,
+        loadBefore,
+        // Исключение из SC-009, принятый риск RK-8 (решение пользователя 2026-12-25).
+        'без порога',
+      );
+
+      expect(samples.map(({ status }) => status)).toEqual(Array(measured.length).fill(204));
+      expect(ctx.cleanupErrors).toEqual([]);
+      // Вся история зафиксирована, каждому получателю каждого вишлиста — «больше нет».
+      const [row] = await ctx.db
+        .select({ value: count() })
+        .from(feedEntry)
+        .where(and(eq(feedEntry.wishId, measured[0]!.wishes[0]!.id), isNull(feedEntry.liveWishId)));
+      expect(row?.value).toBe(HISTORY_ROWS + FEED_ROWS_PER_CHANGE);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F14 T103-16, QS-2. Каскад L-5 удаляет всю историю вишлиста. Объём — как в RK-8: 50 желаний одного
+// вишлиста с правкой каждый день, 90 записей о каждом у каждого из 29 получателей, 130 500 строк.
+// Без порога: спека его не задаёт. Запросы идут по одному.
+const LIST_HISTORY_WISHES = 50;
+const LIST_HISTORY_ROWS = LIST_HISTORY_WISHES * (FEED_PROFILES - 1) * HISTORY_DAYS;
+const LIST_HISTORY_FAMILIES = 2;
+// У получателя 4 500 строк на вишлист, вместе 13 500: меньше предела 20 000.
+const LIST_HISTORY_LISTS_PER_FAMILY = 3;
+
+describe('F14 T103-16 QS-2: L-5 вишлиста с историей ленты за 90 дней, 130 500 строк (R-3, R-10)', () => {
+  let ctx: CleaningApp;
+  const owners: FeedOwner[] = [];
+
+  beforeAll(async () => {
+    ctx = await createCleaningApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    for (let index = 0; index < LIST_HISTORY_FAMILIES; index += 1) {
+      const members = await feedFamily(ctx);
+      for (const user of members.users.slice(0, LIST_HISTORY_LISTS_PER_FAMILY)) {
+        const owner = await feedOwner(ctx, members, user, LIST_HISTORY_WISHES, { listCount: 1 });
+        for (const recipient of owner.recipients) {
+          for (const { id } of owner.wishes) {
+            await fillFeed(ctx, {
+              family: owner.family,
+              recipient,
+              lists: owner.lists,
+              wishId: id,
+              entries: HISTORY_DAYS,
+              // Самая старая запись — 89,5 дня: срок не вышел.
+              newestAt: new Date(Date.now() - DAY_MS / 2),
+              stepMs: DAY_MS,
+            });
+          }
+        }
+        owners.push(owner);
+      }
+    }
+    await analyzeFeed(ctx);
+    expect(await countRows(ctx)).toBe(owners.length * LIST_HISTORY_ROWS);
+    console.info(
+      `T103-16 QS-2 заполнение: ${owners.length} вишлистов по ${LIST_HISTORY_ROWS} строк истории ` +
+        `за ${Math.round(performance.now() - startedAt)} мс`,
+    );
+
+    // Прогрев вне замера: вишлист без истории.
+    const { family, user, cookie } = owners[0]!;
+    const [empty] = await ctx.db
+      .insert(wishlist)
+      .values({ familyId: family.id, ownerProfileId: user.profileId, title: 'Perf feed empty' })
+      .returning({ id: wishlist.id });
+    expect((await deleteWishlist(ctx, cookie, empty!.id)).statusCode).toBe(204);
+    await ctx.maintenance.idle();
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ctx.close();
+  }, SEED_TIMEOUT_MS);
+
+  it(
+    'F14 T103-16 QS-2: 6 последовательных L-5 вишлистов со 130 500 строками истории — все 204, вся история удалена; время — в вывод, без порога',
+    async () => {
+      const loadBefore = loadNow();
+      const samples: Sample[] = [];
+      for (const { cookie, lists } of owners) {
+        const sample = await timed(() => deleteWishlist(ctx, cookie, lists[0]!.id));
+        samples.push(sample);
+        console.info(`T103-16 QS-2 L-5: ${Math.round(sample.ms)} мс`);
+        await ctx.maintenance.idle();
+      }
+      reportFeed('QS-2 L-5 вишлиста с историей', summary(samples), loadBefore, 'без порога');
+
+      expect(samples.map(({ status }) => status)).toEqual(Array(owners.length).fill(204));
+      expect(ctx.cleanupErrors).toEqual([]);
+      expect(await countRows(ctx)).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F14 T094, T103-11, T103-16, SR-2 (RK-6). Пачка запросов одного пользователя, рядом пользователь другой семьи
+// открывает пул желаний (W-1). W-4 на одно желание (50 вишлистов × 29 получателей) и L-5, L-12,
+// L-13 идут через очередь R-20: порог W-1 — US2.15. L-4, L-14 и L-15 вне очереди: без порога, числа — для
+// решения человека (остаток R-20).
+// У каждого размера пачки свой владелец: лимит роута — 60 в минуту на пользователя.
+const PILE_SIZES = [10, 30, 60];
+const PILE_BASELINE_REQUESTS = 50;
+const PILE_NEIGHBOUR_WISHES = 50;
+// История желания, 20 300 строк: `ANALYZE` пустой `feed_entry` дал бы планы, которых в проде нет.
+const PILE_HISTORY_DAYS = 14;
+// Долгое изменение — W-5 с историей за 90 дней: одно идёт около 2 с (RK-8).
+const LONG_CHANGES = 2;
+const LONG_PILE_SIZE = 50;
+// L-4, L-14 и L-15 в пачке — по столько; L-14 — 30 в час на пользователя.
+const UNQUEUED_PER_ROUTE = 20;
+
+describe('F14 T094, T103-11, T103-16 SR-2: пачка одновременных изменений одного пользователя и запрос другой семьи (US2.15, FR-045, RK-6)', () => {
+  let ctx: CleaningApp;
+  let neighbourCookie: string;
+  const owners: FeedOwner[] = [];
+  // Владельцы двух желаний с длинной историей: по одному на семью, строк у получателя меньше 20 000.
+  const longOwners: FeedOwner[] = [];
+  // Владельцы для пачек L-4, L-14, L-15: желания без истории.
+  const unqueuedOwners: FeedOwner[] = [];
+  // Причины 500: код или имя ошибки, без текста (C20).
+  const failures: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createCleaningApp((error) => {
+      failures.push(failureCode(error));
+    });
+    await resetDb(ctx.db);
+
+    const members = await feedFamily(ctx);
+    for (const user of members.users.slice(0, PILE_SIZES.length)) {
+      const owner = await feedOwner(ctx, members, user, 1);
+      for (const recipient of owner.recipients) {
+        await fillFeed(ctx, {
+          family: owner.family,
+          recipient,
+          lists: owner.lists,
+          wishId: owner.wishes[0]!.id,
+          entries: PILE_HISTORY_DAYS,
+          newestAt: new Date(Date.now() - 2 * DAY_MS),
+          stepMs: DAY_MS,
+        });
+      }
+      owners.push(owner);
+    }
+    for (let index = 0; index < LONG_PILES.length; index += 1) {
+      const long = await feedFamily(ctx);
+      const owner = await feedOwner(ctx, long, long.users[0]!, LONG_CHANGES);
+      for (const recipient of owner.recipients) {
+        for (const { id } of owner.wishes) {
+          await fillFeed(ctx, {
+            family: owner.family,
+            recipient,
+            lists: owner.lists,
+            wishId: id,
+            entries: HISTORY_DAYS,
+            newestAt: new Date(Date.now() - DAY_MS / 2),
+            stepMs: DAY_MS,
+          });
+        }
+      }
+      longOwners.push(owner);
+    }
+    const spare = await feedFamily(ctx);
+    for (const user of spare.users.slice(0, UNQUEUED_LEADS.length)) {
+      unqueuedOwners.push(await feedOwner(ctx, spare, user, LONG_CHANGES));
+    }
+    const { family, admin } = await createFamily(ctx, { admin: { password: FEED_PASSWORD } });
+    await insertFeedWishes(ctx, family, admin, PILE_NEIGHBOUR_WISHES);
+    neighbourCookie = await sessionCookie(ctx, admin);
+    await analyzeFeed(ctx);
+    // Прогрев вне замера.
+    expect((await neighbour()).statusCode).toBe(200);
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ctx.close();
+  }, SEED_TIMEOUT_MS);
+
+  function failureCode(error: unknown): string {
+    if (!(error instanceof Error)) return 'не Error';
+    const cause = error.cause instanceof Error ? error.cause : error;
+    const { code } = cause as { code?: unknown };
+
+    return typeof code === 'string' ? code : cause.name;
+  }
+
+  function neighbour(): Promise<TestResponse> {
+    return ctx.app.inject({
+      method: 'GET',
+      url: '/api/wishes',
+      headers: { cookie: neighbourCookie },
+    });
+  }
+
+  const countOf = (values: (string | number)[]): Record<string, number> =>
+    Object.fromEntries(
+      [...Map.groupBy(values, String)].map(([value, list]) => [value, list.length]),
+    );
+  const statusesOf = (samples: Sample[]) => countOf(samples.map(({ status }) => status));
+
+  it(
+    'F14 T094 SR-2: 50 последовательных W-1 другой семьи без пачки — время для сравнения',
+    async () => {
+      const loadBefore = loadNow();
+      const samples: Sample[] = [];
+      for (let index = 0; index < PILE_BASELINE_REQUESTS; index += 1) {
+        samples.push(await timed(neighbour));
+      }
+      reportFeed('SR-2 W-1 другой семьи без пачки', summary(samples), loadBefore, 'без порога');
+
+      expect(statusesOf(samples)).toEqual({ 200: PILE_BASELINE_REQUESTS });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // Пачка запросов и W-1 другой семьи рядом с ней; `limit` — порог W-1, мс, `null` — без порога. Первый
+  // W-1 стоит в пуле сразу за пачкой. Одного p95 мало: в T095 без очереди первый ждал 5 023 мс, а p95 с
+  // сотнями следующих был 13 мс.
+  async function measurePile(
+    name: string,
+    pileRequests: (() => Promise<TestResponse>)[],
+    success: number[],
+    limit: number | null,
+  ): Promise<void> {
+    const size = pileRequests.length;
+    await ctx.maintenance.idle();
+    failures.length = 0;
+    const loadBefore = loadNow();
+    const startedAt = performance.now();
+    const pending = { pile: true };
+
+    const pile = Promise.all(pileRequests.map((request) => timed(request))).finally(() => {
+      pending.pile = false;
+    });
+    // Первый запрос — сразу за пачкой, следующие — один за другим до её окончания.
+    const neighbours: Sample[] = [];
+    do {
+      neighbours.push(await timed(neighbour));
+    } while (pending.pile);
+    const samples = await pile;
+    const totalMs = Math.round(performance.now() - startedAt);
+    await ctx.maintenance.idle();
+
+    reportFeed(
+      `SR-2 пачка ${size} ${name}`,
+      {
+        ...summary(samples),
+        'вся пачка': totalMs,
+        статусы: statusesOf(samples),
+        'причины 500': countOf(failures),
+      },
+      loadBefore,
+      'без порога',
+    );
+    reportFeed(
+      `SR-2 W-1 другой семьи при пачке ${size} ${name}`,
+      {
+        первый: Math.round(neighbours[0]!.ms),
+        ...summary(neighbours),
+        статусы: statusesOf(neighbours),
+      },
+      loadBefore,
+      limit === null ? 'без порога' : `порог первого и p95 ${limit}`,
+    );
+
+    // Замер верен, только если лимит не сработал и изменения выполнены.
+    expect(samples.every(({ status }) => success.includes(status) || status === 500)).toBe(true);
+    expect(samples.some(({ status }) => success.includes(status))).toBe(true);
+    expect(statusesOf(neighbours)).toEqual({ 200: neighbours.length });
+    if (limit === null) return;
+    expect(neighbours[0]!.ms, 'первый W-1 за пачкой').toBeLessThanOrEqual(limit);
+    expect(summary(neighbours).p95).toBeLessThanOrEqual(limit);
+  }
+
+  const requests = (size: number, send: (index: number) => Promise<TestResponse>) =>
+    Array.from({ length: size }, (_, index) => () => send(index));
+
+  // L-12: вишлист открывается всем получателям.
+  const openAll = ({ cookie, lists, recipients }: FeedOwner, index: number) =>
+    openTo(
+      ctx,
+      cookie,
+      lists[index % lists.length]!.id,
+      recipients.map(({ profileId }) => profileId),
+    );
+  // L-13: пары «вишлист, получатель» не повторяются — 50 и 29 взаимно просты.
+  const closeOne = ({ cookie, lists, recipients }: FeedOwner, index: number) =>
+    closeTo(
+      ctx,
+      cookie,
+      lists[index % lists.length]!.id,
+      recipients[index % recipients.length]!.profileId,
+    );
+
+  const piles = PILE_SIZES.map((size, index) => ({ size, index }));
+
+  it.each(piles)(
+    'F14 T094, T103-11 US2.15, FR-045: $size одновременных W-4 одного пользователя на одно желание — первый W-1 другой семьи и p95 ≤ 300 мс; время пачки и число 500 — в вывод',
+    async ({ size, index }) => {
+      const { cookie, wishes } = owners[index]!;
+
+      await measurePile(
+        'W-4',
+        requests(size, (edit) =>
+          updateWish(ctx, cookie, wishes[0]!, { description: `Правка ${edit}` }),
+        ),
+        [200],
+        READ_P95_LIMIT_MS,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each(piles)(
+    'F14 T103-11, T103-16 US2.15, FR-045: $size одновременных L-13 одного пользователя, у каждого свой доступ, — первый W-1 другой семьи и p95 ≤ 300 мс; время пачки и число 500 — в вывод',
+    async ({ size, index }) => {
+      const owner = owners[index]!;
+
+      await measurePile(
+        'L-13',
+        requests(size, (item) => closeOne(owner, item)),
+        [204],
+        READ_P95_LIMIT_MS,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each(piles)(
+    'F14 T103-11, T103-16 US2.15, FR-045: $size одновременных L-12 одного пользователя, каждый открывает вишлист 29 получателям, — первый W-1 другой семьи и p95 ≤ 300 мс; время пачки и число 500 — в вывод',
+    async ({ size, index }) => {
+      const owner = owners[index]!;
+      // Доступов нет: каждый L-12 их создаёт. Вишлистов 50, поэтому в пачке 60 десять повторов.
+      await ctx.db.delete(wishlistShare).where(
+        inArray(
+          wishlistShare.wishlistId,
+          owner.lists.map(({ id }) => id),
+        ),
+      );
+
+      await measurePile(
+        'L-12',
+        requests(size, (item) => openAll(owner, item)),
+        [204],
+        READ_P95_LIMIT_MS,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // Долгие изменения уходят первыми и занимают оба места очереди; пачка ждёт строк, которые они держат.
+  const LONG_PILES: {
+    name: string;
+    send: (owner: FeedOwner, index: number) => Promise<TestResponse>;
+  }[] = [
+    { name: 'L-12', send: openAll },
+    { name: 'L-13', send: closeOne },
+    {
+      name: 'L-5',
+      send: ({ cookie, lists }, index) => deleteWishlist(ctx, cookie, lists[index]!.id),
+    },
+  ];
+
+  it.each(LONG_PILES.map((pile, index) => ({ ...pile, index })))(
+    'F14 T103-16 US2.15, FR-045, QR-1: два W-5 с длинной историей и 50 одновременных $name того же пользователя — первый W-1 другой семьи и p95 ≤ 300 мс; время пачки и число 500 — в вывод',
+    async ({ name, send, index }) => {
+      const owner = longOwners[index]!;
+
+      await measurePile(
+        `два долгих W-5 и ${LONG_PILE_SIZE} ${name}`,
+        [
+          ...owner.wishes.map(
+            ({ id }) =>
+              () =>
+                deleteWish(ctx, owner.cookie, id),
+          ),
+          ...requests(LONG_PILE_SIZE, (item) => send(owner, item)),
+        ],
+        [204],
+        READ_P95_LIMIT_MS,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // Изменения предельного объёма, 1 450 строк, рядом с которыми идут L-4, L-14 и L-15.
+  const UNQUEUED_LEADS: {
+    name: string;
+    lead: (owner: FeedOwner) => Promise<(() => Promise<TestResponse>)[]>;
+  }[] = [
+    {
+      name: 'W-4',
+      lead: ({ cookie, wishes }) =>
+        Promise.resolve(
+          wishes.map((item) => () => updateWish(ctx, cookie, item, { description: 'Правка' })),
+        ),
+    },
+    {
+      // Оба L-7 — в вишлист, который меняет пачка: L-7 держит его строку.
+      name: 'L-7 на 50 желаний',
+      lead: async ({ family, user, cookie, lists }) => {
+        const batches: string[][] = [];
+        for (let index = 0; index < LONG_CHANGES; index += 1) {
+          const added = await insertFeedWishes(ctx, family, user, FEED_ADDED_WISHES);
+          batches.push(added.map(({ id }) => id));
+        }
+        return batches.map((ids) => () => addWishes(ctx, cookie, lists[0]!.id, ids));
+      },
+    },
+  ];
+
+  it.each(UNQUEUED_LEADS.map((lead, index) => ({ ...lead, index })))(
+    'F14 T103-16 R-20 «Остаток»: два $name предельного объёма и пачка L-4, L-14, L-15 того же пользователя на один вишлист — время W-1 другой семьи и число 500, без порога',
+    async ({ name, lead, index }) => {
+      const owner = unqueuedOwners[index]!;
+      const url = `/api/wishlists/${owner.lists[0]!.id}`;
+      const options = { cookie: owner.cookie };
+      const leading = await lead(owner);
+
+      await measurePile(
+        `два ${name} и по ${UNQUEUED_PER_ROUTE} L-4, L-14, L-15`,
+        [
+          ...leading,
+          ...requests(UNQUEUED_PER_ROUTE, (item) =>
+            send(ctx, 'PUT', url, { title: `Perf feed renamed ${item}` }, options),
+          ),
+          ...requests(UNQUEUED_PER_ROUTE, () =>
+            send(ctx, 'POST', `${url}/link`, undefined, options),
+          ),
+          ...requests(UNQUEUED_PER_ROUTE, () =>
+            send(ctx, 'DELETE', `${url}/link`, undefined, options),
+          ),
+        ],
+        [200, 201, 204],
+        null,
+      );
     },
     TEST_TIMEOUT_MS,
   );

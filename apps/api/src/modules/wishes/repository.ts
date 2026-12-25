@@ -1,10 +1,26 @@
-import { WISH_POOL_PAGE_SIZE, type Wish, type wishInputSchema } from '@family-wishlist/shared';
+import {
+  WISH_FIELDS,
+  WISH_POOL_PAGE_SIZE,
+  type Wish,
+  type wishInputSchema,
+} from '@family-wishlist/shared';
 import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 
 import type { WishScope } from '../../authz/policy.js';
+import { lockOwnerProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
+import type { Tx } from '../../db/lock-limits.js';
 import { wish } from '../../db/schema/index.js';
+import type { FeedRecipient } from '../feed/purge.js';
+import { type LockBudget, lockBudget } from '../feed/lock-budget.js';
+import {
+  type FeedLimits,
+  lockShares,
+  recordRemoved,
+  recordUpdated,
+  wishlistIdsWith,
+} from '../feed/record.js';
 import { encodeCursor, type WishCursor } from './cursor.js';
 
 // Желания пула (specs/002-wish-pool/data-model.md, «wish»; I-1, I-3). Каждый метод принимает
@@ -17,6 +33,12 @@ export type WishInputValues = z.output<typeof wishInputSchema>;
 export interface WishPage {
   wishes: Wish[];
   nextCursor: string | null;
+}
+
+// Результат W-4: желание и получатели, которым правка добавила строки ленты (F14 R-11).
+export interface UpdatedWish {
+  wish: Wish;
+  recipients: FeedRecipient[];
 }
 
 // Поля ответа: без familyId, ownerProfileId, deletedAt (C13, R-13). Используются и вишлистами (F4).
@@ -133,61 +155,111 @@ async function findWish(db: Db, scope: WishScope, wishId: string): Promise<Wish 
   return row ? toWish(row) : null;
 }
 
+// Первые блокировки W-4 и W-5 (F14 R-3): владелец FOR SHARE, затем желание FOR NO KEY UPDATE.
+// Управление ребёнком снято, пока запрос ждал, — `404` из lockOwnerProfile. Желание вне области,
+// удалённое или несуществующее — null. Поля — после ожидания: с ними сравнивается правка (R-6).
+async function lockWish(
+  tx: Tx,
+  budget: LockBudget,
+  scope: WishScope,
+  wishId: string,
+): Promise<WishRow | null> {
+  await budget.beforeLock();
+  await lockOwnerProfile(tx, scope, 'share');
+
+  await budget.beforeLock();
+  const [row] = await tx
+    .select(wishColumns)
+    .from(wish)
+    .where(and(inScope(scope), eq(wish.id, wishId), isNull(wish.deletedAt)))
+    .for('no key update');
+
+  return row ?? null;
+}
+
 // W-4. Полная замена полей (R-10): отсутствующие необязательные поля уже null после схемы,
-// parseStatus — значение схемы (F3 R-18).
-// Один условный UPDATE: вне области, удалённое или несуществующее — null (R-2, FR-024);
-// created_at не меняется (FR-021, I-4).
+// parseStatus — значение схемы (F3 R-18). Вне области, удалённое или несуществующее — null
+// (R-2, FR-024); created_at не меняется (FR-021, I-4).
+// F14 R-3: одна транзакция с записью ленты — ошибка ленты откатывает правку. Сравниваются строки
+// БД до и после UPDATE (R-6): сохранение без изменений ленту не трогает.
 async function updateWish(
   db: Db,
+  feedLimits: FeedLimits,
   scope: WishScope,
   wishId: string,
   input: WishInputValues,
-): Promise<Wish | null> {
-  const [row] = await db
-    .update(wish)
-    .set({
-      title: input.title,
-      description: input.description,
-      url: input.url,
-      price: input.price,
-      currency: input.currency,
-      imageUrl: input.imageUrl,
-      store: input.store,
-      parseStatus: input.parseStatus,
-    })
-    .where(and(inScope(scope), eq(wish.id, wishId), isNull(wish.deletedAt)))
-    .returning(wishColumns);
+): Promise<UpdatedWish | null> {
+  return db.transaction(async (tx) => {
+    const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    const before = await lockWish(tx, budget, scope, wishId);
+    if (!before) return null;
 
-  return row ? toWish(row) : null;
+    const [after] = await tx
+      .update(wish)
+      .set({
+        title: input.title,
+        description: input.description,
+        url: input.url,
+        price: input.price,
+        currency: input.currency,
+        imageUrl: input.imageUrl,
+        store: input.store,
+        parseStatus: input.parseStatus,
+      })
+      .where(and(inScope(scope), eq(wish.id, before.id)))
+      .returning(wishColumns);
+    if (!after) throw new Error('wish: строка под блокировкой не обновлена');
+
+    const changed = WISH_FIELDS.filter((field) => before[field] !== after[field]);
+    const recipients =
+      changed.length > 0
+        ? await recordUpdated({ tx, budget, scope, limits: feedLimits }, after.id, changed)
+        : [];
+
+    return { wish: toWish(after), recipients };
+  });
 }
 
 // W-5. Мягкое удаление (D-09, R-11): строка остаётся с deleted_at. Повторное удаление не находит
-// строку и не меняет deleted_at — false, обработчик отвечает 404 (FR-024).
-async function deleteWish(db: Db, scope: WishScope, wishId: string): Promise<boolean> {
-  const rows = await db
-    .update(wish)
-    .set({ deletedAt: sql`now()` })
-    .where(and(inScope(scope), eq(wish.id, wishId), isNull(wish.deletedAt)))
-    .returning({ id: wish.id });
+// строку и не меняет deleted_at — null, обработчик отвечает 404 (FR-024). F14 R-3: одна транзакция
+// с записью «больше нет» по всем вишлистам желания; результат — получатели, которым она добавлена.
+async function deleteWish(
+  db: Db,
+  feedLimits: FeedLimits,
+  scope: WishScope,
+  wishId: string,
+): Promise<FeedRecipient[] | null> {
+  return db.transaction(async (tx) => {
+    const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    const found = await lockWish(tx, budget, scope, wishId);
+    if (!found) return null;
 
-  return rows.length > 0;
+    const context = { tx, budget, scope, limits: feedLimits };
+    const locked = await lockShares(context, await wishlistIdsWith(tx, scope, found.id));
+    return recordRemoved(context, found, locked, async () => {
+      await tx
+        .update(wish)
+        .set({ deletedAt: sql`now()` })
+        .where(and(inScope(scope), eq(wish.id, found.id)));
+    });
+  });
 }
 
 export interface WishRepository {
   createWish(scope: WishScope, input: WishInputValues): Promise<Wish>;
   listPage(scope: WishScope, after?: WishCursor): Promise<WishPage>;
   findWish(scope: WishScope, wishId: string): Promise<Wish | null>;
-  updateWish(scope: WishScope, wishId: string, input: WishInputValues): Promise<Wish | null>;
-  deleteWish(scope: WishScope, wishId: string): Promise<boolean>;
+  updateWish(scope: WishScope, wishId: string, input: WishInputValues): Promise<UpdatedWish | null>;
+  deleteWish(scope: WishScope, wishId: string): Promise<FeedRecipient[] | null>;
 }
 
 // Методы принимают WishScope первым аргументом; соединение с БД связано заранее.
-export function createWishRepository(db: Db): WishRepository {
+export function createWishRepository(db: Db, feedLimits: FeedLimits = {}): WishRepository {
   return {
     createWish: (scope, input) => createWish(db, scope, input),
     listPage: (scope, after) => listPage(db, scope, after),
     findWish: (scope, wishId) => findWish(db, scope, wishId),
-    updateWish: (scope, wishId, input) => updateWish(db, scope, wishId, input),
-    deleteWish: (scope, wishId) => deleteWish(db, scope, wishId),
+    updateWish: (scope, wishId, input) => updateWish(db, feedLimits, scope, wishId, input),
+    deleteWish: (scope, wishId) => deleteWish(db, feedLimits, scope, wishId),
   };
 }

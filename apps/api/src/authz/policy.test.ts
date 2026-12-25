@@ -221,13 +221,14 @@ describe('F2 T009 N-SEC-01 матрица прав «Пул желаний», с
 // проверки F2 T009 — для своего профиля (`managerProfileId: null`).
 describe('F2 T009, F8 T008 R-1, R-3 область poolScope своего профиля', () => {
   it.each(['member', 'admin'] as const)(
-    'F2 T009 R-1 «Владелец»: poolScope(свой профиль %s) — familyId и ownerProfileId актора',
+    'F2 T009 R-1 «Владелец»: poolScope(свой профиль %s) — familyId и ownerProfileId актора; F14 T010 S-5: managerProfileId: null',
     (role) => {
       const actor = actorWith(role);
 
       expect(poolScope(ownSelected(actor))).toEqual({
         familyId: actor.familyId,
         ownerProfileId: actor.profileId,
+        managerProfileId: null,
       });
     },
   );
@@ -239,6 +240,7 @@ describe('F2 T009, F8 T008 R-1, R-3 область poolScope своего про
     expect(poolScope(ownSelected(other))).toEqual({
       familyId: owner.familyId,
       ownerProfileId: '00000000-0000-4000-8000-000000000004',
+      managerProfileId: null,
     });
     expect(poolScope(ownSelected(other))).not.toEqual(poolScope(ownSelected(owner)));
   });
@@ -392,7 +394,7 @@ const F5_CELLS: SubjectCell[] = F5_ROWS.flatMap(({ row, action, allowed }) =>
   })),
 );
 
-// Все ключи Action F1–F8 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
+// Все ключи Action F1–F8, F14 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
 // строки здесь — ошибка tsc.
 const ALL_ACTIONS: Record<Action, true> = {
   'member.list': true,
@@ -421,6 +423,8 @@ const ALL_ACTIONS: Record<Action, true> = {
   // F15 T007: specs/008-event-reminders/research.md, R-6.
   'reminder.view': true,
   'reminder.hide': true,
+  // F14 T008: specs/009-updates-feed/research.md, R-13.
+  'feed.view': true,
   // F6 T012: specs/010-reservations/research.md, R-7.
   'reservation.view': true,
   'reservation.create': true,
@@ -481,7 +485,7 @@ describe('F5 T012 N-SEC-01 матрица прав «Вишлисты», «Пу�
   });
 });
 
-describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F8 и F15, кроме трёх прав гостя ссылки, запрещено', () => {
+describe('F5 T012 R-2 столбец «Гость»: каждое действие F1–F8, F14 и F15, кроме трёх прав гостя ссылки, запрещено', () => {
   const actions = Object.keys(ALL_ACTIONS) as Action[];
 
   it.each(actions.filter((action) => !LINK_GUEST_ACTIONS.includes(action)))(
@@ -496,8 +500,8 @@ describe('F5 T012 R-2 столбец «Гость»: каждое действи
     expect(actions.filter((action) => can(guestSubject(), action))).toEqual(LINK_GUEST_ACTIONS);
   });
 
-  it('F5 T012, F8 T008, F15 T007, F6 T012 N-SEC-01: перебор — 28 действий F1–F8 и F15', () => {
-    expect(actions).toHaveLength(28);
+  it('F5 T012, F8 T008, F15 T007, F14 T008, F6 T012 N-SEC-01: перебор — 29 действий F1–F8, F14 и F15', () => {
+    expect(actions).toHaveLength(29);
   });
 });
 
@@ -687,12 +691,13 @@ describe('F8 T008 R-3 область childProfilesOf (CH-3)', () => {
 });
 
 describe('F8 T008 R-3 области выбранного профиля: poolScope, profileScope', () => {
-  it('F8 T008 R-3, FR-012: poolScope(ребёнок) — WishScope { familyId, ownerProfileId: selected.profileId }', () => {
+  it('F8 T008 R-3, FR-012: poolScope(ребёнок) — WishScope { familyId, ownerProfileId: selected.profileId }; F14 T010 S-5: managerProfileId — управляющий', () => {
     const manager = actorWith('member');
 
     expect(poolScope(childSelected(manager))).toEqual({
       familyId: manager.familyId,
       ownerProfileId: CHILD_PROFILE_ID,
+      managerProfileId: manager.profileId,
     });
   });
 
@@ -784,6 +789,30 @@ describe('F15 T007 N-SEC-01 матрица прав «События и напо
       expectForbidden(() => assertCan(subjectOf(subject), action));
     },
   );
+});
+
+// F14 T008: docs/permissions.md, «Вишлисты», «Видеть ленту изменений»
+// (specs/009-updates-feed/research.md, R-13; FR-014, FR-015). «Только если вишлист открыт ему» —
+// область recipientOf и wishlist_share, не право: проверяется в тестах API.
+
+const FEED_ROW = 'Видеть ленту изменений (R-FEED-01)';
+
+describe('F14 T008 N-SEC-01 матрица прав «Вишлисты»: лента обновлений', () => {
+  it.each(['member', 'admin'] as const)(
+    `F14 T008 R-13 FR-014 «${FEED_ROW}» (feed.view), %s → can = true, assertCan не бросает`,
+    (role) => {
+      expect(can(actorWith(role), 'feed.view')).toBe(true);
+      expect(() => assertCan(actorWith(role), 'feed.view')).not.toThrow();
+    },
+  );
+
+  it(`F14 T008 R-13 FR-015 «Гость» ❌ «${FEED_ROW}» (feed.view) → can = false`, () => {
+    expect(can(guestSubject(), 'feed.view')).toBe(false);
+  });
+
+  it(`F14 T008 R-13 FR-015 «Гость» ❌ «${FEED_ROW}» (feed.view) → assertCan бросает AppError FORBIDDEN`, () => {
+    expectForbidden(() => assertCan(guestSubject(), 'feed.view'));
+  });
 });
 
 // F6 T012: docs/permissions.md, «Брони»; specs/010-reservations/research.md, R-7. Роль и субъект
