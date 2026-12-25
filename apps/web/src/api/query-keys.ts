@@ -50,5 +50,11 @@ export const reservationsQueryKey = ['reservations'] as const;
 export const remindersQueryKey = ['reminders'] as const;
 // Гостевой просмотр G-1 (F5, R-17): ключ без токена — токен не попадает в кэш запросов (R-15).
 export const publicWishlistQueryKey = ['public-wishlist'] as const;
+// Гостевые брони (F6, specs/010-reservations/research.md, R-12, S-5): префикс отдельно от G-1,
+// токенов в ключах нет; смена фрагмента удаляет весь префикс.
+export const guestReservationsQueryKey = ['guest-reservations'] as const;
+export const reservedWishesQueryKey = [...guestReservationsQueryKey, 'reserved'] as const;
+export const guestReservationQueryKey = (wishId: string) =>
+  [...guestReservationsQueryKey, 'own', wishId] as const;
 // Детские профили семьи (F8 CH-1, specs/007-child-profiles/research.md, R-11).
 export const childProfilesQueryKey = ['family', 'children'] as const;

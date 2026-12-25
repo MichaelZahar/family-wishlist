@@ -23,6 +23,10 @@ export function SharedListPage() {
       <h1 ref={headingRef} tabIndex={-1}>
         {t('shared.list.title')}
       </h1>
+      {/* F6 (FR-039): есть всегда, в том числе без открытых вишлистов. */}
+      <p className="my-reservations-link">
+        <Link to="/reservations">{t('reservations.my.title')}</Link>
+      </p>
       {/* F15: напоминания — между заголовком и списком (specs/008-event-reminders/contracts/api.md). */}
       <RemindersBlock fallbackFocusRef={headingRef} />
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}

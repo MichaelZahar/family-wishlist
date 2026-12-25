@@ -1,12 +1,13 @@
 import type { SharedReservation, SharedWish } from '@family-wishlist/shared';
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isNotFoundError } from '../api/client';
 import { useCancelReservation, useReserveWish } from '../api/reservations';
 import { errorMessageKey } from '../i18n/error-message';
-import { ConfirmDialog } from './ConfirmDialog';
-import { useFocusLossOnRemoval } from './focus-loss';
+import { useAnnounceWhenGone } from './announce-when-gone';
+import { CancelReservationDialog } from './CancelReservationDialog';
+import { ReservationAction } from './ReservationAction';
 
 interface WishReservationProps {
   wish: Pick<SharedWish, 'id' | 'title'>;
@@ -125,22 +126,15 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
             {t('reservations.cancel')}
           </button>
           {confirming && (
-            <ConfirmDialog
-              title={t('reservations.confirm.title')}
-              confirmLabel={t('reservations.confirm.submit')}
-              cancelLabel={t('reservations.confirm.back')}
+            <CancelReservationDialog
+              title={wish.title}
               onConfirm={() => {
                 void handleCancel(reservation.reservationId);
               }}
               onCancel={() => {
                 setConfirming(false);
               }}
-            >
-              <p className="reservation-dialog-title">
-                <bdi>{wish.title}</bdi>
-              </p>
-              <p>{t('reservations.confirm.text')}</p>
-            </ConfirmDialog>
+            />
           )}
         </ReservationAction>
       )}
@@ -155,41 +149,4 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
       )}
     </div>
   );
-}
-
-// Кнопка действия вместе с её диалогом: состояние сменилось при открытом диалоге — фокус тоже
-// исчезает.
-function ReservationAction({
-  focusLost,
-  children,
-}: {
-  focusLost: RefObject<boolean>;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useFocusLossOnRemoval(ref, focusLost);
-  return <div ref={ref}>{children}</div>;
-}
-
-// Строка исчезает раньше или позже завершения мутации — порядок не определён. Заданное сообщение
-// объявляется один раз: при удалении строки или сразу, если её уже нет.
-function useAnnounceWhenGone(onAnnounce: (message: string) => void) {
-  const mounted = useRef(false);
-  const message = useRef<string | null>(null);
-  const announce = useRef(onAnnounce);
-  useLayoutEffect(() => {
-    announce.current = onAnnounce;
-  });
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (message.current !== null) announce.current(message.current);
-    };
-  }, []);
-
-  return (next: string | null) => {
-    message.current = next;
-    if (next !== null && !mounted.current) announce.current(next);
-  };
 }

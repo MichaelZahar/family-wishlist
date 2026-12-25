@@ -6,6 +6,7 @@ import {
   SELECTED_PROFILE_HEADER,
   type ChildProfile,
   INVITATION_HISTORY_PAGE_SIZE,
+  MY_RESERVATIONS_PAGE_SIZE,
   type InvitationHistoryResponse,
   WISH_POOL_PAGE_SIZE,
   WISHLIST_WISHES_PAGE_SIZE,
@@ -57,6 +58,21 @@ import {
   sessionCookie,
   shareWishlist,
 } from './test/factories.js';
+import {
+  addListedWish,
+  createGuestFixture,
+  getGuestReservation,
+  getReservedWishes,
+  GUEST_RESERVATION_URL,
+  GUEST_RESERVATIONS_URL,
+  type GuestRequestOptions,
+  guestReserve,
+  newReservationToken,
+  postGuestReservation,
+  RESERVED_URL,
+  revokeLink,
+  withoutTable,
+} from './test/guest-reservation-requests.js';
 import { cookieOf, expectEnvelope, type TestResponse } from './test/http.js';
 import { LINK_PAGE_IMAGE_ORIGIN, type LinkPages, startLinkPages } from './test/link-pages.js';
 
@@ -3025,4 +3041,248 @@ describe('F6 T026 SH-3, RS-1, RS-3: в логах нет имён, назван�
       'токен сессии из БД': sessionRows.map((row) => row.token),
     });
   });
+
+  it('F6 T062 RS-2, N-PRV-03, FR-031, C14: 200 (две страницы, «недоступно», «удалено»), 400, 401 — в логах и console нет имён, названий, email, cookie', async () => {
+    const { family, admin: owner } = await createFamily(ctx, {
+      familyName: RESERVATION_FAMILY_NAME,
+      admin: { email: RESERVATION_EMAILS.owner, displayName: RESERVATION_NAMES.owner },
+    });
+    const giver = await addMember(ctx, family, {
+      email: RESERVATION_EMAILS.giver,
+      displayName: RESERVATION_NAMES.giver,
+    });
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: owner.profileId,
+      title: RESERVATION_WISHLIST_TITLE,
+    });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: giver.profileId });
+    for (let index = 0; index <= MY_RESERVATIONS_PAGE_SIZE; index += 1) {
+      const wish = await createWish(ctx, {
+        family,
+        profileId: owner.profileId,
+        title: `${RESERVATION_WISH_TITLE}-${index}`,
+        ...(index === 1 ? { deletedAt: new Date() } : {}),
+      });
+      // Желание 0 — вне вишлиста: «недоступно»; желание 1 — «удалено».
+      if (index > 1) {
+        await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+      }
+      await createReservation(ctx, { wish, reserver: giver });
+    }
+    const cookie = await sessionCookie(ctx, giver);
+    const bogusCookie = `${cookie.slice(0, cookie.indexOf('='))}=${RESERVATION_BOGUS_SESSION_TOKEN}.x`;
+    const base = '/api/reservations';
+
+    const first = await send('GET', base, { cookie });
+    expect(first.statusCode, first.body).toBe(200);
+    // Данные прошли через роут: без этого их отсутствие в логе ничего не доказывает.
+    expect(first.body).toContain(RESERVATION_WISH_TITLE);
+    expect(first.body).toContain(RESERVATION_NAMES.owner);
+    const { nextCursor } = first.json<{ nextCursor: string }>();
+    const nextUrl = `${base}?cursor=${nextCursor}`;
+    const next = await send('GET', nextUrl, { cookie });
+    expect(next.statusCode).toBe(200);
+    expect(`${first.body}${next.body}`).toContain('"unavailable"');
+    expect(`${first.body}${next.body}`).toContain('"deleted"');
+    expect((await send('GET', `${base}?cursor=x`, { cookie })).statusCode).toBe(400);
+    expect((await send('GET', base)).statusCode).toBe(401);
+    expect((await send('GET', base, { cookie: bogusCookie })).statusCode).toBe(401);
+
+    const lines = loggedLines();
+    expect(lines.filter((line) => line.req !== undefined).map((line) => line.req?.url)).toEqual([
+      base,
+      nextUrl,
+      `${base}?cursor=x`,
+      base,
+      base,
+    ]);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(5);
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expectNoSecrets({
+      email: [RESERVATION_EMAILS.owner, RESERVATION_EMAILS.giver],
+      имя: [RESERVATION_NAMES.owner, RESERVATION_NAMES.giver, RESERVATION_FAMILY_NAME],
+      'название желания': [RESERVATION_WISH_TITLE],
+      'название вишлиста': [RESERVATION_WISHLIST_TITLE],
+      'cookie сессии': cookieForms(cookie),
+      'поддельная cookie': [RESERVATION_BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+});
+
+// F6 T048 (specs/010-reservations/tasks.md; spec.md US3.10, FR-031, SC-009, AC-19; research.md R-14;
+// N-PRV-03, C14). G-2, G-3, G-4, все исходы: в журнале и `console` нет имени гостя, названий, токенов
+// ссылки и брони и их хешей; в адресах — только путь.
+const GUEST_BOOKING_NAMES = ['leak-f6-guest-booking', 'leak-f6-guest-repeat', 'leak-f6-guest-late'];
+const GUEST_OWNER_WISH_TITLE = 'leak-f6-guest-wish-title';
+
+describe('F6 T048 G-2, G-3, G-4: в логах нет имени гостя, названий, токенов и их хешей (FR-031, SC-009, AC-19, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  it(
+    'F6 T048 US3.10, FR-031, SC-009, AC-19, R-14: 200, 204, 400, 403, 404, 409, 429 (минута и час), 500 — секретов нет, адреса без query',
+    { timeout: 30_000 },
+    async () => {
+      const f = await createGuestFixture(ctx, 0);
+      const wishOf = (suffix: string) =>
+        addListedWish(ctx, f, { title: `${GUEST_OWNER_WISH_TITLE}-${suffix}` });
+      const [free, byMember, late] = [
+        await wishOf('free'),
+        await wishOf('member'),
+        await wishOf('late'),
+      ];
+      await createReservation(ctx, { wish: byMember, reserver: f.recipient });
+      const token = newReservationToken();
+      const unknown = newReservationToken();
+      const [name, repeatName, lateName] = GUEST_BOOKING_NAMES as [string, string, string];
+      const link: GuestRequestOptions = { token: f.link.token };
+      const expectedLog: string[] = [];
+      const step = async (
+        route: 'G-2' | 'G-3' | 'G-4',
+        pending: Promise<TestResponse>,
+        status: number,
+      ) => {
+        expectedLog.push(
+          {
+            'G-2': `GET ${RESERVED_URL}`,
+            'G-3': `POST ${GUEST_RESERVATIONS_URL}`,
+            'G-4': `GET ${GUEST_RESERVATION_URL}`,
+          }[route],
+        );
+        const response = await pending;
+        expect(response.statusCode, `${route}: ${response.body}`).toBe(status);
+        return response;
+      };
+      const book = (wishId: string, options: GuestRequestOptions, guestName = name, own = token) =>
+        guestReserve(ctx, { wishId, guestName, reservationToken: own }, options);
+
+      // G-3: бронь, повтор, занято, не найдено, ссылка, тело, Origin.
+      await step('G-3', book(free.id, link), 204);
+      await step('G-3', book(free.id, link, repeatName), 204);
+      await step('G-3', book(byMember.id, link), 409);
+      await step('G-3', book('00000000-0000-4000-8000-000000000000', link), 404);
+      await step('G-3', book(late.id, { token: unknown }), 404);
+      await step('G-3', book(late.id, link, name, `${token}!`), 400);
+      await step(
+        'G-3',
+        postGuestReservation(ctx, { guestName: `${name}\u0007`, reservationToken: token }, link),
+        400,
+      );
+      await step('G-3', book(late.id, { ...link, origin: 'https://evil.example.com' }), 403);
+
+      // G-2, G-4: успех и отказ.
+      await step('G-2', getReservedWishes(ctx, link), 200);
+      await step('G-2', getReservedWishes(ctx, { token: unknown }), 404);
+      const shown = await step('G-4', getGuestReservation(ctx, { token }), 200);
+      expect(shown.body).toContain(GUEST_OWNER_WISH_TITLE);
+      await step('G-4', getGuestReservation(ctx, { token: unknown }), 404);
+      await step('G-4', getGuestReservation(ctx, { token: f.link.token }), 404);
+
+      // 429: 11-й G-3 в час, 61-й запрос G-4 в минуту.
+      const limited = { ...link, ip: nextIp() };
+      for (let attempt = 1; attempt <= 10; attempt += 1) {
+        await step('G-3', book(byMember.id, limited), 409);
+      }
+      await step('G-3', book(late.id, limited, lateName), 429);
+      const reader = { token, ip: nextIp() };
+      for (let attempt = 1; attempt <= 60; attempt += 1) {
+        await step('G-4', getGuestReservation(ctx, reader), 200);
+      }
+      await step('G-4', getGuestReservation(ctx, reader), 429);
+
+      // 500: ошибка БД содержит параметры запроса — имя гостя и хеши токенов.
+      const lateToken = newReservationToken();
+      await withoutTable(ctx, 'reservation', async () => {
+        await step('G-2', getReservedWishes(ctx, link), 500);
+        await step('G-3', book(late.id, link, lateName, lateToken), 500);
+        await step('G-4', getGuestReservation(ctx, { token }), 500);
+      });
+      await withoutTable(ctx, 'share_link', async () => {
+        await step('G-2', getReservedWishes(ctx, link), 500);
+        await step('G-3', book(late.id, link, lateName, lateToken), 500);
+      });
+
+      // Ссылка отозвана: 404 и «недоступно».
+      await revokeLink(ctx, f.link);
+      await step('G-2', getReservedWishes(ctx, link), 404);
+      await step('G-3', book(late.id, link), 404);
+      await step('G-4', getGuestReservation(ctx, { token }), 200);
+
+      // Каждый запрос дошёл до логгера; адрес — без query и токена; ошибки 500 записаны.
+      const lines = chunks
+        .join('')
+        .split('\n')
+        .filter((line) => line !== '')
+        .map(
+          (line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } },
+        );
+      expect(
+        lines.filter((line) => line.req !== undefined).map((l) => `${l.req?.method} ${l.req?.url}`),
+      ).toEqual(expectedLog);
+      expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(
+        expectedLog.length,
+      );
+      expect(lines.filter((line) => line.msg === 'необработанная ошибка')).toHaveLength(5);
+
+      const outputs = {
+        'логгер приложения': chunks.join(''),
+        console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+      };
+      const secrets: Record<string, string[]> = {
+        'имя гостя': GUEST_BOOKING_NAMES,
+        'название желания': [GUEST_OWNER_WISH_TITLE],
+        'название вишлиста': [f.list.title],
+        'тело G-3': [free.id, byMember.id, late.id],
+        'имя участника': [f.owner.displayName, f.recipient.displayName],
+        'токен или хеш': [token, lateToken, unknown, f.link.token].flatMap((value) => [
+          value,
+          invitationTokenHash(value),
+        ]),
+      };
+      for (const [source, output] of Object.entries(outputs)) {
+        for (const [kind, values] of Object.entries(secrets)) {
+          for (const [index, value] of values.entries()) {
+            // Сообщение без значения: секрет в отчёт о падении не попадает.
+            expect(output.includes(value), `${source}: найдено «${kind}» №${index + 1}`).toBe(
+              false,
+            );
+          }
+        }
+      }
+    },
+  );
 });

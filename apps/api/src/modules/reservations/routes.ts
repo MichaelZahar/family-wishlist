@@ -1,5 +1,7 @@
 import {
   createReservationInputSchema,
+  myReservationsQuerySchema,
+  myReservationsResponseSchema,
   sharedReservationsResponseSchema,
 } from '@family-wishlist/shared';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
@@ -10,13 +12,30 @@ import { assertCan, cancellableBy, recipientOf, reserverOf } from '../../authz/p
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
+import { decodeCursor } from '../wishes/cursor.js';
 import { createReservationRepository } from './repository.js';
 
-// Брони: specs/010-reservations/contracts/api.md, SH-3, RS-1, RS-3. Порядок (C19): Origin (плагин) →
-// схема тела → requireActor → assertCan → область authz → формат параметра пути (isUuid, иначе 404) →
+// Брони: specs/010-reservations/contracts/api.md, SH-3, RS-1…RS-3. Порядок (C19): Origin (плагин) →
+// схема тела или query → requireActor → assertCan → область authz → формат параметра пути (isUuid, иначе 404) →
 // репозиторий. X-Profile-Id не читается: дарящий — вошедший взрослый (FR-002, ✅ Q-68).
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
 const reservationParamsSchema = z.object({ reservationId: z.string() });
+
+// RS-2. Курсор — формат W-1 F2 (R-11); проверяет схема query до обработчика: невалидный — 400 и без
+// сессии. Ошибка длины — единственная: invalid_format к ней не добавляется. Значение курсора в issue
+// не попадает.
+const MY_CURSOR_MAX = 128;
+const myReservationsCursorSchema = myReservationsQuerySchema.superRefine(({ cursor }, ctx) => {
+  if (cursor === undefined || cursor.length === 0 || cursor.length > MY_CURSOR_MAX) return;
+  if (decodeCursor(cursor) === null) {
+    ctx.addIssue({
+      code: 'invalid_format',
+      format: 'cursor',
+      path: ['cursor'],
+      message: 'Invalid cursor',
+    });
+  }
+});
 
 export const reservationRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
   const reservations = createReservationRepository(db);
@@ -60,6 +79,27 @@ export const reservationRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { d
       if (result === 'taken') throw new AppError('WISH_ALREADY_RESERVED');
 
       return reply.code(204).send();
+    },
+  );
+
+  // RS-2. «Мои брони» (FR-038…FR-044): только брони актора, в любом состоянии желания.
+  app.get(
+    '/api/reservations',
+    {
+      schema: {
+        querystring: myReservationsCursorSchema,
+        response: { 200: myReservationsResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'reservation.viewOwn');
+
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const { cursor } = request.query;
+      const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
+
+      return reservations.listOwn(reserverOf(actor), after);
     },
   );
 

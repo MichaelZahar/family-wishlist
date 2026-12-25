@@ -16,6 +16,7 @@ import { InvitationsPage } from './pages/InvitationsPage';
 import { InvitePage } from './pages/InvitePage';
 import { Layout } from './pages/Layout';
 import { LoginPage } from './pages/LoginPage';
+import { MyReservationsPage } from './pages/MyReservationsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { PoolPage } from './pages/PoolPage';
@@ -74,6 +75,8 @@ export function AppRoutes() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/shared" element={<SharedListPage />} />
           <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
+          {/* F6 (R-12): дарящий — всегда вошедший взрослый, поэтому вне `/profiles`. */}
+          <Route path="/reservations" element={<MyReservationsPage />} />
           {profileRoutes}
           {/* F8 (R-11): те же страницы детского профиля под управлением вошедшего. */}
           <Route path="/profiles/:profileId" element={<ProfileRoute />}>

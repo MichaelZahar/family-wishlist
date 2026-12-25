@@ -1,5 +1,5 @@
 import type { SharedEvent, SharedWish, SharedWishlistHeader } from '@family-wishlist/shared';
-import type { ReactNode, RefObject } from 'react';
+import { useId, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { EventDate } from './EventDate';
@@ -31,7 +31,8 @@ interface SharedWishlistViewProps {
   // F6 (specs/010-reservations/contracts/api.md, «Страницы web»): сообщения броней между
   // заголовком и желаниями; состояние и действие в строке желания.
   notice?: ReactNode;
-  renderReservation?: ((wish: SharedWish) => ReactNode) | undefined;
+  // `titleId` — `id` названия желания для `aria-describedby`.
+  renderReservation?: ((wish: SharedWish, titleId: string) => ReactNode) | undefined;
   // Строка с фокусом исчезла — страница переводит фокус на `h1` («Итог действия и фокус»).
   headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
   focusLost?: RefObject<boolean> | undefined;
@@ -55,6 +56,7 @@ export function SharedWishlistView({
   locale,
 }: SharedWishlistViewProps) {
   const { t } = useTranslation();
+  const listId = useId();
 
   return (
     <>
@@ -68,15 +70,19 @@ export function SharedWishlistView({
         <p>{t('shared.view.empty')}</p>
       ) : (
         <ul className="item-list">
-          {wishes.map((wish) => (
-            <SharedWishRow
-              key={wish.id}
-              wish={wish}
-              locale={locale}
-              reservation={renderReservation?.(wish)}
-              focusLost={focusLost}
-            />
-          ))}
+          {wishes.map((wish, index) => {
+            const titleId = `${listId}-title-${String(index)}`;
+            return (
+              <SharedWishRow
+                key={wish.id}
+                wish={wish}
+                titleId={titleId}
+                locale={locale}
+                reservation={renderReservation?.(wish, titleId)}
+                focusLost={focusLost}
+              />
+            );
+          })}
         </ul>
       )}
       {hasNextPage && (

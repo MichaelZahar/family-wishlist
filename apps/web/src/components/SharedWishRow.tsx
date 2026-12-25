@@ -15,14 +15,22 @@ import { WishUrl } from './WishUrl';
 // `reservation` — состояние и действие брони (F6, specs/010-reservations/research.md, R-12): меняет
 // только свою часть строки, `WishImage` не перемонтируется (FR-016). `focusLost` — строка с фокусом
 // исчезла, фокус переводит страница.
+// `titleId` — `id` названия: на него ссылаются действия `reservation`.
 interface SharedWishRowProps {
   wish: SharedWish;
+  titleId?: string | undefined;
   locale?: string | undefined;
   reservation?: ReactNode;
   focusLost?: RefObject<boolean> | undefined;
 }
 
-export function SharedWishRow({ wish, locale, reservation, focusLost }: SharedWishRowProps) {
+export function SharedWishRow({
+  wish,
+  titleId,
+  locale,
+  reservation,
+  focusLost,
+}: SharedWishRowProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const descriptionId = useId();
@@ -39,7 +47,9 @@ export function SharedWishRow({ wish, locale, reservation, focusLost }: SharedWi
         className="wish-image-thumbnail"
       />
       <div className="wish-info shared-wish-info">
-        <bdi className="wish-title">{wish.title}</bdi>
+        <bdi id={titleId} className="wish-title">
+          {wish.title}
+        </bdi>
         {wish.store !== null && (
           <p className="item-line wish-store">
             <bdi>{wish.store}</bdi>

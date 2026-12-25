@@ -1,9 +1,18 @@
 import {
+  myReservationsResponseSchema,
   sharedReservationsResponseSchema,
   type CreateReservationInput,
+  type MyReservation,
+  type MyReservationsResponse,
   type SharedReservationsResponse,
 } from '@family-wishlist/shared';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 
 import { ApiError, apiFetch, isNotFoundError } from './client';
 import {
@@ -12,8 +21,8 @@ import {
   sharedWishlistsQueryKey,
 } from './query-keys';
 
-// Брони вошедшего взрослого (specs/010-reservations/contracts/api.md, SH-3, RS-1, RS-3;
-// research.md, R-12, R-13). `X-Profile-Id` не отправляется: дарящий — всегда сам взрослый (FR-002).
+// Брони вошедшего взрослого (specs/010-reservations/contracts/api.md, SH-3,
+// RS-1…RS-3; research.md, R-12, R-13). `X-Profile-Id` не отправляется: дарящий — всегда сам взрослый (FR-002).
 
 async function fetchSharedReservations(wishlistId: string): Promise<SharedReservationsResponse> {
   return sharedReservationsResponseSchema.parse(
@@ -29,6 +38,31 @@ export function useSharedReservations(wishlistId: string) {
     queryFn: () => fetchSharedReservations(wishlistId),
     gcTime: 0,
   });
+}
+
+async function fetchMyReservations(cursor: string | undefined): Promise<MyReservationsResponse> {
+  const query = cursor === undefined ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
+  return myReservationsResponseSchema.parse(await apiFetch<unknown>(`/api/reservations${query}`));
+}
+
+// RS-2: «Мои брони» по `nextCursor`. `gcTime: 0` — как у SH-3.
+export function useMyReservations() {
+  return useInfiniteQuery({
+    queryKey: reservationsQueryKey,
+    queryFn: ({ pageParam }) => fetchMyReservations(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    gcTime: 0,
+  });
+}
+
+// При склейке страниц повтор по `id` убирается, остаётся последнее вхождение, как в SH-1.
+export function mergeMyReservations(
+  pages: readonly MyReservationsResponse[] | undefined,
+): MyReservation[] {
+  const all = pages?.flatMap((page) => page.reservations) ?? [];
+  const lastIndex = new Map(all.map((reservation, index) => [reservation.id, index]));
+  return all.filter((reservation, index) => lastIndex.get(reservation.id) === index);
 }
 
 // Только инвалидация: `setQueryData` в мутациях броней ЗАПРЕЩЁН — поздний ответ прежнего

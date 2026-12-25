@@ -522,3 +522,53 @@ describe('SharedListPage F15 T049: «Скрыть»', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+// F6 T063 · ссылка «Мои брони» (specs/010-reservations/contracts/api.md, «Страницы web»:
+// `/shared` — под `h1`, всегда; spec.md US4.1, FR-039, ✅ Q-107). Данные вымышленные (C14).
+describe('SharedListPage F6 T063: «Мои брони»', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderShared(list: FetchHandler, reminders: FetchHandler = remindersHandler()) {
+    return renderWithProviders(<TestRoutes />, {
+      route: '/shared',
+      handlers: { [`GET ${LIST_PATH}`]: list, [REMINDERS_ROUTE]: reminders },
+    });
+  }
+
+  function reservationsLink(language: Language = 'ru'): HTMLElement {
+    return screen.getByRole('link', { name: text(language, 'reservations.my.title') });
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T063 US4.1, FR-039: одна ссылка на /reservations — после h1, до напоминаний и списка (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderShared(() => jsonResponse(200, LIST), remindersHandler(makeReminder()));
+      const first = await screen.findByRole('link', { name: 'На Новый год' });
+      const reminders = await screen.findByRole('heading', { level: 2 });
+
+      const link = reservationsLink(language);
+
+      expect(link.getAttribute('href')).toBe('/reservations');
+      expect(link.closest('h1, li')).toBeNull();
+      const order = [screen.getByRole('heading', { level: 1 }), link, reminders, first];
+      const sorted = [...order].sort((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+      );
+      expect(sorted).toEqual(order);
+    },
+  );
+
+  it.each<[string, FetchHandler]>([
+    ['загрузка', () => new Promise<Response>(() => {})],
+    ['вишлистов нет', () => jsonResponse(200, EMPTY)],
+    ['ошибка', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])('F6 T063 FR-039, Edge Cases: список — %s: ссылка есть', async (_title, list) => {
+    renderShared(list);
+    await settle();
+
+    expect(reservationsLink().getAttribute('href')).toBe('/reservations');
+  });
+});

@@ -24,7 +24,7 @@ import {
 import { nextIp, type SendOptions } from './family-requests.js';
 import { expectEnvelope, type TestResponse } from './http.js';
 
-// Запросы и данные тестов броней F6 (specs/010-reservations/contracts/api.md, SH-3, RS-1, RS-3).
+// Запросы и данные тестов броней F6 (specs/010-reservations/contracts/api.md, SH-3, RS-1…RS-3).
 // Данные вымышленные (C14).
 
 // `profileId` — значение заголовка `X-Profile-Id`: роуты броней его игнорируют (✅ Q-68).
@@ -77,6 +77,17 @@ export function cancelReservation(
   options: ReservationRequestOptions = {},
 ): Promise<TestResponse> {
   return request(ctx, 'DELETE', `/api/reservations/${reservationId}`, undefined, options);
+}
+
+// RS-2 `GET /api/reservations`.
+export function getMyReservations(
+  ctx: TestApp,
+  options: ReservationRequestOptions & { cursor?: string } = {},
+): Promise<TestResponse> {
+  const { cursor, ...rest } = options;
+  const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+
+  return request(ctx, 'GET', `/api/reservations${query}`, undefined, rest);
 }
 
 export function sharedReservationsUrl(wishlistId: string): string {

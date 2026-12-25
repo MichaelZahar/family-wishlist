@@ -10,6 +10,7 @@ import {
   createEvent,
   createFamily,
   createGuestReservation,
+  createReservation,
   createShareLink,
   createWish,
   createWishlist,
@@ -17,6 +18,12 @@ import {
   sessionCookie,
   shareWishlist,
 } from '../../test/factories.js';
+import {
+  GUEST_RESERVATION_URL,
+  GUEST_RESERVATIONS_URL,
+  newReservationToken,
+  RESERVED_URL,
+} from '../../test/guest-reservation-requests.js';
 import type { TestResponse } from '../../test/http.js';
 import { type LinkPages, startLinkPages } from '../../test/link-pages.js';
 import {
@@ -30,6 +37,7 @@ import {
 } from '../../test/owner-privacy.js';
 import {
   expectNoContent,
+  expectRefusal,
   reservationRows,
   reservationsFor,
   reserve,
@@ -41,6 +49,8 @@ import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../..
 // Один сценарий запросов выполняется в двух одинаковых семьях: желание свободно и желание
 // забронировано. Коды, заголовки и тела после замены идентификаторов ДОЛЖНЫ совпасть на каждом шаге.
 // Реализация уже есть: падение подтверждает временная поломка продукта, T040 (P-8, P-10).
+// T048 — G-2…G-4: вход владельца прав гостя не расширяет (FR-028, РК-1). T062 — RS-2: в списке владельца
+// броней на его желания нет.
 
 // Роуты, ответы которых сравниваются. Новый роут приложения ДОЛЖЕН получить строку здесь и шаг в
 // `steps` либо причину в `EXCLUDED_ROUTES`: иначе падает тест перечня.
@@ -87,6 +97,8 @@ const COMPARED_ROUTES = {
 type RouteCode = keyof typeof COMPARED_ROUTES;
 
 const OWN_REFUSALS = 'владельцу — отказ; отказы сравнивает owner-refusals.test.ts (T035)';
+const GUEST_ACCESS =
+  'РК-1: по токену ссылки или брони владелец видит то же, что гость; права сверх токена — случай T048 ниже';
 const NO_WISHES = 'не читает и не меняет желания и вишлисты, желания в запросе и ответе нет';
 
 // Роуты вне сравнения и причина. `/api/health` и `/api/auth/*` (Better Auth) исключает
@@ -96,6 +108,12 @@ const EXCLUDED_ROUTES: Readonly<Record<string, string>> = {
   'GET /api/shared-wishlists/:wishlistId/reservations': OWN_REFUSALS,
   'POST /api/reservations': OWN_REFUSALS,
   'DELETE /api/reservations/:reservationId': OWN_REFUSALS,
+  // RS-2.
+  'GET /api/reservations': 'брони актора, не брони его желаний; сравнивает случай T062 ниже',
+  // G-2, G-3, G-4.
+  'GET /api/public/wishlist/reserved': GUEST_ACCESS,
+  'POST /api/public/reservations': GUEST_ACCESS,
+  'GET /api/public/reservation': GUEST_ACCESS,
   // E-1, E-2, E-3, E-5, E-11, E-13.
   'POST /api/register': NO_WISHES,
   'GET /api/me': NO_WISHES,
@@ -581,4 +599,102 @@ describe('F6 T034: тайна брони в ответах владельцу и
       }
     },
   );
+
+  describe('F6 T048 G-2…G-4: владелец прав гостя сверх токена не получает (FR-012, FR-028, РК-1)', () => {
+    it.each(CASES)(
+      'F6 T048 FR-012, FR-028, C13: %s, бронировал %s — cookie и X-Profile-Id без токена → тот же 404, что без брони; с токеном ссылки ответ побайтно как у гостя без входа',
+      async (_who, _by, viewpoint, reserver) => {
+        const guestRequests = async (w: World) => {
+          const as = { cookie: w.cookie, profileId: w.selected };
+          const body = (wishId: string) => ({
+            wishId,
+            guestName: GUEST_NAME,
+            reservationToken: newReservationToken(),
+          });
+          const refused: ComparableResponse[] = [];
+          for (const request of [
+            { method: 'GET', url: RESERVED_URL },
+            { method: 'GET', url: GUEST_RESERVATION_URL },
+            { method: 'POST', url: GUEST_RESERVATIONS_URL, payload: body(w.first.id) },
+            { method: 'POST', url: GUEST_RESERVATIONS_URL, payload: body(w.second.id) },
+          ] as const) {
+            const response = await ownerSend(ctx, { ...request, ...as });
+            expectRefusal(response, 404, 'NOT_FOUND');
+            refused.push(comparable(response, w.names));
+          }
+
+          return refused;
+        };
+
+        const free = await guestRequests(await createWorld(viewpoint));
+        const world = await createWorld(viewpoint);
+        const reservationId = await reserveFirst(world, reserver);
+        expect(await guestRequests(world)).toEqual(free);
+
+        const authorization = `Bearer ${world.link.token}`;
+        const request = { method: 'GET', url: RESERVED_URL, authorization } as const;
+        const signedIn = await ownerSend(ctx, {
+          ...request,
+          cookie: world.cookie,
+          profileId: world.selected,
+        });
+        const anonymous = await ownerSend(ctx, { ...request, cookie: '' });
+        // Контроль: по ссылке занятое желание названо и гостю, и владельцу (РК-1).
+        expect(anonymous.json<unknown>()).toEqual({ wishIds: [world.first.id] });
+        expect(comparable(signedIn, {})).toEqual(comparable(anonymous, {}));
+        expect(signedIn.body).toBe(anonymous.body);
+        for (const secret of [reservationId, GUEST_NAME, world.giver.displayName]) {
+          expect(signedIn.body.includes(secret)).toBe(false);
+        }
+      },
+    );
+  });
+
+  describe('F6 T062 RS-2: «Мои брони» владельца (FR-012, FR-039, C13)', () => {
+    it.each(CASES)(
+      'F6 T062 FR-012, FR-039, C13, N-PRV-01: %s, бронировал %s — RS-2 актора содержит только его бронь чужого желания; ответ тот же, что до брони его желания; у дарящего-участника бронь видна',
+      async (_who, _by, viewpoint, reserver) => {
+        const world = await createWorld(viewpoint);
+        const own = await createReservation(ctx, {
+          wish: world.giverWish,
+          reserver: world.actor,
+        });
+        const list = (cookie: string) =>
+          ownerSend(ctx, {
+            method: 'GET',
+            url: '/api/reservations',
+            cookie,
+            profileId: cookie === world.cookie ? world.selected : undefined,
+          });
+        const idsOf = (response: TestResponse) => {
+          expect(response.statusCode, response.body).toBe(200);
+          return response
+            .json<{ reservations: { id: string }[] }>()
+            .reservations.map(({ id }) => id);
+        };
+        const before = await list(world.cookie);
+        expect(idsOf(before)).toEqual([own.id]);
+
+        const byGiver =
+          reserver === 'member'
+            ? await createReservation(ctx, { wish: world.first, reserver: world.giver })
+            : (
+                await createGuestReservation(ctx, {
+                  wish: world.first,
+                  link: world.link,
+                  guestName: GUEST_NAME,
+                })
+              ).reservation;
+
+        const after = await list(world.cookie);
+        expect(comparable(after, {})).toEqual(comparable(before, {}));
+        expect(after.body).toBe(before.body);
+        // Контроль: бронь есть и названа в списке дарящего; гостевой нет ни у кого.
+        expect(await reservationRows(ctx)).toHaveLength(2);
+        expect(idsOf(await list(await sessionCookie(ctx, world.giver)))).toEqual(
+          reserver === 'member' ? [byGiver.id] : [],
+        );
+      },
+    );
+  });
 });

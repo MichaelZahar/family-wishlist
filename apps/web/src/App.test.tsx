@@ -935,3 +935,55 @@ describe('F6 T016 App: сессию сменила соседняя вкладк
     await expectReplaced(session);
   });
 });
+
+// F6 T063 · маршрут `/reservations` (specs/010-reservations/contracts/api.md, «Страницы web»;
+// research.md, R-12: вне `/profiles`; spec.md US4.9, FR-039, FR-050). Данные вымышленные (C14).
+describe('F6 T063 маршрут /reservations', () => {
+  const LIST_PATH = '/api/reservations';
+  const handlers = {
+    [`GET ${LIST_PATH}`]: () => jsonResponse(200, { reservations: [], nextCursor: null }),
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F6 T063 FR-050: без сессии ведёт на /login, RS-2 нет', async () => {
+    const { fetchMock } = renderRoutes({ route: '/reservations', me: null, handlers });
+
+    await expectPage('login.title');
+    expect(requestsTo(fetchMock, 'GET', LIST_PATH)).toEqual([]);
+  });
+
+  it('F6 T063 US4.1, FR-039: с сессией — «Мои брони» с навигацией приложения', async () => {
+    const { fetchMock } = renderRoutes({ route: '/reservations', me: makeMe(), handlers });
+
+    await expectPage('reservations.my.title');
+    expect(screen.getAllByRole('navigation').length).toBeGreaterThan(0);
+    expect(requestsTo(fetchMock, 'GET', LIST_PATH)).toHaveLength(1);
+  });
+
+  it('F6 T063 US4.9, R-12: под /profiles/:profileId страницы нет', async () => {
+    const { fetchMock } = renderWithProviders(
+      <>
+        <AppRoutes />
+        <LocationProbe />
+      </>,
+      {
+        route: `/profiles/${CHILD.id}/reservations`,
+        me: MANAGER,
+        handlers: {
+          ...handlers,
+          [CHILDREN_ROUTE]: childrenHandler(CHILD),
+          [REMINDERS_ROUTE]: remindersHandler(),
+        },
+      },
+    );
+
+    await waitFor(() => {
+      expect(currentPath()).toBe('/');
+    });
+    await settle();
+    expect(requestsTo(fetchMock, 'GET', LIST_PATH)).toEqual([]);
+  });
+});
