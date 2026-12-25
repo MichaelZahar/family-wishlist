@@ -118,6 +118,7 @@
 - Очистка ленты идёт после ответа. `createTestApp` её не запускает; тест с очисткой берёт `createMaintainedApp` и ждёт `maintenance.idle()` (F14 R-11).
 - Проект `api` идёт с `fileParallelism: false`: файлы делят одну тестовую БД, `resetDb` делает TRUNCATE.
 - Тесты API НЕ ДОЛЖНЫ запускаться двумя агентами одновременно в одном worktree: БД общая. Для `pnpm test:api:sharded` правило то же: имена БД частей общие (P-39).
+- В облачной сессии (4 ядра) полный прогон API СЛЕДУЕТ запускать как `pnpm test:api:sharded 3` и без соседних проверок: рядом с lint, typecheck и тестами web он не уложился в предел времени (F6, сбой 4; P-46).
 - Копию репозитория для проверок СЛЕДУЕТ делать `cp -Rc`; симлинк на `node_modules` worktree ЗАПРЕЩЁН: pnpm переписывает ссылки в исходном worktree (P-37).
 - Прогон, который подтверждает падение или исправление теста, СЛЕДУЕТ запускать без кэша модулей: `pnpm vitest run --no-fsModuleCache …`. Иначе возможен ложно-зелёный результат (F14, сбой 1; P-42).
 - Помощники тестов API — `apps/api/src/test/`:
@@ -220,7 +221,7 @@
 - Защита `main` включена: merge только через PR с зелёным CI; правило действует и для admin.
 - Известные ограничения F1 — `specs/001-auth-family/research.md`, «Известные ограничения F1».
 - F2 «Пул желаний» (`specs/002-wish-pool`) реализована и смержена (PR #8). Запись о процессе — `docs/process-log.md`.
-- Волна 0 (остаток фазы 2: hooks, skills, `pnpm wt:new`) завершена и смержена (PR #9). Волны 1 (F4, F3, F7) и 2 (F5, F8, F15) завершены; текущая — волна 3 по `docs/plan.md`, раздел 5.1: F14 смержена, осталась F6 (PR #24 открыт).
+- Волна 0 (остаток фазы 2: hooks, skills, `pnpm wt:new`) завершена и смержена (PR #9). Волны 1 (F4, F3, F7), 2 (F5, F8, F15) и 3 (F6, F14) завершены; следующая — волна 4 по `docs/plan.md`, раздел 5.1.
 - F4 «Вишлисты» (`specs/003-wishlists`) реализована и смержена (PR #10). Запись о процессе — `docs/process-log.md`.
 - F3 «Разбор ссылок» (`specs/004-link-parsing`) реализована и смержена (PR #12). Запись о процессе — `docs/process-log.md`. ADR-008 (CSP `img-src`) принят. Миграция F3 — `0004_mushy_havok`, после миграций F4.
 - F5 «Доступ к вишлисту» (`specs/006-wishlist-access`) реализована и смержена (PR #14). Запись о процессе — `docs/process-log.md`. ADR-009 (токен во фрагменте и заголовке) принят. Миграции F5 — `0005_next_amazoness`, `0006_fine_scourge`, после `0004_mushy_havok`.
@@ -228,7 +229,7 @@
 - F8 «Детские профили» (`specs/007-child-profiles`) реализована и смержена (PR #19). Запись о процессе — `docs/process-log.md`. Миграция F8 — `0008_unknown_magma`, после `0007_next_forge`: составной FK `profile_managed_by_family_fk` (`managed_by_profile_id`, `family_id`) — управляющий из той же семьи, `CHECK profile_not_self_managed_check` — профиль не управляет собой; новых таблиц нет.
 - F15 «Напоминания» (`specs/008-event-reminders`) реализована и смержена (PR #21). Запись о процессе — `docs/process-log.md`. Миграции F15 — `0009_messy_boomer` (`UNIQUE (id, family_id)` на `event`), `0010_lively_hemingway` (таблица `hidden_reminder`), после `0008_unknown_magma`.
 - F14 «Лента обновлений» (`specs/009-updates-feed`) реализована и смержена (PR #25). Запись о процессе — `docs/process-log.md`. ADR-010 (строка на получателя, срок и предел хранения) принят. Миграции F14 — `0011_rapid_captain_flint` (`UNIQUE` на `wish` и `wishlist_share`), `0012_dizzy_omega_flight` (таблицы `feed_entry`, `feed_mark`, отметки взрослым профилям), после `0010_lively_hemingway`.
-- F6 «Бронирование» (`specs/010-reservations`) реализована, PR #24 открыт, не смержена. ADR-011 (гостевая бронь) принят. Миграция F6 — `0013_perfect_blockbuster` (таблица `reservation`), после `0012_dizzy_omega_flight`.
+- F6 «Бронирование» (`specs/010-reservations`) реализована и смержена (PR #24). Запись о процессе — `docs/process-log.md`. ADR-011 (гостевая бронь) принят. Миграция F6 — `0013_perfect_blockbuster` (таблица `reservation`), после `0012_dizzy_omega_flight`.
 
 | Не настроено                                      | Когда                                    |
 | ------------------------------------------------- | ---------------------------------------- |
