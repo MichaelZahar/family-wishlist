@@ -19,6 +19,7 @@ import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
+import type { FeedMaintenance } from '../feed/maintenance.js';
 import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from '../wishes/cursor.js';
 import { poolQuerySchema } from '../wishes/routes.js';
@@ -58,7 +59,10 @@ function wishlistValues(body: z.output<typeof wishlistInputSchema>): WishlistInp
 export const wishlistRoutes: FastifyPluginCallbackZod<{
   db: Db;
   feedLimits?: FeedLimits | undefined;
-}> = (app, { db, feedLimits }, done) => {
+  feedMaintenance?: FeedMaintenance | undefined;
+}> = (app, { db, feedLimits, feedMaintenance }, done) => {
+  // Очистка ленты (F14 R-11) — после COMMIT каждой L-7 и L-8: срок всегда, предел — для получателей, которым
+  // добавлены строки (список может быть пуст). Ответ её не ждёт.
   const wishlists = createWishlistRepository(db, feedLimits);
 
   // L-1. Все вишлисты профиля актора (R-4).
@@ -226,8 +230,9 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      const added = await wishlists.addWishes(scope, wishlistId, request.body.wishIds);
-      if (!added) throw new AppError('NOT_FOUND');
+      const recipients = await wishlists.addWishes(scope, wishlistId, request.body.wishIds);
+      if (!recipients) throw new AppError('NOT_FOUND');
+      feedMaintenance?.run(recipients);
 
       return reply.code(204).send();
     },
@@ -251,9 +256,9 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
       const { wishlistId, wishId } = request.params;
       if (!isUuid(wishlistId) || !isUuid(wishId)) throw new AppError('NOT_FOUND');
 
-      if (!(await wishlists.removeWish(scope, wishlistId, wishId))) {
-        throw new AppError('NOT_FOUND');
-      }
+      const recipients = await wishlists.removeWish(scope, wishlistId, wishId);
+      if (!recipients) throw new AppError('NOT_FOUND');
+      feedMaintenance?.run(recipients);
 
       return reply.code(204).send();
     },

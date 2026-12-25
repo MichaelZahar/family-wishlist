@@ -12,6 +12,7 @@ import type { Db } from '../../db/client.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
 import { decodeCursor } from '../wishes/cursor.js';
+import type { FeedMaintenance } from './maintenance.js';
 import { createFeedRepository } from './repository.js';
 
 // Лента обновлений: specs/009-updates-feed/contracts/api.md, FD-1…FD-3. Порядок (R-13, C19):
@@ -35,7 +36,10 @@ const cursorQuerySchema = feedQuerySchema.superRefine(({ cursor }, ctx) => {
   }
 });
 
-export const feedRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
+export const feedRoutes: FastifyPluginCallbackZod<{
+  db: Db;
+  feedMaintenance?: FeedMaintenance | undefined;
+}> = (app, { db, feedMaintenance }, done) => {
   const feed = createFeedRepository(db);
 
   // FD-1. Без cursor — первая страница с asOf; с cursor — продолжение после записи курсора (FR-040).
@@ -82,6 +86,8 @@ export const feedRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, do
 
       const marked = await feed.markViewed(recipientOf(actor), new Date(request.body.asOf));
       if (!marked) throw new AppError('UNAUTHENTICATED');
+      // Только срок (R-11); ответ очистку не ждёт.
+      feedMaintenance?.run();
 
       return reply.code(204).send();
     },

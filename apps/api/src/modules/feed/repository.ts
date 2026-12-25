@@ -35,16 +35,13 @@ import {
   wishlistShare,
 } from '../../db/schema/index.js';
 import { encodeCursor, type WishCursor } from '../wishes/cursor.js';
-import { readAsOf } from './clock.js';
+import { readAsOf, retainedSince } from './clock.js';
 
 // Чтение ленты, счётчик и отметка просмотра (specs/009-updates-feed/research.md, R-2, R-5, R-7…R-9).
 // Запись — строки `feed_entry` с одним `entry_id` либо доступ `wishlist_share` («вам открыли
 // вишлист»): время — `created_at`, id — `wishlist_id` (R-2). Метод принимает RecipientScope первым
 // аргументом: только строки актора в его семье (C5, I-1). Доступ отдельно не проверяется — строки без
 // него нет (FK на wishlist_share, D-28).
-
-// FR-041: срок записи, включительно.
-const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
 // Время записи — последнее изменение её строк.
 const entryTime = max(feedEntry.occurredAt);
@@ -56,12 +53,19 @@ function ofRecipient(scope: RecipientScope) {
   );
 }
 
+// Строки получателя не старше 90 дней (FR-041). Запись видна, если такая строка у неё есть: самая
+// поздняя строка задаёт время записи и под условие попадает, поэтому `max()` не меняется. Состав
+// записи (`rowsOf`) — все её строки.
+function retainedOf(scope: RecipientScope, now: Date) {
+  return and(ofRecipient(scope), gte(feedEntry.occurredAt, retainedSince(now)));
+}
+
 // Доступы получателя, открытые не раньше 90 дней назад: открытия в ленте и счётчике.
 function openedTo(scope: RecipientScope, now: Date) {
   return and(
     eq(wishlistShare.familyId, scope.familyId),
     eq(wishlistShare.recipientProfileId, scope.profileId),
-    gte(wishlistShare.createdAt, new Date(now.getTime() - RETENTION_MS)),
+    gte(wishlistShare.createdAt, retainedSince(now)),
   );
 }
 
@@ -96,7 +100,7 @@ async function pageOf(
       time: entryTime.as('time'),
     })
     .from(feedEntry)
-    .where(ofRecipient(scope))
+    .where(retainedOf(scope, now))
     .groupBy(feedEntry.entryId)
     .having(after === undefined ? undefined : afterCursor(after));
   const openings = tx
@@ -331,7 +335,7 @@ async function countNew(db: Db, scope: RecipientScope, now: Date): Promise<numbe
   const wishEntries = db
     .select({ value: countDistinct(feedEntry.entryId) })
     .from(feedEntry)
-    .where(and(ofRecipient(scope), gt(feedEntry.occurredAt, viewedAt)));
+    .where(and(retainedOf(scope, now), gt(feedEntry.occurredAt, viewedAt)));
   const openings = db
     .select({ value: count() })
     .from(wishlistShare)

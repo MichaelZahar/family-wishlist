@@ -13,6 +13,7 @@ import type { Db } from './db/client.js';
 import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
 import { eventRoutes } from './modules/events/routes.js';
+import type { FeedMaintenance } from './modules/feed/maintenance.js';
 import type { FeedLimits } from './modules/feed/record.js';
 import { feedRoutes } from './modules/feed/routes.js';
 import { familyRoutes } from './modules/family/routes.js';
@@ -57,6 +58,9 @@ export interface AppDeps {
   // Пределы записи ленты (F14 R-3): только для тестов API, из env не читаются. Не заданы —
   // LOCK_BUDGET_MS и RECORD_MAX_AGE_MS.
   feedLimits?: FeedLimits | undefined;
+  // Очистка ленты (F14 R-11). Создаёт и останавливает server.ts: остановка — до закрытия пула. Не
+  // задана — очистка не запускается (тесты).
+  feedMaintenance?: FeedMaintenance | undefined;
 }
 
 // `logger: true` заменяется настройкой с `redact` (N-PRV-03, C14).
@@ -65,7 +69,7 @@ function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOpti
 }
 
 export async function buildApp(
-  { db, auth, config, reportError, resolveHost, feedLimits }: AppDeps,
+  { db, auth, config, reportError, resolveHost, feedLimits, feedMaintenance }: AppDeps,
   options: FastifyServerOptions = {},
 ) {
   const helmetOptions = buildHelmetOptions(config);
@@ -118,18 +122,18 @@ export async function buildApp(
   app.register(passwordResetRoutes, { db, auth, config });
   app.register(invitationAdminRoutes, { db, config });
   app.register(invitationPublicRoutes, { db, auth });
-  app.register(wishRoutes, { db, feedLimits });
+  app.register(wishRoutes, { db, feedLimits, feedMaintenance });
   app.register(linkParseRoutes, {
     allowLoopback: config.linkParseAllowLoopback,
     resolveHost: resolveHost ?? createResolveHost(),
   });
-  app.register(wishlistRoutes, { db, feedLimits });
+  app.register(wishlistRoutes, { db, feedLimits, feedMaintenance });
   app.register(eventRoutes, { db });
   app.register(wishlistAccessRoutes, { db, config, feedLimits });
   app.register(publicRoutes, { db });
   app.register(sharedWishlistRoutes, { db });
   app.register(reminderRoutes, { db });
-  app.register(feedRoutes, { db });
+  app.register(feedRoutes, { db, feedMaintenance });
 
   // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.
   if (webDistDir !== undefined) await registerStatic(base, webDistDir);

@@ -9,6 +9,14 @@ import type { Tx } from '../../db/lock-limits.js';
 // запас 30 с.
 export const RECORD_MAX_AGE_MS = 30_000;
 
+// FR-041: срок записи.
+const FEED_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+
+// Граница срока, включительно: одна для чтения (R-8, R-9) и очистки (R-11).
+export function retainedSince(now: Date): Date {
+  return new Date(now.getTime() - FEED_RETENTION_MS);
+}
+
 // Класс advisory-блокировок «лента пишется»; других advisory-блокировок в проекте нет.
 const FEED_LOCK_CLASS = 0xf14;
 

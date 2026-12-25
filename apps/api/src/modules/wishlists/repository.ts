@@ -34,6 +34,7 @@ import {
   type Tx,
 } from '../events/repository.js';
 import { lockBudget } from '../feed/lock-budget.js';
+import type { FeedRecipient } from '../feed/purge.js';
 import { type FeedLimits, lockShares, recordAdded, recordRemoved } from '../feed/record.js';
 import { encodeCursor, type WishCursor } from '../wishes/cursor.js';
 import { after as afterPoolCursor, toWish, wishColumns } from '../wishes/repository.js';
@@ -311,14 +312,14 @@ async function listWishes(
 // 3. уже входящие пропускаются (FR-012);
 // 4. новые — после max(position) в порядке пула (FR-014). max(position) — по всем строкам
 //    вишлиста области, включая строки удалённых желаний (R-12).
-// Возвращает false, если вишлиста нет в области.
+// Возвращает получателей, которым добавлены строки ленты (F14 R-11); вишлиста нет в области — null.
 async function addWishes(
   db: Db,
   feedLimits: FeedLimits,
   scope: ProfileScope,
   wishlistId: string,
   wishIds: readonly string[],
-): Promise<boolean> {
+): Promise<FeedRecipient[] | null> {
   const ids = [...new Set(wishIds)];
 
   return db.transaction(async (tx) => {
@@ -332,7 +333,7 @@ async function addWishes(
       .from(wishlist)
       .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
       .for('no key update');
-    if (!locked) return false;
+    if (!locked) return null;
 
     await budget.beforeLock();
     const found = await tx
@@ -361,13 +362,11 @@ async function addWishes(
       RETURNING wish_id, position
     `);
 
-    await recordAdded(
+    return recordAdded(
       { tx, budget, scope, limits: feedLimits },
       locked.id,
       rows.map((row) => ({ wishId: row.wish_id, position: row.position })),
     );
-
-    return true;
   });
 }
 
@@ -473,7 +472,8 @@ async function deleteWishlist(db: Db, scope: ProfileScope, wishlistId: string): 
 }
 
 // L-8 (FR-016, R-12). Строка состава удаляется, только если вишлист в области, желание — неудалённое
-// желание области и строка — той же семьи (C5). Иначе — false. Строка wish не меняется.
+// желание области и строка — той же семьи (C5). Иначе — null. Строка wish не меняется. Результат —
+// получатели, которым добавлены строки ленты (F14 R-11).
 // F14 R-3, одна транзакция: владелец FOR SHARE → желание FOR NO KEY UPDATE → вишлист и получатели
 // (lockShares) → строка состава FOR UPDATE → фиксация названия → DELETE → «больше нет».
 async function removeWish(
@@ -482,7 +482,7 @@ async function removeWish(
   scope: ProfileScope,
   wishlistId: string,
   wishId: string,
-): Promise<boolean> {
+): Promise<FeedRecipient[] | null> {
   return db.transaction(async (tx) => {
     const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
     await budget.beforeLock();
@@ -494,11 +494,11 @@ async function removeWish(
       .from(wish)
       .where(and(wishInScope(scope), eq(wish.id, wishId)))
       .for('no key update');
-    if (!found) return false;
+    if (!found) return null;
 
     const context = { tx, budget, scope, limits: feedLimits };
     const locked = await lockShares(context, [wishlistId]);
-    if (locked.wishlistIds.length === 0) return false;
+    if (locked.wishlistIds.length === 0) return null;
 
     const inWishlist = and(
       eq(wishlistItem.wishlistId, wishlistId),
@@ -511,13 +511,11 @@ async function removeWish(
       .from(wishlistItem)
       .where(inWishlist)
       .for('update');
-    if (!item) return false;
+    if (!item) return null;
 
-    await recordRemoved(context, found, locked, async () => {
+    return recordRemoved(context, found, locked, async () => {
       await tx.delete(wishlistItem).where(inWishlist);
     });
-
-    return true;
   });
 }
 
@@ -561,8 +559,16 @@ export interface WishlistRepository {
     wishlistId: string,
     afterPosition?: number,
   ): Promise<WishlistWishesResponse | null>;
-  addWishes(scope: ProfileScope, wishlistId: string, wishIds: readonly string[]): Promise<boolean>;
-  removeWish(scope: ProfileScope, wishlistId: string, wishId: string): Promise<boolean>;
+  addWishes(
+    scope: ProfileScope,
+    wishlistId: string,
+    wishIds: readonly string[],
+  ): Promise<FeedRecipient[] | null>;
+  removeWish(
+    scope: ProfileScope,
+    wishlistId: string,
+    wishId: string,
+  ): Promise<FeedRecipient[] | null>;
   wishlistIdsOfWish(scope: ProfileScope, wishId: string): Promise<string[] | null>;
   poolPage(
     scope: ProfileScope,

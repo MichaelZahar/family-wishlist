@@ -15,6 +15,7 @@ import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
+import type { FeedMaintenance } from '../feed/maintenance.js';
 import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from './cursor.js';
 import { createWishRepository } from './repository.js';
@@ -44,7 +45,10 @@ export const poolQuerySchema = wishPoolQuerySchema.superRefine(({ cursor }, ctx)
 export const wishRoutes: FastifyPluginCallbackZod<{
   db: Db;
   feedLimits?: FeedLimits | undefined;
-}> = (app, { db, feedLimits }, done) => {
+  feedMaintenance?: FeedMaintenance | undefined;
+}> = (app, { db, feedLimits, feedMaintenance }, done) => {
+  // Очистка ленты (F14 R-11) — после COMMIT каждой W-4 и W-5: срок всегда, предел — для получателей, которым
+  // добавлены строки (список может быть пуст). Ответ её не ждёт.
   const wishes = createWishRepository(db, feedLimits);
 
   // W-1. Без cursor — первая страница; с cursor — продолжение после желания курсора (FR-017).
@@ -126,8 +130,9 @@ export const wishRoutes: FastifyPluginCallbackZod<{
 
       const updated = await wishes.updateWish(scope, wishId, request.body);
       if (!updated) throw new AppError('NOT_FOUND');
+      feedMaintenance?.run(updated.recipients);
 
-      return updated;
+      return updated.wish;
     },
   );
 
@@ -148,8 +153,9 @@ export const wishRoutes: FastifyPluginCallbackZod<{
       const { wishId } = request.params;
       if (!isUuid(wishId)) throw new AppError('NOT_FOUND');
 
-      const deleted = await wishes.deleteWish(scope, wishId);
-      if (!deleted) throw new AppError('NOT_FOUND');
+      const recipients = await wishes.deleteWish(scope, wishId);
+      if (!recipients) throw new AppError('NOT_FOUND');
+      feedMaintenance?.run(recipients);
 
       return reply.code(204).send();
     },

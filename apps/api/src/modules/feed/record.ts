@@ -34,6 +34,7 @@ import {
   mergeRemoved,
   mergeUpdated,
 } from './merge.js';
+import type { FeedRecipient } from './purge.js';
 
 // Запись ленты в транзакции изменения (specs/009-updates-feed/research.md, R-1, R-3, R-4, R-7;
 // ADR-010: единственный путь записи feed_entry). Вызывающий код уже держит строку владельца
@@ -58,11 +59,18 @@ type RecordContext = {
 // Предел параметров запроса — 65 535 (R-10).
 const INSERT_BATCH = 1_000;
 
-// Получатели, которым операция добавила строки: им проверяется предел R-11.
-type Recipients = string[];
+// Получатели, которым операция добавила строки: им проверяется предел R-11. Дополненная строка
+// (FR-031) не добавлена — её начало раньше `now`.
+function recipientsOf(
+  { scope: { familyId } }: Pick<RecordContext, 'scope'>,
+  rows: readonly FeedRow[],
+  now: Date,
+): FeedRecipient[] {
+  const added = rows.filter(({ createdAt }) => createdAt.getTime() === now.getTime());
 
-function recipientsOf(rows: readonly FeedRow[]): Recipients {
-  return [...new Set(rows.map(({ recipientProfileId }) => recipientProfileId))];
+  return [...new Set(added.map(({ recipientProfileId }) => recipientProfileId))].map(
+    (profileId) => ({ familyId, profileId }),
+  );
 }
 
 function rowOrder(): SQL[] {
@@ -201,7 +209,7 @@ export async function recordAdded(
   context: RecordContext,
   wishlistId: string,
   items: readonly { wishId: string; position: number }[],
-): Promise<Recipients> {
+): Promise<FeedRecipient[]> {
   if (items.length === 0) return [];
 
   const { tx, budget, scope, limits } = context;
@@ -214,7 +222,7 @@ export async function recordAdded(
   await writeRows(context, rows);
   await assertRecordAge(tx, now, limits.recordMaxAgeMs);
 
-  return recipientsOf(rows);
+  return recipientsOf(context, rows, now);
 }
 
 // Записи «добавлено» и «изменено» о желании, у которых есть строка не старше `since`. Запись — со
@@ -256,7 +264,7 @@ export async function recordUpdated(
   context: RecordContext,
   wishId: string,
   changedFields: readonly WishField[],
-): Promise<Recipients> {
+): Promise<FeedRecipient[]> {
   const { tx, budget, scope, limits } = context;
 
   const current = await wishlistIdsWith(tx, scope, wishId);
@@ -295,7 +303,7 @@ export async function recordUpdated(
   await writeRows(context, merged);
   await assertRecordAge(tx, now, limits.recordMaxAgeMs);
 
-  return recipientsOf(merged);
+  return recipientsOf(context, merged, now);
 }
 
 // W-5, L-8: желание исчезает из вишлистов `locked` (`lockShares`). `remove` — само изменение
@@ -306,7 +314,7 @@ export async function recordRemoved(
   wish: { id: string; title: string },
   { wishlistIds, shares }: LockedShares,
   remove: () => Promise<void>,
-): Promise<Recipients> {
+): Promise<FeedRecipient[]> {
   const { tx, budget, scope, limits } = context;
 
   // Строка ленты есть, только пока есть доступ (I-1): нет доступов — фиксировать нечего.
@@ -380,5 +388,5 @@ export async function recordRemoved(
   await writeRows(context, merged.insert);
   await assertRecordAge(tx, now, limits.recordMaxAgeMs);
 
-  return recipientsOf(merged.insert);
+  return recipientsOf(context, merged.insert, now);
 }
