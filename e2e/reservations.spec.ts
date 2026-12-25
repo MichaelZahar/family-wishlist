@@ -320,7 +320,7 @@ test.describe('US1: бронь получателя и «занято»', () => 
         await openShared(page2, secondId, secondTitle);
         // Имени нет и в ответе SH-3, не только на экране.
         expect(await (await answer).json()).toEqual({
-          reservations: [{ wishId: wishIds[1], state: 'taken' }],
+          reservations: [{ wishId: wishIds[1], state: 'taken', gifted: false }],
         });
         await expectTaken(row2);
         await expectFree(rowOf(page2, otherTitle), otherTitle);
@@ -1011,7 +1011,7 @@ test.describe('US5: имя дарящего видят admin и управляю
         );
         await openShared(recipientPage, ownListId, ownTitle);
         expect(await (await answer).json()).toEqual({
-          reservations: [{ wishId: ownIds.wishes[1], state: 'taken' }],
+          reservations: [{ wishId: ownIds.wishes[1], state: 'taken', gifted: false }],
         });
         await expectTaken(rowOf(recipientPage, ownWish));
         await expect(recipientPage.getByRole('main')).not.toContainText(parseMember1.displayName);

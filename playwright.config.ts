@@ -51,6 +51,7 @@ export default defineConfig({
         /children\.spec\.ts/,
         /feed\.spec\.ts/,
         /reservations\.spec\.ts/,
+        /history\.spec\.ts/,
       ],
     },
     {
@@ -69,13 +70,21 @@ export default defineConfig({
       dependencies: ['children'],
     },
     // F6 (specs/010-reservations/research.md, R-16): аккаунты те же, что у `access`, `children` и
-    // `feed` (владелец — `accessOwner`), поэтому проект идёт последним. Запуск одного файла тянет
+    // `feed` (владелец — `accessOwner`), поэтому проект идёт после них. Запуск одного файла тянет
     // `setup`, `access`, `children`, `feed`.
     {
       name: 'reservations',
       testMatch: /reservations\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['feed'],
+    },
+    // F9 (specs/011-gift-history/research.md, R-16): аккаунты те же, что у `reservations`; лимиты W-4,
+    // W-5, L-7, L-8 — в другую минуту после `feed`. Запуск одного файла тянет всю цепочку.
+    {
+      name: 'history',
+      testMatch: /history\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['reservations'],
     },
   ],
   webServer: {
