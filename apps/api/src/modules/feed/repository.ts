@@ -169,31 +169,23 @@ function toOpened({ id, time }: PageItem, row: OpenedRow | undefined): FeedEntry
 
 // Строки записей страницы с текущими названиями и именем владельца (FR-006). Порядок — вишлисты,
 // открытые последними, первыми, как SH-1.
+//
+// Сначала строки ленты, затем по каждой — доступ, вишлист, владелец и желание по ключам. Обычное
+// соединение планировщик начинает с семьи, если статистика таблиц неполна: он обходит все её
+// вишлисты и для каждого ищет все `entry_id` страницы (SC-009). Строке ленты отвечает не больше
+// одной строки `details`, поэтому LIMIT 1 результат не меняет, но не даёт планировщику раскрыть
+// подзапрос и сменить порядок.
 async function rowsOf(tx: Tx, scope: RecipientScope, entryIds: readonly string[]) {
   if (entryIds.length === 0) return [];
 
-  return tx
+  const details = tx
     .select({
-      entryId: feedEntry.entryId,
-      type: feedEntry.type,
-      changedFields: feedEntry.changedFields,
-      position: feedEntry.position,
-      frozenTitle: feedEntry.wishTitle,
-      titleFrozenAt: feedEntry.titleFrozenAt,
-      currentTitle: wish.title,
-      wishlistId: wishlist.id,
-      wishlistTitle: wishlist.title,
+      sharedAt: wishlistShare.createdAt,
+      currentTitle: sql<string>`${wish.title}`.as('current_title'),
+      wishlistTitle: sql<string>`${wishlist.title}`.as('wishlist_title'),
       ownerDisplayName: profile.displayName,
     })
-    .from(feedEntry)
-    .innerJoin(
-      wishlistShare,
-      and(
-        eq(wishlistShare.wishlistId, feedEntry.wishlistId),
-        eq(wishlistShare.recipientProfileId, feedEntry.recipientProfileId),
-        eq(wishlistShare.familyId, feedEntry.familyId),
-      ),
-    )
+    .from(wishlistShare)
     .innerJoin(
       wishlist,
       and(eq(wishlist.id, feedEntry.wishlistId), eq(wishlist.familyId, feedEntry.familyId)),
@@ -205,13 +197,33 @@ async function rowsOf(tx: Tx, scope: RecipientScope, entryIds: readonly string[]
     .innerJoin(wish, and(eq(wish.id, feedEntry.wishId), eq(wish.familyId, feedEntry.familyId)))
     .where(
       and(
-        ofRecipient(scope),
-        inArray(feedEntry.entryId, [...entryIds]),
+        eq(wishlistShare.wishlistId, feedEntry.wishlistId),
+        eq(wishlistShare.recipientProfileId, feedEntry.recipientProfileId),
+        eq(wishlistShare.familyId, feedEntry.familyId),
         // Изменения своего вишлиста в ленту не входят (R-8), как SH-1.
         ne(wishlist.ownerProfileId, scope.profileId),
       ),
     )
-    .orderBy(desc(wishlistShare.createdAt), desc(wishlistShare.wishlistId));
+    .limit(1)
+    .as('details');
+
+  return tx
+    .select({
+      entryId: feedEntry.entryId,
+      type: feedEntry.type,
+      changedFields: feedEntry.changedFields,
+      position: feedEntry.position,
+      frozenTitle: feedEntry.wishTitle,
+      titleFrozenAt: feedEntry.titleFrozenAt,
+      currentTitle: details.currentTitle,
+      wishlistId: feedEntry.wishlistId,
+      wishlistTitle: details.wishlistTitle,
+      ownerDisplayName: details.ownerDisplayName,
+    })
+    .from(feedEntry)
+    .innerJoinLateral(details, sql`true`)
+    .where(and(ofRecipient(scope), inArray(feedEntry.entryId, [...entryIds])))
+    .orderBy(desc(details.sharedAt), desc(feedEntry.wishlistId));
 }
 
 type EntryRow = Awaited<ReturnType<typeof rowsOf>>[number];
