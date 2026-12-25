@@ -17,7 +17,7 @@
 | [briefs/F6-reservations.md](briefs/F6-reservations.md) | Brief F6: бронирование, R-RES-01…17, AC-1…21 | Утверждён |
 | [briefs/F7-admin-panel.md](briefs/F7-admin-panel.md) | Brief F7: админ-панель, R-FAM-01…06, AC-1…20 | Утверждён |
 | [briefs/F8-child-profiles.md](briefs/F8-child-profiles.md) | Brief F8: детские профили, R-CHD-01…07, AC-1…20 | Утверждён |
-| [briefs/F9-gift-history.md](briefs/F9-gift-history.md) | Brief F9: история подарков, R-HIS-01…11, AC-1…13 | Черновик |
+| [briefs/F9-gift-history.md](briefs/F9-gift-history.md) | Brief F9: история подарков, R-HIS-01…11, AC-1…13 | Утверждён |
 | [briefs/F14-updates-feed.md](briefs/F14-updates-feed.md) | Brief F14: лента обновлений, R-FEED-01…10, AC-1…25 | Утверждён |
 | [briefs/F15-event-reminders.md](briefs/F15-event-reminders.md) | Brief F15: напоминания, R-EVT-01…08, AC-1…18 | Утверждён |
 | [style-guide.md](style-guide.md) | Правила написания документации | Действует |
