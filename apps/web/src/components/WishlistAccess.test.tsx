@@ -50,6 +50,7 @@ import {
   renderWithProviders,
   type FetchHandlers,
 } from '../test/render';
+import { settle } from '../test/reminders';
 import { WishlistAccess } from './WishlistAccess';
 
 // F5 T022 · User Story 1, блок «Доступ» на странице вишлиста, часть получателей: L-11
@@ -1078,5 +1079,79 @@ describe('F8 T052 WishlistAccess: подсказка о ссылке на виш
     expect(await screen.findByText(text('ru', 'wishlists.access.link.active'))).toBeDefined();
     expect(screen.queryByText(text('ru', 'wishlists.access.link.childKeptHint'))).toBeNull();
     expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBeNull();
+  });
+});
+
+// F9 T029 · блок «Доступ» архивного вишлиста (specs/011-gift-history/spec.md US1.6, US1.7, FR-028,
+// FR-029; contracts/api.md, «Страницы web»). Интерфейс (реализует T031):
+// `<WishlistAccess wishlistId archived />`; без `archived` — как прежде. Данные вымышленные (C14).
+describe('F9 T029 WishlistAccess: архивный вишлист', () => {
+  const REVOKE_PATH = `${SHARES_PATH}/${BORIS}`;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderArchived(initial: string[]) {
+    const recipients = [...initial];
+    return renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} archived />, {
+      me: ME,
+      handlers: {
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, {
+            recipients: recipients.map((profileId) => ({
+              profileId,
+              displayName: nameOf(profileId),
+            })),
+            link: { active: false },
+          }),
+        'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+        [`DELETE ${REVOKE_PATH}`]: () => {
+          recipients.splice(recipients.indexOf(BORIS), 1);
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+  }
+
+  function expectNoOpening(language: Language): void {
+    const absent = [
+      'wishlists.access.candidates',
+      'wishlists.access.open',
+      'wishlists.access.noCandidates',
+      'wishlists.access.link.title',
+      'wishlists.access.link.none',
+      'wishlists.access.link.issue',
+    ];
+    for (const key of absent) expect(screen.queryByText(text(language, key)), key).toBeNull();
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T029 US1.6, FR-028: получатели и «Отозвать доступ» есть; открытия участникам и ссылки нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderArchived([BORIS, VERA]);
+
+      await screen.findByText('Борис');
+      await settle();
+      expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+        text(language, 'wishlists.access.revoke'),
+        text(language, 'wishlists.access.revoke'),
+      ]);
+      expectNoOpening(language);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F9 T029 US1.7, FR-029: отзыв доступа в архиве — один L-13; получателей нет — noRecipients, открытие не появилось', async () => {
+    const { fetchMock } = renderArchived([BORIS]);
+
+    fireEvent.click(await findButton(text('ru', 'wishlists.access.revoke')));
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.noRecipients'))).toBeDefined();
+    await settle();
+    expectNoOpening('ru');
+    expect(writeRequests(fetchMock)).toEqual([`DELETE ${REVOKE_PATH}`]);
   });
 });

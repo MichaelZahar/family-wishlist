@@ -65,6 +65,10 @@ export function ReservationItem({ reservation, locale, titleId, actions }: Reser
         <DateTime value={reservation.reservedAt} locale={locale} />
         {after}
       </p>
+      {/* F9: у активной брони доступного желания; подаренное владелец уже видит (FR-021). */}
+      {available && !available.gifted && (
+        <p className="reservation-notice">{t('history.ownerNotice')}</p>
+      )}
       {actions}
     </div>
   );

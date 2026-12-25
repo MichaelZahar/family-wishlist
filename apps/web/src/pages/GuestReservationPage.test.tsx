@@ -600,3 +600,27 @@ describe('F6 T076 GuestReservationPage /s/reservation', () => {
     });
   });
 });
+
+// F9 T030 · предупреждение по личной ссылке (specs/011-gift-history/spec.md US2.8, FR-021;
+// research.md, R-14). Реализует T032.
+describe('F9 T030 GuestReservationPage: history.ownerNotice', () => {
+  afterEach(() => {
+    resetWindowLocation();
+    vi.restoreAllMocks();
+  });
+
+  it.each(LANGUAGES)(
+    'F9 T030 US2.8, FR-021, FR-047: активная бронь — history.ownerNotice один раз, текстом, без действий гостя; кнопка одна (%s)',
+    async (language) => {
+      await setLanguage(language);
+      const { fetchMock } = renderPage();
+
+      await screen.findByText(TITLE);
+      const notices = screen.getAllByText(t('history.ownerNotice'));
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.closest('a, button, [role="status"], [role="alert"]')).toBeNull();
+      expect(buttonNames()).toEqual([cancelLabel()]);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+});

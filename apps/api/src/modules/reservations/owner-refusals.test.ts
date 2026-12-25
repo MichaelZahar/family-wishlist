@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { reservation } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
@@ -152,6 +153,53 @@ describe('F6 T035: отказы владельцу не зависят от бр
       }
     },
   );
+
+  // F9 T024. Источник: specs/011-gift-history/tasks.md T024; spec.md FR-025, US3.5; FR-013 F6; AC-8.
+  describe('F9 T024: свободно, занято, подарено, подарено без дарящего (FR-025)', () => {
+    // Состояния первого желания; ответ владельцу на все четыре — один.
+    const STATES = ['free', 'active', 'gifted', 'anonymous'] as const;
+
+    it.each(CASES)(
+      'F9 T024 US3.5, FR-025, AC-8: владелец-%s, дарил %s — RS-1 и RS-3 своего желания одинаковы при четырёх состояниях: код, тело, заголовки, запросы к БД; отметка цела',
+      async (role, _by, reserver) => {
+        const s = await setup(role);
+        let reservationId = UNKNOWN_ID;
+        const attempts = async () => ({
+          reserve: await refusal(() => reserve(ctx, s.taken.id, { cookie: s.cookies.owner })),
+          cancel: await refusal(() =>
+            cancelReservation(ctx, reservationId, { cookie: s.cookies.owner }),
+          ),
+        });
+        const seen: Record<string, Awaited<ReturnType<typeof attempts>>> = {};
+
+        for (const state of STATES) {
+          if (state === 'active') reservationId = await s.reserveTaken(reserver);
+          if (state === 'gifted') {
+            await ctx.db.$client.query(`UPDATE reservation SET status = 'gifted'`);
+          }
+          if (state === 'anonymous') {
+            await ctx.db.delete(reservation);
+            reservationId = (
+              await createReservation(ctx, { wish: s.taken, reserver: null, status: 'gifted' })
+            ).id;
+          }
+          const bytes = await reservationBytes(ctx);
+          expect(bytes).toHaveLength(state === 'free' ? 0 : 1);
+          const snapshot = await dbSnapshot(ctx.db);
+
+          seen[state] = await attempts();
+
+          expect(await reservationBytes(ctx)).toEqual(bytes);
+          expect(await dbSnapshot(ctx.db)).toEqual(snapshot);
+        }
+
+        for (const state of STATES) expect(seen[state], state).toEqual(seen.free);
+        expect(seen.free!.reserve.queries.filter((text) => text.includes('"reservation"'))).toEqual(
+          [],
+        );
+      },
+    );
+  });
 
   it.each(CASES)(
     'F6 T035 US2.4, FR-012, FR-013, AC-4, AC-5: владелец-%s, бронировал %s — SH-3 своего вишлиста: 404 с бронью и без, одинаковые тело, заголовки и запросы к БД',

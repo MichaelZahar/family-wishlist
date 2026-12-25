@@ -13,8 +13,7 @@ import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
-import { isPastOneTime } from './dates.js';
-import { createEventRepository, customFieldError } from './repository.js';
+import { createEventRepository } from './repository.js';
 
 // События: specs/003-wishlists/contracts/api.md, EV-1…EV-5. Порядок в обработчике:
 // requireActor → assertCan → resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) →
@@ -54,7 +53,6 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
       const scope = profileScope(
         await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
       );
-      if (isPastOneTime(request.body, new Date())) throw customFieldError('date');
 
       return reply.code(201).send(await events.createEvent(scope, request.body));
     },
@@ -81,7 +79,8 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
     },
   );
 
-  // EV-4. Полная замена; id и createdAt прежние. Правило даты — rejectsEventDate (R-8).
+  // EV-4. Полная замена; id и createdAt прежние. Правило даты — rejectsEventDate (R-8). Архив вишлиста
+  // события наступил, но ещё не выполнен — 409 WISHLIST_ARCHIVED (F9 R-6).
   app.put(
     '/api/events/:eventId',
     {
@@ -97,7 +96,7 @@ export const eventRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, d
       const { eventId } = request.params;
       if (!isUuid(eventId)) throw new AppError('NOT_FOUND');
 
-      const updated = await events.updateEvent(scope, eventId, request.body, new Date());
+      const updated = await events.updateEvent(scope, eventId, request.body);
       if (!updated) throw new AppError('NOT_FOUND');
 
       return updated;

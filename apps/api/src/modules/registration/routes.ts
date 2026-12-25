@@ -20,7 +20,7 @@ export const registrationRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Auth }
     '/api/register',
     {
       schema: { body: registerBodySchema, response: { 201: meSchema } },
-      config: { rateLimit: limitByIp(REGISTER_LIMIT, REGISTER_WINDOW) },
+      config: { archive: 'optional', rateLimit: limitByIp(REGISTER_LIMIT, REGISTER_WINDOW) },
     },
     async (request, reply) => {
       // Действующая сессия участника семьи. Сессия аккаунта без участия актора не даёт.

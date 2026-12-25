@@ -19,6 +19,7 @@ import {
   wishlistItem,
   wishlistShare,
 } from '../db/schema/index.js';
+import { archiveDay } from '../modules/archive/day.js';
 import { todayUtcMinus12 } from '../modules/events/dates.js';
 import { hashToken } from '../modules/invitations/token.js';
 import { wishFingerprint } from '../modules/reservations/fingerprint.js';
@@ -363,10 +364,10 @@ describe('T013 тестовые фабрики', () => {
       title: 'На юбилей',
       eventId: linked.id,
       createdAt,
-      // F9 T006: активный, отсчёт — «сегодня», день архива не рассчитан (R-2).
+      // F9 T006, T017: активный, отсчёт — «сегодня», день архива рассчитан, как в L-2 (R-1).
       status: 'active',
       countFrom: todayUtcMinus12(new Date()),
-      archiveOn: null,
+      archiveOn: archiveDay(linked, todayUtcMinus12(new Date())),
       archivedEventTitle: null,
       archivedEventDate: null,
     });
@@ -1034,6 +1035,17 @@ describe('T013 тестовые фабрики', () => {
         archivedEventDate: null,
       });
       expect(item.addedOn).toBe('2027-03-15');
+    });
+
+    it('F9 T017 R-1, R-2: archiveOn по умолчанию — день архива события от countFrom; null — не рассчитан; без события — пусто', async () => {
+      const { family, admin } = await createFamily(ctx);
+      const owner = { family, profileId: admin.profileId };
+      const linked = await createEvent(ctx, { ...owner, date: '1990-03-15', yearly: true });
+      const opts = { ...owner, eventId: linked.id, countFrom: '2027-04-01' };
+
+      expect((await createWishlist(ctx, opts)).archiveOn).toBe('2028-03-22');
+      expect((await createWishlist(ctx, { ...opts, archiveOn: null })).archiveOn).toBeNull();
+      expect((await createWishlist(ctx, owner)).archiveOn).toBeNull();
     });
 
     it('F9 T006 D-44, R-HIS-01: archived — без события, со снимком; день архива — наступление + 7 дней или заданный', async () => {

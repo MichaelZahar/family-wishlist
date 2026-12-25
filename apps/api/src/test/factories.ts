@@ -21,6 +21,7 @@ import {
   wishlistItem,
   wishlistShare,
 } from '../db/schema/index.js';
+import { archiveDay } from '../modules/archive/day.js';
 import { todayUtcMinus12 } from '../modules/events/dates.js';
 import { addDays } from '../modules/events/occurrence.js';
 import { generateToken, hashToken } from '../modules/invitations/token.js';
@@ -429,8 +430,24 @@ export type TestArchive = { eventTitle: string; eventDate: string };
 // Дни до архива после наступления (R-HIS-01).
 const ARCHIVE_DAYS = 7;
 
+// День архива события от начала отсчёта (F9 R-1); без события — пусто.
+async function calculatedArchiveDay(
+  ctx: TestContext,
+  eventId: string | null | undefined,
+  countFrom: string,
+): Promise<string | null> {
+  if (!eventId) return null;
+  const [bound] = await ctx.db
+    .select({ date: event.date, yearly: event.yearly })
+    .from(event)
+    .where(eq(event.id, eventId));
+
+  return bound ? archiveDay(bound, countFrom) : null;
+}
+
 // Вишлист профиля. Без переопределений — активный, без события; `count_from` — «сегодня».
-// `archive_on` пуст, если не задан: первый запрос семьи рассчитает его сам (F9 R-2).
+// `archive_on` не задан — как после L-2: день архива события от `count_from`. Пустой (`null`) — не
+// рассчитан: первый запрос семьи рассчитает его и изменит строку (F9 R-2).
 // `archived` — вишлист в архиве: день архива — наступление + 7 дней, отсчёт — от наступления,
 // события нет. Прямая вставка: дни в прошлом через API не получить.
 export async function createWishlist(
@@ -459,6 +476,10 @@ export async function createWishlist(
       : {}),
     ...rest,
   };
+  const archiveOn =
+    fields.archiveOn === undefined
+      ? await calculatedArchiveDay(ctx, fields.eventId, fields.countFrom)
+      : fields.archiveOn;
   sequence += 1;
 
   const [row] = await ctx.db
@@ -468,6 +489,7 @@ export async function createWishlist(
       ownerProfileId: profileId,
       title: `Wishlist ${sequence}`,
       ...fields,
+      archiveOn,
     })
     .returning();
 

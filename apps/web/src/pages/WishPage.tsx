@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { isNotFoundError } from '../api/client';
 import { useDeleteWish, useWish } from '../api/wishes';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GiftedMark } from '../components/GiftedMark';
 import { Price } from '../components/Price';
 import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
@@ -63,6 +64,7 @@ export function WishPage() {
     <main className="page">
       <h1>{wish.title}</h1>
       <ProfileLabel />
+      {wish.gifted && <GiftedMark />}
       {wish.imageUrl !== null && (
         <WishImage
           src={wish.imageUrl}

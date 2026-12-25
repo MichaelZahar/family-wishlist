@@ -563,6 +563,19 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* F9: что увидит владелец после события (FR-021). Переносится, в отличие от строк сведений. */
+.reservation-notice {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+/* F9: «Подарено» у владельца (FR-016). */
+.gifted-mark {
+  font-weight: 700;
+}
+
 .reservation-guest-label {
   color: #555;
   font-weight: 400;

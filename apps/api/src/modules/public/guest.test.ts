@@ -15,6 +15,7 @@ import {
   resetDb,
   type TestContext,
 } from '../../test/factories.js';
+import { createArchive } from '../archive/settle.js';
 import { hashToken } from '../invitations/token.js';
 import { resolveGuest } from './guest.js';
 
@@ -110,7 +111,9 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
     it.each(MALFORMED)(
       'F5 T036 R-4, FR-024: %s → null, к БД не обращается',
       async (_title, header) => {
-        await expect(resolveGuest(NO_DB, header(SAMPLE_TOKEN))).resolves.toBeNull();
+        await expect(
+          resolveGuest(NO_DB, createArchive(NO_DB), header(SAMPLE_TOKEN)),
+        ).resolves.toBeNull();
       },
     );
 
@@ -118,9 +121,14 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
       const { link } = await activeLink();
 
       for (const [title, header] of MALFORMED) {
-        expect(await resolveGuest(ctx.db, header(link.token)), title).toBeNull();
+        expect(
+          await resolveGuest(ctx.db, createArchive(ctx.db), header(link.token)),
+          title,
+        ).toBeNull();
       }
-      expect(await resolveGuest(ctx.db, `Bearer ${link.token}`)).not.toBeNull();
+      expect(
+        await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`),
+      ).not.toBeNull();
     });
   });
 
@@ -128,7 +136,7 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
     it('F5 T036 R-2, R-4: Bearer <токен> активной ссылки → Guest с shareLinkId, wishlistId, familyId ссылки', async () => {
       const { family, list, link } = await activeLink();
 
-      const guest = await resolveGuest(ctx.db, `Bearer ${link.token}`);
+      const guest = await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`);
 
       expect(guest).toEqual({
         kind: 'guest',
@@ -143,8 +151,8 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
       async (scheme) => {
         const { link } = await activeLink();
 
-        const expected = await resolveGuest(ctx.db, `Bearer ${link.token}`);
-        const guest = await resolveGuest(ctx.db, `${scheme} ${link.token}`);
+        const expected = await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`);
+        const guest = await resolveGuest(ctx.db, createArchive(ctx.db), `${scheme} ${link.token}`);
 
         expect(expected).not.toBeNull();
         expect(guest).toEqual(expected);
@@ -158,8 +166,10 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
         .join('');
 
       expect(swapped).not.toBe(link.token);
-      expect(await resolveGuest(ctx.db, `Bearer ${link.token}`)).not.toBeNull();
-      expect(await resolveGuest(ctx.db, `Bearer ${swapped}`)).toBeNull();
+      expect(
+        await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`),
+      ).not.toBeNull();
+      expect(await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${swapped}`)).toBeNull();
     });
 
     it('F5 T036 AC-16: токены двух семей дают субъекты своих ссылок', async () => {
@@ -169,13 +179,13 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
       const linkA = await createShareLink(ctx, { family: a.family, wishlistId: listA.id });
       const linkB = await createShareLink(ctx, { family: b.family, wishlistId: listB.id });
 
-      expect(await resolveGuest(ctx.db, `Bearer ${linkA.token}`)).toEqual({
+      expect(await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${linkA.token}`)).toEqual({
         kind: 'guest',
         shareLinkId: linkA.id,
         wishlistId: listA.id,
         familyId: a.family.id,
       });
-      expect(await resolveGuest(ctx.db, `Bearer ${linkB.token}`)).toEqual({
+      expect(await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${linkB.token}`)).toEqual({
         kind: 'guest',
         shareLinkId: linkB.id,
         wishlistId: listB.id,
@@ -196,14 +206,20 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
       // Активная ссылка того же вишлиста не делает отозванный токен действующим.
       const active = await createShareLink(ctx, { family, wishlistId: list.id });
 
-      expect(await resolveGuest(ctx.db, `Bearer ${revoked.token}`)).toBeNull();
-      expect(await resolveGuest(ctx.db, `Bearer ${active.token}`)).not.toBeNull();
+      expect(
+        await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${revoked.token}`),
+      ).toBeNull();
+      expect(
+        await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${active.token}`),
+      ).not.toBeNull();
     });
 
     it('F5 T036 FR-024: несуществующий токен верного формата → null', async () => {
       await activeLink();
 
-      expect(await resolveGuest(ctx.db, `Bearer ${SAMPLE_TOKEN}`)).toBeNull();
+      expect(
+        await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${SAMPLE_TOKEN}`),
+      ).toBeNull();
     });
   });
 
@@ -211,14 +227,16 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
     it('F5 T036 FR-025: ссылка отозвана после первого вызова → второй вызов даёт null', async () => {
       const { link } = await activeLink();
 
-      expect(await resolveGuest(ctx.db, `Bearer ${link.token}`)).not.toBeNull();
+      expect(
+        await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`),
+      ).not.toBeNull();
 
       await ctx.db
         .update(shareLink)
         .set({ revokedAt: new Date(Date.now() + 1000) })
         .where(eq(shareLink.id, link.id));
 
-      expect(await resolveGuest(ctx.db, `Bearer ${link.token}`)).toBeNull();
+      expect(await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`)).toBeNull();
     });
 
     it('F5 T036 R-4, I-4: каждый вызов — запрос к БД с hashToken(token) в параметрах; токена нет ни в тексте, ни в параметрах запроса', async () => {
@@ -227,9 +245,9 @@ describe('F5 T036 R-4: resolveGuest — разбор Authorization и поиск
       const query = vi.spyOn(pool, 'query');
       const connect = vi.spyOn(pool, 'connect');
 
-      await resolveGuest(ctx.db, `Bearer ${link.token}`);
+      await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`);
       const afterFirst = query.mock.calls.length + connect.mock.calls.length;
-      await resolveGuest(ctx.db, `Bearer ${link.token}`);
+      await resolveGuest(ctx.db, createArchive(ctx.db), `Bearer ${link.token}`);
       const afterSecond = query.mock.calls.length + connect.mock.calls.length;
 
       expect(afterFirst).toBeGreaterThan(0);

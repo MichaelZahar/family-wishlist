@@ -295,6 +295,27 @@ describe('F4 T023 L-2 POST /api/wishlists без события', () => {
       expect(await wishlistCount()).toBe(WISHLIST_LIMIT);
     });
 
+    // F9 T020, FR-011, I-6: в пределе — только активные.
+    it('F9 T020 FR-011, D-15: 49 активных и 5 архивных → L-2 создаёт пятидесятый; при 50 активных и 5 архивных → 409', async () => {
+      const { family, admin, cookie } = await actor();
+      await fillToLimit(family, admin.profileId, WISHLIST_LIMIT - 1);
+      for (let index = 0; index < 5; index += 1) {
+        await createWishlist(ctx, {
+          family,
+          profileId: admin.profileId,
+          archived: { eventTitle: 'Прошлый год', eventDate: '2026-03-15' },
+        });
+      }
+
+      expectCreated(await postWishlist({ title: 'Пятидесятый' }, { cookie }));
+      expectEnvelope(
+        await postWishlist({ title: 'Пятьдесят первый' }, { cookie }),
+        409,
+        'WISHLIST_LIMIT_REACHED',
+      );
+      expect(await wishlistCount()).toBe(WISHLIST_LIMIT + 5);
+    });
+
     it('F4 T023 Edge Cases: после удаления одного из 50 вишлистов создание проходит', async () => {
       const { family, admin, cookie } = await actor();
       const [first] = await fillToLimit(family, admin.profileId, WISHLIST_LIMIT);

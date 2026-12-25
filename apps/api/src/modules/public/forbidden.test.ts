@@ -4,6 +4,7 @@ import type * as Policy from '../../authz/policy.js';
 import * as policy from '../../authz/policy.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
+import { isArchiveCheck } from '../../test/archive.js';
 import {
   addToWishlist,
   createFamily,
@@ -297,8 +298,12 @@ describe('F6 T048, T075 C19: G-2…G-5 — отказ assertCan → 403 FORBIDDE
       expectRefusal(response, 403, 'FORBIDDEN');
       expect(response.headers['x-robots-tag']).toBe('noindex');
       expect(assertCan.mock.calls).toEqual([[subject(s), action]]);
-      expect(queries).toHaveLength(1);
-      expect(queries[0]).not.toMatch(/"(wish|wishlist|wishlist_item)"/);
+      // F9 R-3, S-4: субъект гостя — ещё и состояние вишлиста ссылки; рядом — одна проверка перехода.
+      const checks = queries.filter(isArchiveCheck);
+      const subjectQueries = queries.filter((text) => !isArchiveCheck(text));
+      expect(checks.length).toBeLessThanOrEqual(1);
+      expect(subjectQueries).toHaveLength(1);
+      expect(subjectQueries[0]).not.toMatch(/"(wish|wishlist_item)"|"title"/);
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     });
 

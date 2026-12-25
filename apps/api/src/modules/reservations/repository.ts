@@ -6,7 +6,24 @@ import {
   type ReservationView,
   type SharedReservation,
 } from '@family-wishlist/shared';
-import { and, desc, eq, exists, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  notExists,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import type {
@@ -29,6 +46,8 @@ import {
   wishlistItem,
   wishlistShare,
 } from '../../db/schema/index.js';
+import { giftTerm } from '../archive/day.js';
+import { currentDay, isActiveOn } from '../archive/state.js';
 import { hashToken } from '../invitations/token.js';
 import { encodeCursor, type WishCursor } from '../wishes/cursor.js';
 import { wishFingerprint } from './fingerprint.js';
@@ -48,6 +67,13 @@ const RESERVATION_MARK = 0xf09;
 async function lockReservationMark(tx: Tx, familyId: string): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock_shared(${RESERVATION_MARK}::int, hashtext(${familyId}::text))`,
+  );
+}
+
+// Монопольный вариант — только переход в архив: ждёт начатые брони и отмены семьи, новые ждут его.
+export async function lockReservationMarkExclusive(tx: Tx, familyId: string): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(${RESERVATION_MARK}::int, hashtext(${familyId}::text))`,
   );
 }
 
@@ -130,8 +156,13 @@ async function listTaken(
 
 const child = alias(profile, 'child');
 
-// Вишлист внешнего запроса открыт профилю (L-12).
-function sharedWith(db: Executor, familyId: string, recipientProfileId: string) {
+// Вишлист внешнего запроса открыт профилю (L-12); `openedBefore` — не позже срока FR-015 F9.
+function sharedWith(
+  db: Executor,
+  familyId: string,
+  recipientProfileId: string | SQLWrapper,
+  openedBefore?: Date,
+) {
   return exists(
     db
       .select({ wishlistId: wishlistShare.wishlistId })
@@ -141,13 +172,14 @@ function sharedWith(db: Executor, familyId: string, recipientProfileId: string) 
           eq(wishlistShare.wishlistId, wishlist.id),
           eq(wishlistShare.familyId, familyId),
           eq(wishlistShare.recipientProfileId, recipientProfileId),
+          openedBefore && lt(wishlistShare.createdAt, openedBefore),
         ),
       ),
   );
 }
 
 // Вишлист внешнего запроса принадлежит ребёнку под управлением профиля.
-function managedBy(db: Executor, familyId: string, managerProfileId: string) {
+function managedBy(db: Executor, familyId: string, managerProfileId: string | SQLWrapper) {
   return exists(
     db
       .select({ id: child.id })
@@ -290,14 +322,18 @@ function visibleWish(
 }
 
 // Желание видно дарящему (R-7, D-40): вишлист открыт актору или принадлежит ребёнку под его
-// управлением.
-function visibleToReserver(db: Executor, scope: ReserverScope) {
+// управлением. `state` — условие на состояние вишлиста: RS-1 бронирует только через активный (F9 FR-030),
+// RS-2 показывает желание и через архивный.
+function visibleToReserver(db: Executor, scope: ReserverScope, state?: SQL) {
   return visibleWish(
     db,
     scope,
-    or(
-      sharedWith(db, scope.familyId, scope.profileId),
-      managedBy(db, scope.familyId, scope.profileId),
+    and(
+      or(
+        sharedWith(db, scope.familyId, scope.profileId),
+        managedBy(db, scope.familyId, scope.profileId),
+      ),
+      state,
     ),
   );
 }
@@ -309,8 +345,9 @@ export type ReserveResult = 'reserved' | 'not_found' | 'taken';
 //    из них ждёт COMMIT; действия владельца с желанием не ждут (FR-014). Нет строки — not_found до
 //    чтения reservation: ответ владельцу от брони не зависит (FR-013, R-10);
 // 2. вставка; единственность держит UNIQUE (wish_id) (D-03, I-2);
-// 3. строка не вставлена — чтение брони желания: своя — reserved без изменений (FR-009), чужая или
-//    уже исчезнувшая — taken, без цикла.
+// 3. строка не вставлена — чтение брони желания: своя активная — reserved без изменений (FR-009), чужая,
+//    подаренная (F9 FR-019) или уже исчезнувшая — taken, без цикла.
+// «Сегодня» — после метки броней: просроченный вишлист активным не считается (F9 R-6).
 async function reserve(db: Db, scope: ReserverScope, wishId: string): Promise<ReserveResult> {
   return db.transaction(async (tx) => {
     await applyLockLimits(tx);
@@ -325,7 +362,13 @@ async function reserve(db: Db, scope: ReserverScope, wishId: string): Promise<Re
       })
       .from(wish)
       .innerJoin(profile, and(eq(profile.id, scope.profileId), eq(profile.familyId, wish.familyId)))
-      .where(and(eq(wish.id, wishId), isNull(wish.deletedAt), visibleToReserver(tx, scope)))
+      .where(
+        and(
+          eq(wish.id, wishId),
+          isNull(wish.deletedAt),
+          visibleToReserver(tx, scope, isActiveOn(currentDay())),
+        ),
+      )
       .for('key share', { of: [wish, profile] });
     await restoreStatementTimeout(tx);
     if (!locked) return 'not_found';
@@ -344,11 +387,13 @@ async function reserve(db: Db, scope: ReserverScope, wishId: string): Promise<Re
     if (inserted.length > 0) return 'reserved';
 
     const [existing] = await tx
-      .select({ reserverProfileId: reservation.reserverProfileId })
+      .select({ reserverProfileId: reservation.reserverProfileId, status: reservation.status })
       .from(reservation)
       .where(and(eq(reservation.wishId, wishId), eq(reservation.familyId, scope.familyId)));
 
-    return existing?.reserverProfileId === scope.profileId ? 'reserved' : 'taken';
+    return existing?.reserverProfileId === scope.profileId && existing.status === 'active'
+      ? 'reserved'
+      : 'taken';
   });
 }
 
@@ -372,13 +417,15 @@ async function listTakenForGuest(db: Db, scope: GuestWishlistScope): Promise<str
   return rows.flatMap(({ wishId }) => (wishId === null ? [] : [wishId]));
 }
 
-// Ссылка гостя действует на момент запроса данных (S-6, I-1).
+// Ссылка гостя действует на момент запроса данных (S-6, I-1). Запрос соединён с `wishlist`: ссылка
+// архивного вишлиста не действует, даже если не отозвана (F9 R-13, S-4).
 function activeLink(scope: GuestWishlistScope) {
   return and(
     eq(shareLink.id, scope.shareLinkId),
     eq(shareLink.wishlistId, scope.wishlistId),
     eq(shareLink.familyId, scope.familyId),
     isNull(shareLink.revokedAt),
+    eq(wishlist.status, 'active'),
   );
 }
 
@@ -427,6 +474,7 @@ async function reserveAsGuest(
           eq(wish.familyId, scope.familyId),
           isNull(wish.deletedAt),
           activeLink(scope),
+          isActiveOn(currentDay()),
         ),
       )
       .for('key share', { of: wish });
@@ -449,11 +497,13 @@ async function reserveAsGuest(
     if (inserted.length > 0) return 'reserved';
 
     const [existing] = await tx
-      .select({ guestTokenHash: reservation.guestTokenHash })
+      .select({ guestTokenHash: reservation.guestTokenHash, status: reservation.status })
       .from(reservation)
       .where(and(eq(reservation.wishId, wishId), eq(reservation.familyId, scope.familyId)));
 
-    return existing?.guestTokenHash === guestTokenHash ? 'reserved' : 'taken';
+    return existing?.guestTokenHash === guestTokenHash && existing.status === 'active'
+      ? 'reserved'
+      : 'taken';
   });
 }
 
@@ -529,7 +579,7 @@ async function listOwn(
 }
 
 // G-4 (R-7, R-11; FR-033): одна бронь субъекта. Желание видно, пока ссылка, по которой гость
-// бронировал, активна и желание входит в её вишлист (FR-042). Бронь стёрта после
+// бронировал, активна, её вишлист не в архиве и желание в него входит (FR-042; F9 R-13). Бронь стёрта после
 // resolveReservationGuest — null (404).
 async function findForGuest(db: Db, guest: ReservationGuest): Promise<ReservationView | null> {
   const visible = exists(
@@ -549,6 +599,7 @@ async function findForGuest(db: Db, guest: ReservationGuest): Promise<Reservatio
           eq(shareLink.id, reservation.shareLinkId),
           eq(shareLink.familyId, guest.familyId),
           isNull(shareLink.revokedAt),
+          eq(wishlist.status, 'active'),
           eq(wishlistItem.wishId, wish.id),
           eq(wishlist.ownerProfileId, wish.ownerProfileId),
         ),
@@ -621,6 +672,104 @@ function cancel(db: Db, scope: CancelScope, reservationId: string): Promise<bool
 // resolveReservationGuest — false (404).
 function cancelForGuest(db: Db, guest: ReservationGuest): Promise<boolean> {
   return deleteReservation(db, guest.familyId, guest.reservationId);
+}
+
+// Вишлист внешнего запроса виден дарящему строки `reservation` (F9 R-7): открыт участнику, принадлежит
+// ребёнку под его управлением или открыт ссылкой гостя, в том числе отозванной. `openedBefore` — срок
+// открытия; управляющему не проверяется: момент получения управления не хранится (В-2).
+function visibleToGiver(tx: Tx, familyId: string, openedBefore?: Date) {
+  return or(
+    sharedWith(tx, familyId, reservation.reserverProfileId, openedBefore),
+    managedBy(tx, familyId, reservation.reserverProfileId),
+    exists(
+      tx
+        .select({ id: shareLink.id })
+        .from(shareLink)
+        .where(
+          and(
+            eq(shareLink.id, reservation.shareLinkId),
+            eq(shareLink.wishlistId, wishlist.id),
+            eq(shareLink.familyId, familyId),
+            openedBefore && lt(shareLink.createdAt, openedBefore),
+          ),
+        ),
+    ),
+  );
+}
+
+// Активные вишлисты семьи с живым желанием строки `reservation`, для которых верно `condition`.
+function listsWithWish(tx: Tx, familyId: string, condition: SQL | undefined) {
+  return tx
+    .select({ id: wishlist.id })
+    .from(wishlist)
+    .innerJoin(
+      wishlistItem,
+      and(eq(wishlistItem.wishlistId, wishlist.id), eq(wishlistItem.familyId, wishlist.familyId)),
+    )
+    .innerJoin(
+      wish,
+      and(
+        eq(wish.id, wishlistItem.wishId),
+        eq(wish.familyId, wishlistItem.familyId),
+        eq(wish.ownerProfileId, wishlist.ownerProfileId),
+        isNull(wish.deletedAt),
+      ),
+    )
+    .where(
+      and(
+        eq(wishlist.familyId, familyId),
+        eq(wishlist.status, 'active'),
+        eq(wishlistItem.wishId, reservation.wishId),
+        condition,
+      ),
+    );
+}
+
+// Перевод броней в «подарено» в день архива `day` (specs/011-gift-history/research.md, R-7; FR-012…FR-015).
+// Вызывает только переход modules/archive: под меткой броней и блокировкой владельцев, пока вишлисты дня
+// `wishlistIds` ещё активны. Бронь переводится, если:
+// - её желание — в вишлисте дня, видимом дарящему; добавлено и открыто не позже чем за 7 дней;
+// - нет видимого дарящему вишлиста с этим желанием и более поздним днём: он удерживает бронь, даже если
+//   сам её не переведёт.
+export async function giftOnArchive(
+  tx: Tx,
+  familyId: string,
+  day: string,
+  wishlistIds: readonly string[],
+): Promise<void> {
+  const { addedOn, openedBefore } = giftTerm(day);
+
+  await tx
+    .update(reservation)
+    .set({ status: 'gifted' })
+    .where(
+      and(
+        eq(reservation.familyId, familyId),
+        eq(reservation.status, 'active'),
+        exists(
+          listsWithWish(
+            tx,
+            familyId,
+            and(
+              inArray(wishlist.id, [...wishlistIds]),
+              lte(wishlistItem.addedOn, addedOn),
+              visibleToGiver(tx, familyId, openedBefore),
+            ),
+          ),
+        ),
+        notExists(
+          listsWithWish(
+            tx,
+            familyId,
+            and(
+              isNotNull(wishlist.eventId),
+              gt(wishlist.archiveOn, day),
+              visibleToGiver(tx, familyId),
+            ),
+          ),
+        ),
+      ),
+    );
 }
 
 export interface ReservationRepository {

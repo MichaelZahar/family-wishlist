@@ -5,6 +5,7 @@ import type * as Policy from '../../authz/policy.js';
 import * as policy from '../../authz/policy.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
+import { isArchiveCheck } from '../../test/archive.js';
 import type { InjectOptions } from 'fastify';
 import {
   addMember,
@@ -93,6 +94,11 @@ describe('F15 T014, T047 C19, R-6: RM-1, RM-2 — отказ assertCan → 403 F
     return { response, statements };
   }
 
+  // Запросы к таблицам напоминаний, без проверки перехода в архив (F9 R-3): её шлёт хук сессии.
+  function reminderQueries(statements: readonly string[]): string[] {
+    return statements.filter((text) => REMINDER_TABLES.test(text) && !isArchiveCheck(text));
+  }
+
   function getReminders(cookie: string) {
     return capture({ method: 'GET', url: URL, headers: { cookie } });
   }
@@ -138,7 +144,7 @@ describe('F15 T014, T047 C19, R-6: RM-1, RM-2 — отказ assertCan → 403 F
     expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'reminder.view');
     // Сессия прочитана — перехват SQL работает.
     expect(statements.length).toBeGreaterThan(0);
-    expect(statements.filter((text) => REMINDER_TABLES.test(text))).toEqual([]);
+    expect(reminderQueries(statements)).toEqual([]);
     expect(await dbSnapshot(ctx.db)).toEqual(before);
   });
 
@@ -173,7 +179,7 @@ describe('F15 T014, T047 C19, R-6: RM-1, RM-2 — отказ assertCan → 403 F
       expect(response.json<unknown>()).toEqual(FORBIDDEN_BODY);
       expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'reminder.hide');
       expect(statements.length).toBeGreaterThan(0);
-      expect(statements.filter((text) => REMINDER_TABLES.test(text))).toEqual([]);
+      expect(reminderQueries(statements)).toEqual([]);
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     },
   );

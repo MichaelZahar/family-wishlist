@@ -209,6 +209,17 @@ function typeOf(value: unknown): string {
   return value instanceof Error ? value.name : typeof value;
 }
 
+// Запись необработанной ошибки в журнал и отправка (N-OBS-02): ответ 5xx и сбой перехода в архив на
+// роуте, который отвечает без него (specs/011-gift-history/research.md, R-3).
+export function reportUnhandled(
+  error: unknown,
+  log: FastifyBaseLogger,
+  reportError: ReportError | undefined,
+): void {
+  log.error({ err: describeForLog(error) }, 'необработанная ошибка');
+  report(error, log, reportError);
+}
+
 // Единственное место, где ошибка превращается в ответ: конверт контракта и запись в лог.
 // Принимает только то, что есть и у запроса роута, и у запроса, собранного маршрутизатором
 // до выбора роута (`frameworkErrors`).
@@ -243,8 +254,7 @@ function sendError(
       .send(envelope('VALIDATION_ERROR', 'VALIDATION_ERROR', []));
   }
 
-  log.error({ err: describeForLog(error) }, 'необработанная ошибка');
-  report(error, log, reportError);
+  reportUnhandled(error, log, reportError);
 
   return reply.code(ERROR_STATUS.INTERNAL_ERROR).send(envelope('INTERNAL_ERROR', 'INTERNAL_ERROR'));
 }

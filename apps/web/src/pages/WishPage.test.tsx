@@ -734,3 +734,35 @@ describe('F8 T033 WishPage: выбранный профиль', () => {
     expectNoProfileLabel(text('ru', 'profiles.label'));
   });
 });
+
+// F9 T030 · «Подарено» на странице желания (specs/011-gift-history/spec.md US2.1, US3.3, FR-016;
+// contracts/api.md, «Страницы web»). Реализует T032. Данные вымышленные (C14).
+describe('F9 T030 WishPage: «Подарено»', () => {
+  it.each(['ru', 'en'] as const)(
+    'F9 T030 US2.1, US3.3, FR-016: «Подарено» текстом, без имени; подтверждение удаления прежнее; у неподаренного отметки нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const gifted = text(language, 'history.gifted');
+      const { unmount } = renderWish(CONCRETE_ID, () =>
+        jsonResponse(200, { ...CONCRETE, gifted: true }),
+      );
+      await findWishTitle(CONCRETE.title);
+
+      expect(screen.getAllByText(gifted)).toHaveLength(1);
+      expect(screen.getByText(gifted).closest('a, button')).toBeNull();
+      for (const key of ['history.giftedBy', 'history.giftedByYou']) {
+        expect(document.body.textContent, key).not.toContain(text(language, key));
+      }
+      fireEvent.click(await findButton(text(language, 'wishes.view.delete')));
+      const dialog = await findDialog(text(language, 'wishes.delete.confirmTitle'));
+      expect(
+        Array.from(dialog.querySelectorAll('p')).map((paragraph) => paragraph.textContent),
+      ).toEqual([text(language, 'wishes.delete.confirmText')]);
+      unmount();
+
+      renderWish(CONCRETE_ID, () => jsonResponse(200, CONCRETE));
+      await findWishTitle(CONCRETE.title);
+      expect(document.body.textContent).not.toContain(gifted);
+    },
+  );
+});

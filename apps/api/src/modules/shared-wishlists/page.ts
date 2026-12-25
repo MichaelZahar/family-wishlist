@@ -74,6 +74,8 @@ function guestAccess(db: Db, scope: GuestWishlistScope): Access {
       and(
         eq(wishlist.id, scope.wishlistId),
         eq(wishlist.familyId, scope.familyId),
+        // Второй рубеж: ссылка архивного вишлиста не действует (F9 R-13, S-4).
+        eq(wishlist.status, 'active'),
         exists(
           db
             .select({ id: shareLink.id })

@@ -18,6 +18,7 @@ import {
   makeUpdatedEntry,
 } from './test/feed';
 import { allRequests, deferredResponse, requestsTo, text } from './test/page';
+import { ARCHIVE_PATH, ARCHIVE_ROUTE, archiveResponse } from './test/archive';
 import { LocationProbe } from './test/location';
 import {
   CHILD,
@@ -1340,6 +1341,54 @@ describe('F6 T076 маршрут /s/reservation', () => {
 
       expect(requestsTo(fetchMock, 'GET', GUEST_RESERVATION_PATH)).toEqual([]);
       expect(currentPath()).toBe('/login');
+    },
+  );
+});
+
+// F9 T029 · маршруты архива владельца (specs/011-gift-history/contracts/api.md, «Страницы web»;
+// spec.md FR-026): `archive` — не `:wishlistId`. Реализует T031. Данные вымышленные (C14).
+describe('F9 T029 маршруты /wishlists/archive', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    ['/wishlists/archive', null],
+    [`/profiles/${CHILD.id}/wishlists/archive`, CHILD.id],
+  ] as const)(
+    'F9 T029 FR-026, FR-043 F4: %s открывает архив, L-17 выбранного профиля; без сессии — /login без запросов L-',
+    async (route, profileId) => {
+      const opened = renderRoutes({
+        route,
+        me: MANAGER,
+        handlers: {
+          [CHILDREN_ROUTE]: childrenHandler(CHILD),
+          [ARCHIVE_ROUTE]: () => archiveResponse([]),
+        },
+      });
+
+      expect(
+        await screen.findByRole('heading', {
+          level: 1,
+          name: translation('ru', 'history.archive.title') ?? '',
+        }),
+      ).toBeDefined();
+      await screen.findByText(text('ru', 'history.archive.empty'));
+      expect(
+        allRequests(opened.fetchMock)
+          .map((request) => request.url.pathname)
+          .filter((path) => path.startsWith('/api/wishlists')),
+      ).toEqual([ARCHIVE_PATH]);
+      expectProfileHeader(opened.fetchMock, profileId);
+      opened.unmount();
+
+      const { fetchMock } = renderRoutes({ route, me: null });
+      await expectPage('login.title');
+      expect(
+        allRequests(fetchMock).filter((request) =>
+          request.url.pathname.startsWith('/api/wishlists'),
+        ),
+      ).toEqual([]);
     },
   );
 });

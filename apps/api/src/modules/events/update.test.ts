@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { event } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
+import { listRow, LONG_AGO, setDay } from '../../test/archive.js';
 import {
   addMember,
   createEvent,
@@ -191,6 +192,135 @@ describe('F4 T060 EV-4 PUT /api/events/:eventId', () => {
         familyId: a.family.id,
         profileId: a.admin.profileId,
       });
+    });
+  });
+
+  // F9 T020. Источник: specs/011-gift-history/tasks.md T020; spec.md FR-003, FR-006, FR-009; US1.4,
+  // US1.5, US1.8; data-model.md, «Кто меняет начало отсчёта»; contracts/api.md, EV-4; AC-3, AC-9.
+  describe('F9 T020: начало отсчёта вишлистов события (FR-003)', () => {
+    const TODAY = '2027-03-01';
+    const BEFORE = { type: 'custom', title: 'Прежнее', date: '1990-03-15', yearly: true } as const;
+
+    async function setup(event: Partial<typeof BEFORE | { date: string; yearly: boolean }> = {}) {
+      setDay(TODAY);
+      const { owner, cookie } = await actor();
+      const own = await createEvent(ctx, { ...owner, ...BEFORE, ...event });
+      const list = (countFrom: string) =>
+        createWishlist(ctx, { ...owner, eventId: own.id, countFrom });
+
+      return { owner, cookie, own, lists: [await list('2027-01-10'), await list('2027-02-20')] };
+    }
+
+    it.each([
+      ['US1.4, AC-3: другая дата, ежегодное', { ...BEFORE, date: '2020-02-10' }, '2028-02-17'],
+      [
+        'US1.4, D-48: другая дата, разовое',
+        { ...BEFORE, date: '2027-05-10', yearly: false },
+        '2027-05-17',
+      ],
+      ['тот же день, другой год рождения', { ...BEFORE, date: '1991-03-15' }, '2027-03-22'],
+    ])(
+      'F9 T020 FR-003, %s — отсчёт заново у всех активных вишлистов события; archivesOn в L-3',
+      async (_case, payload, archivesOn) => {
+        const { cookie, own, lists } = await setup();
+
+        expectUpdated(await putEvent(own.id, payload, { cookie }));
+
+        for (const before of lists) {
+          expect(await listRow(ctx, before.id)).toEqual({
+            ...before,
+            countFrom: TODAY,
+            archiveOn: archivesOn,
+          });
+          const response = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/wishlists/${before.id}`,
+            headers: { cookie },
+          });
+          expect(response.json<Wishlist>()).toMatchObject({ archivesOn, archive: null });
+        }
+      },
+    );
+
+    it('F9 T020 FR-003: смена только «ежегодно» — отсчёт заново', async () => {
+      const { cookie, own, lists } = await setup({ date: '2027-02-25', yearly: false });
+
+      expectUpdated(
+        await putEvent(own.id, { ...BEFORE, date: '2027-02-25', yearly: true }, { cookie }),
+      );
+
+      for (const { id } of lists) {
+        expect(await listRow(ctx, id)).toMatchObject({
+          countFrom: TODAY,
+          archiveOn: '2028-03-03',
+          status: 'active',
+        });
+      }
+    });
+
+    it.each([
+      ['без изменений', {}],
+      ['только название', { title: 'Новое' }],
+      ['только тип', { type: 'anniversary' }],
+    ])(
+      'F9 T020 US1.5, FR-003: EV-4 %s — count_from и день архива вишлистов прежние',
+      async (_case, changes) => {
+        // Наступление позади, архив впереди: новый отсчёт дал бы 2028 год.
+        const { cookie, own, lists } = await setup({ date: '1990-02-25' });
+
+        expectUpdated(
+          await putEvent(own.id, { ...BEFORE, date: '1990-02-25', ...changes }, { cookie }),
+        );
+
+        expect(lists.map(({ archiveOn }) => archiveOn)).toEqual(['2027-03-04', '2027-03-04']);
+        for (const before of lists) expect(await listRow(ctx, before.id)).toEqual(before);
+      },
+    );
+
+    it('F9 T020 FR-003: вишлисты другого события, без события и другого профиля не меняются', async () => {
+      const { a } = await createTwoFamilies(ctx);
+      setDay(TODAY);
+      const owner = { family: a.family, profileId: a.admin.profileId };
+      const other = { family: a.family, profileId: a.member.profileId };
+      const own = await createEvent(ctx, { ...owner, ...BEFORE });
+      const kept = [
+        await createWishlist(ctx, {
+          ...owner,
+          eventId: (await createEvent(ctx, { ...owner, ...BEFORE })).id,
+          countFrom: LONG_AGO,
+        }),
+        await createWishlist(ctx, { ...owner, countFrom: LONG_AGO }),
+        await createWishlist(ctx, {
+          ...other,
+          eventId: (await createEvent(ctx, { ...other, ...BEFORE })).id,
+          countFrom: LONG_AGO,
+        }),
+      ];
+
+      expectUpdated(
+        await putEvent(
+          own.id,
+          { ...BEFORE, date: '2020-02-10' },
+          { cookie: await sessionCookie(ctx, a.admin) },
+        ),
+      );
+
+      for (const before of kept) expect(await listRow(ctx, before.id)).toEqual(before);
+    });
+
+    it('F9 T020 US1.8, FR-009, D-44: архивный вишлист события — EV-4 меняет дату и название, строка архива прежняя; активный того же события — отсчёт заново', async () => {
+      const { owner, cookie, own, lists } = await setup();
+      const archived = await createWishlist(ctx, {
+        ...owner,
+        archived: { eventTitle: 'Прежнее', eventDate: '2026-03-15' },
+      });
+
+      expectUpdated(
+        await putEvent(own.id, { ...BEFORE, title: 'Новое', date: '2020-02-10' }, { cookie }),
+      );
+
+      expect(await listRow(ctx, archived.id)).toEqual(archived);
+      expect(await listRow(ctx, lists[0]!.id)).toMatchObject({ archiveOn: '2028-02-17' });
     });
   });
 

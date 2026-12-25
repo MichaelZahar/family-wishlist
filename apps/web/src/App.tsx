@@ -28,6 +28,7 @@ import { SharedWishlistPage } from './pages/SharedWishlistPage';
 import { WishCreatePage } from './pages/WishCreatePage';
 import { WishEditPage } from './pages/WishEditPage';
 import { WishlistAddPage } from './pages/WishlistAddPage';
+import { WishlistArchivePage } from './pages/WishlistArchivePage';
 import { WishlistCreatePage } from './pages/WishlistCreatePage';
 import { WishlistEditPage } from './pages/WishlistEditPage';
 import { WishlistPage } from './pages/WishlistPage';
@@ -53,6 +54,7 @@ const profileRoutes = (
     <Route path="wishes/:wishId/edit" element={<WishEditPage />} />
     <Route path="wishlists" element={<WishlistsPage />} />
     <Route path="wishlists/new" element={<WishlistCreatePage />} />
+    <Route path="wishlists/archive" element={<WishlistArchivePage />} />
     <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
     <Route path="wishlists/:wishlistId/add" element={<WishlistAddPage />} />
     <Route path="wishlists/:wishlistId/edit" element={<WishlistEditPage />} />

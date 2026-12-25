@@ -19,6 +19,7 @@ import {
   revokeLink,
   sha256Hex,
 } from '../../test/guest-reservation-requests.js';
+import { createArchive } from '../archive/settle.js';
 import { resolveReservationGuest } from './reservation-guest.js';
 
 // F6 T047, `resolveReservationGuest(db, authorization)` — субъект «гость по токену брони». Источник:
@@ -112,8 +113,12 @@ describe('F6 T047 R-7: resolveReservationGuest', () => {
     async (_title, header) => {
       const { guest } = await setup();
 
-      await expect(resolveReservationGuest(NO_DB, header(guest.token))).resolves.toBeNull();
-      expect(await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`)).not.toBeNull();
+      await expect(
+        resolveReservationGuest(NO_DB, createArchive(NO_DB), header(guest.token)),
+      ).resolves.toBeNull();
+      expect(
+        await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${guest.token}`),
+      ).not.toBeNull();
     },
   );
 
@@ -122,7 +127,9 @@ describe('F6 T047 R-7: resolveReservationGuest', () => {
     const b = await setup();
 
     for (const { guest, family } of [a, b]) {
-      expect(await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`)).toEqual({
+      expect(
+        await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${guest.token}`),
+      ).toEqual({
         kind: 'reservationGuest',
         reservationId: guest.reservation.id,
         familyId: family.id,
@@ -135,7 +142,9 @@ describe('F6 T047 R-7: resolveReservationGuest', () => {
     async (scheme) => {
       const { guest } = await setup();
 
-      expect(await resolveReservationGuest(ctx.db, `${scheme} ${guest.token}`)).toMatchObject({
+      expect(
+        await resolveReservationGuest(ctx.db, createArchive(ctx.db), `${scheme} ${guest.token}`),
+      ).toMatchObject({
         reservationId: guest.reservation.id,
       });
     },
@@ -154,34 +163,49 @@ describe('F6 T047 R-7: resolveReservationGuest', () => {
       ['токен ссылки', link.token],
       ['начало хеша', sha256Hex(guest.token).slice(0, 43)],
     ] as const) {
-      expect(await resolveReservationGuest(ctx.db, `Bearer ${token}`), title).toBeNull();
+      expect(
+        await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${token}`),
+        title,
+      ).toBeNull();
     }
-    expect(await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`)).not.toBeNull();
+    expect(
+      await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${guest.token}`),
+    ).not.toBeNull();
   });
 
   it('F6 T047 FR-032, R-7: ссылка вишлиста отозвана → субъект прежний: токен брони от ссылки не зависит', async () => {
     const { guest, link } = await setup();
-    const before = await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`);
+    const before = await resolveReservationGuest(
+      ctx.db,
+      createArchive(ctx.db),
+      `Bearer ${guest.token}`,
+    );
     await revokeLink(ctx, link);
 
     expect(before).not.toBeNull();
-    expect(await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`)).toEqual(before);
+    expect(
+      await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${guest.token}`),
+    ).toEqual(before);
   });
 
   it('F6 T047 FR-034, FR-037, D-43, I-5: бронь стёрта после первого вызова → второй даёт null', async () => {
     const { guest } = await setup();
-    expect(await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`)).not.toBeNull();
+    expect(
+      await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${guest.token}`),
+    ).not.toBeNull();
 
     await ctx.db.delete(reservation).where(eq(reservation.id, guest.reservation.id));
 
-    expect(await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`)).toBeNull();
+    expect(
+      await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${guest.token}`),
+    ).toBeNull();
   });
 
   it('F6 T047 D-08, N-SEC-05: в запросе к БД — SHA-256 токена, самого токена нет', async () => {
     const { guest } = await setup();
     const query = vi.spyOn(ctx.db.$client, 'query');
 
-    await resolveReservationGuest(ctx.db, `Bearer ${guest.token}`);
+    await resolveReservationGuest(ctx.db, createArchive(ctx.db), `Bearer ${guest.token}`);
 
     const sent = JSON.stringify(query.mock.calls);
     expect(sent.includes(sha256Hex(guest.token)), 'хеш в параметрах').toBe(true);

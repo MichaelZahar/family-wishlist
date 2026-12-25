@@ -792,3 +792,28 @@ describe('F6 T028 WishReservation в SharedWishRow', () => {
     },
   );
 });
+
+// F9 T030 · предупреждение у «Забронировать» (specs/011-gift-history/spec.md US2.8, FR-021;
+// contracts/api.md, «Ключи i18n»; research.md, R-14). Реализует T032.
+describe('F9 T030 WishReservation: history.ownerNotice', () => {
+  it.each(LANGUAGES)(
+    'F9 T030 US2.8, FR-021, FR-047: свободно — предупреждение рядом с «Забронировать» до нажатия, текстом, один раз; занято — нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const notice = text(language, 'history.ownerNotice');
+      const { fetchMock, unmount } = renderRow([FREE]);
+      await findRowButton('reserveLabel', language);
+
+      const notices = within(row()).getAllByText(notice);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.closest('a, button, [role="status"], [role="alert"]')).toBeNull();
+      expect(rowButtons()).toEqual([label('reserveLabel', language)]);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      unmount();
+
+      renderRow([TAKEN]);
+      await within(row()).findByText(text(language, 'reservations.taken'));
+      expect(screen.queryByText(notice)).toBeNull();
+    },
+  );
+});

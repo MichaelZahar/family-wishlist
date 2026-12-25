@@ -24,7 +24,15 @@ type LinkConfirm = 'reissue' | 'revoke';
 // сбрасывается сразу после ответа и в кэше не остаётся (S-11). `429` L-14 — `errors.rateLimited`
 // (✅ S-8); состояние ссылки не меняется. F8 FR-043, RK-4: на вишлисте выбранного ребёнка с активной
 // ссылкой — подсказка `childKeptHint` сразу после статуса: ссылка переживает смену управляющего.
-function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active: boolean }) {
+// Ошибку L-14, L-15 хранит и показывает `WishlistAccess`: после `WISHLIST_ARCHIVED` блок ссылки
+// исчезает, сообщение остаётся (F9, R-14).
+interface WishlistLinkBlockProps {
+  wishlistId: string;
+  active: boolean;
+  onError: (error: ErrorMessageKey | null) => void;
+}
+
+function WishlistLinkBlock({ wishlistId, active, onError }: WishlistLinkBlockProps) {
   const { t } = useTranslation();
   const { profileId: selectedProfileId } = useSelectedProfile();
   const childSelected = selectedProfileId !== undefined;
@@ -32,7 +40,6 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
   const revoke = useRevokeLink(wishlistId);
   const [url, setUrl] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<LinkConfirm | null>(null);
-  const [error, setError] = useState<ErrorMessageKey | null>(null);
   // Защита от повторного запроса до перерисовки кнопки.
   const inFlight = useRef(false);
   const issueButton = useRef<HTMLButtonElement>(null);
@@ -43,12 +50,12 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
   async function handleIssue() {
     if (inFlight.current) return;
     inFlight.current = true;
-    setError(null);
+    onError(null);
     try {
       const created = await issue.mutateAsync();
       setUrl(created.url);
     } catch (cause) {
-      setError(errorMessageKey(cause));
+      onError(errorMessageKey(cause));
     } finally {
       // Ответ с токеном уходит из кэша мутаций; ссылка остаётся только в состоянии блока.
       resetIssue();
@@ -60,12 +67,12 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
   async function handleRevoke() {
     if (inFlight.current) return;
     inFlight.current = true;
-    setError(null);
+    onError(null);
     try {
       await revoke.mutateAsync();
       setUrl(null);
     } catch (cause) {
-      setError(errorMessageKey(cause));
+      onError(errorMessageKey(cause));
     } finally {
       inFlight.current = false;
       setConfirm(null);
@@ -85,7 +92,7 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
               type="button"
               disabled={busy}
               onClick={() => {
-                setError(null);
+                onError(null);
                 setConfirm('reissue');
               }}
             >
@@ -95,7 +102,7 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
               type="button"
               disabled={busy}
               onClick={() => {
-                setError(null);
+                onError(null);
                 setConfirm('revoke');
               }}
             >
@@ -137,11 +144,6 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
             (reissueButton.current ?? issueButton.current)?.focus();
           }}
         />
-      )}
-      {error && (
-        <p role="alert" className="form-error">
-          {t(error)}
-        </p>
       )}
       {confirm === 'reissue' && (
         <ConfirmDialog
@@ -186,7 +188,14 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
 // web»; research.md, R-8, R-9, R-17; FR-001, FR-002, FR-006, FR-016…FR-021). «Отозвать доступ»
 // (L-13) — без подтверждения (FR-006, Clarifications). Кандидаты — взрослые семьи без владельца и текущих получателей. Имена — в `<bdi>`:
 // строки до F5 могут содержать U+202E (S-10).
-export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
+// F9 (specs/011-gift-history/contracts/api.md, «Страницы web»; FR-028, FR-029): `archived` — только
+// получатели и отзыв доступа; открытия участникам и ссылки нет.
+interface WishlistAccessProps {
+  wishlistId: string;
+  archived?: boolean | undefined;
+}
+
+export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessProps) {
   const { t } = useTranslation();
   const headingId = useId();
   const choiceIdPrefix = useId();
@@ -199,6 +208,7 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
   const recipientsHeading = useRef<HTMLHeadingElement>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<ErrorMessageKey | null>(null);
+  const [linkError, setLinkError] = useState<ErrorMessageKey | null>(null);
   // Защита от повторного запроса до перерисовки кнопки.
   const inFlight = useRef(false);
 
@@ -295,54 +305,60 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
           })}
         </ul>
       )}
-      <h3>{t('wishlists.access.candidates')}</h3>
-      {members.status === 'error' && (
-        <p role="alert" className="form-error">
-          {t(errorMessageKey(members.error))}
-        </p>
-      )}
-      {me.status === 'error' && members.status !== 'error' && (
-        <p role="alert" className="form-error">
-          {t(errorMessageKey(me.error))}
-        </p>
-      )}
-      {candidatesReady && candidates.length === 0 && <p>{t('wishlists.access.noCandidates')}</p>}
-      {candidatesReady && candidates.length > 0 && (
+      {!archived && (
         <>
-          <ul className="item-list">
-            {candidates.map((member) => {
-              const id = `${choiceIdPrefix}-${member.profileId}`;
-              return (
-                <li key={member.profileId} className="item-row">
-                  <div className="choice">
-                    <input
-                      id={id}
-                      type="checkbox"
-                      checked={selected.has(member.profileId)}
-                      disabled={busy}
-                      onChange={(event) => {
-                        toggle(member.profileId, event.target.checked);
-                      }}
-                    />
-                    <label htmlFor={id}>
-                      <bdi>{member.displayName}</bdi>
-                    </label>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="form-footer">
-            <button
-              type="button"
-              disabled={busy || chosen.length === 0}
-              onClick={() => {
-                void handleOpen();
-              }}
-            >
-              {t('wishlists.access.open')}
-            </button>
-          </p>
+          <h3>{t('wishlists.access.candidates')}</h3>
+          {members.status === 'error' && (
+            <p role="alert" className="form-error">
+              {t(errorMessageKey(members.error))}
+            </p>
+          )}
+          {me.status === 'error' && members.status !== 'error' && (
+            <p role="alert" className="form-error">
+              {t(errorMessageKey(me.error))}
+            </p>
+          )}
+          {candidatesReady && candidates.length === 0 && (
+            <p>{t('wishlists.access.noCandidates')}</p>
+          )}
+          {candidatesReady && candidates.length > 0 && (
+            <>
+              <ul className="item-list">
+                {candidates.map((member) => {
+                  const id = `${choiceIdPrefix}-${member.profileId}`;
+                  return (
+                    <li key={member.profileId} className="item-row">
+                      <div className="choice">
+                        <input
+                          id={id}
+                          type="checkbox"
+                          checked={selected.has(member.profileId)}
+                          disabled={busy}
+                          onChange={(event) => {
+                            toggle(member.profileId, event.target.checked);
+                          }}
+                        />
+                        <label htmlFor={id}>
+                          <bdi>{member.displayName}</bdi>
+                        </label>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="form-footer">
+                <button
+                  type="button"
+                  disabled={busy || chosen.length === 0}
+                  onClick={() => {
+                    void handleOpen();
+                  }}
+                >
+                  {t('wishlists.access.open')}
+                </button>
+              </p>
+            </>
+          )}
         </>
       )}
       {error && (
@@ -350,8 +366,17 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
           {t(error)}
         </p>
       )}
-      {access.status === 'success' && (
-        <WishlistLinkBlock wishlistId={wishlistId} active={access.data.link.active} />
+      {!archived && access.status === 'success' && (
+        <WishlistLinkBlock
+          wishlistId={wishlistId}
+          active={access.data.link.active}
+          onError={setLinkError}
+        />
+      )}
+      {linkError && (
+        <p role="alert" className="form-error">
+          {t(linkError)}
+        </p>
       )}
     </section>
   );

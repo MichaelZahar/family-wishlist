@@ -10,6 +10,8 @@ import { registerAuthHandler } from './auth/handler.js';
 import { registerSession } from './auth/session.js';
 import type { Config } from './config.js';
 import type { Db } from './db/client.js';
+import { registerArchive } from './modules/archive/hook.js';
+import { createArchive } from './modules/archive/settle.js';
 import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
 import { eventRoutes } from './modules/events/routes.js';
@@ -110,7 +112,7 @@ export async function buildApp(
 
   const { webDistDir } = config;
 
-  // Порядок: заголовки безопасности → конверт ошибок → Origin → актор → лимиты → роуты → статика.
+  // Порядок: заголовки безопасности → конверт ошибок → Origin → актор → переход в архив → лимиты → роуты → статика.
   await registerSecurityHeaders(base, helmetOptions);
   registerErrorHandling(base, {
     reportError,
@@ -119,6 +121,8 @@ export async function buildApp(
   registerNoStore(base);
   registerOriginCheck(base, { appUrl: config.appUrl });
   registerSession(base, { auth, db });
+  const archive = createArchive(db);
+  registerArchive(base, { archive, reportError });
   await registerRateLimit(base, { clientIpHeader: config.clientIpHeader });
   registerAuthHandler(base, { auth });
 
@@ -148,7 +152,7 @@ export async function buildApp(
   app.register(wishlistRoutes, { db, changeQueue, feedLimits, feedMaintenance });
   app.register(eventRoutes, { db });
   app.register(wishlistAccessRoutes, { db, config, changeQueue, feedLimits });
-  app.register(publicRoutes, { db });
+  app.register(publicRoutes, { db, archive });
   app.register(sharedWishlistRoutes, { db });
   app.register(reminderRoutes, { db });
   app.register(feedRoutes, { db, feedMaintenance });

@@ -18,12 +18,12 @@ import { dbSnapshot } from './isolation.js';
 // F8 T011. Источник: specs/007-child-profiles/research.md, R-12, «Ревью безопасности плана» S-2, S-3;
 // contracts/api.md, «Выбранный профиль», «Изоляция»; spec.md FR-032, FR-033; бриф AC-16.
 // Помощник тестов изоляции выбранного профиля: заголовок `X-Profile-Id` вне области актора — `404`,
-// БД без изменений. Заголовок не виден `modules/route-coverage.test.ts`, поэтому у 26 роутов
+// БД без изменений. Заголовок не виден `modules/route-coverage.test.ts`, поэтому у 27 роутов
 // выбранного профиля свой перечень и свой тест покрытия (`modules/selected-profile-coverage.test.ts`).
 
 export type ProfileScopedCoverage = { route: string; test: string };
 
-// Роуты выбранного профиля (contracts/api.md, «Выбранный профиль»): W-1…W-5, L-1…L-16, EV-1…EV-5.
+// Роуты выбранного профиля (contracts/api.md, «Выбранный профиль»): W-1…W-5, L-1…L-17, EV-1…EV-5.
 //   route — «МЕТОД путь» так, как роут зарегистрирован;
 //   test  — файл записи, путь от `apps/api/src`: вызывает `expectProfileIsolated` с ключом каждого
 //           своего роута и `assertProfileIsolationCoverage` в `afterAll`.
@@ -65,6 +65,8 @@ export const PROFILE_SCOPED_ROUTES = [
     route: 'GET /api/wishes/:wishId/wishlists',
     test: 'modules/wishlists/selected-profile.test.ts',
   },
+  // F9 L-17 · specs/011-gift-history/tasks.md T021.
+  { route: 'GET /api/wishlists/archive', test: 'modules/wishlists/selected-profile.test.ts' },
   // F4 EV-1…EV-5 · tasks.md T014, T018.
   { route: 'GET /api/events', test: 'modules/events/selected-profile.test.ts' },
   { route: 'POST /api/events', test: 'modules/events/selected-profile.test.ts' },

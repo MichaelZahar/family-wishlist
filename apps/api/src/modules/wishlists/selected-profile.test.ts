@@ -167,6 +167,27 @@ describe('F8 T013 L-1…L-10: вишлисты выбранного профил
       expect(await managerState(fixture)).toEqual(before);
     });
 
+    it('F9 T021 FR-026, FR-044: L-17 → только архив ребёнка; без заголовка → архив управляющего', async () => {
+      const fixture = await setup();
+      const archived = (profileId: string) =>
+        createWishlist(ctx, {
+          family: fixture.family,
+          profileId,
+          archived: { eventTitle: 'Именины', eventDate: '2026-03-15' },
+        });
+      const child = await archived(fixture.child.profileId);
+      await archived(fixture.sibling.profileId);
+      const manager = await archived(fixture.manager.profileId);
+      const request = { method: 'GET', url: '/api/wishlists/archive' } as const;
+      const ids = (response: Awaited<ReturnType<typeof send>>) => {
+        expect(response.statusCode).toBe(200);
+        return response.json<{ wishlists: { id: string }[] }>().wishlists.map(({ id }) => id);
+      };
+
+      expect(ids(await send(fixture, request))).toEqual([child.id]);
+      expect(ids(await send(fixture, request, null))).toEqual([manager.id]);
+    });
+
     it('F8 T013 FR-012: L-1 → только вишлисты ребёнка', async () => {
       const fixture = await setup();
 
@@ -343,6 +364,11 @@ describe('F8 T013 L-1…L-10: вишлисты выбранного профил
     };
 
     const CASES: Case[] = [
+      // F9 T021.
+      {
+        route: 'GET /api/wishlists/archive',
+        request: () => ({ method: 'GET', url: '/api/wishlists/archive' }),
+      },
       { route: 'GET /api/wishlists', request: () => ({ method: 'GET', url: '/api/wishlists' }) },
       {
         route: 'POST /api/wishlists',

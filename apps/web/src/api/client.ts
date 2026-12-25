@@ -89,6 +89,16 @@ export function isNotFoundError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'NOT_FOUND';
 }
 
+// F9: вишлист ушёл в архив (L-4, L-7, L-8, L-12, L-14).
+export function isWishlistArchivedError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'WISHLIST_ARCHIVED';
+}
+
+// F9: среди новых желаний L-7 есть подаренное.
+export function isWishGiftedError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'WISH_GIFTED';
+}
+
 // F6: желание уже занято (RS-1, G-3).
 export function isAlreadyReservedError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'WISH_ALREADY_RESERVED';

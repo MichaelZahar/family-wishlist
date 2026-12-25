@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import { useWishPool } from '../api/wishes';
+import { GiftedMark } from '../components/GiftedMark';
 import { Price } from '../components/Price';
 import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
@@ -51,6 +52,7 @@ export function PoolPage() {
                 >
                   {wish.title}
                 </Link>
+                {wish.gifted && <GiftedMark />}
                 {wish.store !== null && <p className="item-line wish-store">{wish.store}</p>}
                 {wish.price !== null && (
                   <p className="item-line">

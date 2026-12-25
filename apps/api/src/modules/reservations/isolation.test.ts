@@ -158,4 +158,47 @@ describe('F6 T038: брони другой семьи', () => {
       expect(left).toEqual(expect.arrayContaining(Object.values(s.foreign.rows)));
     },
   );
+
+  // F9 T024. Источник: specs/011-gift-history/tasks.md T024; spec.md FR-044, US3.6; AC-13, N-SEC-02.
+  it.each(ROLES)(
+    'F9 T024 US3.6, FR-044, AC-13, N-SEC-02: %s семьи А — подаренная бронь и архивный вишлист семьи Б: RS-3, RS-1, SH-3 → 404, БД прежняя; своя подаренная бронь → 204, семья Б не изменена',
+    async (role) => {
+      const s = await setup(role);
+      await ctx.db.$client.query(`UPDATE reservation SET status = 'gifted'`);
+      await ctx.db.$client.query(
+        `UPDATE wishlist SET status = 'archived', archive_on = '2026-03-22',
+                archived_event_title = 'Именины', archived_event_date = '2026-03-15'`,
+      );
+
+      for (const row of Object.values(s.foreign.rows)) {
+        await s.isolated({
+          method: 'DELETE',
+          url: `/api/reservations/${row.id}`,
+          headers: origin(),
+        });
+        await s.isolated({
+          method: 'POST',
+          url: '/api/reservations',
+          headers: origin(),
+          payload: { wishId: row.wishId },
+        });
+      }
+      await s.isolated({ method: 'GET', url: sharedReservationsUrl(s.foreign.list.id) });
+
+      expectNoContent(
+        await s.inject({
+          method: 'DELETE',
+          url: `/api/reservations/${s.own.rows[role].id}`,
+          headers: origin(),
+        }),
+      );
+      const left = await reservationRows(ctx);
+      expect(left).toHaveLength(3);
+      expect(left).toEqual(
+        expect.arrayContaining(
+          Object.values(s.foreign.rows).map((row) => ({ ...row, status: 'gifted' })),
+        ),
+      );
+    },
+  );
 });

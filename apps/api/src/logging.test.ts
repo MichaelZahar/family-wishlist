@@ -44,6 +44,14 @@ import type { ResolveHost } from './outbound/safe-fetch.js';
 import { buildLoggerOptions } from './plugins/errors.js';
 import { createTestApp, type TestApp } from './test/app.js';
 import {
+  ARCHIVE_DAY,
+  createDatedList,
+  dayStart,
+  LONG_AGO,
+  setDay,
+  statusOf,
+} from './test/archive.js';
+import {
   addMember,
   addToWishlist,
   createChildProfile,
@@ -3324,6 +3332,121 @@ describe('F6 T026 SH-3, RS-1, RS-3: в логах нет имён, назван�
       'поддельная cookie': [RESERVATION_BOGUS_SESSION_TOKEN],
       'токен сессии из БД': sessionRows.map((row) => row.token),
     });
+  });
+
+  // F9 T024. Источник: specs/011-gift-history/tasks.md T024; spec.md FR-046; contracts/api.md L-17,
+  // L-4, L-7. Сбой перехода — `modules/archive/failure.test.ts`.
+  it('F9 T024 FR-046, N-PRV-03, C14: переход, L-17, отказы WISHLIST_ARCHIVED, WISH_GIFTED, подаренное в RS-1 — в логах и console нет имён, названий, снимка события, токенов, email, cookie', async () => {
+    const eventTitle = 'leak-f9-event-title';
+    const newTitle = 'leak-f9-new-title';
+    try {
+      setDay(LONG_AGO);
+      const { family, admin: owner } = await createFamily(ctx, {
+        familyName: RESERVATION_FAMILY_NAME,
+        admin: { email: RESERVATION_EMAILS.owner, displayName: RESERVATION_NAMES.owner },
+      });
+      const giver = await addMember(ctx, family, {
+        email: RESERVATION_EMAILS.giver,
+        displayName: RESERVATION_NAMES.giver,
+      });
+      const by = { family, profileId: owner.profileId };
+      const wish = (suffix: string) =>
+        createWish(ctx, { ...by, title: `${RESERVATION_WISH_TITLE}-${suffix}` });
+      const [byMember, byGuest] = [await wish('member'), await wish('guest')];
+      const dated = await createDatedList(ctx, {
+        ...by,
+        title: RESERVATION_WISHLIST_TITLE,
+        eventTitle,
+        wishes: [byMember, byGuest],
+        recipients: [giver],
+        link: true,
+      });
+      const active = await createDatedList(ctx, {
+        ...by,
+        title: RESERVATION_WISHLIST_TITLE,
+        eventDate: null,
+        recipients: [giver],
+      });
+      const createdAt = dayStart(LONG_AGO);
+      await createReservation(ctx, { wish: byMember, reserver: giver, createdAt });
+      const guest = await createGuestReservation(ctx, {
+        wish: byGuest,
+        link: dated.link!,
+        guestName: RESERVATION_GUEST_NAME,
+      });
+      setDay(ARCHIVE_DAY);
+      const cookie = await sessionCookie(ctx, owner);
+      const giverCookie = await sessionCookie(ctx, giver);
+      const requests: string[] = [];
+      const step = async (
+        method: 'GET' | 'POST' | 'PUT',
+        url: string,
+        options: { cookie?: string; payload?: object },
+        status: number,
+      ) => {
+        requests.push(url);
+        const response = await ctx.app.inject({
+          method,
+          url,
+          headers: { origin: ctx.config.appUrl, ...(options.cookie ? { cookie } : {}) },
+          remoteAddress: nextIp(),
+          ...(options.payload === undefined ? {} : { payload: options.payload }),
+        });
+        expect(response.statusCode, `${method} ${url}: ${response.body}`).toBe(status);
+        return response;
+      };
+
+      // Первый запрос выполняет переход; снимок события в ответе есть.
+      const shown = await step('GET', '/api/wishlists/archive', { cookie }, 200);
+      expect(shown.body).toContain(eventTitle);
+      expect(await statusOf(ctx, dated.list.id)).toBe('archived');
+      await step('GET', '/api/wishlists/archive', {}, 401);
+      const query = `?cursor=${encodeURIComponent('leak-f9-cursor!')}`;
+      await step('GET', `/api/wishlists/archive${query}`, { cookie }, 400);
+      const url = `/api/wishlists/${dated.list.id}`;
+      await step('PUT', url, { cookie, payload: { title: newTitle } }, 409);
+      const wishIds = { wishIds: [byMember.id] };
+      await step('POST', `${url}/wishes`, { cookie, payload: wishIds }, 409);
+      const activeUrl = `/api/wishlists/${active.list.id}/wishes`;
+      const refused = await step('POST', activeUrl, { cookie, payload: wishIds }, 409);
+      expectEnvelope(refused, 409, 'WISH_GIFTED');
+      await addToWishlist(ctx, {
+        wishlistId: active.list.id,
+        wishId: byGuest.id,
+        familyId: family.id,
+      });
+      requests.push('/api/reservations');
+      expectEnvelope(
+        await send('POST', '/api/reservations', {
+          cookie: giverCookie,
+          payload: { wishId: byGuest.id },
+        }),
+        409,
+        'WISH_ALREADY_RESERVED',
+      );
+
+      expect(loggedLines().filter(({ msg }) => msg === 'request completed')).toHaveLength(
+        requests.length,
+      );
+      const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+      expectNoSecrets({
+        тело: [byMember.id, byGuest.id, newTitle],
+        email: [RESERVATION_EMAILS.owner, RESERVATION_EMAILS.giver],
+        имя: [RESERVATION_NAMES.owner, RESERVATION_NAMES.giver, RESERVATION_FAMILY_NAME],
+        'имя гостя': [RESERVATION_GUEST_NAME],
+        'название события': [eventTitle],
+        'название желания': [RESERVATION_WISH_TITLE],
+        'название вишлиста': [RESERVATION_WISHLIST_TITLE],
+        'токены и хеши': [guest.token, dated.link!.token].flatMap((value) => [
+          value,
+          invitationTokenHash(value),
+        ]),
+        'cookie сессии': [cookie, giverCookie].flatMap(cookieForms),
+        'токен сессии из БД': sessionRows.map((row) => row.token),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('F6 T062 RS-2, N-PRV-03, FR-031, C14: 200 (две страницы, «недоступно», «удалено»), 400, 401 — в логах и console нет имён, названий, email, cookie', async () => {

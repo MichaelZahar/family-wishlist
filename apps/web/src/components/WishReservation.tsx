@@ -117,6 +117,8 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
           >
             {t('reservations.reserve')}
           </button>
+          {/* F9: что увидит владелец, — до подтверждения брони (FR-021). */}
+          <p className="reservation-notice">{t('history.ownerNotice')}</p>
         </ReservationAction>
       )}
       {cancellable && (

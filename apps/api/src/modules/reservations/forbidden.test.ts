@@ -7,6 +7,7 @@ import type * as Policy from '../../authz/policy.js';
 import * as policy from '../../authz/policy.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
+import { isArchiveCheck } from '../../test/archive.js';
 import {
   createChildProfile,
   createReservation,
@@ -189,7 +190,9 @@ describe('F6 T026 C19: SH-3, RS-1, RS-3 — отказ assertCan → 403 FORBIDD
         ...options,
         headers: { ...options.headers, cookie, origin: ctx.config.appUrl },
       });
-      return { response, repository: queries.filter((text) => REPOSITORY_TABLES.test(text)) };
+      // Проверка перехода в архив (F9 R-3) — запрос хука, а не репозитория роута.
+      const own = queries.filter((text) => !isArchiveCheck(text));
+      return { response, repository: own.filter((text) => REPOSITORY_TABLES.test(text)) };
     } finally {
       spy.mockRestore();
     }

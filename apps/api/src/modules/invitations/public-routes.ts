@@ -36,7 +36,7 @@ export const invitationPublicRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Au
         body: invitationLookupBodySchema,
         response: { 200: invitationLookupResponseSchema },
       },
-      config: { rateLimit: limitByIp(LOOKUP_LIMIT, LIMIT_WINDOW) },
+      config: { archive: 'optional', rateLimit: limitByIp(LOOKUP_LIMIT, LIMIT_WINDOW) },
     },
     async (request) => {
       // FR-010: участник семьи приглашение не открывает; название семьи не раскрывается.
@@ -57,7 +57,7 @@ export const invitationPublicRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Au
     '/api/invitations/accept',
     {
       schema: { body: invitationAcceptBodySchema, response: { 201: meSchema } },
-      config: { rateLimit: limitByIp(ACCEPT_LIMIT, LIMIT_WINDOW) },
+      config: { archive: 'optional', rateLimit: limitByIp(ACCEPT_LIMIT, LIMIT_WINDOW) },
     },
     async (request, reply) => {
       if (request.actor !== null) {

@@ -43,6 +43,7 @@ import {
   type FetchMock,
 } from '../test/render';
 import { ProfileRoute } from '../profiles/ProfileRoute';
+import { ARCHIVE_EVENT, archivedWishlist, archivesOnPrefix, archivesOnText } from '../test/archive';
 import { LocationProbe } from '../test/location';
 import {
   CHILD,
@@ -1575,6 +1576,258 @@ describe('F6 WishlistPage: брони в вишлисте ребёнка', () =>
       expect(
         profileHeaderOf(requestsTo(fetchMock, 'DELETE', route.replace('DELETE ', ''))[0]),
       ).toBeNull();
+    },
+  );
+});
+
+// F9 T029 · день архива и архивный вишлист владельца (specs/011-gift-history/spec.md US1.1, US1.6,
+// US1.7, US1.10, US3.3, FR-006, FR-009, FR-028, FR-029; contracts/api.md, «Страницы web»;
+// research.md, R-14). Реализует T031. Данные вымышленные (C14).
+describe('F9 T029 WishlistPage: архив', () => {
+  const WISHLIST_PATH = `/api/wishlists/${WISHLIST_ID}`;
+  const ACCESS_PATH = `${WISHLIST_PATH}/access`;
+  const RECIPIENT_ID = '00000000-0000-4000-8000-000000000f21';
+  const CANDIDATE_ID = '00000000-0000-4000-8000-000000000f22';
+  const ARCHIVED = archivedWishlist(WISHLIST_ID);
+  const LANGUAGES = ['ru', 'en'] as const;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function t(key: string): string {
+    return text(i18n.language as 'ru' | 'en', key);
+  }
+
+  function baseHandlers(wishlist: () => Wishlist): FetchHandlers {
+    return {
+      [CHILDREN_ROUTE]: childrenHandler(CHILD),
+      [`GET ${WISHLIST_PATH}`]: () => jsonResponse(200, wishlist()),
+      [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
+      [`GET ${ACCESS_PATH}`]: () =>
+        jsonResponse(200, {
+          recipients: [{ profileId: RECIPIENT_ID, displayName: 'Борис' }],
+          link: { active: false },
+        }),
+      'GET /api/family/members': () =>
+        jsonResponse(200, {
+          members: [
+            { profileId: RECIPIENT_ID, displayName: 'Борис', role: 'member' },
+            { profileId: CANDIDATE_ID, displayName: 'Вера', role: 'admin' },
+          ],
+        }),
+    };
+  }
+
+  function renderPage(
+    wishlist: () => Wishlist,
+    handlers: FetchHandlers = {},
+    route = `/wishlists/${WISHLIST_ID}`,
+  ) {
+    return renderWithProviders(
+      <Routes>
+        <Route path="/wishlists" element={<p>{LIST_PAGE}</p>} />
+        <Route path="/wishlists/archive" element={<p>{LIST_PAGE}</p>} />
+        <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
+        </Route>
+      </Routes>,
+      { route, me: MANAGER, handlers: { ...baseHandlers(wishlist), ...handlers } },
+    );
+  }
+
+  // Действий изменения нет: состав, название, открытие доступа, ссылка (FR-028).
+  function expectReadOnly(): void {
+    for (const key of ['wishlists.view.addWishes', 'wishlists.view.edit']) {
+      expect(screen.queryByRole('link', { name: t(key) }), key).toBeNull();
+    }
+    for (const key of [
+      'wishlists.view.removeWish',
+      'wishlists.access.open',
+      'wishlists.access.link.issue',
+    ]) {
+      expect(screen.queryAllByRole('button', { name: t(key) }), key).toEqual([]);
+    }
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
+  }
+
+  it.each(LANGUAGES)(
+    'F9 T029 US1.1, FR-006, N-UX-05: активный с archivesOn — «Уйдёт в архив <дата>», действия на месте, метки архива нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderPage(() => ({ ...WISHLIST, archivesOn: '2027-03-22' }));
+      await screen.findByRole('link', { name: 'Наушники' });
+
+      expect(visibleText(screen.getByRole('main').textContent)).toContain(
+        archivesOnText(language, '2027-03-22'),
+      );
+      expect(screen.queryByText(t('history.archive.mark'))).toBeNull();
+      expect(screen.getByRole('link', { name: t('wishlists.view.edit') })).toBeDefined();
+    },
+  );
+
+  it.each(LANGUAGES)(
+    'F9 T029 US1.6, US1.10, FR-009, FR-028: архивный — метка, событие и дата наступления, желания читаются; действий изменения нет, «Удалить» и «Отозвать» есть (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderPage(() => ARCHIVED);
+
+      expect(await screen.findByText(t('history.archive.mark'))).toBeDefined();
+      await screen.findByRole('link', { name: 'Наушники' });
+      await screen.findByText('Борис');
+      await settle();
+
+      expect(titlesOfList()).toEqual(['Наушники', 'Что-нибудь к чаю']);
+      const shown = visibleText(screen.getByRole('main').textContent);
+      expect(shown).toContain(ARCHIVE_EVENT.eventTitle);
+      expect(shown).toContain(eventDateText(language, ARCHIVE_EVENT.eventDate, false));
+      expect(shown).not.toContain(archivesOnPrefix(language));
+      expectReadOnly();
+      expect(screen.getByRole('button', { name: t('wishlists.view.delete') })).toBeDefined();
+      expect(screen.getByRole('button', { name: t('wishlists.access.revoke') })).toBeDefined();
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  function titlesOfList(): (string | undefined)[] {
+    return ['Наушники', 'Что-нибудь к чаю'].map(
+      (title) => within(itemOf(title)).getAllByRole('link')[0]?.textContent,
+    );
+  }
+
+  it('F9 T029 US1.7, US3.3, FR-029: архивный удаляется — прежний текст подтверждения, один L-5, уход со страницы', async () => {
+    const { fetchMock } = renderPage(() => ARCHIVED, {
+      [`DELETE ${WISHLIST_PATH}`]: noContentResponse,
+    });
+    await screen.findByText(t('history.archive.mark'));
+
+    fireEvent.click(await findButton(t('wishlists.view.delete')));
+    const dialog = await findDialog(t('wishlists.delete.confirmTitle'));
+    expect(
+      Array.from(dialog.querySelectorAll('p')).map((paragraph) => paragraph.textContent),
+    ).toEqual([t('wishlists.delete.confirmText')]);
+    fireEvent.click(within(dialog).getByRole('button', { name: t('wishlists.delete.confirm') }));
+
+    expect(await screen.findByText(LIST_PAGE)).toBeDefined();
+    expect(writeRequests(fetchMock)).toEqual([`DELETE ${WISHLIST_PATH}`]);
+  });
+
+  // Открытая вкладка: вишлист ушёл в архив, пока страница показывала его активным (R-14).
+  it.each<[string, string, () => void | Promise<void>]>([
+    [
+      'L-8 «Исключить»',
+      `DELETE ${WISHES_PATH}/${CONCRETE_ID}`,
+      () => {
+        fireEvent.click(
+          within(itemOf('Наушники')).getByRole('button', {
+            name: text('ru', 'wishlists.view.removeWish'),
+          }),
+        );
+      },
+    ],
+    [
+      'L-12 «Открыть»',
+      `POST ${WISHLIST_PATH}/shares`,
+      async () => {
+        fireEvent.click(await screen.findByRole('checkbox', { name: 'Вера' }));
+        fireEvent.click(await findButton(text('ru', 'wishlists.access.open')));
+      },
+    ],
+    [
+      'L-14 «Выпустить ссылку»',
+      `POST ${WISHLIST_PATH}/link`,
+      async () => {
+        fireEvent.click(await findButton(text('ru', 'wishlists.access.link.issue')));
+      },
+    ],
+  ])(
+    'F9 T029 US1.6, FR-028, R-14: %s — 409 WISHLIST_ARCHIVED: одно сообщение в role="alert", вишлист перечитан и показан архивным, списки устарели',
+    async (_title, route, act) => {
+      let archived = false;
+      const { fetchMock, queryClient } = renderPage(() => (archived ? ARCHIVED : WISHLIST), {
+        [route]: () => {
+          archived = true;
+          return errorResponse(409, 'WISHLIST_ARCHIVED');
+        },
+      });
+      queryClient.setQueryData(wishlistsQueryKey(undefined), { wishlists: [WISHLIST] });
+      await screen.findByRole('link', { name: 'Наушники' });
+      await screen.findByText('Борис');
+
+      await act();
+
+      expect(await screen.findByText(t('history.archive.mark'))).toBeDefined();
+      await settle();
+      // Сообщение переживает исчезновение кнопок изменения.
+      expect(screen.getAllByText(t('errors.wishlistArchived'))).toHaveLength(1);
+      await findAlert(t('errors.wishlistArchived'));
+      expectReadOnly();
+      expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(true);
+      expect(writeRequests(fetchMock)).toEqual([route]);
+    },
+  );
+
+  it('F9 T029 US1.6, FR-028: архивный вишлист ребёнка — метка, действий изменения нет; L-3, L-6, L-11 с X-Profile-Id', async () => {
+    const { fetchMock } = renderPage(
+      () => ARCHIVED,
+      { [wishlistReservationsRoute(WISHLIST_ID)]: reservationsHandler() },
+      `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`,
+    );
+
+    expect(await screen.findByText(t('history.archive.mark'))).toBeDefined();
+    await screen.findByRole('link', { name: 'Наушники' });
+    await screen.findByText('Борис');
+    await settle();
+    expectReadOnly();
+    expect(screen.getByRole('button', { name: t('wishlists.view.delete') })).toBeDefined();
+    expect(screen.getByRole('button', { name: t('wishlists.access.revoke') })).toBeDefined();
+    expectProfileHeader(fetchMock, CHILD.id);
+  });
+});
+
+// F9 T030 · «Подарено» в строках своего вишлиста (specs/011-gift-history/spec.md US2.1, US3.3,
+// FR-016, FR-023; research.md, «Сверка с `main`»: текст, не кнопка и не ссылка). Реализует T032.
+describe('F9 T030 WishlistPage: «Подарено»', () => {
+  const GIFTED: WishlistWishesResponse = {
+    ...WISHES,
+    wishes: WISHES.wishes.map((wish) => ({ ...wish, gifted: wish.id === ABSTRACT_ID })),
+  };
+
+  it.each([
+    ['ru', 'активный', WISHLIST],
+    ['en', 'активный', WISHLIST],
+    ['ru', 'архивный', archivedWishlist(WISHLIST_ID)],
+  ] as const)(
+    'F9 T030 US2.1, US3.3, FR-016, FR-023: «Подарено» текстом только у подаренного, без имени; порядок и подтверждение удаления прежние (%s, %s)',
+    async (language, _state, wishlist) => {
+      await i18n.changeLanguage(language);
+      renderWithProviders(<TestRoutes />, {
+        route: `/wishlists/${WISHLIST_ID}`,
+        handlers: {
+          [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, wishlist),
+          [`GET ${WISHES_PATH}`]: () => jsonResponse(200, GIFTED),
+        },
+      });
+      await screen.findByRole('link', { name: 'Наушники' });
+
+      const mark = within(itemOf('Что-нибудь к чаю')).getByText(text(language, 'history.gifted'));
+      expect(mark.closest('a, button')).toBeNull();
+      expect(itemOf('Наушники').textContent).not.toContain(text(language, 'history.gifted'));
+      for (const key of ['history.giftedBy', 'history.giftedByYou']) {
+        expect(document.body.textContent, key).not.toContain(text(language, key));
+      }
+      expect(
+        screen
+          .getAllByRole('listitem')
+          .map((item) => within(item).getAllByRole('link')[0]?.textContent),
+      ).toEqual(['Наушники', 'Что-нибудь к чаю']);
+
+      fireEvent.click(await findButton(text(language, 'wishlists.view.delete')));
+      const dialog = await findDialog(text(language, 'wishlists.delete.confirmTitle'));
+      expect(
+        Array.from(dialog.querySelectorAll('p')).map((paragraph) => paragraph.textContent),
+      ).toEqual([text(language, 'wishlists.delete.confirmText')]);
     },
   );
 });

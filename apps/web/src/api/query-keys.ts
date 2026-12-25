@@ -23,6 +23,10 @@ export const wishlistsQueryKey = (profileId: string | undefined) =>
   [...profileQueryKey(profileId), 'wishlists'] as const;
 export const wishlistQueryKey = (profileId: string | undefined, wishlistId: string) =>
   [...wishlistsQueryKey(profileId), wishlistId] as const;
+// Архив владельца, L-17 (F9, specs/011-gift-history/research.md, R-14): под списком вишлистов —
+// устаревает вместе с ним. `list` отделяет ключ от `wishlistQueryKey(profileId, 'archive')`.
+export const wishlistArchiveQueryKey = (profileId: string | undefined) =>
+  [...wishlistsQueryKey(profileId), 'archive', 'list'] as const;
 export const wishlistWishesQueryKey = (profileId: string | undefined, wishlistId: string) =>
   [...wishlistQueryKey(profileId, wishlistId), 'wishes'] as const;
 export const wishlistPoolQueryKey = (profileId: string | undefined, wishlistId: string) =>
