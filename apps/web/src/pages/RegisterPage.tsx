@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router';
 
 import { ApiError, apiFetch } from '../api/client';
 import { removePreviousSessionCache } from '../auth/session-cache';
+import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
 import { FormField } from '../components/FormField';
 import {
@@ -109,9 +110,13 @@ export function RegisterPage() {
     try {
       // Тело ответа проверяется по контракту до записи в кэш `me`: непроверенное тело
       // открыло бы защищённые страницы.
-      const me = meSchema.parse(
-        await apiFetch<unknown>('/api/register', { method: 'POST', body: parsed.data }),
-      );
+      const body = await apiFetch<unknown>('/api/register', {
+        method: 'POST',
+        body: parsed.data,
+      });
+      // Cookie уже сменилась, даже если тело ответа не пройдёт контракт (F6, T043-1).
+      notifySessionChanged();
+      const me = meSchema.parse(body);
       removePreviousSessionCache(queryClient);
       queryClient.setQueryData(meQueryKey, me);
       await navigate('/', { replace: true });

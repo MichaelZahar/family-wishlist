@@ -12,10 +12,12 @@ interface FormFieldProps extends InputProps {
   label: string;
   // Текст ошибки, уже переведённый; пусто — ошибки нет.
   error?: string | undefined;
+  // `id` пояснения к полю.
+  hintId?: string | undefined;
   ref?: Ref<HTMLInputElement>;
 }
 
-export function FormField({ id, label, error, ref, type, ...input }: FormFieldProps) {
+export function FormField({ id, label, error, hintId, ref, type, ...input }: FormFieldProps) {
   const errorId = `${id}-error`;
   const freeText = type === 'text';
 
@@ -30,7 +32,9 @@ export function FormField({ id, label, error, ref, type, ...input }: FormFieldPr
         autoCapitalize={freeText ? undefined : 'none'}
         spellCheck={freeText ? undefined : false}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={
+          [error ? errorId : '', hintId ?? ''].filter(Boolean).join(' ') || undefined
+        }
       />
       {error && (
         <p id={errorId} role="alert" className="form-error">

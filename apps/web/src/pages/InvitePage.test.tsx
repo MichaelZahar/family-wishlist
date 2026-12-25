@@ -41,6 +41,7 @@ import {
   type FetchHandler,
   type FetchHandlers,
 } from '../test/render';
+import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { InvitePage } from './InvitePage';
 
 // T050 · User Story 3: E-9 `POST /api/invitations/lookup`, E-10 `POST /api/invitations/accept`
@@ -635,5 +636,46 @@ describe('InvitePage F7 T068: управляющие символы в имен�
       expect(inputs[other].getAttribute('aria-invalid')).not.toBe('true');
     }
     expect(requestsTo(fetchMock, 'POST', ACCEPT_PATH)).toHaveLength(0);
+  });
+});
+
+// F6 T016 · сигнал смены сессии соседним вкладкам (specs/010-reservations/research.md, R-13; F-1).
+describe('F6 T016 InvitePage: сигнал смены сессии', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    resetWindowLocation();
+  });
+
+  it('F6 T016 R-13, FR-012: проверка токена и отказ принятия — сигнала нет; успешное принятие — один сигнал changed', async () => {
+    let attempts = 0;
+    const tab = openOtherTab();
+    renderInviteWithSession(() => {
+      attempts += 1;
+      return attempts === 1 ? errorResponse(409, 'EMAIL_TAKEN') : jsonResponse(201, NEW_MEMBER);
+    });
+
+    await fillForm('ru');
+    await expectNoSignal(tab);
+    fireEvent.click(await findSubmit('ru'));
+    await findAlert(text('ru', 'errors.emailTaken'));
+    await expectNoSignal(tab);
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    expect(await screen.findByText(HOME)).toBeDefined();
+    await expectOneSignal(tab);
+  });
+
+  it('F6 T043-1, R-13: успешный ответ не по контракту — сигнал отправлен: cookie уже сменилась', async () => {
+    const tab = openOtherTab();
+    renderInviteWithSession(() => jsonResponse(201, {}));
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    await findAlert(text('ru', 'errors.generic'));
+    await expectOneSignal(tab);
   });
 });

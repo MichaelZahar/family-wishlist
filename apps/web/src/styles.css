@@ -284,6 +284,8 @@ body {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
+  /* Диалог внутри строки списка: картинки следующих строк не поверх него. */
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -525,6 +527,147 @@ body {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* F6: состояние и действие брони в строке желания (specs/010-reservations/research.md, R-12).
+   Состояние и кнопка — в строку, при 360 px переносятся; подпись кнопки — в одну строку (P-18). */
+.wish-reservation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.wish-reservation button {
+  white-space: nowrap;
+}
+
+/* Вишлист ребёнка: сведения не уже кнопки брони, «Исключить» при 360 px — на следующей строке
+   (P-18, SC-013). */
+.wish-row:has(.wish-reservation) {
+  flex-wrap: wrap;
+}
+
+.wish-row:has(.wish-reservation) .wish-info {
+  flex-basis: 10rem;
+}
+
+.wish-reservation button[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.reservation-state {
+  margin: 0;
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.reservation-guest-label {
+  color: #555;
+  font-weight: 400;
+}
+
+.reservation-error {
+  flex-basis: 100%;
+}
+
+.reservation-dialog-title,
+.reservation-dialog-guest {
+  overflow-wrap: anywhere;
+}
+
+.reservation-dialog-title {
+  font-weight: 700;
+}
+
+/* Итог действия: пустой элемент есть до действия и места не занимает (FR-052). */
+.reservation-status {
+  margin: 0.5rem 0;
+}
+
+.reservation-status:empty {
+  margin: 0;
+}
+
+.reservations-load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+/* F6: форма гостя и личная ссылка — на всю ширину сведений строки (N-UX-01). */
+.wish-reservation > div:has(> .guest-reservation-form),
+.reservation-action:has(.personal-reservation-link) {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+/* «Показать личную ссылку» и «Отменить» — в строку; открытая ссылка и ошибка — на всю ширину. */
+.reservation-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.reservation-action > .personal-reservation-link,
+.reservation-action > .form-error {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.guest-reservation-form {
+  gap: 0.5rem;
+}
+
+.guest-reservation-form button[aria-disabled='true'],
+.reservation-item button[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+/* «Показать занятые» и «Мои брони в этом браузере»: предупреждение — под кнопкой. */
+.guest-reservations {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  margin: 0.75rem 0;
+}
+
+.guest-reservations .item-list {
+  width: 100%;
+}
+
+/* F6: одна бронь — «Мои брони», блок броней браузера (ReservationItem). */
+.reservation-item {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.reservation-item .item-line {
+  font-size: 0.875rem;
+}
+
+.reservation-item .wish-title {
+  font-size: 1rem;
+}
+
+.reservation-item > button {
+  align-self: flex-start;
+}
+
+.reservation-mark {
+  color: #555;
+}
+
+.my-reservations-link {
+  margin: 0 0 1rem;
 }
 
 /* Пометка «Открыт» в списке вишлистов (FR-007). */

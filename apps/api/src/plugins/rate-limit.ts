@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import rateLimit, { type RateLimitOptions } from '@fastify/rate-limit';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { ClientIpHeader } from '../config.js';
 import { registerClientIp } from './client-ip.js';
@@ -12,6 +12,14 @@ import { AppError } from './errors.js';
 
 type TimeWindow = number | string;
 
+declare module 'fastify' {
+  interface FastifyRequest {
+    // Ссылка установленного субъекта «гость» — ключ лимита G-3; `null` — не установлена. Заполняет
+    // обработчик из результата `resolveGuest` (specs/010-reservations/research.md, R-9).
+    shareLinkId: string | null;
+  }
+}
+
 // Хранилище — в памяти процесса (один сервис в проде, ADR-002). Лимит действует только на роутах
 // с `config.rateLimit`. Превышение → `429 RATE_LIMITED` в конверте контракта; заголовок
 // `Retry-After` (секунды) выставляет плагин до ошибки. `clientIpHeader` — источник адреса
@@ -21,6 +29,7 @@ export async function registerRateLimit(
   { clientIpHeader }: { clientIpHeader?: ClientIpHeader | undefined } = {},
 ): Promise<void> {
   registerClientIp(app, clientIpHeader);
+  app.decorateRequest('shareLinkId', null);
 
   await app.register(rateLimit, {
     global: false,
@@ -49,6 +58,8 @@ const SIGN_IN_STORE_SIZE = 100_000;
 // `user:` счётчик участника при умолчании плагина 5000 (specs/006-wishlist-access/research.md, R-13,
 // N-1; как S-15 F1).
 const USER_STORE_SIZE = 100_000;
+// Записей в хранилище счётчиков брони гостя, G-3 (specs/010-reservations/research.md, R-9).
+const SHARE_LINK_STORE_SIZE = 100_000;
 
 // SHA-256 (hex) от email после trim и приведения к нижнему регистру. Это ключ счётчика, не
 // защита секрета: длина ключа постоянна, а сам email в памяти хранилища не лежит (C14).
@@ -112,5 +123,40 @@ export function limitByIpAndEmail(max: number, timeWindow: TimeWindow): RateLimi
       const emailHash = emailHashOf(request.body);
       return emailHash === undefined ? ipKey(request) : `${ipKey(request)}|email:${emailHash}`;
     },
+  };
+}
+
+// Ограничитель G-3 с ключом «ссылка + адрес клиента» (specs/010-reservations/research.md, R-9, S-7;
+// FR-027). Вызывается в обработчике после `assertCan`, а не хуком: второй обработчик
+// `app.rateLimit()` на роуте с общим лимитом плагин молча пропускает. Создаётся один раз на
+// приложение: у каждого вызова `createRateLimit` своё хранилище. Ссылка не установлена —
+// исключение, а не счёт по одному адресу.
+//
+// Решение — только по `isExceeded`: `isAllowed` равен `false` и в пределах лимита. `x-ratelimit-*`
+// этого счётчика не отдаются: в ответе остаются заголовки общего лимита.
+export function createShareLinkLimiter(
+  app: FastifyInstance,
+  max: number,
+  timeWindow: TimeWindow,
+): (request: FastifyRequest, reply: FastifyReply) => Promise<void> {
+  // Тип `CreateRateLimitOptions` не знает `cache`, хотя хранилище его читает.
+  const options: RateLimitOptions = {
+    max,
+    timeWindow,
+    cache: SHARE_LINK_STORE_SIZE,
+    keyGenerator: (request) => {
+      if (!request.shareLinkId) throw new Error('rate-limit: ссылка гостя не установлена');
+
+      return `link:${request.shareLinkId}|${ipKey(request)}`;
+    },
+  };
+  const check = app.createRateLimit(options);
+
+  return async (request, reply) => {
+    const limit = await check(request);
+    if (limit.isAllowed || !limit.isExceeded) return;
+
+    reply.header('retry-after', limit.ttlInSeconds);
+    throw new AppError('RATE_LIMITED');
   };
 }

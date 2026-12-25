@@ -17,6 +17,7 @@ import {
   type FetchMock,
 } from '../test/render';
 import { expectPreviousSessionCacheRemoved, seedPreviousSessionCache } from '../test/page';
+import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { LoginPage } from './LoginPage';
 
 // T039 · User Story 2, B-1 `POST /api/auth/sign-in/email` (contracts/api.md, «Роуты Better Auth»,
@@ -532,5 +533,31 @@ describe('LoginPage', () => {
     expect(await screen.findByText(HOME)).toBeDefined();
     expectPreviousSessionCacheRemoved(queryClient);
     expect(queryClient.getQueryData(meQueryKey)).toEqual(ME);
+  });
+});
+
+// F6 T016 · сигнал смены сессии соседним вкладкам (specs/010-reservations/research.md, R-13; F-1).
+describe('F6 T016 LoginPage: сигнал смены сессии', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F6 T016 R-13, FR-012: отказ входа — сигнала нет; успешный вход — один сигнал changed', async () => {
+    let attempts = 0;
+    const tab = openOtherTab();
+    renderLoginWithSession(() => {
+      attempts += 1;
+      return attempts === 1 ? betterAuthError(401, 'INVALID_EMAIL_OR_PASSWORD') : signInSuccess();
+    });
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    await findAlert(text('ru', 'errors.invalidCredentials'));
+    await expectNoSignal(tab);
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    expect(await screen.findByText(HOME)).toBeDefined();
+    await expectOneSignal(tab);
   });
 });

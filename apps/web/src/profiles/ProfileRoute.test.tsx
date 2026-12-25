@@ -1,6 +1,6 @@
 import { SELECTED_PROFILE_HEADER, type WishPoolResponse } from '@family-wishlist/shared';
-import { screen, waitFor } from '@testing-library/react';
-import { Route, Routes } from 'react-router';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { Link, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { profileQueryKey, wishesQueryKey } from '../api/query-keys';
@@ -105,10 +105,14 @@ function renderProbe(route: string, handlers: FetchHandlers = {}) {
   });
 }
 
-function renderApp(route: string, handlers: FetchHandlers = {}) {
+const PROFILE_LINK = 'ссылка теста';
+
+// `linkTo` — адрес ссылки теста рядом с приложением.
+function renderApp(route: string, handlers: FetchHandlers = {}, linkTo?: string) {
   return renderWithProviders(
     <>
       <AppRoutes />
+      {linkTo !== undefined && <Link to={linkTo}>{PROFILE_LINK}</Link>}
       <LocationProbe />
     </>,
     {
@@ -125,6 +129,21 @@ function renderApp(route: string, handlers: FetchHandlers = {}) {
       },
     },
   );
+}
+
+// F6 R-15, «Кэш до первого монтирования»: `RequireAuth` удаляет кэш при первом монтировании. Данные
+// профиля кладутся на открытой `/settings`, затем — переход на страницу профиля: удалить их может
+// только `ProfileRoute`.
+async function renderWithCachedPool(profileId: string, handlers: FetchHandlers = {}) {
+  const result = renderApp('/settings', handlers, `/profiles/${profileId}/wishes`);
+  await screen.findByRole('heading', { level: 1, name: text('ru', 'settings.title') });
+  result.queryClient.setQueryData(wishesQueryKey(profileId), {
+    pages: [CHILD_POOL],
+    pageParams: [null],
+  });
+  expect(result.queryClient.getQueryData(wishesQueryKey(profileId))).toBeDefined();
+  fireEvent.click(screen.getByRole('link', { name: PROFILE_LINK }));
+  return result;
 }
 
 async function expectUnavailable() {
@@ -217,11 +236,7 @@ describe('F8 T031 ProfileRoute в приложении: пул ребёнка, �
   ])(
     'F8 T031 US2 сценарий 9, S-5: :profileId — %s → /wishes, profiles.unavailable, данные профиля удалены из кэша',
     async (_title, profileId) => {
-      const { fetchMock, queryClient } = renderApp(`/profiles/${profileId}/wishes`);
-      queryClient.setQueryData(wishesQueryKey(profileId), {
-        pages: [CHILD_POOL],
-        pageParams: [null],
-      });
+      const { fetchMock, queryClient } = await renderWithCachedPool(profileId);
 
       await expectUnavailable();
       expect(queryClient.getQueryData(wishesQueryKey(profileId))).toBeUndefined();
@@ -268,12 +283,8 @@ describe('F8 T031 ProfileRoute в приложении: пул ребёнка, �
   });
 
   it('F8 T075-R3: 500 CH-1 на странице ребёнка — путь остаётся, errors.generic в role="alert", без profiles.unavailable, кэш ребёнка не удалён', async () => {
-    const { queryClient } = renderApp(`/profiles/${CHILD.id}/wishes`, {
+    const { queryClient } = await renderWithCachedPool(CHILD.id, {
       [CHILDREN_ROUTE]: () => errorResponse(500, 'INTERNAL_ERROR'),
-    });
-    queryClient.setQueryData(wishesQueryKey(CHILD.id), {
-      pages: [CHILD_POOL],
-      pageParams: [null],
     });
 
     const alert = await screen.findByRole('alert');

@@ -46,8 +46,9 @@ export const wish = pgTable(
         table.id.desc().nullsFirst(),
       )
       .where(sql`${table.deletedAt} IS NULL`),
-    // F14, D-01: цель составного FK feed_entry_wish_family_fk (specs/009-updates-feed/data-model.md,
-    // «Изменения таблиц»).
+    // D-01: цель составных FK feed_entry_wish_family_fk (F14, specs/009-updates-feed/data-model.md,
+    // «Изменения таблиц») и reservation_wish_family_fk (F6, D-42,
+    // specs/010-reservations/data-model.md, «wish»).
     unique('wish_id_family_uidx').on(table.id, table.familyId),
     // FR-006.
     check(

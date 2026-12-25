@@ -33,6 +33,7 @@ import {
   type FetchHandler,
   type FetchHandlers,
 } from '../test/render';
+import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { ResetPasswordPage } from './ResetPasswordPage';
 
 // T059 · User Story 4, B-4 `POST /api/auth/reset-password` (contracts/api.md, «Роуты Better Auth»,
@@ -411,5 +412,35 @@ describe('ResetPasswordPage', () => {
     pending.resolve(betterAuthError(400, 'INVALID_TOKEN'));
     await findAlert(text('ru', 'errors.resetLinkInvalid'));
     expect(requestsTo(fetchMock, 'POST', RESET_PATH)).toHaveLength(1);
+  });
+});
+
+// F6 T016 · сигнал смены сессии соседним вкладкам (specs/010-reservations/research.md, R-13; F-1).
+describe('F6 T016 ResetPasswordPage: сигнал смены сессии', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    resetWindowLocation();
+  });
+
+  it('F6 T016 R-13, FR-012: отказ сброса пароля — сигнала нет; успешный сброс — один сигнал changed', async () => {
+    let attempts = 0;
+    const tab = openOtherTab();
+    renderReset({
+      reset: () => {
+        attempts += 1;
+        return attempts === 1 ? errorResponse(500, 'INTERNAL_ERROR') : resetSuccess();
+      },
+    });
+
+    await submitPassword('ru');
+    await findAlert(text('ru', 'errors.generic'));
+    await expectNoSignal(tab);
+
+    await submitPassword('ru');
+    await findStatus(text('ru', 'resetPassword.success'));
+    await expectOneSignal(tab);
   });
 });

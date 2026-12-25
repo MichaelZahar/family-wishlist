@@ -23,6 +23,7 @@ import {
   type FetchHandler,
   type FetchMock,
 } from '../test/render';
+import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { RegisterPage } from './RegisterPage';
 
 // T030 · User Story 1, E-1 `POST /api/register` (contracts/api.md). Данные вымышленные (C14).
@@ -579,5 +580,43 @@ describe('RegisterPage F7 T068: имена на входе (FR-043, FR-044)', ()
       expect(registerCalls(fetchMock)).toHaveLength(1);
     });
     expect(sentBody(fetchMock).familyName).toBe('Семья');
+  });
+});
+
+// F6 T016 · сигнал смены сессии соседним вкладкам (specs/010-reservations/research.md, R-13; F-1).
+describe('F6 T016 RegisterPage: сигнал смены сессии', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F6 T016 R-13, FR-012: отказ регистрации — сигнала нет; успешная регистрация — один сигнал changed', async () => {
+    let attempts = 0;
+    const tab = openOtherTab();
+    renderRegister(() => {
+      attempts += 1;
+      return attempts === 1 ? errorResponse(409, 'EMAIL_TAKEN') : jsonResponse(201, makeMe());
+    });
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    await findAlert(text('ru', 'errors.emailTaken'));
+    await expectNoSignal(tab);
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    await waitFor(() => {
+      expect(attempts).toBe(2);
+    });
+    await expectOneSignal(tab);
+  });
+
+  it('F6 T043-1, R-13: успешный ответ не по контракту — сигнал отправлен: cookie уже сменилась', async () => {
+    const tab = openOtherTab();
+    renderRegister(() => jsonResponse(201, {}));
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    await findAlert(text('ru', 'errors.generic'));
+    await expectOneSignal(tab);
   });
 });

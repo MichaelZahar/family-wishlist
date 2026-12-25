@@ -12,6 +12,7 @@ import {
   resetDb,
   sessionCookie,
 } from '../../test/factories.js';
+import { newReservationToken } from '../../test/guest-reservation-requests.js';
 import { setCookies } from '../../test/http.js';
 import { listRoutes, routeKey, type ListedRoute } from '../../test/routes.js';
 
@@ -20,6 +21,8 @@ import { listRoutes, routeKey, type ListedRoute } from '../../test/routes.js';
 // research.md R-5, R-13, S-13; ADR-005 («не читает cookie сессии»). Каждый роут `/api/public/*`
 // из перечня `listRoutes` — с `config.session === 'skip'` и общим обработчиком лимита G-1:
 // один счётчик на все гостевые роуты; новый роут F6 попадает в проверку без правки теста.
+// F6 T048 (specs/010-reservations/tasks.md; research.md R-8, R-9, R-15): перечень ДОЛЖЕН содержать
+// G-2…G-4, T075 — G-5; роуту с телом нужно тело-образец — иначе ответ `400` наступает раньше лимита.
 
 // Запись роутов: фабрика `fastify` подменяется, как в `modules/route-coverage.test.ts`.
 vi.mock('fastify', async (importOriginal) => {
@@ -34,6 +37,21 @@ vi.mock('fastify', async (importOriginal) => {
 const PUBLIC_PREFIX = '/api/public/';
 const GUEST_ROUTE = 'GET /api/public/wishlist';
 const GUEST_URL = '/api/public/wishlist';
+// F6 G-2…G-5 (specs/010-reservations/contracts/api.md).
+const F6_ROUTES = [
+  'GET /api/public/wishlist/reserved',
+  'POST /api/public/reservations',
+  'GET /api/public/reservation',
+  'DELETE /api/public/reservation',
+];
+// Допустимое тело роута с телом: желания и токена в БД нет, ответ — отказ лимита или 404.
+const SAMPLE_BODIES: Readonly<Record<string, object>> = {
+  'POST /api/public/reservations': {
+    wishId: '00000000-0000-4000-8000-000000000000',
+    guestName: 'Тётя Зоя',
+    reservationToken: newReservationToken(),
+  },
+};
 const LIMIT = 60;
 const IP = '203.0.113.170';
 const DAY_MS = 86_400_000;
@@ -51,6 +69,15 @@ function handlersOf(route: ListedRoute): unknown[] {
 // Путь с подставленными параметрами: значение параметра для проверки лимита не важно.
 function concreteUrl(url: string): string {
   return url.replace(/:[A-Za-z0-9_]+(\([^)]*\))?/g, '00000000-0000-4000-8000-000000000000');
+}
+
+function sampleBody(route: ListedRoute): object | undefined {
+  const body = SAMPLE_BODIES[routeKey(route)];
+  const hasSchema = (route.schema as { body?: unknown } | undefined)?.body !== undefined;
+  if (hasSchema && body === undefined) {
+    throw new Error(`${routeKey(route)}: нет тела-образца в SAMPLE_BODIES`);
+  }
+  return body;
 }
 
 describe('F5 T041 /api/public/*: session skip и общий обработчик лимита (R-5, R-13, S-13)', () => {
@@ -75,6 +102,13 @@ describe('F5 T041 /api/public/*: session skip и общий обработчик
 
     expect(keys).toContain(GUEST_ROUTE);
     expect(keys).not.toContain('HEAD /api/public/wishlist');
+  });
+
+  it('F6 T048, T075 R-8, ADR-009: перечень содержит G-2…G-5; HEAD нет ни у одного роута /api/public/*', () => {
+    const keys = publicRoutes().map(routeKey);
+
+    expect(keys).toEqual(expect.arrayContaining(F6_ROUTES));
+    expect(keys.filter((key) => key.startsWith('HEAD '))).toEqual([]);
   });
 
   it('F5 T041 R-5, FR-025: каждый роут /api/public/* — config.session === "skip"', () => {
@@ -142,14 +176,46 @@ describe('F5 T041 /api/public/*: session skip и общий обработчик
         }
 
         for (const route of listed) {
+          const payload = sampleBody(route);
           const request: InjectOptions = {
             method: route.method,
             url: concreteUrl(route.url),
             headers: { origin: limited.config.appUrl },
             remoteAddress: IP,
+            ...(payload === undefined ? {} : { payload }),
           };
           expect((await limited.app.inject(request)).statusCode, routeKey(route)).toBe(429);
         }
+      },
+    );
+
+    it.each(F6_ROUTES)(
+      'F6 T048, T075 R-9, N-SEC-07, FR-027: 60 запросов %s с адреса проходят лимит, 61-й → 429; G-1 с того же адреса → 429, с другого — нет',
+      { timeout: 30_000 },
+      async (key) => {
+        const route = (await listRoutes(limited.app)).find((item) => routeKey(item) === key);
+        if (!route) throw new Error(`${key}: роута нет`);
+        const payload = sampleBody(route);
+        const run = (request: InjectOptions, ip: string) =>
+          limited.app.inject({
+            ...request,
+            headers: { origin: limited.config.appUrl },
+            remoteAddress: ip,
+          });
+        const same: InjectOptions = {
+          method: route.method,
+          url: route.url,
+          ...(payload === undefined ? {} : { payload }),
+        };
+
+        for (let attempt = 1; attempt <= LIMIT; attempt += 1) {
+          // Без токена — 404 после лимита: 400 и 403 счётчик не расходуют.
+          expect((await run(same, IP)).statusCode, `запрос № ${attempt}`).toBe(404);
+        }
+
+        expect((await run(same, IP)).statusCode).toBe(429);
+        expect((await run({ method: 'GET', url: GUEST_URL }, IP)).statusCode).toBe(429);
+        expect((await run(same, '203.0.113.171')).statusCode).toBe(404);
       },
     );
   });

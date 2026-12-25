@@ -1,6 +1,6 @@
-import { AxeBuilder } from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 
+import { expectNoViolations, tabTo } from './support/a11y.ts';
 import {
   expect,
   expectNoHorizontalScroll,
@@ -29,6 +29,7 @@ import {
   familyProfileIdViaApi,
   listItems,
   localDate,
+  revokeShareViaApi,
   shareWishlistViaApi,
   type CreatedEvent,
   type CreatedWishlist,
@@ -45,7 +46,6 @@ import {
 // 3 × RM-2 у `parseMember2`: US5 — 1, доступность — 2 (предел файла — 5, R-14).
 
 const REMINDERS_API = '/api/reminders';
-const WCAG_21_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 // Предел названия события и вишлиста (FR-031 и FR-005 F4).
 const TITLE_MAX = 200;
 
@@ -180,15 +180,6 @@ function ownerData(page: Page) {
   };
 }
 
-// L-13: отзыв доступа получателя.
-async function revokeShareViaApi(page: Page, wishlistId: string, profileId: string) {
-  const status = await page.evaluate(
-    async (path) => (await fetch(path, { method: 'DELETE', credentials: 'include' })).status,
-    `/api/wishlists/${encodeURIComponent(wishlistId)}/shares/${encodeURIComponent(profileId)}`,
-  );
-  expect(status, 'ответ L-13 `DELETE /api/wishlists/:wishlistId/shares/:profileId`').toBe(204);
-}
-
 // Названия предельной длины: одно слово и слова через пробел.
 function longWord(prefix: string): string {
   return `${prefix}${uniqueSuffix()}${'длинноеназваниебезпробелов'.repeat(8)}`.slice(0, TITLE_MAX);
@@ -199,32 +190,6 @@ function longPhrase(prefix: string): string {
     .slice(0, TITLE_MAX - 1)
     .trim()
     .padEnd(TITLE_MAX, 'я');
-}
-
-// `Tab` с текущего места, пока фокус не окажется на `target`.
-async function tabTo(page: Page, target: Locator, name: string) {
-  let reached = false;
-  for (let step = 0; step < 40 && !reached; step += 1) {
-    await page.keyboard.press('Tab');
-    reached = await target.evaluate((element) => {
-      const scope = globalThis as unknown as { document: { activeElement: unknown } };
-      return scope.document.activeElement === element;
-    });
-  }
-  expect(reached, `${name}: достижимо \`Tab\``).toBe(true);
-}
-
-// SC-010: 0 нарушений любого уровня. В отчёт — правило, уровень и селекторы узлов.
-async function expectNoViolations(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).withTags(WCAG_21_AA).analyze();
-  expect(
-    violations.map(({ id, impact, nodes }) => ({
-      rule: id,
-      impact,
-      targets: nodes.map((node) => node.target.join(' ')),
-    })),
-    'нарушения WCAG 2.1 AA на `/shared`',
-  ).toEqual([]);
 }
 
 test.describe.serial('F15: напоминания', () => {

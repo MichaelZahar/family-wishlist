@@ -103,6 +103,21 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
     route: 'POST /api/reminders/:eventId/hide',
     test: 'modules/reminders/hide-isolation.test.ts',
   },
+  // F6 SH-3 · specs/010-reservations/tasks.md T022, T030.
+  {
+    route: 'GET /api/shared-wishlists/:wishlistId/reservations',
+    test: 'modules/reservations/shared.test.ts',
+  },
+  // F6 RS-3 · specs/010-reservations/tasks.md T024, T030.
+  {
+    route: 'DELETE /api/reservations/:reservationId',
+    test: 'modules/reservations/cancel.test.ts',
+  },
+  // F6 L-16 · specs/010-reservations/tasks.md T068, T071.
+  {
+    route: 'GET /api/wishlists/:wishlistId/reservations',
+    test: 'modules/reservations/child.test.ts',
+  },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

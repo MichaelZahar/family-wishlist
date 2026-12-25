@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 
 import { authClient } from '../api/auth-client';
+import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
 import { FormField } from '../components/FormField';
 import {
@@ -69,6 +70,7 @@ export function ResetPasswordPage() {
         showFormError(error);
         return;
       }
+      notifySessionChanged();
       // B-4 завершает все сессии аккаунта: данные семьи из кэша убираются, `me` запрашивается заново.
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] });
       await queryClient.resetQueries({ queryKey: meQueryKey });

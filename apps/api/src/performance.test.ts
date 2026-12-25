@@ -16,14 +16,19 @@ import {
   type EventsResponse,
   type InvitationHistoryResponse,
   type MembersResponse,
+  MY_RESERVATIONS_PAGE_SIZE,
+  type MyReservationsResponse,
   type RemindersResponse,
+  type ReservedWishesResponse,
   type ShareLinkCreated,
+  type SharedReservationsResponse,
   type SharedWishlistPage,
   type SharedWishlistsResponse,
   type Wish,
   type Wishlist,
   type WishlistAccess,
   type WishlistPoolResponse,
+  type WishlistReservationsResponse,
   type WishlistsResponse,
   type WishlistWishesResponse,
   type WishPoolResponse,
@@ -37,6 +42,7 @@ import {
   feedEntry,
   hiddenReminder,
   profile,
+  reservation,
   shareLink,
   wish,
   wishlist,
@@ -45,6 +51,7 @@ import {
 } from './db/schema/index.js';
 import { createFeedMaintenance, type FeedMaintenance } from './modules/feed/maintenance.js';
 import { generateToken, hashToken } from './modules/invitations/token.js';
+import { wishFingerprint } from './modules/reservations/fingerprint.js';
 import { createTestApp, type TestApp } from './test/app.js';
 import {
   addMember,
@@ -4372,6 +4379,495 @@ describe('F14 T094, T103-11, T103-16 SR-2: пачка одновременных
         [200, 201, 204],
         null,
       );
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F6 T090. Источник: specs/010-reservations/tasks.md T090; research.md R-9, R-15; spec.md SC-012;
+// docs/nfr.md N-PERF-01 (чтение p95 ≤ 300 мс, запись ≤ 500 мс). Только эта часть:
+// `RUN_PERF=1 pnpm vitest run --project api performance -t F6`.
+// Масштаб: 2 семьи по 30 взрослых профилей; у 25 из них — по детскому профилю: L-16 запрашивают
+// 50 разных управляющих. У каждого профиля 500 желаний в 10 вишлистах по 50. Вишлисты 0, 1, 2 и 4
+// забронированы полностью, у каждого вишлиста своя активная ссылка. Каждому взрослому открыты по
+// 4 вишлиста других взрослых (116 доступов). Профили — фабриками, прочее — пачками многострочных
+// INSERT, затем `ANALYZE`.
+// Методика — как у T061: пачки по 50 одновременных запросов 50 разных пользователей, p95 — по всем
+// запросам замера; одна пачка каждого роута — прогрев вне замера. SH-3: половина читателей — admin
+// (ответ с именами), половина — member. G-2 и G-3: ссылка и адрес клиента у каждого запроса свои
+// (R-9). G-4 и G-5 не замеряются (R-15). Цели замеров не пересекаются: порядок тестов не важен.
+const RESERVATION_FAMILIES = 2;
+const RESERVATION_ADULTS_PER_FAMILY = 30;
+const RESERVATION_READERS_PER_FAMILY = CONCURRENT / RESERVATION_FAMILIES;
+const RESERVATION_LISTS = 10;
+const RESERVATION_ITEMS = 50;
+const RESERVATION_READ_ROUNDS = 20;
+const RESERVATION_WRITE_ROUNDS = 20;
+const RESERVATION_BASE_MS = Date.parse('2026-06-01T00:00:00.000Z');
+// Номера вишлистов профиля.
+const RESERVED_LIST = 0; // SH-3, L-16: дарящие вперемешку — читатель, гость, другие участники
+const RESERVED_MINE_LIST = 1; // RS-2: все брони одного читателя или управляющего, самые новые
+const RESERVED_SPARE_LIST = 2; // дарящие как в RESERVED_LIST
+const FREE_LIST = 3; // RS-1
+const CANCEL_LIST = 4; // RS-3: у взрослого — брони читателя, у ребёнка — гостевые
+const GUEST_FREE_LISTS = [5, 6, 7, 8, 9]; // G-3
+const RESERVATION_FULL_LISTS = [RESERVED_LIST, RESERVED_MINE_LIST, RESERVED_SPARE_LIST];
+const RESERVATION_SHARED_LISTS = [RESERVED_LIST, RESERVED_MINE_LIST, FREE_LIST, CANCEL_LIST];
+// 110 профилей: 330 ссылок с 50 бронями и 550 — со свободными желаниями; одна пачка — прогрев.
+const GUEST_READ_ROUNDS = 5;
+const GUEST_WRITE_ROUNDS = 10;
+// Фиктивный пароль только для тестов (C14).
+const RESERVATION_PASSWORD = 'perf-reservation-password-0001';
+
+type ReservationList = { id: string; wishIds: string[]; reservationIds: string[] };
+type Reserver = {
+  cookie: string;
+  isAdmin: boolean;
+  // Вишлисты другого взрослого, открытые читателю, и вишлисты его ребёнка.
+  opened: ReservationList[];
+  child: ReservationList[];
+  childProfileId: string;
+};
+
+describe('F6 T090 время ответа броней SH-3, L-16, RS-1…RS-3, G-2, G-3 при 50 бронях в вишлисте (R-15, SC-012; N-PERF-01)', () => {
+  let ctx: TestApp;
+  const readers: Reserver[] = [];
+  // Токены ссылок (C14: в вывод не попадают).
+  const reservedLinks: string[] = [];
+  const freeLinks: { token: string; wishId: string }[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    const wishRows: (typeof wish.$inferInsert)[] = [];
+    const listRows: (typeof wishlist.$inferInsert)[] = [];
+    const itemRows: (typeof wishlistItem.$inferInsert)[] = [];
+    const shareRows: (typeof wishlistShare.$inferInsert)[] = [];
+    const linkRows: (typeof shareLink.$inferInsert)[] = [];
+    const reservationRows: (typeof reservation.$inferInsert)[] = [];
+
+    // Вишлисты профиля. `reserverOf` — профиль дарящего, null — гость, undefined — желание свободно.
+    function addLists(
+      family: TestFamily,
+      ownerProfileId: string,
+      reserverOf: (list: number, item: number) => string | null | undefined,
+    ): ReservationList[] {
+      return Array.from({ length: RESERVATION_LISTS }, (_, list) => {
+        const id = randomUUID();
+        const linkId = randomUUID();
+        const token = generateToken();
+        const wishIds: string[] = [];
+        const reservationIds: string[] = [];
+
+        listRows.push({
+          id,
+          familyId: family.id,
+          ownerProfileId,
+          title: `Perf reservation wishlist ${list}`,
+        });
+        linkRows.push({
+          id: linkId,
+          familyId: family.id,
+          wishlistId: id,
+          tokenHash: hashToken(token),
+        });
+        for (let item = 0; item < RESERVATION_ITEMS; item += 1) {
+          const wishId = randomUUID();
+          const row = wishRow(family, ownerProfileId, list * RESERVATION_ITEMS + item);
+          const reserver = reserverOf(list, item);
+
+          wishIds.push(wishId);
+          wishRows.push({ id: wishId, ...row });
+          itemRows.push({ wishlistId: id, wishId, familyId: family.id, position: item + 1 });
+          if (reserver === undefined) continue;
+
+          const reservationId = randomUUID();
+          const minutes = item + (list === RESERVED_MINE_LIST ? RESERVATION_ITEMS : 0);
+          reservationIds.push(reservationId);
+          reservationRows.push({
+            id: reservationId,
+            familyId: family.id,
+            wishId,
+            ...(reserver === null
+              ? {
+                  guestName: `Perf guest ${item}`,
+                  guestTokenHash: hashToken(generateToken()),
+                  shareLinkId: linkId,
+                }
+              : { reserverProfileId: reserver }),
+            wishTitle: row.title,
+            wishFingerprint: wishFingerprint(row),
+            createdAt: new Date(RESERVATION_BASE_MS + minutes * 60_000),
+          });
+        }
+        if (RESERVATION_FULL_LISTS.includes(list)) reservedLinks.push(token);
+        if (GUEST_FREE_LISTS.includes(list)) freeLinks.push({ token, wishId: wishIds[0] ?? '' });
+
+        return { id, wishIds, reservationIds };
+      });
+    }
+
+    for (let index = 0; index < RESERVATION_FAMILIES; index += 1) {
+      const { family, admin } = await createFamily(ctx, {
+        admin: { password: RESERVATION_PASSWORD },
+      });
+      const users = [admin];
+      for (let seat = 1; seat < RESERVATION_ADULTS_PER_FAMILY; seat += 1) {
+        users.push(
+          await addMember(ctx, family, {
+            password: RESERVATION_PASSWORD,
+            role: seat % 2 === 0 ? 'admin' : 'member',
+          }),
+        );
+      }
+      const at = (seat: number) => {
+        const user = users[seat % RESERVATION_ADULTS_PER_FAMILY];
+        if (!user) throw new Error('T090: нет профиля');
+
+        return user;
+      };
+      // Дарящие вперемешку: из 5 желаний — `viewer`, гость и три других участника. Места
+      // `seat + 1`…`seat + 28` не включают ни владельца или управляющего, ни читателя.
+      const mixed = (viewer: TestUser, seat: number, item: number) => {
+        if (item % 5 === 0) return viewer.profileId;
+        if (item % 5 === 1) return null;
+
+        return at(seat + 1 + (item % (RESERVATION_ADULTS_PER_FAMILY - 2))).profileId;
+      };
+
+      // Читатель вишлистов взрослого `seat` — предыдущее место.
+      const adultLists = users.map((user, seat) => {
+        const viewer = at(seat + RESERVATION_ADULTS_PER_FAMILY - 1);
+
+        return addLists(family, user.profileId, (list, item) => {
+          if (list === RESERVED_MINE_LIST || list === CANCEL_LIST) return viewer.profileId;
+
+          return RESERVATION_FULL_LISTS.includes(list) ? mixed(viewer, seat, item) : undefined;
+        });
+      });
+
+      users.forEach((user, seat) => {
+        adultLists.forEach((lists, ownerSeat) => {
+          if (ownerSeat === seat) return;
+          for (const list of RESERVATION_SHARED_LISTS) {
+            shareRows.push({
+              wishlistId: lists[list]?.id ?? '',
+              recipientProfileId: user.profileId,
+              familyId: family.id,
+            });
+          }
+        });
+      });
+
+      for (const [seat, user] of users.slice(0, RESERVATION_READERS_PER_FAMILY).entries()) {
+        const child = await createChildProfile(ctx, family, user);
+        const childLists = addLists(family, child.profileId, (list, item) => {
+          if (list === RESERVED_MINE_LIST) return user.profileId;
+          if (list === CANCEL_LIST) return null;
+
+          return RESERVATION_FULL_LISTS.includes(list) ? mixed(user, seat, item) : undefined;
+        });
+
+        readers.push({
+          cookie: await sessionCookie(ctx, user),
+          isAdmin: user.role === 'admin',
+          opened: adultLists[(seat + 1) % RESERVATION_ADULTS_PER_FAMILY] ?? [],
+          child: childLists,
+          childProfileId: child.profileId,
+        });
+      }
+    }
+
+    await insertInBatches(wishRows, (batch) => ctx.db.insert(wish).values(batch));
+    await insertInBatches(listRows, (batch) => ctx.db.insert(wishlist).values(batch));
+    await insertInBatches(itemRows, (batch) => ctx.db.insert(wishlistItem).values(batch));
+    await insertInBatches(shareRows, (batch) => ctx.db.insert(wishlistShare).values(batch));
+    await insertInBatches(linkRows, (batch) => ctx.db.insert(shareLink).values(batch));
+    await insertInBatches(reservationRows, (batch) => ctx.db.insert(reservation).values(batch));
+    await ctx.db.execute(
+      sql`ANALYZE profile, wish, wishlist, wishlist_item, wishlist_share, share_link, reservation`,
+    );
+
+    expect(readers).toHaveLength(CONCURRENT);
+    expect(reservedLinks.length).toBeGreaterThanOrEqual(CONCURRENT * (1 + GUEST_READ_ROUNDS));
+    expect(freeLinks.length).toBeGreaterThanOrEqual(CONCURRENT * (1 + GUEST_WRITE_ROUNDS));
+    console.info(
+      `T090 заполнение: ${RESERVATION_FAMILIES * RESERVATION_ADULTS_PER_FAMILY} взрослых и ` +
+        `${readers.length} детских профилей, ${wishRows.length} желаний, ${listRows.length} вишлистов, ` +
+        `${shareRows.length} доступов, ${reservationRows.length} броней ` +
+        `за ${Math.round(performance.now() - startedAt)} мс`,
+    );
+
+    // Прогрев вне замера: пачка 0 каждого роута; замеры идут с пачки 1.
+    for (const [send, status] of [
+      [listShared, 200],
+      [listOfChild, 200],
+      [listMine, 200],
+      [readAsGuest, 200],
+      [reserve, 204],
+      [cancelOwn, 204],
+      [cancelGuest, 204],
+      [reserveAsGuest, 204],
+    ] as const) {
+      const results = await burst((reader, index) => send(reader, 0, index));
+      expect(results.map(({ response }) => response.statusCode)).toEqual(
+        Array(CONCURRENT).fill(status),
+      );
+    }
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  type Send = (reader: Reserver, round: number, index: number) => Promise<TestResponse>;
+
+  function get(url: string, headers: Record<string, string>): Promise<TestResponse> {
+    return ctx.app.inject({ method: 'GET', url, headers, remoteAddress: nextIp() });
+  }
+
+  function write(
+    method: 'POST' | 'DELETE',
+    url: string,
+    headers: Record<string, string>,
+    payload?: object,
+  ): Promise<TestResponse> {
+    return ctx.app.inject({
+      method,
+      url,
+      headers: { ...headers, origin: ctx.config.appUrl },
+      remoteAddress: nextIp(),
+      ...(payload === undefined ? {} : { payload }),
+    });
+  }
+
+  function required<T>(value: T | undefined): T {
+    if (value === undefined) throw new Error('T090: нет цели запроса');
+
+    return value;
+  }
+
+  const listShared: Send = ({ cookie, opened }) =>
+    get(`/api/shared-wishlists/${required(opened[RESERVED_LIST]).id}/reservations`, { cookie });
+
+  const listOfChild: Send = ({ cookie, child, childProfileId }) =>
+    get(`/api/wishlists/${required(child[RESERVED_LIST]).id}/reservations`, {
+      cookie,
+      [SELECTED_PROFILE_HEADER]: childProfileId,
+    });
+
+  const listMine: Send = ({ cookie }) => get('/api/reservations', { cookie });
+
+  const reserve: Send = ({ cookie, opened }, round) =>
+    write(
+      'POST',
+      '/api/reservations',
+      { cookie },
+      { wishId: required(opened[FREE_LIST]?.wishIds[round]) },
+    );
+
+  const cancelOwn: Send = ({ cookie, opened }, round) =>
+    write('DELETE', `/api/reservations/${required(opened[CANCEL_LIST]?.reservationIds[round])}`, {
+      cookie,
+    });
+
+  const cancelGuest: Send = ({ cookie, child }, round) =>
+    write('DELETE', `/api/reservations/${required(child[CANCEL_LIST]?.reservationIds[round])}`, {
+      cookie,
+    });
+
+  const readAsGuest: Send = (_reader, round, index) =>
+    get('/api/public/wishlist/reserved', {
+      authorization: `Bearer ${required(reservedLinks[round * CONCURRENT + index])}`,
+    });
+
+  const reserveAsGuest: Send = (_reader, round, index) => {
+    const { token, wishId } = required(freeLinks[round * CONCURRENT + index]);
+
+    return write(
+      'POST',
+      '/api/public/reservations',
+      { authorization: `Bearer ${token}` },
+      { wishId, guestName: `Perf guest ${index}`, reservationToken: generateToken() },
+    );
+  };
+
+  // Пачка: 50 одновременных запросов, по одному от каждого пользователя или гостя.
+  function burst(send: (reader: Reserver, index: number) => Promise<TestResponse>) {
+    return Promise.all(
+      readers.map(async (reader, index) => {
+        const startedAt = performance.now();
+        const response = await send(reader, index);
+
+        return { reader, response, ms: performance.now() - startedAt };
+      }),
+    );
+  }
+
+  // Замер: `rounds` пачек подряд после прогрева, все ответы — `status`, p95 всех запросов ≤ `limit`.
+  async function measure(title: string, rounds: number, send: Send, status: number, limit: number) {
+    const results: Awaited<ReturnType<typeof burst>> = [];
+    for (let round = 1; round <= rounds; round += 1) {
+      results.push(...(await burst((reader, index) => send(reader, round, index))));
+    }
+    const samples = results.map(({ response, ms }) => ({ status: response.statusCode, ms }));
+    const result = summary(samples);
+
+    // Числа замера — в вывод прогона для `docs/process-log.md`. Данных пользователей нет.
+    console.info(`T090 ${title}: ${JSON.stringify(result)} мс (порог p95 ${limit})`);
+    expect(samples.map((sample) => sample.status)).toEqual(Array(rounds * CONCURRENT).fill(status));
+    expect(result.p95).toBeLessThanOrEqual(limit);
+
+    return results;
+  }
+
+  async function reservationCount(): Promise<number> {
+    const [row] = await ctx.db.select({ value: count() }).from(reservation);
+
+    return row?.value ?? 0;
+  }
+
+  // Число броней каждого состояния в ответе SH-3 или L-16.
+  function states(response: TestResponse): Record<string, number> {
+    const result: Record<string, number> = {};
+    const { reservations } = response.json<
+      SharedReservationsResponse | WishlistReservationsResponse
+    >();
+    for (const { state } of reservations) result[state] = (result[state] ?? 0) + 1;
+
+    return result;
+  }
+
+  const NAMED_STATES = { mine: 10, takenByGuest: 10, takenByMember: 30 };
+
+  it(
+    'F6 T090 SC-012, N-PERF-01: SH-3 GET /api/shared-wishlists/:wishlistId/reservations, 20 пачек по 50 одновременных запросов 50 пользователей — все 200 по 50 броней, p95 ≤ 300 мс',
+    async () => {
+      const results = await measure(
+        'SH-3 брони открытого вишлиста',
+        RESERVATION_READ_ROUNDS,
+        listShared,
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const { reader, response } of results) {
+        expect(states(response)).toEqual(reader.isAdmin ? NAMED_STATES : { mine: 10, taken: 40 });
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F6 T090 SC-012, N-PERF-01: L-16 GET /api/wishlists/:wishlistId/reservations, 20 пачек по 50 одновременных запросов 50 управляющих — все 200 по 50 броней с именами, p95 ≤ 300 мс',
+    async () => {
+      const results = await measure(
+        'L-16 брони вишлиста ребёнка',
+        RESERVATION_READ_ROUNDS,
+        listOfChild,
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const { response } of results) expect(states(response)).toEqual(NAMED_STATES);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F6 T090 SC-012, N-PERF-01, N-PERF-04: RS-2 GET /api/reservations, 20 пачек по 50 одновременных запросов 50 пользователей — все 200, 50 броней на странице, p95 ≤ 300 мс',
+    async () => {
+      const results = await measure(
+        'RS-2 «Мои брони»',
+        RESERVATION_READ_ROUNDS,
+        listMine,
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const { response } of results) {
+        const { reservations, nextCursor } = response.json<MyReservationsResponse>();
+
+        expect(reservations).toHaveLength(MY_RESERVATIONS_PAGE_SIZE);
+        expect(nextCursor).not.toBeNull();
+        expect(
+          reservations.every((item) => item.status === 'available' && !item.changed),
+          'видимые желания без пометки «изменено»',
+        ).toBe(true);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F6 T090 SC-012, N-PERF-01: G-2 GET /api/public/wishlist/reserved, 5 пачек по 50 одновременных запросов, у каждого своя ссылка и адрес — все 200 по 50 желаний, p95 ≤ 300 мс',
+    async () => {
+      const results = await measure(
+        'G-2 занятые желания для гостя',
+        GUEST_READ_ROUNDS,
+        readAsGuest,
+        200,
+        READ_P95_LIMIT_MS,
+      );
+
+      for (const { response } of results) {
+        expect(response.json<ReservedWishesResponse>().wishIds).toHaveLength(RESERVATION_ITEMS);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F6 T090 SC-012, N-PERF-01: RS-1 POST /api/reservations, 20 пачек по 50 одновременных запросов 50 пользователей на свободные желания — все 204, p95 ≤ 500 мс',
+    async () => {
+      const before = await reservationCount();
+
+      await measure(
+        'RS-1 бронь участника',
+        RESERVATION_WRITE_ROUNDS,
+        reserve,
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+      expect(await reservationCount()).toBe(before + RESERVATION_WRITE_ROUNDS * CONCURRENT);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F6 T090 SC-012, N-PERF-01: RS-3 DELETE /api/reservations/:reservationId, пачки по 50 одновременных запросов 50 пользователей: 20 пачек своих броней, 20 — гостевых у ребёнка — все 204, p95 ≤ 500 мс',
+    async () => {
+      const before = await reservationCount();
+
+      await measure(
+        'RS-3 отмена своей брони',
+        RESERVATION_WRITE_ROUNDS,
+        cancelOwn,
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+      await measure(
+        'RS-3 отмена гостевой брони',
+        RESERVATION_WRITE_ROUNDS,
+        cancelGuest,
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+      expect(await reservationCount()).toBe(before - 2 * RESERVATION_WRITE_ROUNDS * CONCURRENT);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F6 T090 SC-012, N-PERF-01: G-3 POST /api/public/reservations, 10 пачек по 50 одновременных запросов на свободные желания, у каждого своя ссылка и адрес — все 204, p95 ≤ 500 мс',
+    async () => {
+      const before = await reservationCount();
+
+      await measure('G-3 бронь гостя', GUEST_WRITE_ROUNDS, reserveAsGuest, 204, WRITE_P95_LIMIT_MS);
+      expect(await reservationCount()).toBe(before + GUEST_WRITE_ROUNDS * CONCURRENT);
     },
     TEST_TIMEOUT_MS,
   );

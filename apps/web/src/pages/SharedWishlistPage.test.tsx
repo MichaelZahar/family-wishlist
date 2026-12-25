@@ -1,23 +1,29 @@
 import {
   sharedWishlistPageSchema,
+  type SharedReservation,
   type SharedWishlistPage as PageData,
   type SharedWishlistsResponse,
 } from '@family-wishlist/shared';
-import type { QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { focusManager, type QueryClient } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { useFeedCount } from '../api/feed';
 import { sharedWishlistQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
 import { useReminders } from '../api/reminders';
+import { App } from '../App';
 import i18n from '../i18n';
 import { FEED_COUNT_PATH, FEED_COUNT_ROUTE, feedCountHandler, FIRST_ME } from '../test/feed';
 import {
   deferredResponse,
   eventDateText,
   expectBidiIsolated,
+  findAlert,
   findButton,
+  findDialog,
+  jsonBody,
+  queryDialog,
   requestsTo,
   respondInOrder,
   text,
@@ -25,14 +31,37 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
+import { CHILDREN_ROUTE, childrenHandler } from '../test/profiles';
 import {
   makeReminder,
+  refocusWindow,
   REMINDERS_PATH,
   REMINDERS_ROUTE,
   remindersHandler,
   settle,
 } from '../test/reminders';
-import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
+import {
+  errorResponse,
+  jsonResponse,
+  makeMe,
+  renderWithProviders,
+  stubFetch,
+  type FetchHandlers,
+} from '../test/render';
+import {
+  cancelRoute,
+  mine,
+  noContentResponse,
+  RESERVATION_ID,
+  RESERVE_PATH,
+  RESERVE_ROUTE,
+  reservationsHandler,
+  reservationsResponse,
+  sharedReservationsPath,
+  sharedReservationsRoute,
+  taken,
+} from '../test/reservations';
+import { openOtherTab } from '../test/session-channel';
 import { SharedWishlistPage } from './SharedWishlistPage';
 
 // F5 T023 · User Story 1 (сценарии 3, 4, 7), страница открытого вишлиста `/shared/:wishlistId`: SH-2
@@ -43,6 +72,10 @@ import { SharedWishlistPage } from './SharedWishlistPage';
 
 const WISHLIST_ID = '00000000-0000-4000-8000-000000000951';
 const PAGE_PATH = `/api/shared-wishlists/${WISHLIST_ID}`;
+// F6: страница запрашивает SH-3; в тестах F5 и F15 все желания свободны.
+const NO_RESERVATIONS: FetchHandlers = {
+  [sharedReservationsRoute(WISHLIST_ID)]: reservationsHandler(),
+};
 
 const PAGE: PageData = sharedWishlistPageSchema.parse({
   wishlist: {
@@ -103,7 +136,7 @@ function TestRoutes() {
 function renderPage(page: PageData) {
   return renderWithProviders(<TestRoutes />, {
     route: `/shared/${WISHLIST_ID}`,
-    handlers: { [`GET ${PAGE_PATH}`]: () => jsonResponse(200, page) },
+    handlers: { ...NO_RESERVATIONS, [`GET ${PAGE_PATH}`]: () => jsonResponse(200, page) },
   });
 }
 
@@ -239,7 +272,10 @@ describe('SharedWishlistPage', () => {
         await i18n.changeLanguage(language);
         const { queryClient, fetchMock } = renderWithProviders(<TestRoutes />, {
           route: `/shared/${WISHLIST_ID}`,
-          handlers: { [`GET ${PAGE_PATH}`]: () => errorResponse(404, 'NOT_FOUND') },
+          handlers: {
+            ...NO_RESERVATIONS,
+            [`GET ${PAGE_PATH}`]: () => errorResponse(404, 'NOT_FOUND'),
+          },
         });
         seedSharedList(queryClient);
 
@@ -253,6 +289,7 @@ describe('SharedWishlistPage', () => {
       const { queryClient } = renderWithProviders(<TestRoutes />, {
         route: `/shared/${WISHLIST_ID}`,
         handlers: {
+          ...NO_RESERVATIONS,
           [`GET ${PAGE_PATH}`]: () =>
             status === 200 ? jsonResponse(200, PAGE) : errorResponse(404, 'NOT_FOUND'),
         },
@@ -290,6 +327,7 @@ describe('SharedWishlistPage', () => {
           {
             route: `/shared/${WISHLIST_ID}`,
             handlers: {
+              ...NO_RESERVATIONS,
               [`GET ${PAGE_PATH}`]: respondInOrder(
                 ...(opened ? [() => jsonResponse(200, PAGE)] : []),
                 () => denied.promise,
@@ -428,7 +466,7 @@ describe('SharedWishlistPage F5 T065: следующие страницы (FR-03
   function renderPaged(...responses: (() => Response | Promise<Response>)[]) {
     return renderWithProviders(<TestRoutes />, {
       route: `/shared/${WISHLIST_ID}`,
-      handlers: { [`GET ${PAGE_PATH}`]: respondInOrder(...responses) },
+      handlers: { ...NO_RESERVATIONS, [`GET ${PAGE_PATH}`]: respondInOrder(...responses) },
     });
   }
 
@@ -554,4 +592,553 @@ describe('SharedWishlistPage F5 T065: следующие страницы (FR-03
       });
     },
   );
+});
+
+// F6 T028 · брони на странице открытого вишлиста (specs/010-reservations/spec.md US1.1, US1.3, US1.7,
+// FR-005…FR-007, FR-052; contracts/api.md, «Страницы web», «Итог действия и фокус»; research.md,
+// R-12). Данные вымышленные (C14).
+//
+// Интерфейс (реализует T032): страница запрашивает SH-3 один раз на вишлист; `role="status"` — один
+// на страницу, вне строк; сообщение об ошибке SH-3 и «Повторить» — одно на страницу.
+describe('SharedWishlistPage F6 T028: брони', () => {
+  const STATE_PATH = sharedReservationsPath(WISHLIST_ID);
+  const [HEADPHONES, TEA, BOOK] = PAGE.wishes as [Wish, Wish, Wish];
+  type Wish = PageData['wishes'][number];
+  type Answer = Response | Promise<Response>;
+
+  function renderReservations(
+    states: (() => Answer)[],
+    handlers: FetchHandlers = {},
+    pages: (() => Answer)[] = [],
+  ) {
+    let index = 0;
+    return renderWithProviders(<TestRoutes />, {
+      route: `/shared/${WISHLIST_ID}`,
+      handlers: {
+        // После ответов `pages` SH-2 отвечает прежней страницей: мутации перечитывают `['shared']`.
+        [`GET ${PAGE_PATH}`]: () => {
+          const next = pages[index];
+          index += 1;
+          return next ? next() : jsonResponse(200, PAGE);
+        },
+        [sharedReservationsRoute(WISHLIST_ID)]: respondInOrder(...states),
+        ...handlers,
+      },
+    });
+  }
+
+  function rowOf(wish: Wish): HTMLElement {
+    const row = screen.getByText(wish.title).closest('li');
+    if (!row) throw new Error(`Нет строки «${wish.title}»`);
+    return row;
+  }
+
+  function label(key: 'reserveLabel' | 'cancelLabel', wish: Wish, language: Language = 'ru') {
+    return text(language, `reservations.${key}`).replace('{{title}}', wish.title);
+  }
+
+  // Кнопки броней всей страницы: по имени, без раскрытия описания.
+  function reservationButtons(language: Language = 'ru'): string[] {
+    const names = PAGE.wishes.flatMap((wish) => [
+      label('reserveLabel', wish, language),
+      label('cancelLabel', wish, language),
+    ]);
+    return names.filter((name) => screen.queryAllByRole('button', { name }).length === 1);
+  }
+
+  function status(): HTMLElement {
+    return screen.getByRole('status');
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T028 US1.1, FR-005, FR-006: свободно, mine, taken — у своих строк; один SH-3, записей нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderReservations([
+        () => reservationsResponse(taken(BOOK.id), mine(HEADPHONES.id)),
+      ]);
+      await screen.findByRole('button', { name: label('reserveLabel', TEA, language) });
+
+      expect(reservationButtons(language)).toEqual([
+        label('cancelLabel', HEADPHONES, language),
+        label('reserveLabel', TEA, language),
+      ]);
+      expect(
+        within(rowOf(HEADPHONES)).getByText(text(language, 'reservations.mine')),
+      ).toBeDefined();
+      expect(within(rowOf(BOOK)).getByText(text(language, 'reservations.taken'))).toBeDefined();
+      expect(within(rowOf(BOOK)).queryAllByRole('button')).toHaveLength(0);
+      expect(screen.getAllByText(text(language, 'reservations.mine'))).toHaveLength(1);
+      expect(screen.getAllByText(text(language, 'reservations.taken'))).toHaveLength(1);
+      expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(1);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F6 T028 FR-005: SH-3 без ответа — желания показаны, действий и состояний ещё нет', async () => {
+    const state = deferredResponse();
+    renderReservations([() => state.promise]);
+    await screen.findByText(HEADPHONES.title);
+    await settle();
+
+    expect(reservationButtons()).toEqual([]);
+    expect(screen.queryByText(text('ru', 'reservations.taken'))).toBeNull();
+
+    state.resolve(reservationsResponse(taken(HEADPHONES.id)));
+    await screen.findByText(text('ru', 'reservations.taken'));
+    expect(reservationButtons()).toEqual([label('reserveLabel', TEA), label('reserveLabel', BOOK)]);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T028 R-12: ошибка SH-3 — желания показаны, вместо действий reservations.loadError и «Повторить»; повтор показывает состояния (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderReservations([
+        () => errorResponse(500, 'INTERNAL_ERROR'),
+        () => reservationsResponse(taken(BOOK.id)),
+      ]);
+
+      await findAlert(text(language, 'reservations.loadError'));
+      expect(rowTitles()).toEqual(PAGE.wishes.map((wish) => wish.title));
+      expect(reservationButtons(language)).toEqual([]);
+
+      fireEvent.click(await findButton(text(language, 'reservations.retry')));
+
+      expect(await screen.findByText(text(language, 'reservations.taken'))).toBeDefined();
+      expect(reservationButtons(language)).toEqual([
+        label('reserveLabel', HEADPHONES, language),
+        label('reserveLabel', TEA, language),
+      ]);
+      expect(screen.queryByText(text(language, 'reservations.loadError'))).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: text(language, 'reservations.retry') }),
+      ).toBeNull();
+      expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(2);
+    },
+  );
+
+  it('F6 T028 US1.1, FR-052: бронь меняет свою строку; role="status" — один, был до действия, вне строк; фокус на «Отменить»', async () => {
+    const { fetchMock } = renderReservations(
+      [
+        () => reservationsResponse(taken(BOOK.id)),
+        () => reservationsResponse(taken(BOOK.id), mine(TEA.id)),
+      ],
+      { [RESERVE_ROUTE]: noContentResponse },
+    );
+    const reserve = await findButton(label('reserveLabel', TEA));
+    const region = status();
+    expect(region.textContent).toBe('');
+    expect(region.closest('li')).toBeNull();
+
+    fireEvent.click(reserve);
+
+    const cancel = await findButton(label('cancelLabel', TEA));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(cancel);
+      expect(status().textContent).toBe(text('ru', 'reservations.mine'));
+    });
+    expect(status()).toBe(region);
+    expect(jsonBody(requestsTo(fetchMock, 'POST', RESERVE_PATH)[0])).toEqual({ wishId: TEA.id });
+    expect(reservationButtons()).toEqual([
+      label('reserveLabel', HEADPHONES),
+      label('cancelLabel', TEA),
+    ]);
+    expect(rowTitles()).toEqual(PAGE.wishes.map((wish) => wish.title));
+  });
+
+  it('F6 T028 US1.3, FR-007, FR-052: отмена с подтверждением — reservations.cancelled в том же role="status", фокус на «Забронировать»', async () => {
+    renderReservations([() => reservationsResponse(mine(TEA.id)), () => reservationsResponse()], {
+      [cancelRoute(RESERVATION_ID)]: noContentResponse,
+    });
+    const cancel = await findButton(label('cancelLabel', TEA));
+    const region = status();
+    cancel.focus();
+    fireEvent.click(cancel);
+    const dialog = await findDialog(text('ru', 'reservations.confirm.title'));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'reservations.confirm.submit') }),
+    );
+
+    const reserve = await findButton(label('reserveLabel', TEA));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(reserve);
+      expect(region.textContent).toBe(text('ru', 'reservations.cancelled'));
+    });
+    expect(status()).toBe(region);
+  });
+
+  it('F6 T028 FR-052: отменённое желание исчезло из вишлиста — reservations.cancelled остаётся на странице', async () => {
+    renderReservations(
+      [() => reservationsResponse(mine(TEA.id)), () => reservationsResponse()],
+      { [cancelRoute(RESERVATION_ID)]: noContentResponse },
+      [
+        () => jsonResponse(200, PAGE),
+        () => jsonResponse(200, { ...PAGE, wishes: [HEADPHONES, BOOK] }),
+      ],
+    );
+    fireEvent.click(await findButton(label('cancelLabel', TEA)));
+    const dialog = await findDialog(text('ru', 'reservations.confirm.title'));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'reservations.confirm.submit') }),
+    );
+
+    await waitFor(() => {
+      expect(rowTitles()).toEqual([HEADPHONES.title, BOOK.title]);
+      expect(status().textContent).toBe(text('ru', 'reservations.cancelled'));
+    });
+  });
+
+  it('F6 T028 FR-010, «Страницы web»: 404 RS-1 — список перечитан, исчезнувшего желания нет', async () => {
+    const { fetchMock } = renderReservations(
+      [() => reservationsResponse(), () => reservationsResponse()],
+      { [RESERVE_ROUTE]: () => errorResponse(404, 'NOT_FOUND') },
+      [
+        () => jsonResponse(200, PAGE),
+        () => jsonResponse(200, { ...PAGE, wishes: [HEADPHONES, BOOK] }),
+      ],
+    );
+
+    fireEvent.click(await findButton(label('reserveLabel', TEA)));
+
+    await waitFor(() => {
+      expect(rowTitles()).toEqual([HEADPHONES.title, BOOK.title]);
+    });
+    expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(2);
+    expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(2);
+  });
+
+  it('F6 T028 SH-3 «без страниц»: желания второй страницы SH-2 берут состояние из первого ответа SH-3', async () => {
+    const { fetchMock } = renderReservations([() => reservationsResponse(taken(BOOK.id))], {}, [
+      () => jsonResponse(200, { ...PAGE, wishes: [HEADPHONES], nextCursor: 'sh2-cursor' }),
+      () => jsonResponse(200, { ...PAGE, wishes: [TEA, BOOK] }),
+    ]);
+    await findButton(label('reserveLabel', HEADPHONES));
+
+    fireEvent.click(await findButton(text('ru', 'shared.view.loadMore')));
+
+    await screen.findByText(BOOK.title);
+    expect(within(rowOf(BOOK)).getByText(text('ru', 'reservations.taken'))).toBeDefined();
+    expect(reservationButtons()).toEqual([
+      label('reserveLabel', HEADPHONES),
+      label('reserveLabel', TEA),
+    ]);
+    expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(1);
+  });
+
+  // F6 T039 · правила под таблицей «Итог действия и фокус» (contracts/api.md; FR-052, N-UX-02).
+  describe('F6 T039 фокус: строка исчезла, фокус уведён, SH-3 упал', () => {
+    const WITHOUT_TEA = { ...PAGE, wishes: [HEADPHONES, BOOK] };
+
+    function heading(): HTMLElement {
+      return screen.getByRole('heading', { level: 1, name: PAGE.wishlist.title });
+    }
+
+    async function confirmCancel(wish: Wish) {
+      fireEvent.click(await findButton(label('cancelLabel', wish)));
+      const dialog = await findDialog(text('ru', 'reservations.confirm.title'));
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: text('ru', 'reservations.confirm.submit') }),
+      );
+      await waitFor(() => {
+        expect(queryDialog()).toBeNull();
+      });
+    }
+
+    it.each(['ru', 'en'] as const)(
+      'F6 T039 FR-052, FR-010: 404 RS-1, строка исчезла — фокус на h1, «Желание недоступно.» остаётся в role="status" (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        renderReservations(
+          [() => reservationsResponse(), () => reservationsResponse()],
+          { [RESERVE_ROUTE]: () => errorResponse(404, 'NOT_FOUND') },
+          [() => jsonResponse(200, PAGE), () => jsonResponse(200, WITHOUT_TEA)],
+        );
+        const reserve = await findButton(label('reserveLabel', TEA, language));
+        const region = status();
+
+        fireEvent.click(reserve);
+
+        await waitFor(() => {
+          expect(rowTitles()).toEqual([HEADPHONES.title, BOOK.title]);
+          expect(document.activeElement).toBe(heading());
+          expect(region.textContent).toBe(text(language, 'reservations.wishUnavailable'));
+        });
+        await settle();
+        expect(document.activeElement).toBe(heading());
+        expect(heading().tabIndex).toBe(-1);
+        expect(status()).toBe(region);
+        expect(region.textContent).toBe(text(language, 'reservations.wishUnavailable'));
+      },
+    );
+
+    it('F6 T039 FR-052: 204 RS-3, строка исчезла — фокус на h1, reservations.cancelled в role="status"', async () => {
+      renderReservations(
+        [() => reservationsResponse(mine(TEA.id)), () => reservationsResponse()],
+        { [cancelRoute(RESERVATION_ID)]: noContentResponse },
+        [() => jsonResponse(200, PAGE), () => jsonResponse(200, WITHOUT_TEA)],
+      );
+      await confirmCancel(TEA);
+
+      await waitFor(() => {
+        expect(rowTitles()).toEqual([HEADPHONES.title, BOOK.title]);
+        expect(document.activeElement).toBe(heading());
+        expect(status().textContent).toBe(text('ru', 'reservations.cancelled'));
+      });
+    });
+
+    it.each<[string, () => Response, PageData, SharedReservation[]]>([
+      ['204 RS-1, строка сменила действие', noContentResponse, PAGE, [mine(TEA.id)]],
+      [
+        '409 RS-1, действия больше нет',
+        () => errorResponse(409, 'WISH_ALREADY_RESERVED'),
+        PAGE,
+        [taken(TEA.id)],
+      ],
+      ['404 RS-1, строка исчезла', () => errorResponse(404, 'NOT_FOUND'), WITHOUT_TEA, []],
+    ])(
+      'F6 T039 FR-052: фокус, уведённый за время запроса, не перехватывается — %s',
+      async (_title, answer, nextPage, nextStates) => {
+        const response = deferredResponse();
+        renderReservations(
+          [() => reservationsResponse(), () => reservationsResponse(...nextStates)],
+          { [RESERVE_ROUTE]: () => response.promise },
+          [() => jsonResponse(200, PAGE), () => jsonResponse(200, nextPage)],
+        );
+        const reserve = await findButton(label('reserveLabel', TEA));
+        fireEvent.click(reserve);
+        expect(document.activeElement).toBe(reserve);
+
+        const chosen = await findButton(label('reserveLabel', BOOK));
+        chosen.focus();
+        response.resolve(answer());
+
+        await waitFor(() => {
+          expect(screen.queryByRole('button', { name: label('reserveLabel', TEA) })).toBeNull();
+        });
+        await settle();
+        expect(document.activeElement).toBe(chosen);
+      },
+    );
+
+    it('F6 T039 FR-052: фокус, уведённый за время RS-3, не перехватывается', async () => {
+      const response = deferredResponse();
+      renderReservations([() => reservationsResponse(mine(TEA.id)), () => reservationsResponse()], {
+        [cancelRoute(RESERVATION_ID)]: () => response.promise,
+      });
+      await confirmCancel(TEA);
+
+      const chosen = await findButton(label('reserveLabel', BOOK));
+      chosen.focus();
+      response.resolve(noContentResponse());
+
+      await findButton(label('reserveLabel', TEA));
+      await settle();
+      expect(document.activeElement).toBe(chosen);
+    });
+
+    it.each(['ru', 'en'] as const)(
+      'F6 T039 R-12, FR-052: SH-3 упал при перечитывании — прежние состояния, reservations.loadError и «Повторить»; после успеха — новые состояния, фокус на h1 (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const { fetchMock } = renderReservations(
+          [
+            () => reservationsResponse(taken(BOOK.id)),
+            () => errorResponse(500, 'INTERNAL_ERROR'),
+            () => reservationsResponse(taken(BOOK.id), mine(TEA.id)),
+          ],
+          { [RESERVE_ROUTE]: noContentResponse },
+        );
+        fireEvent.click(await findButton(label('reserveLabel', TEA, language)));
+
+        await findAlert(text(language, 'reservations.loadError'));
+        await settle();
+        expect(within(rowOf(BOOK)).getByText(text(language, 'reservations.taken'))).toBeDefined();
+        expect(reservationButtons(language)).toEqual([
+          label('reserveLabel', HEADPHONES, language),
+          label('reserveLabel', TEA, language),
+        ]);
+
+        const retry = await findButton(text(language, 'reservations.retry'));
+        retry.focus();
+        fireEvent.click(retry);
+
+        await findButton(label('cancelLabel', TEA, language));
+        await waitFor(() => {
+          expect(retry.isConnected).toBe(false);
+          expect(document.activeElement).toBe(heading());
+        });
+        expect(screen.queryByText(text(language, 'reservations.loadError'))).toBeNull();
+        expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(3);
+      },
+    );
+  });
+
+  // F6 T039 · картинка не зависит от брони (US2.6; FR-016, AC-17; research.md, R-12; ADR-008).
+  describe('F6 T039 картинка', () => {
+    const IMAGE_URL = 'https://img.example.test/same.jpg';
+    // Адрес один: строки отличаются только состоянием брони.
+    const IMAGES_PAGE: PageData = {
+      ...PAGE,
+      wishes: PAGE.wishes.map((wish) => ({ ...wish, imageUrl: IMAGE_URL })),
+    };
+
+    function imageOf(wish: Wish): HTMLImageElement {
+      const images = rowOf(wish).querySelectorAll('img');
+      expect(images, `картинок в строке «${wish.title}»`).toHaveLength(1);
+      return images[0] as HTMLImageElement;
+    }
+
+    it('F6 T039 US2.6, FR-016, AC-17: <img> свободного, занятого и своего желания одинаковы; ответ SH-3 элементов не меняет', async () => {
+      const state = deferredResponse();
+      renderReservations([() => state.promise], {}, [() => jsonResponse(200, IMAGES_PAGE)]);
+      await screen.findByText(HEADPHONES.title);
+      const before = IMAGES_PAGE.wishes.map(imageOf);
+
+      state.resolve(reservationsResponse(taken(BOOK.id), mine(HEADPHONES.id)));
+      await screen.findByText(text('ru', 'reservations.taken'));
+
+      const after = IMAGES_PAGE.wishes.map(imageOf);
+      for (const [index, image] of after.entries()) expect(image).toBe(before[index]);
+      expect(after[0]?.getAttribute('src')).toBe(IMAGE_URL);
+      expect(new Set(after.map((image) => image.outerHTML)).size).toBe(1);
+    });
+
+    it('F6 T039 US2.6, FR-016, R-12: после RS-1 и после RS-3 <img> — тот же элемент DOM', async () => {
+      renderReservations(
+        [
+          () => reservationsResponse(),
+          () => reservationsResponse(mine(TEA.id)),
+          () => reservationsResponse(),
+        ],
+        { [RESERVE_ROUTE]: noContentResponse, [cancelRoute(RESERVATION_ID)]: noContentResponse },
+        Array.from({ length: 3 }, () => () => jsonResponse(200, IMAGES_PAGE)),
+      );
+      const reserve = await findButton(label('reserveLabel', TEA));
+      const before = IMAGES_PAGE.wishes.map(imageOf);
+
+      fireEvent.click(reserve);
+      const cancel = await findButton(label('cancelLabel', TEA));
+      expect(IMAGES_PAGE.wishes.map(imageOf).map((image, i) => image === before[i])).toEqual([
+        true,
+        true,
+        true,
+      ]);
+
+      fireEvent.click(cancel);
+      const dialog = await findDialog(text('ru', 'reservations.confirm.title'));
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: text('ru', 'reservations.confirm.submit') }),
+      );
+      await findButton(label('reserveLabel', TEA));
+      expect(IMAGES_PAGE.wishes.map(imageOf).map((image, i) => image === before[i])).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    });
+  });
+
+  // F6 T039 · S-1, SC-003: получатель открыл вишлист, затем в том же браузере вошёл его владелец.
+  // Рендерится `App`: `RequireAuth` и подписка на канал — настоящие (research.md, R-13).
+  describe('F6 T039 сессию сменил владелец вишлиста', () => {
+    const RECIPIENT = makeMe();
+    const OWNER = makeMe({
+      user: { id: '00000000-0000-4000-8000-000000000e11', email: 'owner@example.test' },
+      profile: {
+        id: '00000000-0000-4000-8000-000000000e12',
+        displayName: 'Галина',
+        language: 'ru',
+      },
+    });
+
+    beforeEach(() => {
+      window.history.replaceState(null, '', `/shared/${WISHLIST_ID}`);
+    });
+
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+      window.history.replaceState(null, '', '/');
+    });
+
+    // Данные получателя на экране: названия, «Занято», «Вы забронировали», действия брони.
+    function recipientData(): string[] {
+      const body = document.body.textContent;
+      return [
+        ...PAGE.wishes.map((wish) => wish.title),
+        ...['mine', 'taken', 'reserve', 'cancel'].map((key) => text('ru', `reservations.${key}`)),
+      ].filter((value) => body.includes(value));
+    }
+
+    it.each<[string, 'focus' | 'signal', boolean]>([
+      ['E-2 по фокусу; состояния на экране, повторный SH-3 в полёте', 'focus', true],
+      ['E-2 по фокусу; первый SH-3 в полёте', 'focus', false],
+      ['сигнал канала; состояния на экране, повторный SH-3 в полёте', 'signal', true],
+      ['сигнал канала; первый SH-3 в полёте', 'signal', false],
+    ])(
+      'F6 T039 S-1, US2.1, FR-012, SC-003: %s — данных прежнего нет ни до, ни после позднего ответа',
+      async (_title, trigger, loaded) => {
+        const tab = openOtherTab();
+        const states = () => reservationsResponse(taken(BOOK.id), mine(HEADPHONES.id));
+        const late = deferredResponse();
+        const ownerPage = deferredResponse();
+        const ownerStates = deferredResponse();
+        let session = RECIPIENT;
+        let stateRequests = 0;
+        const fetchMock = stubFetch({
+          handlers: {
+            'GET /api/me': () => jsonResponse(200, session),
+            [CHILDREN_ROUTE]: childrenHandler(),
+            [REMINDERS_ROUTE]: remindersHandler(),
+            // Свой вишлист под `/shared` владельцу недоступен: SH-2 и SH-3 — `404`.
+            [`GET ${PAGE_PATH}`]: () =>
+              session === OWNER
+                ? ownerPage.promise.then((response) => response.clone())
+                : jsonResponse(200, PAGE),
+            [sharedReservationsRoute(WISHLIST_ID)]: () => {
+              if (session === OWNER) return ownerStates.promise.then((r) => r.clone());
+              stateRequests += 1;
+              return loaded && stateRequests === 1 ? states() : late.promise;
+            },
+          },
+        });
+        const pageRequests = () => requestsTo(fetchMock, 'GET', PAGE_PATH).length;
+        render(<App />);
+        await screen.findByText(HEADPHONES.title);
+        if (loaded) {
+          await screen.findByText(text('ru', 'reservations.taken'));
+          expect(recipientData()).toHaveLength(PAGE.wishes.length + 4);
+          refocusWindow();
+        }
+        await waitFor(() => {
+          expect(stateRequests).toBe(loaded ? 2 : 1);
+        });
+        await settle();
+        const before = pageRequests();
+
+        session = OWNER;
+        if (trigger === 'focus') refocusWindow();
+        else tab.sendChanged();
+
+        // До ответа SH-2 владельцу данных прежнего нет.
+        await waitFor(() => {
+          expect(recipientData()).toEqual([]);
+          expect(pageRequests()).toBeGreaterThan(before);
+        });
+
+        late.resolve(states());
+        await settle();
+        expect(recipientData()).toEqual([]);
+
+        ownerPage.resolve(errorResponse(404, 'NOT_FOUND'));
+        ownerStates.resolve(errorResponse(404, 'NOT_FOUND'));
+        await findAlert(text('ru', 'shared.view.unavailable'));
+        await settle();
+        expect(recipientData()).toEqual([]);
+      },
+    );
+  });
 });

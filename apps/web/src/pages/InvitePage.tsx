@@ -18,6 +18,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { ApiError, apiFetch } from '../api/client';
 import { removePreviousSessionCache } from '../auth/session-cache';
+import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
 import { FormField } from '../components/FormField';
 import {
@@ -136,9 +137,13 @@ function AcceptForm({ token }: AcceptFormProps) {
     setFormError(null);
     setFieldErrors({});
     try {
-      const me = meSchema.parse(
-        await apiFetch<unknown>('/api/invitations/accept', { method: 'POST', body: parsed.data }),
-      );
+      const body = await apiFetch<unknown>('/api/invitations/accept', {
+        method: 'POST',
+        body: parsed.data,
+      });
+      // Cookie уже сменилась, даже если тело ответа не пройдёт контракт (F6, T043-1).
+      notifySessionChanged();
+      const me = meSchema.parse(body);
       removePreviousSessionCache(queryClient);
       queryClient.setQueryData(meQueryKey, me);
       await navigate('/', { replace: true });

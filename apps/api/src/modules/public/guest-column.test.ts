@@ -1,13 +1,17 @@
+import { eq } from 'drizzle-orm';
 import type { FastifyServerOptions, InjectOptions } from 'fastify';
 import type * as FastifyModule from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { shareLink, wish as wishTable } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
   addToWishlist,
   createEvent,
   createFamily,
+  createGuestReservation,
+  createReservation,
   createShareLink,
   createWish,
   createWishlist,
@@ -102,6 +106,16 @@ const F14_ROUTES = ['GET /api/feed'];
 // F14 FD-2, FD-3 (specs/009-updates-feed/tasks.md T059; FR-015): обход ДОЛЖЕН их содержать.
 const F14_US3_ROUTES = ['GET /api/feed/count', 'PUT /api/feed/viewed'];
 const FEED_VIEWED_BODY = { asOf: '2027-02-14T09:30:00.120Z' };
+// F6 SH-3, RS-1, RS-3 (specs/010-reservations/tasks.md T026; FR-050): обход ДОЛЖЕН их содержать.
+const F6_US1_ROUTES = [
+  'GET /api/shared-wishlists/:wishlistId/reservations',
+  'POST /api/reservations',
+  'DELETE /api/reservations/:reservationId',
+];
+// F6 RS-2 (specs/010-reservations/tasks.md T062; FR-050): обход ДОЛЖЕН его содержать.
+const F6_US4_ROUTE = 'GET /api/reservations';
+// F6 L-16 (specs/010-reservations/tasks.md T069; FR-050): обход ДОЛЖЕН его содержать.
+const F6_US5_ROUTE = 'GET /api/wishlists/:wishlistId/reservations';
 const HIDE_REMINDER_BODY = { today: '2027-02-14', occurrenceDate: '2027-02-28' };
 
 type Ids = {
@@ -109,6 +123,8 @@ type Ids = {
   wishId: string;
   eventId: string;
   profileId: string;
+  // F6 RS-3: действующая бронь получателя.
+  reservationId: string;
 };
 
 // Значения тела: каждое — допустимое тело хотя бы одного роута F1–F5, F7. Подбирается по схеме тела
@@ -131,6 +147,8 @@ function bodyCandidates(ids: Ids): unknown[] {
     { name: 'Гостевая семья' },
     // F15 RM-2 `{ today, occurrenceDate }` (T047): расширение обхода, не ослабление.
     HIDE_REMINDER_BODY,
+    // F6 RS-1 `{ wishId }` (T026): расширение обхода, не ослабление.
+    { wishId: ids.wishId },
     {},
     // F14 FD-3 `{ asOf }` (T059): расширение обхода, не ослабление. Последним: тела прочих роутов прежние.
     FEED_VIEWED_BODY,
@@ -216,11 +234,13 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
     await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
     await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
     const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const reservation = await createReservation(ctx, { wish, reserver: recipient });
     const ids: Ids = {
       wishlistId: list.id,
       wishId: wish.id,
       eventId: event.id,
       profileId: recipient.profileId,
+      reservationId: reservation.id,
     };
 
     return { admin, ids, token: link.token };
@@ -410,4 +430,53 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
       expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
     }
   });
+
+  it('F6 T026 FR-050: обход содержит SH-3, RS-1, RS-3; тело RS-1 — форма { wishId }; с Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, бронь прежняя, новой нет', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F6_US1_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((item) => F6_US1_ROUTES.includes(routeKey(item)))) {
+      const request = guestRequest(route, ids, token);
+      if (route.method === 'POST') {
+        expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual({ wishId: ids.wishId });
+      }
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(request);
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it.each([
+    ['F6 T062', 'RS-2', F6_US4_ROUTE],
+    ['F6 T069', 'L-16', F6_US5_ROUTE],
+  ])(
+    '%s FR-050, FR-028: обход содержит %s; с Authorization: Bearer <токен ссылки> и <токен брони> без cookie → 401 UNAUTHENTICATED, БД без изменений',
+    async (_task, _code, key) => {
+      const { ids, token } = await setup();
+      const listed = covered();
+      expect(listed.map(routeKey)).toContain(key);
+      const route = listed.find((item) => routeKey(item) === key)!;
+      const [reserved] = await ctx.db.select().from(wishTable).where(eq(wishTable.id, ids.wishId));
+      const family = { id: reserved!.familyId, name: 'Семья' };
+      const wish = await createWish(ctx, { family, profileId: reserved!.ownerProfileId });
+      const [link] = await ctx.db.select().from(shareLink);
+      const guest = await createGuestReservation(ctx, {
+        wish,
+        link: link!,
+        guestName: 'Тётя Зоя',
+      });
+      const before = await dbSnapshot(ctx.db);
+
+      for (const bearer of [token, guest.token]) {
+        const response = await ctx.app.inject(guestRequest(route, ids, bearer));
+        expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      }
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    },
+  );
 });

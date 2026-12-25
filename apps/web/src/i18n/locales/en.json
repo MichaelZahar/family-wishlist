@@ -366,6 +366,58 @@
       "store": "store"
     }
   },
+  "reservations": {
+    "reserve": "Reserve",
+    "reserveLabel": "Reserve: {{title}}",
+    "cancel": "Cancel",
+    "cancelLabel": "Cancel reservation: {{title}}",
+    "mine": "Reserved by you",
+    "taken": "Taken",
+    "takenBy": "Taken:",
+    "guestLabel": "guest",
+    "wishUnavailable": "This wish is unavailable.",
+    "loadError": "Could not load reservations.",
+    "retry": "Retry",
+    "confirm": {
+      "title": "Cancel the reservation?",
+      "text": "The wish will become available again.",
+      "guestText": "The guest’s reservation will be removed. The guest will see it is gone.",
+      "submit": "Cancel reservation",
+      "back": "Keep it"
+    },
+    "my": {
+      "title": "My reservations",
+      "empty": "You have no reservations.",
+      "loadMore": "Show more"
+    },
+    "reservedAt": "Reserved: {{date}}",
+    "mark": {
+      "changed": "changed",
+      "unavailable": "unavailable",
+      "deleted": "deleted"
+    },
+    "guest": {
+      "showTaken": "Show taken wishes",
+      "ownerWarning": "If this is your wishlist, do not press: it will spoil the surprise.",
+      "takenShown": "Taken wishes are marked.",
+      "name": "Your name",
+      "nameNotice": "Your name is visible to family admins with access and to a child profile manager.",
+      "close": "Close",
+      "linkLabel": "Your reservation link",
+      "linkHint": "Save this link: it lets you cancel from any device.",
+      "copyLink": "Copy link",
+      "linkCopied": "Link copied.",
+      "hideLink": "Hide link",
+      "showLink": "Show reservation link",
+      "browserList": "My reservations in this browser",
+      "browserListEmpty": "No reservations in this browser."
+    },
+    "link": {
+      "title": "Your reservation",
+      "notFound": "No reservation. It was cancelled or the link is invalid."
+    },
+    "cancelled": "Reservation cancelled."
+  },
   "events": {
     "list": {
       "title": "Events",
@@ -422,6 +474,7 @@
     "lastAdmin": "The family must keep at least one administrator.",
     "childProfileLimitReached": "The family already has 20 child profiles. Delete one you no longer need to create a new one.",
     "managesChildProfile": "This member manages a child profile. Change the manager or delete the child profile first.",
+    "wishAlreadyReserved": "This wish is already taken.",
     "rateLimited": "Too many attempts. Try again later.",
     "fatal": "Something went wrong displaying this page. Reload it or try again later.",
     "validation": {

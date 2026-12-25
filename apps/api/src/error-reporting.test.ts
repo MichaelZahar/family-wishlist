@@ -1,9 +1,26 @@
-import type { ErrorCode } from '@family-wishlist/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inspect } from 'node:util';
 
+import type { ErrorCode } from '@family-wishlist/shared';
+import * as Sentry from '@sentry/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { buildSentryOptions } from './observability/sentry-options.js';
 import { AppError } from './plugins/errors.js';
 import { limitByIp } from './plugins/rate-limit.js';
 import { createTestApp, type TestApp } from './test/app.js';
+import { createReservation, resetDb } from './test/factories.js';
+import {
+  addListedWish,
+  createGuestFixture,
+  cancelGuestReservation,
+  getGuestReservation,
+  getReservedWishes,
+  guestReserve,
+  newReservationToken,
+  postGuestReservation,
+  sha256Hex,
+  withoutTable,
+} from './test/guest-reservation-requests.js';
 import { expectEnvelope } from './test/http.js';
 
 // D5 (фаза 3, деплой; N-OBS-02): в Sentry уходят только ошибки с ответом 5xx `INTERNAL_ERROR`.
@@ -180,6 +197,130 @@ describe('D5 reportError не задан', () => {
       );
     } finally {
       await ctx.close();
+    }
+  });
+});
+
+// F6 T048 (specs/010-reservations/tasks.md; spec.md US3.10, FR-031, SC-009, AC-19; research.md R-14).
+// Событие собирает настоящий `@sentry/node` с опциями рабочего кода; транспорт — без сети, DSN
+// фиктивный. `Sentry.init` глобален для процесса, Vitest запускает файл в своём процессе.
+describe('F6 T048 G-2, G-3, G-4: в событиях сбора ошибок нет имени гостя, названий, токенов и их хешей', () => {
+  const GUEST_NAME = 'leak-f6-report-guest';
+  const WISH_TITLE = 'leak-f6-report-wish';
+  const sent: string[] = [];
+  const reported: unknown[] = [];
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    const options = buildSentryOptions({
+      SENTRY_DSN: 'https://fakepublickey0000@o0.ingest.example.test/1',
+      NODE_ENV: 'test',
+    });
+    if (options === undefined) throw new Error('buildSentryOptions вернул undefined');
+    Sentry.init({
+      ...options,
+      transport: () => ({
+        send: (envelope) => {
+          sent.push(JSON.stringify(envelope));
+          return Promise.resolve({});
+        },
+        flush: () => Promise.resolve(true),
+      }),
+    });
+    ctx = await createTestApp(
+      {},
+      {
+        // Как в `server.ts`.
+        reportError: (error) => {
+          reported.push(error);
+          Sentry.captureException(error);
+        },
+      },
+    );
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    sent.length = 0;
+    reported.length = 0;
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+    await Sentry.close();
+  });
+
+  it('F6 T048 US3.10, FR-031, SC-009, AC-19, R-14, C14: 2xx и 4xx не отправляются; каждый 500 — одно событие без имени, названия, токенов ссылки и брони и их хешей', async () => {
+    const f = await createGuestFixture(ctx, 0);
+    const wish = await addListedWish(ctx, f, { title: WISH_TITLE });
+    const taken = await addListedWish(ctx, f, { title: WISH_TITLE });
+    const vacant = await addListedWish(ctx, f, { title: WISH_TITLE });
+    await createReservation(ctx, { wish: taken, reserver: f.recipient });
+    const link = { token: f.link.token };
+    const token = newReservationToken();
+    const lateToken = newReservationToken();
+    const book = (wishId: string, reservationToken = token, options = link) =>
+      guestReserve(ctx, { wishId, guestName: GUEST_NAME, reservationToken }, options);
+    const events = async () => {
+      await Sentry.flush();
+      return sent.filter((envelope) => envelope.includes('"exception"'));
+    };
+
+    for (const [status, pending] of [
+      [204, () => book(wish.id)],
+      [409, () => book(taken.id)],
+      [404, () => book(vacant.id, lateToken, { token: newReservationToken() })],
+      [400, () => postGuestReservation(ctx, { guestName: GUEST_NAME }, link)],
+      [200, () => getReservedWishes(ctx, link)],
+      [404, () => getReservedWishes(ctx)],
+      [200, () => getGuestReservation(ctx, { token })],
+      [404, () => getGuestReservation(ctx, { token: lateToken })],
+    ] as const) {
+      expect((await pending()).statusCode).toBe(status);
+    }
+    expect(reported).toEqual([]);
+    expect(await events()).toEqual([]);
+
+    await withoutTable(ctx, 'reservation', async () => {
+      for (const pending of [
+        getReservedWishes(ctx, link),
+        book(vacant.id, lateToken),
+        getGuestReservation(ctx, { token }),
+        cancelGuestReservation(ctx, { token }),
+      ]) {
+        expectEnvelope(await pending, 500, 'INTERNAL_ERROR');
+      }
+    });
+    await withoutTable(ctx, 'share_link', async () => {
+      expectEnvelope(await getReservedWishes(ctx, link), 500, 'INTERNAL_ERROR');
+      expectEnvelope(await book(vacant.id, lateToken), 500, 'INTERNAL_ERROR');
+    });
+
+    expect(reported).toHaveLength(6);
+    const captured = await events();
+    expect(captured).toHaveLength(6);
+    // Контроль: исходные ошибки содержат имя гостя и хеши — чистит их именно сбор событий.
+    const raw = inspect(reported, { depth: 8, maxStringLength: null, maxArrayLength: null });
+    for (const value of [GUEST_NAME, sha256Hex(token), sha256Hex(f.link.token)]) {
+      expect(raw.includes(value)).toBe(true);
+    }
+
+    const secrets: Record<string, string> = {
+      'имя гостя': GUEST_NAME,
+      'название желания': WISH_TITLE,
+      'токен брони': token,
+      'хеш токена брони': sha256Hex(token),
+      'токен новой брони': lateToken,
+      'хеш токена новой брони': sha256Hex(lateToken),
+      'токен ссылки': f.link.token,
+      'хеш токена ссылки': sha256Hex(f.link.token),
+    };
+    for (const envelope of sent) {
+      for (const [kind, value] of Object.entries(secrets)) {
+        // Сообщение без значения: секрет в отчёт о падении не попадает.
+        expect(envelope.includes(value), `в событии найдено: ${kind}`).toBe(false);
+      }
     }
   });
 });

@@ -32,6 +32,20 @@ export function profileHeaders(options: ProfileScopeOptions): Record<string, str
   return options.profileId === undefined ? {} : { 'X-Profile-Id': options.profileId };
 }
 
+// Тело W-2 и W-4 (`WishInput`): поля, которых сценарий не задал, — `null`.
+function wishBody(input: WishRequest) {
+  return {
+    title: input.title,
+    description: input.description ?? null,
+    url: input.url ?? null,
+    price: input.price ?? null,
+    currency: input.currency ?? null,
+    imageUrl: input.imageUrl ?? null,
+    store: input.store ?? null,
+    parseStatus: input.parseStatus ?? null,
+  };
+}
+
 // Страница должна быть открыта на адресе приложения (любой путь): иначе `Origin` чужой.
 // Желания создаются по очереди в порядке массива: последнее — первое в пуле.
 export async function createWishesViaApi(
@@ -47,16 +61,7 @@ export async function createWishesViaApi(
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...scope },
-          body: JSON.stringify({
-            title: input.title,
-            description: input.description ?? null,
-            url: input.url ?? null,
-            price: input.price ?? null,
-            currency: input.currency ?? null,
-            imageUrl: input.imageUrl ?? null,
-            store: input.store ?? null,
-            parseStatus: input.parseStatus ?? null,
-          }),
+          body: JSON.stringify(input),
         });
         if (response.status !== 201) {
           // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
@@ -67,7 +72,7 @@ export async function createWishesViaApi(
       }
       return { failedStatus: null, body: null, created };
     },
-    { inputs: [...wishes], scope: profileHeaders(options) },
+    { inputs: wishes.map(wishBody), scope: profileHeaders(options) },
   );
   expect(
     { status: result.failedStatus, body: result.body },
@@ -84,6 +89,24 @@ export async function createWishViaApi(
   const [created] = await createWishesViaApi(page, [wish], options);
   if (!created) throw new Error('W-2 не вернул желание');
   return created;
+}
+
+// W-4 `PUT /api/wishes/:wishId`: полная замена полей своего желания.
+export async function updateWishViaApi(page: Page, wishId: string, wish: WishRequest) {
+  const result = await page.evaluate(
+    async ({ id, input }) => {
+      const response = await fetch(`/api/wishes/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
+      return { status: response.status, body: response.ok ? null : await response.text() };
+    },
+    { id: wishId, input: wishBody(wish) },
+  );
+  expect(result, 'ответ W-4 `PUT /api/wishes/:wishId`').toEqual({ status: 200, body: null });
 }
 
 // W-5: очистка желаний сценария в конце (пул admin общей семьи делят сценарии). `404` — желание

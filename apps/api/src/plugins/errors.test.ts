@@ -41,6 +41,8 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   // F8: specs/007-child-profiles/contracts/api.md, «Коды ошибок»; research.md, R-4.
   ['CHILD_PROFILE_LIMIT_REACHED', 409],
   ['MANAGES_CHILD_PROFILE', 409],
+  // F6 T004: specs/010-reservations/contracts/api.md, «Общие правила»; research.md, R-8; FR-004.
+  ['WISH_ALREADY_RESERVED', 409],
 ];
 
 // Значения только для тестов (C14).

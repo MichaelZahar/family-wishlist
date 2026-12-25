@@ -34,11 +34,20 @@ export const eventQueryKey = (profileId: string | undefined, eventId: string) =>
 // Доступ к вишлисту (F5, R-17): вложен в ключ вишлиста.
 export const wishlistAccessQueryKey = (profileId: string | undefined, wishlistId: string) =>
   [...wishlistQueryKey(profileId, wishlistId), 'access'] as const;
+// Состояния броней вишлиста детского профиля, L-16 (F6, specs/010-reservations/research.md, R-12).
+export const wishlistReservationsQueryKey = (profileId: string | undefined, wishlistId: string) =>
+  [...wishlistQueryKey(profileId, wishlistId), 'reservations'] as const;
 
 // Открытые вишлисты (F5, R-17): `['shared']` — список «Открытые мне»; `['shared', wishlistId]` —
 // открытый вишлист. Без профиля: страницы без выбранного профиля — свои (FR-010).
 export const sharedWishlistsQueryKey = ['shared'] as const;
 export const sharedWishlistQueryKey = (wishlistId: string) => ['shared', wishlistId] as const;
+// Состояния броней открытого вишлиста, SH-3 (F6, specs/010-reservations/research.md, R-12): под
+// `['shared']` — инвалидируются вместе с желаниями.
+export const sharedReservationsQueryKey = (wishlistId: string) =>
+  [...sharedWishlistQueryKey(wishlistId), 'reservations'] as const;
+// «Мои брони», RS-2 (F6, R-12).
+export const reservationsQueryKey = ['reservations'] as const;
 // Напоминания RM-1 (F15, specs/008-event-reminders/research.md, R-9): всегда вошедшего взрослого —
 // отдельно от `['shared']` и вне префикса профиля.
 export const remindersQueryKey = ['reminders'] as const;
@@ -53,5 +62,13 @@ export const feedCountQueryKey = (profileId: string | undefined) =>
   [...feedRootQueryKey, profileId, 'count'] as const;
 // Гостевой просмотр G-1 (F5, R-17): ключ без токена — токен не попадает в кэш запросов (R-15).
 export const publicWishlistQueryKey = ['public-wishlist'] as const;
+// Гостевые брони (F6, specs/010-reservations/research.md, R-12, S-5): префикс отдельно от G-1,
+// токенов в ключах нет; смена фрагмента удаляет весь префикс.
+export const guestReservationsQueryKey = ['guest-reservations'] as const;
+export const reservedWishesQueryKey = [...guestReservationsQueryKey, 'reserved'] as const;
+export const guestReservationQueryKey = (wishId: string) =>
+  [...guestReservationsQueryKey, 'own', wishId] as const;
+// Бронь личной ссылки `/s/reservation`.
+export const guestReservationLinkQueryKey = [...guestReservationsQueryKey, 'link'] as const;
 // Детские профили семьи (F8 CH-1, specs/007-child-profiles/research.md, R-11).
 export const childProfilesQueryKey = ['family', 'children'] as const;

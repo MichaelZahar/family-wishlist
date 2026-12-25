@@ -1,7 +1,7 @@
 import { AppError } from '../plugins/errors.js';
 
 // Единственное место проверки прав (конституция V, C12). Источник — docs/permissions.md, блоки «Семья»,
-// «Пул желаний», «Вишлисты», «События и напоминания».
+// «Пул желаний», «Вишлисты», «Брони», «События и напоминания».
 
 export type Role = 'admin' | 'member';
 
@@ -37,7 +37,11 @@ export type Action =
   | 'shareLink.edit'
   | 'reminder.view'
   | 'reminder.hide'
-  | 'feed.view';
+  | 'feed.view'
+  | 'reservation.view'
+  | 'reservation.create'
+  | 'reservation.viewOwn'
+  | 'reservation.cancel';
 
 declare const guestBrand: unique symbol;
 
@@ -52,15 +56,27 @@ export type Guest = {
   readonly [guestBrand]: true;
 };
 
-export type Subject = Actor | Guest;
+declare const reservationGuestBrand: unique symbol;
+
+// Субъект «гость по токену брони» (specs/010-reservations/research.md, R-7): права только на одну
+// бронь. Отдельный от Guest: гость ссылки права отмены не получает. Брендированный тип: единственный
+// конструктор вне тестов — resolveReservationGuest (apps/api/src/modules/public/reservation-guest.ts).
+export type ReservationGuest = {
+  readonly kind: 'reservationGuest';
+  readonly reservationId: string;
+  readonly familyId: string;
+  readonly [reservationGuestBrand]: true;
+};
+
+export type Subject = Actor | Guest | ReservationGuest;
 
 export function isGuest(subject: Subject): subject is Guest {
   return 'kind' in subject && subject.kind === 'guest';
 }
 
-type SubjectKey = Role | 'guest';
+type SubjectKey = Role | Guest['kind'] | ReservationGuest['kind'];
 
-// Таблица прав — данные: строка = действие, значение = роли и 'guest', которым оно разрешено.
+// Таблица прав — данные: строка = действие, значение = роли и виды гостя, которым оно разрешено.
 const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   'member.list': ['member', 'admin'],
   'invitation.create': ['admin'],
@@ -105,10 +121,17 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   // (specs/009-updates-feed/research.md, R-13). «Только если вишлист открыт ему» — область
   // recipientOf, не право.
   'feed.view': ['member', 'admin'],
+  // docs/permissions.md, «Брони» (specs/010-reservations/research.md, R-7). Чьи брони и желания
+  // доступны, видны ли имена — области reserverOf, namedReservationsOf, childReservations,
+  // cancellableBy, не право.
+  'reservation.view': ['member', 'admin', 'guest'],
+  'reservation.create': ['member', 'admin', 'guest'],
+  'reservation.viewOwn': ['member', 'admin', 'reservationGuest'],
+  'reservation.cancel': ['member', 'admin', 'reservationGuest'],
 };
 
 export function can(subject: Subject, action: Action): boolean {
-  const key: SubjectKey = isGuest(subject) ? 'guest' : subject.role;
+  const key: SubjectKey = 'kind' in subject ? subject.kind : subject.role;
 
   return PERMISSIONS[action].includes(key);
 }
@@ -231,4 +254,77 @@ export function guestWishlist(guest: Guest): GuestWishlistScope {
     wishlistId: guest.wishlistId,
     shareLinkId: guest.shareLinkId,
   } as GuestWishlistScope;
+}
+
+declare const reserverScopeBrand: unique symbol;
+
+// Область дарящего (specs/010-reservations/research.md, R-7): RS-1 — желания, видимые актору
+// (вишлист открыт ему или принадлежит ребёнку под его управлением), RS-2 — его брони.
+// Запрос RS-1 ДОЛЖЕН содержать `wish.owner_profile_id <> profileId` (D-05, I-3).
+export type ReserverScope = {
+  readonly familyId: string;
+  readonly profileId: string;
+  readonly [reserverScopeBrand]: true;
+};
+
+export function reserverOf(actor: Actor): ReserverScope {
+  return { familyId: actor.familyId, profileId: actor.profileId } as ReserverScope;
+}
+
+declare const namedReservationsScopeBrand: unique symbol;
+
+// Область SH-3 с именами дарящих: только admin-получатель (F6 R-6, R-7). `null` — имена не видны,
+// SH-3 читает область recipientOf без столбцов имени (FR-019).
+export type NamedReservationsScope = {
+  readonly familyId: string;
+  readonly profileId: string;
+  readonly [namedReservationsScopeBrand]: true;
+};
+
+export function namedReservationsOf(actor: Actor): NamedReservationsScope | null {
+  if (actor.role !== 'admin') return null;
+
+  return { familyId: actor.familyId, profileId: actor.profileId } as NamedReservationsScope;
+}
+
+declare const childReservationsScopeBrand: unique symbol;
+
+// Область L-16: вишлисты детского профиля `profileId` под управлением `managerProfileId` (F6 R-7).
+// `null` — свой профиль: владелец броней не видит (C13, FR-013), роут отвечает 404.
+export type ChildReservationsScope = {
+  readonly familyId: string;
+  readonly profileId: string;
+  readonly managerProfileId: string;
+  readonly [childReservationsScopeBrand]: true;
+};
+
+export function childReservations(selected: SelectedProfile): ChildReservationsScope | null {
+  if (selected.managerProfileId === null) return null;
+
+  return {
+    familyId: selected.familyId,
+    profileId: selected.profileId,
+    managerProfileId: selected.managerProfileId,
+  } as ChildReservationsScope;
+}
+
+declare const cancelScopeBrand: unique symbol;
+
+// Область отмены RS-3 (F6 R-7): своя бронь; гостевая бронь желания ребёнка под управлением актора;
+// при `guestInShared` (только admin) — гостевая бронь желания из открытого актору вишлиста
+// (FR-035, FR-036). Обе чужие ветви запроса ДОЛЖНЫ содержать `wish.owner_profile_id <> profileId`
+// (D-05, I-3).
+export type CancelScope = {
+  readonly familyId: string;
+  readonly profileId: string;
+  readonly guestInShared: boolean;
+  readonly [cancelScopeBrand]: true;
+};
+
+export function cancellableBy(actor: Actor): CancelScope {
+  return {
+    familyId: actor.familyId,
+    profileId: actor.profileId,
+    guestInShared: actor.role === 'admin',
+  } as CancelScope;
 }

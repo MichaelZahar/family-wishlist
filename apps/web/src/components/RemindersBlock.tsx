@@ -7,6 +7,7 @@ import { isNotFoundError } from '../api/client';
 import { useHideReminder, useReminders } from '../api/reminders';
 import { errorMessageKey } from '../i18n/error-message';
 import { formatEventDate } from './event-date';
+import { useFocusLossOnRemoval } from './focus-loss';
 import { OwnerName } from './OwnerName';
 
 interface RemindersBlockProps {
@@ -48,19 +49,6 @@ export function RemindersBlock({ fallbackFocusRef }: RemindersBlockProps) {
       focusLost={focusLost}
     />
   );
-}
-
-// Очистка layout-эффекта идёт до удаления узла из DOM: фокус внутри него ещё виден.
-function useFocusLossOnRemoval(
-  ref: RefObject<HTMLElement | null>,
-  focusLost: RefObject<boolean>,
-): void {
-  useLayoutEffect(() => {
-    const node = ref.current;
-    return () => {
-      if (node?.contains(document.activeElement)) focusLost.current = true;
-    };
-  }, [ref, focusLost]);
 }
 
 interface RemindersSectionProps {

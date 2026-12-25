@@ -17,6 +17,7 @@ import { meQueryKey } from '../auth/use-me';
 import i18n from '../i18n';
 import { fieldErrorKey } from '../i18n/error-message';
 import {
+  allRequests,
   deferredResponse,
   expectNoBody,
   expectNotInMarkup,
@@ -44,6 +45,8 @@ import {
   type FetchHandlers,
   type FetchMock,
 } from '../test/render';
+import { settle } from '../test/reminders';
+import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { FamilyPage } from './FamilyPage';
 
 // T035 · FR-030, E-4 `GET /api/family/members` (contracts/api.md). Данные вымышленные (C14).
@@ -1431,4 +1434,141 @@ describe('FamilyPage: удаление управляющего детского
       expect(screen.queryByText(LOGIN)).toBeNull();
     },
   );
+});
+
+// F6 T016 · сигнал смены сессии соседним вкладкам (specs/010-reservations/research.md, R-13; F-1).
+describe('F6 T016 FamilyPage: сигнал смены сессии', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F6 T016 R-13, FR-012: E-12 другого участника и ошибка E-12 себя — сигнала нет; удаление себя — один сигнал changed', async () => {
+    let selfAttempts = 0;
+    const tab = openOtherTab();
+    renderPanel({
+      remove: (member, state, init) => {
+        if (member.profileId === ADMIN_SELF.profileId) {
+          selfAttempts += 1;
+          if (selfAttempts === 1) return errorResponse(500, 'INTERNAL_ERROR');
+        }
+        return removeOnServer(member, state, init);
+      },
+    });
+    const removeSelf = async () => {
+      fireEvent.click(await findAction(ADMIN_SELF, ACTION_KEYS.remove));
+      confirmIn(await findDialog(text('ru', 'family.remove.confirmSelfTitle')));
+    };
+
+    confirmIn(await openRemoveDialog(BORIS_MEMBER));
+    await waitFor(() => {
+      expect(screen.queryByText(BORIS_MEMBER.displayName)).toBeNull();
+    });
+    await expectNoSignal(tab);
+
+    await removeSelf();
+    await findAlert(text('ru', 'errors.generic'));
+    await expectNoSignal(tab);
+
+    await removeSelf();
+    expect(await screen.findByText(LOGIN)).toBeDefined();
+    await expectOneSignal(tab);
+  });
+});
+
+// F6 T084 · удаление участника о бронях не сообщает (specs/010-reservations/spec.md US7.2, FR-047,
+// AC-13; FR-037 F7, N-PRV-02). Реализация — F7: падение подтверждает T086.
+describe('F6 T084 FamilyPage: удаление участника не сообщает о бронях', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  // Все роуты страницы: лишний запрос, в том числе броней, роняет тест.
+  const ALLOWED = ['GET /api/me', MEMBERS_ROUTE, CHILDREN_ROUTE];
+
+  function requestKeys(fetchMock: FetchMock): string[] {
+    const keys = allRequests(fetchMock).map(({ method, url }) => `${method} ${url.pathname}`);
+    return [...new Set(keys)].sort();
+  }
+
+  // Видимый текст страницы вместе с блоком «Детские профили».
+  function pageText(): string {
+    return screen.getByRole('main').textContent;
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T084 US7.2, FR-047, AC-13: диалог — только имя и прежний текст; запросов кроме E-2, E-4, CH-1 и E-12 нет; итог — как у семьи без этого участника (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const reference = renderPanel({ members: [ADMIN_SELF, GALINA] });
+      await waitFor(() => {
+        expect(screen.getAllByRole('listitem')).toHaveLength(2);
+      });
+      await settle();
+      const expected = pageText();
+      reference.unmount();
+
+      const { fetchMock } = renderPanel();
+      const item = await findMemberItem(BORIS_MEMBER);
+      fireEvent.click(
+        within(item).getByRole('button', { name: text(language, ACTION_KEYS.remove) }),
+      );
+      const dialog = await findDialog(
+        titleFor('family.remove.confirmTitle', BORIS_MEMBER.displayName, language),
+      );
+      await settle();
+
+      expect(dialog.textContent).toBe(
+        [
+          titleFor('family.remove.confirmTitle', BORIS_MEMBER.displayName, language),
+          text(language, 'family.remove.confirmText'),
+          text(language, 'family.remove.cancel'),
+          text(language, 'family.remove.confirm'),
+        ].join(''),
+      );
+      expect(requestKeys(fetchMock)).toEqual([...ALLOWED].sort());
+
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: text(language, 'family.remove.confirm') }),
+      );
+      await waitFor(() => {
+        expect(queryDialog()).toBeNull();
+        expect(screen.getAllByRole('listitem')).toHaveLength(2);
+      });
+      await settle();
+
+      expect(pageText()).toBe(expected);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(requestKeys(fetchMock)).toEqual(
+        [...ALLOWED, `DELETE ${removePath(BORIS_MEMBER)}`].sort(),
+      );
+    },
+  );
+
+  it('F6 T084 US7.2, FR-047: удаление себя — диалог без сообщения о бронях', async () => {
+    const { fetchMock } = renderPanel();
+
+    fireEvent.click(await findAction(ADMIN_SELF, ACTION_KEYS.remove));
+    const dialog = await findDialog(text('ru', 'family.remove.confirmSelfTitle'));
+    await settle();
+
+    expect(dialog.textContent).toBe(
+      [
+        text('ru', 'family.remove.confirmSelfTitle'),
+        text('ru', 'family.remove.confirmText'),
+        text('ru', 'family.remove.cancel'),
+        text('ru', 'family.remove.confirm'),
+      ].join(''),
+    );
+    expect(requestKeys(fetchMock)).toEqual([...ALLOWED].sort());
+  });
+
+  // Тексты F7 без упоминания броней — литералы: ключ нельзя дополнить незаметно.
+  it('F6 T084 FR-047, FR-037 F7: family.remove.confirmText в ru и en — прежний', () => {
+    expect(text('ru', 'family.remove.confirmText')).toBe(
+      'Будут удалены аккаунт, желания, вишлисты и события участника. Восстановить их нельзя.',
+    );
+    expect(text('en', 'family.remove.confirmText')).toBe(
+      'The member’s account, wishes, wishlists and events will be deleted. This cannot be undone.',
+    );
+  });
 });

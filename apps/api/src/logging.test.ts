@@ -8,6 +8,7 @@ import {
   SELECTED_PROFILE_HEADER,
   type ChildProfile,
   INVITATION_HISTORY_PAGE_SIZE,
+  MY_RESERVATIONS_PAGE_SIZE,
   type InvitationHistoryResponse,
   WISH_POOL_PAGE_SIZE,
   WISHLIST_WISHES_PAGE_SIZE,
@@ -49,7 +50,9 @@ import {
   createEvent,
   createFamily,
   createFeedEntry,
+  createGuestReservation,
   createInvitation,
+  createReservation,
   createShareLink,
   createWish,
   createWishlist,
@@ -58,6 +61,22 @@ import {
   sessionCookie,
   shareWishlist,
 } from './test/factories.js';
+import {
+  addListedWish,
+  cancelGuestReservation,
+  createGuestFixture,
+  getGuestReservation,
+  getReservedWishes,
+  GUEST_RESERVATION_URL,
+  GUEST_RESERVATIONS_URL,
+  type GuestRequestOptions,
+  guestReserve,
+  newReservationToken,
+  postGuestReservation,
+  RESERVED_URL,
+  revokeLink,
+  withoutTable,
+} from './test/guest-reservation-requests.js';
 import { cookieOf, expectEnvelope, type TestResponse } from './test/http.js';
 import { LINK_PAGE_IMAGE_ORIGIN, type LinkPages, startLinkPages } from './test/link-pages.js';
 
@@ -3073,4 +3092,632 @@ describe('F14 T023, T059 FD-1…FD-3 и запись ленты: в логах �
       'токен сессии из БД': sessionRows.map((row) => row.token),
     });
   });
+});
+
+// F6 T026 (specs/010-reservations/tasks.md; N-PRV-03, FR-031, C14). SH-3, RS-1, RS-3: в журнале —
+// метод, URL и код; имён участников и гостя, названий, email, cookie и тела RS-1 нет. Уникальные
+// фиктивные значения ищутся в выводе логгера приложения на уровне `trace` и в `console.*`.
+const RESERVATION_EMAILS = {
+  owner: 'leak-f6-owner@example.test',
+  giver: 'leak-f6-giver@example.test',
+  second: 'leak-f6-second@example.test',
+  outsider: 'leak-f6-outsider@example.test',
+};
+const RESERVATION_NAMES = {
+  owner: 'leak-f6-owner-name',
+  giver: 'leak-f6-giver-name',
+  second: 'leak-f6-second-name',
+  outsider: 'leak-f6-outsider-name',
+};
+const RESERVATION_FAMILY_NAME = 'leak-f6-family-name';
+const RESERVATION_GUEST_NAME = 'leak-f6-guest-name';
+const RESERVATION_WISH_TITLE = 'leak-f6-wish-title';
+const RESERVATION_WISHLIST_TITLE = 'leak-f6-wishlist-title';
+const RESERVATION_BOGUS_SESSION_TOKEN = 'leak-f6-bogus-session-token-000000';
+
+describe('F6 T026 SH-3, RS-1, RS-3: в логах нет имён, названий, email, cookie и тела запроса (FR-031, N-PRV-03, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  function send(
+    method: 'GET' | 'POST' | 'DELETE',
+    url: string,
+    {
+      cookie,
+      payload,
+      origin = ctx.config.appUrl,
+      profileId,
+    }: { cookie?: string; payload?: object; origin?: string; profileId?: string } = {},
+  ) {
+    return ctx.app.inject({
+      method,
+      url,
+      headers: {
+        origin,
+        ...(cookie ? { cookie } : {}),
+        ...(profileId === undefined ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
+      },
+      remoteAddress: nextIp(),
+      ...(payload === undefined ? {} : { payload }),
+    });
+  }
+
+  function outputs(): Record<string, string> {
+    return {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+  }
+
+  function loggedLines() {
+    return chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>) {
+    for (const [name, output] of Object.entries(outputs())) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          expect(value).not.toBe('');
+          // Сообщение без вывода и без значения: в отчёт о падении секрет не попадает.
+          expect(output.includes(value), `${name}: найдено значение «${kind}» №${index + 1}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+  }
+
+  it('F6 T026 N-PRV-03, FR-031, C14: SH-3, RS-1, RS-3 — успех и отказы 400, 401, 403, 404, 409 — в логах и console только метод, URL и код', async () => {
+    const { family, admin: owner } = await createFamily(ctx, {
+      familyName: RESERVATION_FAMILY_NAME,
+      admin: { email: RESERVATION_EMAILS.owner, displayName: RESERVATION_NAMES.owner },
+    });
+    const [giver, second, outsider] = [
+      await addMember(ctx, family, {
+        email: RESERVATION_EMAILS.giver,
+        displayName: RESERVATION_NAMES.giver,
+      }),
+      await addMember(ctx, family, {
+        email: RESERVATION_EMAILS.second,
+        displayName: RESERVATION_NAMES.second,
+      }),
+      await addMember(ctx, family, {
+        email: RESERVATION_EMAILS.outsider,
+        displayName: RESERVATION_NAMES.outsider,
+      }),
+    ];
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: owner.profileId,
+      title: RESERVATION_WISHLIST_TITLE,
+    });
+    const wishes = [];
+    for (const suffix of ['free', 'member', 'guest']) {
+      const wish = await createWish(ctx, {
+        family,
+        profileId: owner.profileId,
+        title: `${RESERVATION_WISH_TITLE}-${suffix}`,
+      });
+      await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+      wishes.push(wish);
+    }
+    const [free, byMember, byGuest] = wishes;
+    if (!free || !byMember || !byGuest) throw new Error('желания не созданы');
+    for (const { profileId } of [giver, second]) {
+      await shareWishlist(ctx, { family, wishlistId: list.id, profileId });
+    }
+    const own = await createReservation(ctx, { wish: byMember, reserver: giver });
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const guest = await createGuestReservation(ctx, {
+      wish: byGuest,
+      link,
+      guestName: RESERVATION_GUEST_NAME,
+    });
+    const giverCookie = await sessionCookie(ctx, giver);
+    const secondCookie = await sessionCookie(ctx, second);
+    const outsiderCookie = await sessionCookie(ctx, outsider);
+    const cookieName = giverCookie.slice(0, giverCookie.indexOf('='));
+    const bogusCookie = `${cookieName}=${RESERVATION_BOGUS_SESSION_TOKEN}.leak-f6-bogus-signature`;
+    const foreignOrigin = 'https://evil.example.com';
+    const invalidWishId = 'leak-f6-body-wish-id';
+    const unknownId = '00000000-0000-4000-8000-000000000000';
+
+    const expectedLog: string[] = [];
+    const step = async (
+      method: 'GET' | 'POST' | 'DELETE',
+      url: string,
+      options: Parameters<typeof send>[2],
+      status: number,
+    ) => {
+      expectedLog.push(`${method} ${url}`);
+      const response = await send(method, url, options);
+      expect(response.statusCode, `${method} ${url}: ${response.body}`).toBe(status);
+      return response;
+    };
+    const post = (wishId: string, options: { cookie?: string; origin?: string }, status: number) =>
+      step('POST', '/api/reservations', { ...options, payload: { wishId } }, status);
+    const sharedUrl = `/api/shared-wishlists/${list.id}/reservations`;
+    const ownUrl = `/api/reservations/${own.id}`;
+
+    // SH-3: 200, 404, 401.
+    const shown = await step('GET', sharedUrl, { cookie: giverCookie }, 200);
+    // Брони прошли через роут: без этого отсутствие данных в логе ничего не доказывает.
+    for (const id of [byMember.id, byGuest.id]) expect(shown.body).toContain(id);
+    await step('GET', sharedUrl, { cookie: outsiderCookie }, 404);
+    await step('GET', sharedUrl, {}, 401);
+    await step('GET', sharedUrl, { cookie: bogusCookie }, 401);
+
+    // RS-1: 204, повтор 204, занято участником и гостем 409, 404, 400, 401, 403.
+    await post(free.id, { cookie: giverCookie }, 204);
+    await post(free.id, { cookie: giverCookie }, 204);
+    await post(byMember.id, { cookie: secondCookie }, 409);
+    await post(byGuest.id, { cookie: secondCookie }, 409);
+    await post(free.id, { cookie: outsiderCookie }, 404);
+    await post(invalidWishId, { cookie: giverCookie }, 400);
+    await post(free.id, {}, 401);
+    await post(free.id, { cookie: giverCookie, origin: foreignOrigin }, 403);
+
+    // RS-3: чужая 404, несуществующая 404, 401, 403, своя 204.
+    await step('DELETE', ownUrl, { cookie: secondCookie }, 404);
+    await step('DELETE', `/api/reservations/${unknownId}`, { cookie: giverCookie }, 404);
+    await step('DELETE', ownUrl, {}, 401);
+    await step('DELETE', ownUrl, { cookie: giverCookie, origin: foreignOrigin }, 403);
+    await step('DELETE', ownUrl, { cookie: giverCookie }, 204);
+
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expect(sessionRows.length).toBeGreaterThanOrEqual(3);
+
+    // Каждый запрос дошёл до логгера.
+    const lines = loggedLines();
+    expect(
+      lines.filter((line) => line.req !== undefined).map((l) => `${l.req?.method} ${l.req?.url}`),
+    ).toEqual(expectedLog);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(
+      expectedLog.length,
+    );
+
+    expectNoSecrets({
+      'тело RS-1': [free.id, byMember.id, byGuest.id, invalidWishId],
+      email: Object.values(RESERVATION_EMAILS),
+      имя: [...Object.values(RESERVATION_NAMES), RESERVATION_FAMILY_NAME],
+      'имя гостя': [RESERVATION_GUEST_NAME],
+      'токен брони и его хеш': [guest.token, guest.reservation.guestTokenHash ?? ''],
+      'название желания': [RESERVATION_WISH_TITLE],
+      'название вишлиста': [RESERVATION_WISHLIST_TITLE],
+      'cookie сессии': [giverCookie, secondCookie, outsiderCookie].flatMap(cookieForms),
+      'поддельная cookie': [RESERVATION_BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+
+  it('F6 T062 RS-2, N-PRV-03, FR-031, C14: 200 (две страницы, «недоступно», «удалено»), 400, 401 — в логах и console нет имён, названий, email, cookie', async () => {
+    const { family, admin: owner } = await createFamily(ctx, {
+      familyName: RESERVATION_FAMILY_NAME,
+      admin: { email: RESERVATION_EMAILS.owner, displayName: RESERVATION_NAMES.owner },
+    });
+    const giver = await addMember(ctx, family, {
+      email: RESERVATION_EMAILS.giver,
+      displayName: RESERVATION_NAMES.giver,
+    });
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: owner.profileId,
+      title: RESERVATION_WISHLIST_TITLE,
+    });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: giver.profileId });
+    for (let index = 0; index <= MY_RESERVATIONS_PAGE_SIZE; index += 1) {
+      const wish = await createWish(ctx, {
+        family,
+        profileId: owner.profileId,
+        title: `${RESERVATION_WISH_TITLE}-${index}`,
+        ...(index === 1 ? { deletedAt: new Date() } : {}),
+      });
+      // Желание 0 — вне вишлиста: «недоступно»; желание 1 — «удалено».
+      if (index > 1) {
+        await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+      }
+      await createReservation(ctx, { wish, reserver: giver });
+    }
+    const cookie = await sessionCookie(ctx, giver);
+    const bogusCookie = `${cookie.slice(0, cookie.indexOf('='))}=${RESERVATION_BOGUS_SESSION_TOKEN}.x`;
+    const base = '/api/reservations';
+
+    const first = await send('GET', base, { cookie });
+    expect(first.statusCode, first.body).toBe(200);
+    // Данные прошли через роут: без этого их отсутствие в логе ничего не доказывает.
+    expect(first.body).toContain(RESERVATION_WISH_TITLE);
+    expect(first.body).toContain(RESERVATION_NAMES.owner);
+    const { nextCursor } = first.json<{ nextCursor: string }>();
+    const nextUrl = `${base}?cursor=${nextCursor}`;
+    const next = await send('GET', nextUrl, { cookie });
+    expect(next.statusCode).toBe(200);
+    expect(`${first.body}${next.body}`).toContain('"unavailable"');
+    expect(`${first.body}${next.body}`).toContain('"deleted"');
+    expect((await send('GET', `${base}?cursor=x`, { cookie })).statusCode).toBe(400);
+    expect((await send('GET', base)).statusCode).toBe(401);
+    expect((await send('GET', base, { cookie: bogusCookie })).statusCode).toBe(401);
+
+    const lines = loggedLines();
+    expect(lines.filter((line) => line.req !== undefined).map((line) => line.req?.url)).toEqual([
+      base,
+      nextUrl,
+      `${base}?cursor=x`,
+      base,
+      base,
+    ]);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(5);
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expectNoSecrets({
+      email: [RESERVATION_EMAILS.owner, RESERVATION_EMAILS.giver],
+      имя: [RESERVATION_NAMES.owner, RESERVATION_NAMES.giver, RESERVATION_FAMILY_NAME],
+      'название желания': [RESERVATION_WISH_TITLE],
+      'название вишлиста': [RESERVATION_WISHLIST_TITLE],
+      'cookie сессии': cookieForms(cookie),
+      'поддельная cookie': [RESERVATION_BOGUS_SESSION_TOKEN],
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+
+  it('F6 T069 L-16 и SH-3 admin, N-PRV-03, FR-031, C14: имена дарящих в ответах есть; 200, 401, 404 — в логах и console нет имён участников и гостя, названий, email, cookie', async () => {
+    const { family, admin } = await createFamily(ctx, {
+      familyName: RESERVATION_FAMILY_NAME,
+      admin: { email: RESERVATION_EMAILS.owner, displayName: RESERVATION_NAMES.owner },
+    });
+    const manager = await addMember(ctx, family, {
+      email: RESERVATION_EMAILS.second,
+      displayName: RESERVATION_NAMES.second,
+    });
+    const giver = await addMember(ctx, family, {
+      email: RESERVATION_EMAILS.giver,
+      displayName: RESERVATION_NAMES.giver,
+    });
+    const child = await createChildProfile(ctx, family, manager, RESERVATION_NAMES.outsider);
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: child.profileId,
+      title: RESERVATION_WISHLIST_TITLE,
+    });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: admin.profileId });
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const wishes = [];
+    for (const suffix of ['member', 'guest']) {
+      const wish = await createWish(ctx, {
+        family,
+        profileId: child.profileId,
+        title: `${RESERVATION_WISH_TITLE}-${suffix}`,
+      });
+      await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+      wishes.push(wish);
+    }
+    await createReservation(ctx, { wish: wishes[0]!, reserver: giver });
+    const guest = await createGuestReservation(ctx, {
+      wish: wishes[1]!,
+      link,
+      guestName: RESERVATION_GUEST_NAME,
+    });
+    const adminCookie = await sessionCookie(ctx, admin);
+    const managerCookie = await sessionCookie(ctx, manager);
+    const childUrl = `/api/wishlists/${list.id}/reservations`;
+    const sharedUrl = `/api/shared-wishlists/${list.id}/reservations`;
+
+    const seen = await send('GET', childUrl, {
+      cookie: managerCookie,
+      profileId: child.profileId,
+    });
+    const shared = await send('GET', sharedUrl, { cookie: adminCookie });
+    for (const response of [seen, shared]) {
+      expect(response.statusCode, response.body).toBe(200);
+      // Имена прошли через роут: без этого их отсутствие в логе ничего не доказывает.
+      expect(response.body).toContain(RESERVATION_NAMES.giver);
+      expect(response.body).toContain(RESERVATION_GUEST_NAME);
+    }
+    expect((await send('GET', childUrl, { cookie: managerCookie })).statusCode).toBe(404);
+    expect(
+      (await send('GET', childUrl, { cookie: managerCookie, profileId: 'not-a-uuid' })).statusCode,
+    ).toBe(404);
+    expect((await send('GET', childUrl, { profileId: child.profileId })).statusCode).toBe(401);
+
+    const lines = loggedLines();
+    expect(lines.filter((line) => line.req !== undefined).map((line) => line.req?.url)).toEqual([
+      childUrl,
+      sharedUrl,
+      childUrl,
+      childUrl,
+      childUrl,
+    ]);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(5);
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expectNoSecrets({
+      email: [RESERVATION_EMAILS.owner, RESERVATION_EMAILS.second, RESERVATION_EMAILS.giver],
+      имя: [...Object.values(RESERVATION_NAMES), RESERVATION_FAMILY_NAME],
+      'имя гостя': [RESERVATION_GUEST_NAME],
+      'токен брони и его хеш': [guest.token, guest.reservation.guestTokenHash ?? ''],
+      'название желания': [RESERVATION_WISH_TITLE],
+      'название вишлиста': [RESERVATION_WISHLIST_TITLE],
+      'cookie сессии': [adminCookie, managerCookie].flatMap(cookieForms),
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
+});
+
+// F6 T048, T075 (specs/010-reservations/tasks.md; spec.md US3.10, FR-031, SC-009, AC-19; research.md
+// R-14; N-PRV-03, C14). G-2…G-5, все исходы: в журнале и `console` нет имени гостя, названий, токенов
+// ссылки и брони и их хешей; в адресах — только путь.
+const GUEST_BOOKING_NAMES = ['leak-f6-guest-booking', 'leak-f6-guest-repeat', 'leak-f6-guest-late'];
+const GUEST_OWNER_WISH_TITLE = 'leak-f6-guest-wish-title';
+
+describe('F6 T048, T075 G-2…G-5: в логах нет имени гостя, названий, токенов и их хешей (FR-031, SC-009, AC-19, C14)', () => {
+  let ctx: TestApp;
+  let consoleSpies: MockInstance[];
+  const chunks: string[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp({
+      logger: {
+        ...buildLoggerOptions(),
+        level: 'trace',
+        stream: {
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+        },
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+    chunks.length = 0;
+    consoleSpies = CONSOLE_METHODS.map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Каждый запрос дошёл до логгера; адрес — без query и токена.
+  function expectLogged(expected: string[], unhandled: number): void {
+    const lines = chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+
+    expect(
+      lines.filter((line) => line.req !== undefined).map((l) => `${l.req?.method} ${l.req?.url}`),
+    ).toEqual(expected);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(expected.length);
+    expect(lines.filter((line) => line.msg === 'необработанная ошибка')).toHaveLength(unhandled);
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>): void {
+    const outputs = {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+
+    for (const [source, output] of Object.entries(outputs)) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          // Сообщение без значения: секрет в отчёт о падении не попадает.
+          expect(output.includes(value), `${source}: найдено «${kind}» №${index + 1}`).toBe(false);
+        }
+      }
+    }
+  }
+
+  it(
+    'F6 T048 US3.10, FR-031, SC-009, AC-19, R-14: 200, 204, 400, 403, 404, 409, 429 (минута и час), 500 — секретов нет, адреса без query',
+    { timeout: 30_000 },
+    async () => {
+      const f = await createGuestFixture(ctx, 0);
+      const wishOf = (suffix: string) =>
+        addListedWish(ctx, f, { title: `${GUEST_OWNER_WISH_TITLE}-${suffix}` });
+      const [free, byMember, late] = [
+        await wishOf('free'),
+        await wishOf('member'),
+        await wishOf('late'),
+      ];
+      await createReservation(ctx, { wish: byMember, reserver: f.recipient });
+      const token = newReservationToken();
+      const unknown = newReservationToken();
+      const [name, repeatName, lateName] = GUEST_BOOKING_NAMES as [string, string, string];
+      const link: GuestRequestOptions = { token: f.link.token };
+      const expectedLog: string[] = [];
+      const step = async (
+        route: 'G-2' | 'G-3' | 'G-4',
+        pending: Promise<TestResponse>,
+        status: number,
+      ) => {
+        expectedLog.push(
+          {
+            'G-2': `GET ${RESERVED_URL}`,
+            'G-3': `POST ${GUEST_RESERVATIONS_URL}`,
+            'G-4': `GET ${GUEST_RESERVATION_URL}`,
+          }[route],
+        );
+        const response = await pending;
+        expect(response.statusCode, `${route}: ${response.body}`).toBe(status);
+        return response;
+      };
+      const book = (wishId: string, options: GuestRequestOptions, guestName = name, own = token) =>
+        guestReserve(ctx, { wishId, guestName, reservationToken: own }, options);
+
+      // G-3: бронь, повтор, занято, не найдено, ссылка, тело, Origin.
+      await step('G-3', book(free.id, link), 204);
+      await step('G-3', book(free.id, link, repeatName), 204);
+      await step('G-3', book(byMember.id, link), 409);
+      await step('G-3', book('00000000-0000-4000-8000-000000000000', link), 404);
+      await step('G-3', book(late.id, { token: unknown }), 404);
+      await step('G-3', book(late.id, link, name, `${token}!`), 400);
+      await step(
+        'G-3',
+        postGuestReservation(ctx, { guestName: `${name}\u0007`, reservationToken: token }, link),
+        400,
+      );
+      await step('G-3', book(late.id, { ...link, origin: 'https://evil.example.com' }), 403);
+
+      // G-2, G-4: успех и отказ.
+      await step('G-2', getReservedWishes(ctx, link), 200);
+      await step('G-2', getReservedWishes(ctx, { token: unknown }), 404);
+      const shown = await step('G-4', getGuestReservation(ctx, { token }), 200);
+      expect(shown.body).toContain(GUEST_OWNER_WISH_TITLE);
+      await step('G-4', getGuestReservation(ctx, { token: unknown }), 404);
+      await step('G-4', getGuestReservation(ctx, { token: f.link.token }), 404);
+
+      // 429: 11-й G-3 в час, 61-й запрос G-4 в минуту.
+      const limited = { ...link, ip: nextIp() };
+      for (let attempt = 1; attempt <= 10; attempt += 1) {
+        await step('G-3', book(byMember.id, limited), 409);
+      }
+      await step('G-3', book(late.id, limited, lateName), 429);
+      const reader = { token, ip: nextIp() };
+      for (let attempt = 1; attempt <= 60; attempt += 1) {
+        await step('G-4', getGuestReservation(ctx, reader), 200);
+      }
+      await step('G-4', getGuestReservation(ctx, reader), 429);
+
+      // 500: ошибка БД содержит параметры запроса — имя гостя и хеши токенов.
+      const lateToken = newReservationToken();
+      await withoutTable(ctx, 'reservation', async () => {
+        await step('G-2', getReservedWishes(ctx, link), 500);
+        await step('G-3', book(late.id, link, lateName, lateToken), 500);
+        await step('G-4', getGuestReservation(ctx, { token }), 500);
+      });
+      await withoutTable(ctx, 'share_link', async () => {
+        await step('G-2', getReservedWishes(ctx, link), 500);
+        await step('G-3', book(late.id, link, lateName, lateToken), 500);
+      });
+
+      // Ссылка отозвана: 404 и «недоступно».
+      await revokeLink(ctx, f.link);
+      await step('G-2', getReservedWishes(ctx, link), 404);
+      await step('G-3', book(late.id, link), 404);
+      await step('G-4', getGuestReservation(ctx, { token }), 200);
+
+      // Ошибки 500 записаны.
+      expectLogged(expectedLog, 5);
+      expectNoSecrets({
+        'имя гостя': GUEST_BOOKING_NAMES,
+        'название желания': [GUEST_OWNER_WISH_TITLE],
+        'название вишлиста': [f.list.title],
+        'тело G-3': [free.id, byMember.id, late.id],
+        'имя участника': [f.owner.displayName, f.recipient.displayName],
+        'токен или хеш': [token, lateToken, unknown, f.link.token].flatMap((value) => [
+          value,
+          invitationTokenHash(value),
+        ]),
+      });
+    },
+  );
+
+  it(
+    'F6 T075 G-5 и RS-3 гостевой брони, US3.10, FR-031, FR-037, SC-009, AC-19: 204, 403, 404, 429, 500 — секретов нет, адреса без query',
+    { timeout: 30_000 },
+    async () => {
+      const f = await createGuestFixture(ctx, 0);
+      const book = async (index: number) =>
+        createGuestReservation(ctx, {
+          wish: await addListedWish(ctx, f, { title: `${GUEST_OWNER_WISH_TITLE}-${index}` }),
+          link: f.link,
+          guestName: GUEST_BOOKING_NAMES[index]!,
+        });
+      const [own, late, byAdmin] = [await book(0), await book(1), await book(2)];
+      await shareWishlist(ctx, {
+        family: f.family,
+        wishlistId: f.list.id,
+        profileId: f.admin.profileId,
+      });
+      const cookie = await sessionCookie(ctx, f.admin);
+      const unknown = newReservationToken();
+      const expectedLog: string[] = [];
+      const cancel = async (options: GuestRequestOptions, status: number) => {
+        expectedLog.push(`DELETE ${GUEST_RESERVATION_URL}`);
+        const response = await cancelGuestReservation(ctx, options);
+        expect(response.statusCode, `G-5: ${response.body}`).toBe(status);
+      };
+      const cancelByAdmin = async (status: number) => {
+        const url = `/api/reservations/${byAdmin.reservation.id}`;
+        expectedLog.push(`DELETE ${url}`);
+        const response = await ctx.app.inject({
+          method: 'DELETE',
+          url,
+          headers: { origin: ctx.config.appUrl, cookie },
+          remoteAddress: nextIp(),
+        });
+        expect(response.statusCode, `RS-3: ${response.body}`).toBe(status);
+      };
+
+      await cancel({ token: own.token, origin: 'https://evil.example.com' }, 403);
+      await cancel({ token: own.token }, 204);
+      await cancel({ token: own.token }, 404);
+      await cancel({ token: unknown }, 404);
+      await cancel({ token: f.link.token }, 404);
+      await cancel({ authorization: `Bearer ${late.token}!` }, 404);
+      await cancelByAdmin(204);
+      await cancelByAdmin(404);
+
+      const limited = { token: unknown, ip: nextIp() };
+      for (let attempt = 1; attempt <= 60; attempt += 1) await cancel(limited, 404);
+      await cancel({ ...limited, token: late.token }, 429);
+
+      // 500: ошибка БД содержит хеш токена.
+      await withoutTable(ctx, 'reservation', () => cancel({ token: late.token }, 500));
+
+      expectLogged(expectedLog, 1);
+      expectNoSecrets({
+        'имя гостя': GUEST_BOOKING_NAMES,
+        'название желания': [GUEST_OWNER_WISH_TITLE],
+        'название вишлиста': [f.list.title],
+        'имя участника': [f.owner.displayName, f.admin.displayName],
+        'cookie сессии': cookieForms(cookie),
+        'токен или хеш': [own.token, late.token, byAdmin.token, unknown, f.link.token].flatMap(
+          (value) => [value, invitationTokenHash(value)],
+        ),
+      });
+    },
+  );
 });

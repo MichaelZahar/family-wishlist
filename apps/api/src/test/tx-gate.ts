@@ -118,6 +118,33 @@ export function pauseTransaction(
   };
 }
 
+// Отсрочка запросов приложения для гонок без транзакции (F6 T044, S-6): каждый следующий запрос пула
+// ждёт завершения `change`. `change` ДОЛЖЕН идти через другой пул, иначе он ждёт сам себя.
+// Возвращает функцию отмены подмены.
+export function delayQueriesUntil(db: Db, change: () => Promise<unknown>): () => void {
+  const pool = db.$client;
+  const connect = pool.connect.bind(pool) as (...args: unknown[]) => unknown;
+  const original: unknown = Reflect.get(pool, 'connect');
+  const ready = change();
+
+  Reflect.set(pool, 'connect', (...args: unknown[]) => {
+    const [callback] = args;
+    // Колбэк-форма — внутренний вызов `pool.query`.
+    if (typeof callback === 'function') {
+      ready.then(
+        () => connect(callback),
+        (error: unknown) => (callback as (error: unknown) => void)(error),
+      );
+      return undefined;
+    }
+    return ready.then(() => connect());
+  });
+
+  return () => {
+    Reflect.set(pool, 'connect', original);
+  };
+}
+
 // Ждёт, пока в БД появится сеанс, ожидающий блокировку, или пока завершится `settled`.
 // Тест гонки так отличает «второй запрос ждёт блокировку» от «второй запрос прошёл мимо неё».
 export async function waitForLockWaitOrSettle(

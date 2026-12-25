@@ -428,9 +428,9 @@ describe('F8 T037 права и изоляция детского профиля
     };
     const ROUTES = [...PROFILE_SCOPED_ROUTES.map(({ route }) => route), `GET ${CHILDREN_URL}`];
 
-    it('F8 T037 FR-037: перечень — 25 роутов выбранного профиля и CH-1', () => {
-      expect(PROFILE_SCOPED_ROUTES).toHaveLength(25);
-      expect(new Set(ROUTES).size).toBe(26);
+    it('F8 T037 FR-037: перечень — 26 роутов выбранного профиля и CH-1', () => {
+      expect(PROFILE_SCOPED_ROUTES).toHaveLength(26);
+      expect(new Set(ROUTES).size).toBe(27);
     });
 
     it.each(ROUTES)(

@@ -14,6 +14,7 @@ import {
   feedMark,
   hiddenReminder,
   profile,
+  reservation,
   shareLink,
   wish,
   wishlist,
@@ -21,6 +22,7 @@ import {
   wishlistShare,
 } from '../db/schema/index.js';
 import { generateToken, hashToken } from '../modules/invitations/token.js';
+import { wishFingerprint } from '../modules/reservations/fingerprint.js';
 import { createTestDb } from './db.js';
 import { fastPasswordHasher } from './fast-password-hash.js';
 
@@ -670,4 +672,65 @@ export async function ageFeed(
     await tx.update(wishlistShare).set({ createdAt: sql`${wishlistShare.createdAt} - ${age}` });
     if (marks) await tx.update(feedMark).set({ viewedAt: sql`${feedMark.viewedAt} - ${age}` });
   });
+}
+
+// --- Брони (F6, T011) ---
+
+export type TestReservation = typeof reservation.$inferSelect;
+
+// Бронь участника. Прямая вставка: заданное `createdAt` (порядок RS-2) и бронь без доступа к желанию
+// через RS-1 не получить. Семья, название и отпечаток — из строки желания (R-2, FR-043); дарящий
+// другой семьи отклоняется составным FK (I-1).
+export async function createReservation(
+  ctx: TestContext,
+  opts: { wish: TestWish; reserver: Pick<TestUser, 'profileId'>; createdAt?: Date },
+): Promise<TestReservation> {
+  const { wish: reserved, reserver, createdAt } = opts;
+
+  const [row] = await ctx.db
+    .insert(reservation)
+    .values({
+      familyId: reserved.familyId,
+      wishId: reserved.id,
+      reserverProfileId: reserver.profileId,
+      wishTitle: reserved.title,
+      wishFingerprint: wishFingerprint(reserved),
+      ...(createdAt ? { createdAt } : {}),
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: бронь участника не создана');
+  }
+
+  return row;
+}
+
+// Бронь гостя (D-04). `token` — открытый токен брони: в БД только `hashToken(token)` (D-08), в снимки
+// тестов он не пишется (C14).
+export async function createGuestReservation(
+  ctx: TestContext,
+  opts: { wish: TestWish; link: Pick<TestShareLink, 'id'>; guestName: string },
+): Promise<{ reservation: TestReservation; token: string }> {
+  const { wish: reserved, link, guestName } = opts;
+  const token = generateToken();
+
+  const [row] = await ctx.db
+    .insert(reservation)
+    .values({
+      familyId: reserved.familyId,
+      wishId: reserved.id,
+      guestName,
+      guestTokenHash: hashToken(token),
+      shareLinkId: link.id,
+      wishTitle: reserved.title,
+      wishFingerprint: wishFingerprint(reserved),
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error('Фабрика: бронь гостя не создана');
+  }
+
+  return { reservation: row, token };
 }

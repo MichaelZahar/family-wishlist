@@ -29,6 +29,9 @@ export * from './reminders/schemas.js';
 // Контракт F14 «Лента обновлений» — specs/009-updates-feed/contracts/api.md.
 export * from './feed/schemas.js';
 
+// Контракт F6 «Бронирование» — specs/010-reservations/contracts/api.md.
+export * from './reservations/schemas.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

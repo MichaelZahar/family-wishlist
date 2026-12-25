@@ -46,7 +46,12 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['setup'],
-      testIgnore: [/access\.spec\.ts/, /children\.spec\.ts/, /feed\.spec\.ts/],
+      testIgnore: [
+        /access\.spec\.ts/,
+        /children\.spec\.ts/,
+        /feed\.spec\.ts/,
+        /reservations\.spec\.ts/,
+      ],
     },
     {
       name: 'children',
@@ -62,6 +67,15 @@ export default defineConfig({
       testMatch: /feed\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['children'],
+    },
+    // F6 (specs/010-reservations/research.md, R-16): аккаунты те же, что у `access`, `children` и
+    // `feed` (владелец — `accessOwner`), поэтому проект идёт последним. Запуск одного файла тянет
+    // `setup`, `access`, `children`, `feed`.
+    {
+      name: 'reservations',
+      testMatch: /reservations\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['feed'],
     },
   ],
   webServer: {
