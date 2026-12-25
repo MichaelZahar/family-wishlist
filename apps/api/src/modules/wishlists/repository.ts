@@ -460,15 +460,31 @@ async function updateWishlist(
   });
 }
 
-// L-5 (R-11): условный DELETE в области; состав удаляет ON DELETE CASCADE, желания не меняются.
-// Вишлист вне области — false.
-async function deleteWishlist(db: Db, scope: ProfileScope, wishlistId: string): Promise<boolean> {
-  const deleted = await db
-    .delete(wishlist)
-    .where(and(wishlistInScope(scope), eq(wishlist.id, wishlistId)))
-    .returning({ id: wishlist.id });
+// L-5 (R-11): удаление в области; состав удаляет ON DELETE CASCADE, желания не меняются.
+// Вишлист вне области — false. F14 R-3, QR-1, одна транзакция: строка вишлиста FOR UPDATE — её держат
+// W-4, W-5, L-7, L-8; предел истёк — 500, вишлист не удалён. Затем DELETE: на каскад предел не действует.
+async function deleteWishlist(
+  db: Db,
+  feedLimits: FeedLimits,
+  scope: ProfileScope,
+  wishlistId: string,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const target = and(wishlistInScope(scope), eq(wishlist.id, wishlistId));
+    const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    await budget.beforeLock();
+    const [locked] = await tx
+      .select({ id: wishlist.id })
+      .from(wishlist)
+      .where(target)
+      .for('update');
+    await budget.restore();
+    if (!locked) return false;
 
-  return deleted.length > 0;
+    await tx.delete(wishlist).where(target);
+
+    return true;
+  });
 }
 
 // L-8 (FR-016, R-12). Строка состава удаляется, только если вишлист в области, желание — неудалённое
@@ -585,7 +601,7 @@ export function createWishlistRepository(db: Db, feedLimits: FeedLimits = {}): W
     findWishlist: (scope, wishlistId) => findWishlist(db, scope, wishlistId),
     updateWishlist: (scope, wishlistId, input, now) =>
       updateWishlist(db, scope, wishlistId, input, now),
-    deleteWishlist: (scope, wishlistId) => deleteWishlist(db, scope, wishlistId),
+    deleteWishlist: (scope, wishlistId) => deleteWishlist(db, feedLimits, scope, wishlistId),
     listWishes: (scope, wishlistId, afterPosition) =>
       listWishes(db, scope, wishlistId, afterPosition),
     addWishes: (scope, wishlistId, wishIds) =>

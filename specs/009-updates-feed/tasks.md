@@ -376,7 +376,7 @@ RK-5…RK-8, SC-009, QR-1. Порядок — по номерам; T103-7…T103
 - [x] T103-12 Повторить T095 на тихой машине (P-35): `RUN_PERF=1 pnpm vitest run --project api performance`. Числа — в `specs/009-updates-feed/research.md`, R-10 и RK-6, через `architect`; T095 закрывается вместе с этой задачей. Порог превышен — вопрос оркестратору, порог не меняется · `test-engineer`
 - [x] T103-13 Ревью изменений T103-7…T103-12 (гейт 3): очередь R-20 — ключ, обход через `X-Profile-Id`, утечка мест и памяти, истечение, остановка; место относительно `assertCan` (C19); лимиты L-12, L-13, FD-3; остаток RK-6. Critical и high закрыты · `security-reviewer`
   - Находки QR-1…QR-4 — `research.md`, «Ревью очереди и лимитов (T103-13)». Решения 2026-12-25: QR-1 и граница SC-009 — T103-14…T103-17; QR-2 — код не меняется
-- [ ] T103-14 Дополнить тесты для L-5, L-12, L-13 (FR-044, FR-045, R-3, R-13, R-20, QR-1): · `test-engineer`
+- [x] T103-14 Дополнить тесты для L-5, L-12, L-13 (FR-044, FR-045, R-3, R-13, R-20, QR-1): · `test-engineer`
   - `apps/api/src/modules/feed/change-queue-routes.test.ts`: L-5, L-12, L-13 — в наборе изменений: третье ждёт без соединения, ребёнок и управляющий — одна очередь, истечение — `500` и данные прежние, повтор — успех, `401` и `403` — без ожидания, место освобождается
   - «вне очереди» у того же пользователя остаётся только FD-3. Утверждение о L-12 и L-13 меняется вслед за FR-045, это не ослабление (C11)
   - `apps/api/src/modules/feed/limit.test.ts`: L-5 — 61-й запрос `429` с `Retry-After` и до `401`, вишлист на месте; через минуту — успех; свой счётчик, ребёнок и управляющий — один; `404` лимит расходует
@@ -384,7 +384,7 @@ RK-5…RK-8, SC-009, QR-1. Порядок — по номерам; T103-7…T103
   - циклы L-5 в тестах API: 60 и больше от одного пользователя в минуту нет (R-16)
   - комментарий «Расход лимитов» в `e2e/feed.spec.ts`: 8 × L-5 (R-17). Сценарии не меняются
   - Тесты падают
-- [ ] T103-15 Провести L-12, L-13 (`apps/api/src/modules/wishlist-access/routes.ts`) и L-5 (`apps/api/src/modules/wishlists/routes.ts`) через `changeQueue.run` (FR-044, FR-045, R-3, R-13, R-20). Тесты T103-14 зелёные, весь проект `api` зелёный · `backend-dev`
+- [x] T103-15 Провести L-12, L-13 (`apps/api/src/modules/wishlist-access/routes.ts`) и L-5 (`apps/api/src/modules/wishlists/routes.ts`) через `changeQueue.run` (FR-044, FR-045, R-3, R-13, R-20). Тесты T103-14 зелёные, весь проект `api` зелёный · `backend-dev`
   - вызов — сразу после `assertCan`, внутри — `resolveSelectedProfile`; очередь передаётся в `wishlistAccessRoutes` в `apps/api/src/app.ts`
   - L-5: `limitFeedRouteByUser()`; `deleteWishlist` в `apps/api/src/modules/wishlists/repository.ts` — транзакция с `lockBudget`: вишлист области `FOR UPDATE`, снятие предела, `DELETE`
   - комментарии — там же, в `apps/api/src/modules/feed/change-queue.ts` и `apps/api/src/plugins/rate-limit.ts`

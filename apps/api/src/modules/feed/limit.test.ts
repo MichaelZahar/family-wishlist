@@ -21,6 +21,7 @@ import {
   addWishes,
   closeTo,
   deleteWish,
+  deleteWishlist,
   excludeWish,
   expectStatus,
   type FeedRequestOptions,
@@ -35,9 +36,9 @@ import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 import { listRoutes, routeKey } from '../../test/routes.js';
 
-// F14 T048, T103-7 · лимит 60 запросов в минуту на пользователя у W-4, W-5, L-7, L-8, FD-1 (T048) и
-// L-12, L-13, FD-3 (T103-7: решение пользователя 2026-12-25, RK-5, RK-7). Источник:
-// specs/009-updates-feed/tasks.md T048, T103-7; spec.md US2 (сценарий 14), FR-044; contracts/api.md, «Общие
+// F14 T048, T103-7, T103-14 · лимит 60 запросов в минуту на пользователя у W-4, W-5, L-7, L-8, FD-1 (T048) и
+// L-12, L-13, FD-3, L-5 (T103-7, T103-14: решения пользователя 2026-12-25, RK-5, RK-7, QR-1). Источник:
+// specs/009-updates-feed/tasks.md T048, T103-7, T103-14; spec.md US2 (сценарий 14), FR-044; contracts/api.md, «Общие
 // правила», «Порядок отказов»; research.md R-13; docs/nfr.md, N-SEC-07. Минута — часы процесса
 // (`vi`), без ожидания. `401` → `403 FORBIDDEN` → `404` проверяют `forbidden.test.ts` роутов.
 // Данные вымышленные (C14).
@@ -73,6 +74,8 @@ type Pool = {
   toAdd: TestWish;
   // Вишлист без желаний: L-12 и L-13 не меняют получателей записей о желаниях.
   accessList: TestWishlist;
+  // Вишлист без желаний, который удаляет L-5.
+  dropList: TestWishlist;
   // Доступ к `accessList` есть у `keptId` и `toCloseId`, у `toOpenId` — нет.
   keptId: string;
   toCloseId: string;
@@ -89,14 +92,14 @@ type Limited = {
   spendStatus: number;
   // Новых строк `feed_entry` после `change`.
   rows: number;
-  // Запрос с `400` по телу или query; у W-5, L-8 и L-13 их нет.
+  // Запрос с `400` по телу или query; у W-5, L-5, L-8 и L-13 их нет.
   invalid?: (pool: Pool, options?: FeedRequestOptions) => Promise<TestResponse>;
   // Запрос с неверным параметром пути; у FD-1 и FD-3 параметров нет.
   badPath?: (pool: Pool, options?: FeedRequestOptions) => Promise<TestResponse>;
 };
 
 describe(
-  'F14 T048, T103-7: 60 запросов в минуту на пользователя (US2.14, FR-044, N-SEC-07)',
+  'F14 T048, T103-7, T103-14: 60 запросов в минуту на пользователя (US2.14, FR-044, N-SEC-07)',
   { timeout: 30_000 },
   () => {
     let ctx: TestApp;
@@ -162,6 +165,15 @@ describe(
         spendStatus: 200,
         invalid: (p, o) => requestFeed(ctx, p.cookie, 'x', o),
       },
+      'L-5': {
+        key: 'DELETE /api/wishlists/:wishlistId',
+        change: (p, o) => deleteWishlist(ctx, p.cookie, p.dropList.id, o),
+        status: 204,
+        rows: 0,
+        spend: (p, o) => deleteWishlist(ctx, p.cookie, UNKNOWN_ID, o),
+        spendStatus: 404,
+        badPath: (p, o) => deleteWishlist(ctx, p.cookie, 'not-a-uuid', o),
+      },
       'L-12': {
         key: 'POST /api/wishlists/:wishlistId/shares',
         change: (p, o) => openTo(ctx, p.cookie, p.accessList.id, [p.toOpenId], o),
@@ -207,6 +219,7 @@ describe(
     ): Promise<Pool> {
       const list = await createWishlist(ctx, { family, profileId });
       const accessList = await createWishlist(ctx, { family, profileId });
+      const dropList = await createWishlist(ctx, { family, profileId });
       const open = (wishlistId: string, recipientId: string) =>
         shareWishlist(ctx, {
           family,
@@ -228,7 +241,7 @@ describe(
         await addToWishlist(ctx, { wishlistId: list.id, wishId: id, familyId: family.id });
       }
 
-      return { cookie, list, accessList, ...recipients, ...wishes };
+      return { cookie, list, accessList, dropList, ...recipients, ...wishes };
     }
 
     // А — управляющий ребёнка, Б — второй участник; вишлисты всех троих открыты получателям.
@@ -275,7 +288,7 @@ describe(
     }
 
     it.each(NAMES)(
-      'F14 T048, T103-7 US2.14, FR-044, N-SEC-07: %s — 60 запросов не 429; 61-й → 429 с Retry-After, в том числе с другого адреса, данные, доступы, лента и отметка прежние; у другого пользователя успех; через минуту успех',
+      'F14 T048, T103-7, T103-14 US2.14, FR-044, N-SEC-07: %s — 60 запросов не 429; 61-й → 429 с Retry-After, в том числе с другого адреса, данные, доступы, лента и отметка прежние; у другого пользователя успех; через минуту успех',
       async (name) => {
         const s = await setup();
         const route = LIMITED[name]!;
@@ -296,7 +309,7 @@ describe(
     );
 
     it.each(NAMES)(
-      'F14 T048, T103-7 R-13, FR-044: счётчики роутов раздельны — лимит %s исчерпан, остальные роуты проходят',
+      'F14 T048, T103-7, T103-14 R-13, FR-044: счётчики роутов раздельны — лимит %s исчерпан, остальные роуты проходят',
       async (name) => {
         const { own } = await setup();
         await spendTimes(LIMIT, LIMITED[name]!, own);
@@ -310,7 +323,7 @@ describe(
     );
 
     it.each(AS_CHILD)(
-      'F14 T048, T103-7 FR-044, R-13: %s — действия от имени ребёнка входят в счёт управляющего: 30 своих и 30 от имени ребёнка, 61-й → 429 в обоих профилях',
+      'F14 T048, T103-7, T103-14 FR-044, R-13: %s — действия от имени ребёнка входят в счёт управляющего: 30 своих и 30 от имени ребёнка, 61-й → 429 в обоих профилях',
       async (name) => {
         const s = await setup();
         const route = LIMITED[name]!;
@@ -327,7 +340,7 @@ describe(
     );
 
     it.each(WRITES)(
-      'F14 T048, T103-7 contracts «Порядок отказов»: %s — чужой Origin и без Origin → 403 ORIGIN_NOT_ALLOWED: лимит не расходует, при исчерпанном лимите — раньше 400 и 429',
+      'F14 T048, T103-7, T103-14 contracts «Порядок отказов»: %s — чужой Origin и без Origin → 403 ORIGIN_NOT_ALLOWED: лимит не расходует, при исчерпанном лимите — раньше 400 и 429',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
@@ -348,7 +361,7 @@ describe(
     );
 
     it.each(WITH_PATH)(
-      'F14 T048, T103-7 contracts «Порядок отказов»: %s — до лимита неверный путь → 404; при исчерпанном лимите → 429, как и чужой X-Profile-Id',
+      'F14 T048, T103-7, T103-14 contracts «Порядок отказов»: %s — до лимита неверный путь → 404; при исчерпанном лимите → 429, как и чужой X-Profile-Id',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
@@ -362,7 +375,7 @@ describe(
     );
 
     it.each(WITH_INPUT)(
-      'F14 T048, T103-7 R-13, contracts «Порядок отказов»: %s — 400 лимит не расходует: после пяти 400 проходят 60 запросов, 61-й → 429; неверный ввод и тогда → 400',
+      'F14 T048, T103-7, T103-14 R-13, contracts «Порядок отказов»: %s — 400 лимит не расходует: после пяти 400 проходят 60 запросов, 61-й → 429; неверный ввод и тогда → 400',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
@@ -377,7 +390,7 @@ describe(
     );
 
     it.each(NAMES)(
-      'F14 T048, T103-7 contracts «Порядок отказов»: %s без сессии — 60 запросов с одного адреса → 401, 61-й → 429, раньше 401; с другого адреса → 401',
+      'F14 T048, T103-7, T103-14 contracts «Порядок отказов»: %s без сессии — 60 запросов с одного адреса → 401, 61-й → 429, раньше 401; с другого адреса → 401',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
@@ -415,7 +428,7 @@ describe(
       },
     );
 
-    it('F14 T048, T103-7 R-13, N-SEC-07: у восьми роутов — max 60 и хранилище ≥ 100 000; у FD-2 и новых роутов ленты лимита нет', async () => {
+    it('F14 T048, T103-7, T103-14 R-13, N-SEC-07: у девяти роутов — max 60 и хранилище ≥ 100 000; у FD-2 и новых роутов ленты лимита нет', async () => {
       const routes = (await listRoutes(ctx.app)).filter(({ method }) => method !== 'HEAD');
       const limitOf = (config: unknown) =>
         (config as { rateLimit?: { max?: unknown; cache?: unknown } } | undefined)?.rateLimit;

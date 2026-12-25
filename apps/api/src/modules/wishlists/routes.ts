@@ -30,8 +30,8 @@ import { createWishlistRepository, type WishlistInputValues } from './repository
 // Вишлисты: specs/003-wishlists/contracts/api.md, L-1…L-10. Порядок в обработчике:
 // requireActor → assertCan → resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) →
 // формат параметра пути (isUuid, иначе 404) → репозиторий (C12, C19, R-2). Область — только
-// profileScope выбранного профиля; фильтров доступа в обработчике нет. L-7 и L-8 после assertCan ждут
-// очереди изменений пользователя, остальные шаги — внутри неё (F14 FR-045, R-20).
+// profileScope выбранного профиля; фильтров доступа в обработчике нет. L-5, L-7 и L-8 после assertCan
+// ждут очереди изменений пользователя, остальные шаги — внутри неё (F14 FR-045, R-20).
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
 const wishlistWishParamsSchema = z.object({ wishlistId: z.string(), wishId: z.string() });
 const wishParamsSchema = z.object({ wishId: z.string() });
@@ -165,20 +165,27 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
   );
 
   // L-5. Вишлист и состав удаляются, желания остаются (R-11). Ответ 204 без тела.
+  // Лимит L-5, L-7 и L-8 — 60 в минуту на пользователя у каждого роута (F14 FR-044).
   app.delete(
     '/api/wishlists/:wishlistId',
-    { schema: { params: wishlistParamsSchema } },
+    {
+      schema: { params: wishlistParamsSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.edit');
 
-      const scope = profileScope(
-        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
-      );
-      const { wishlistId } = request.params;
-      if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
+      const deleted = await changeQueue.run(actor.userId, async () => {
+        const scope = profileScope(
+          await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+        );
+        const { wishlistId } = request.params;
+        if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      if (!(await wishlists.deleteWishlist(scope, wishlistId))) throw new AppError('NOT_FOUND');
+        return wishlists.deleteWishlist(scope, wishlistId);
+      });
+      if (!deleted) throw new AppError('NOT_FOUND');
 
       return reply.code(204).send();
     },

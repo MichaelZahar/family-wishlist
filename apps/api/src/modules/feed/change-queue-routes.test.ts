@@ -30,6 +30,7 @@ import {
   addWishes,
   closeTo,
   deleteWish,
+  deleteWishlist,
   excludeWish,
   type FeedRequestOptions,
   feedRows,
@@ -46,12 +47,13 @@ import { pauseTransaction, type TxGate } from '../../test/tx-gate.js';
 import type * as ChangeQueue from './change-queue.js';
 import type { FeedLimits } from './record.js';
 
-// F14 T103-9 · очередь изменений через роуты W-4, W-5, L-7, L-8. Источник: specs/009-updates-feed/tasks.md
-// T103-9; spec.md FR-045, US2.15; research.md R-20, SR-2; contracts/api.md, «Общие правила», «Порядок
+// F14 T103-9, T103-14 · очередь изменений через роуты W-4, W-5, L-7, L-8 (T103-9) и L-5, L-12, L-13 (T103-14,
+// решение пользователя 2026-12-25, QR-1). Источник: specs/009-updates-feed/tasks.md T103-9, T103-14;
+// spec.md FR-045, US2.15; research.md R-3, R-20, SR-2, QR-1; contracts/api.md, «Общие правила», «Порядок
 // отказов», «Уточнения». Сама очередь без БД — `change-queue.test.ts`. Данные вымышленные (C14).
 //
-// Места занимают изменения, которые ждут строк желаний: их держит отдельное соединение (`holdWishes`).
-// Третье изменение берёт свободное желание: без очереди оно прошло бы сразу. Ожидание — по состоянию:
+// Места занимают изменения, которые ждут строк желания, вишлиста или доступа: их держит отдельное
+// соединение (`holdRows`). Третье изменение берёт свободные строки: без очереди оно прошло бы сразу. Ожидание — по состоянию:
 // вызовы `run` и начатые задачи считает обёртка модуля очереди, ожидающих блокировку —
 // `pg_stat_activity`, занятые соединения — счётчики пула. `ANSWER_LIMIT_MS` — только защита от
 // зависшего теста.
@@ -89,44 +91,75 @@ vi.mock('../../authz/policy.js', async (importOriginal) => ({
 const actualPolicy = await vi.importActual<typeof Policy>('../../authz/policy.js');
 const assertCan = vi.mocked(policy.assertCan);
 
-// Желания одного набора: по одному на каждое изменение.
-type WishSet = { toUpdate: TestWish; toDelete: TestWish; toAdd: TestWish; toExclude: TestWish };
+// Цели изменений одного набора: у каждого изменения своя.
+type Targets = {
+  toUpdate: TestWish;
+  toDelete: TestWish;
+  toAdd: TestWish;
+  toExclude: TestWish;
+  // Вишлисты без желаний: L-5 удаляет, L-12 открывает получателю, L-13 закрывает.
+  toDrop: TestWishlist;
+  toOpen: TestWishlist;
+  toClose: TestWishlist;
+};
 type Pool = {
   cookie: string;
   // Заголовок `X-Profile-Id` для пула ребёнка.
   options: FeedRequestOptions;
   list: TestWishlist;
-  held: WishSet;
-  free: WishSet;
+  recipientId: string;
+  held: Targets;
+  free: Targets;
 };
 type Change = {
   status: number;
-  send: (app: TestApp, pool: Pool, wishes: WishSet) => Promise<TestResponse>;
+  // Новых строк ленты.
+  rows: number;
+  send: (app: TestApp, pool: Pool, targets: Targets) => Promise<TestResponse>;
 };
 
 const CHANGES = {
   'W-4': {
     status: 200,
+    rows: 1,
     send: (app, p, w) => updateWish(app, p.cookie, w.toUpdate, { price: '20' }, p.options),
   },
   'W-5': {
     status: 204,
+    rows: 1,
     send: (app, p, w) => deleteWish(app, p.cookie, w.toDelete.id, p.options),
   },
   'L-7': {
     status: 204,
+    rows: 1,
     send: (app, p, w) => addWishes(app, p.cookie, p.list.id, [w.toAdd.id], p.options),
   },
   'L-8': {
     status: 204,
+    rows: 1,
     send: (app, p, w) => excludeWish(app, p.cookie, p.list.id, w.toExclude.id, p.options),
+  },
+  'L-5': {
+    status: 204,
+    rows: 0,
+    send: (app, p, w) => deleteWishlist(app, p.cookie, w.toDrop.id, p.options),
+  },
+  'L-12': {
+    status: 204,
+    rows: 0,
+    send: (app, p, w) => openTo(app, p.cookie, w.toOpen.id, [p.recipientId], p.options),
+  },
+  'L-13': {
+    status: 204,
+    rows: 0,
+    send: (app, p, w) => closeTo(app, p.cookie, w.toClose.id, p.recipientId, p.options),
   },
 } satisfies Record<string, Change>;
 type ChangeName = keyof typeof CHANGES;
 const NAMES = Object.keys(CHANGES) as ChangeName[];
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
 
-describe('F14 T103-9: не больше двух изменений пользователя одновременно (FR-045, US2.15, R-20)', () => {
+describe('F14 T103-9, T103-14: не больше двух изменений пользователя одновременно (FR-045, US2.15, R-20)', () => {
   let ctx: TestApp | undefined;
   let cleaner: TestApp;
   // Наблюдатель — вне пула приложения: счётчики пула относятся только к запросам теста.
@@ -154,7 +187,7 @@ describe('F14 T103-9: не больше двух изменений пользо
   afterEach(async () => {
     for (const gate of gates.reverse()) gate.restore();
     gates = [];
-    await releaseWishes();
+    await releaseRows();
     await Promise.allSettled(pending);
     pending = [];
     await ctx?.close();
@@ -187,7 +220,13 @@ describe('F14 T103-9: не больше двух изменений пользо
     return ctx;
   }
 
-  async function wishSet(app: TestApp, family: TestFamily, profileId: string, list: TestWishlist) {
+  async function targets(
+    app: TestApp,
+    family: TestFamily,
+    profileId: string,
+    list: TestWishlist,
+    recipientId: string,
+  ): Promise<Targets> {
     const wish = () => createWish(app, { family, profileId, price: '10.00', currency: 'RUB' });
     const wishes = {
       toUpdate: await wish(),
@@ -198,8 +237,14 @@ describe('F14 T103-9: не больше двух изменений пользо
     for (const { id } of [wishes.toUpdate, wishes.toDelete, wishes.toExclude]) {
       await addToWishlist(app, { wishlistId: list.id, wishId: id, familyId: family.id });
     }
+    const lists = {
+      toDrop: await createWishlist(app, { family, profileId }),
+      toOpen: await createWishlist(app, { family, profileId }),
+      toClose: await createWishlist(app, { family, profileId }),
+    };
+    await shareWishlist(app, { family, wishlistId: lists.toClose.id, profileId: recipientId });
 
-    return wishes;
+    return { ...wishes, ...lists };
   }
 
   // А — управляющий ребёнка, Б — другой участник; вишлисты всех троих открыты получателю.
@@ -227,8 +272,9 @@ describe('F14 T103-9: не больше двух изменений пользо
         cookie: poolCookie,
         options,
         list,
-        held: await wishSet(app, family, profileId, list),
-        free: await wishSet(app, family, profileId, list),
+        recipientId: recipient.profileId,
+        held: await targets(app, family, profileId, list, recipient.profileId),
+        free: await targets(app, family, profileId, list, recipient.profileId),
       };
     }
 
@@ -246,20 +292,37 @@ describe('F14 T103-9: не больше двух изменений пользо
     return promise;
   }
 
-  // Отдельное соединение держит желания `held` перечисленных пулов.
-  async function holdWishes(...pools: Pool[]): Promise<void> {
-    const ids = pools.flatMap(({ held }) => Object.values(held).map(({ id }) => id));
-    holder = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
-    await holder.connect();
-    await holder.query('BEGIN');
-    const { rowCount } = await holder.query(
-      'SELECT id FROM wish WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
-      [ids],
+  // Отдельное соединение держит строки, которые нужны изменениям `held` перечисленных пулов: желания,
+  // вишлисты L-5 и L-12, доступ L-13.
+  async function holdRows(...pools: Pool[]): Promise<void> {
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
+    holder = client;
+    await client.connect();
+    await client.query('BEGIN');
+    const lock = async (table: 'wish' | 'wishlist' | 'wishlist_share', ids: string[]) => {
+      const column = table === 'wishlist_share' ? 'wishlist_id' : 'id';
+      const { rowCount } = await client.query(
+        `SELECT 1 FROM ${table} WHERE ${column} = ANY($1::uuid[]) ORDER BY ${column} FOR UPDATE`,
+        [ids],
+      );
+      expect(rowCount, table).toBe(ids.length);
+    };
+    const held = pools.map((pool) => pool.held);
+    await lock(
+      'wish',
+      held.flatMap((t) => [t.toUpdate.id, t.toDelete.id, t.toAdd.id, t.toExclude.id]),
     );
-    expect(rowCount).toBe(ids.length);
+    await lock(
+      'wishlist',
+      held.flatMap((t) => [t.toDrop.id, t.toOpen.id]),
+    );
+    await lock(
+      'wishlist_share',
+      held.map((t) => t.toClose.id),
+    );
   }
 
-  async function releaseWishes(): Promise<void> {
+  async function releaseRows(): Promise<void> {
     const held = holder;
     holder = undefined;
     if (!held) return;
@@ -305,10 +368,10 @@ describe('F14 T103-9: не больше двух изменений пользо
     }
   }
 
-  // Изменение удерживаемого желания: занимает место и ждёт блокировку.
+  // Изменение удерживаемых строк: занимает место и ждёт блокировку.
   const block = (app: TestApp, pool: Pool, name: ChangeName) =>
     track(CHANGES[name].send(app, pool, pool.held));
-  // Изменение свободного желания: занятых мест нет — проходит сразу.
+  // Изменение свободных строк: занятых мест нет — проходит сразу.
   const change = (app: TestApp, pool: Pool, name: ChangeName) =>
     track(CHANGES[name].send(app, pool, pool.free));
 
@@ -318,7 +381,7 @@ describe('F14 T103-9: не больше двух изменений пользо
     first: [Pool, ChangeName],
     second: [Pool, ChangeName],
   ): Promise<Promise<TestResponse>[]> {
-    await holdWishes(...new Set([first[0], second[0]]));
+    await holdRows(...new Set([first[0], second[0]]));
     const running = [block(app, ...first), block(app, ...second)];
     await blocked(2);
 
@@ -357,8 +420,14 @@ describe('F14 T103-9: не больше двух изменений пользо
       ['W-5', 'L-7', 'L-8'],
       ['L-7', 'L-8', 'W-4'],
       ['L-8', 'W-4', 'W-5'],
+      ['W-4', 'W-5', 'L-5'],
+      ['W-4', 'W-5', 'L-12'],
+      ['L-7', 'L-8', 'L-13'],
+      ['L-12', 'L-5', 'W-4'],
+      ['L-5', 'L-13', 'L-7'],
+      ['L-13', 'L-12', 'L-5'],
     ])(
-      'F14 T103-9 FR-045, R-20: %s и %s ждут блокировку — %s того же пользователя не начинается и соединения не берёт; место освободилось — успех',
+      'F14 T103-9, T103-14 FR-045, R-20: %s и %s ждут блокировку — %s того же пользователя не начинается и соединения не берёт; место освободилось — успех',
       async (first, second, third) => {
         const app = await start();
         const { own, other } = await setup(app);
@@ -368,33 +437,40 @@ describe('F14 T103-9: не больше двух изменений пользо
         await entered(3);
         await expectOnlyTwoRunning(app, other);
 
-        await releaseWishes();
+        await releaseRows();
         expect(await statusesOf([...running, waiting])).toEqual(
           [first, second, third].map((name) => CHANGES[name].status),
         );
         expect(queueCalls.started).toBe(3);
-        expect(await feedRows(app), 'запись ленты о каждом изменении').toHaveLength(3);
+        const rows = [first, second, third].reduce((sum, name) => sum + CHANGES[name].rows, 0);
+        expect(await feedRows(app), 'записи ленты об изменениях').toHaveLength(rows);
       },
       TIMEOUT_MS,
     );
 
-    it.each<[string, 'own' | 'child', 'own' | 'child', 'own' | 'child']>([
-      ['два своих, третье — от имени ребёнка', 'own', 'own', 'child'],
-      ['своё и от имени ребёнка, третье — своё', 'own', 'child', 'own'],
-      ['два от имени ребёнка, третье — своё', 'child', 'child', 'own'],
+    it.each<[string, 'own' | 'child', 'own' | 'child', 'own' | 'child', ChangeName]>([
+      ['два своих, третье — от имени ребёнка', 'own', 'own', 'child', 'W-4'],
+      ['своё и от имени ребёнка, третье — своё', 'own', 'child', 'own', 'W-4'],
+      ['два от имени ребёнка, третье — своё', 'child', 'child', 'own', 'W-4'],
+      ['два своих, третье — от имени ребёнка', 'own', 'own', 'child', 'L-5'],
+      ['два своих, третье — от имени ребёнка', 'own', 'own', 'child', 'L-12'],
+      ['два своих, третье — от имени ребёнка', 'own', 'own', 'child', 'L-13'],
+      ['два от имени ребёнка, третье — своё', 'child', 'child', 'own', 'L-5'],
+      ['два от имени ребёнка, третье — своё', 'child', 'child', 'own', 'L-12'],
+      ['два от имени ребёнка, третье — своё', 'child', 'child', 'own', 'L-13'],
     ])(
-      'F14 T103-9 FR-045, R-20: X-Profile-Id очередь не обходит — %s: ждёт',
-      async (_name, first, second, third) => {
+      'F14 T103-9, T103-14 FR-045, R-20: X-Profile-Id очередь не обходит — %s (%s, %s, %s: %s): ждёт',
+      async (_name, first, second, third, name) => {
         const app = await start();
         const s = await setup(app);
         const running = await occupy(app, [s[first], 'W-4'], [s[second], 'W-5']);
 
-        const waiting = change(app, s[third], 'W-4');
+        const waiting = change(app, s[third], name);
         await entered(3);
         await expectOnlyTwoRunning(app, s.other);
 
-        await releaseWishes();
-        expect(await statusesOf([...running, waiting])).toEqual([200, 204, 200]);
+        await releaseRows();
+        expect(await statusesOf([...running, waiting])).toEqual([200, 204, CHANGES[name].status]);
       },
       TIMEOUT_MS,
     );
@@ -413,17 +489,17 @@ describe('F14 T103-9: не больше двух изменений пользо
         await entered(4);
         await expectOnlyTwoRunning(app, other);
 
-        await releaseWishes();
+        await releaseRows();
         expect(await statusesOf([...running, foreign, badPath])).toEqual([200, 204, 404, 404]);
       },
       TIMEOUT_MS,
     );
 
     it(
-      'F14 T103-9 FR-045, US2.15: вне очереди — W-4, W-5, L-7, L-8 другого пользователя; L-12, L-13 и FD-3 того же',
+      'F14 T103-9, T103-14 FR-045, US2.15: вне очереди — изменения другого пользователя и FD-3 того же',
       async () => {
         const app = await start();
-        const { own, child, other, recipient } = await setup(app);
+        const { own, other } = await setup(app);
         const running = await occupy(app, [own, 'W-4'], [own, 'W-5']);
         const waiting = change(app, own, 'L-7');
         await entered(3);
@@ -432,26 +508,19 @@ describe('F14 T103-9: не больше двух изменений пользо
           const response = await answered(change(app, other, name), `${name} другого пользователя`);
           expect(response.statusCode, name).toBe(CHANGES[name].status);
         }
-        // Вишлист ребёнка: L-12 своего вишлиста ждала бы начатые изменения на строке владельца (R-3).
-        const { cookie, list, options } = child;
-        const { profileId } = recipient;
-        const closed = track(closeTo(app, cookie, list.id, profileId, options));
-        expect((await answered(closed, 'L-13')).statusCode).toBe(204);
-        const opened = track(openTo(app, cookie, list.id, [profileId], options));
-        expect((await answered(opened, 'L-12')).statusCode).toBe(204);
-        const viewed = track(markViewed(app, cookie, { asOf: new Date().toISOString() }));
+        const viewed = track(markViewed(app, own.cookie, { asOf: new Date().toISOString() }));
         expect((await answered(viewed, 'FD-3')).statusCode).toBe(204);
 
-        // Третье изменение А всё ещё ждёт: начаты два его и четыре Б.
-        expect(queueCalls.started).toBe(6);
-        await releaseWishes();
+        // Третье изменение А всё ещё ждёт: начаты два его и все изменения Б.
+        expect(queueCalls.started).toBe(2 + NAMES.length);
+        await releaseRows();
         expect(await statusesOf([...running, waiting])).toEqual([200, 204, 204]);
       },
       TIMEOUT_MS,
     );
 
     it(
-      'F14 T103-9 US2.15, SR-2: пул из 3 соединений — 2 изменения идут и 8 ждут, а третье соединение свободно: другой пользователь читает и меняет',
+      'F14 T103-9, T103-14 US2.15, SR-2, QR-1: пул из 3 соединений — 2 изменения идут и 14 ждут, а третье соединение свободно: другой пользователь читает и меняет',
       async () => {
         const app = await start({}, 3);
         const { own, child, other } = await setup(app);
@@ -460,12 +529,12 @@ describe('F14 T103-9: не больше двух изменений пользо
         const waiting = [own, child].flatMap((pool) =>
           NAMES.map((name) => change(app, pool, name)),
         );
-        await entered(10);
+        await entered(2 + 2 * NAMES.length);
         await expectOnlyTwoRunning(app, other);
         expect((await answered(change(app, other, 'W-4'), 'W-4 соседа')).statusCode).toBe(200);
         expect(busyConnections(app)).toBe(2);
 
-        await releaseWishes();
+        await releaseRows();
         const expected = NAMES.map((name) => CHANGES[name].status);
         expect(await statusesOf([...running, ...waiting])).toEqual([
           200,
@@ -478,7 +547,7 @@ describe('F14 T103-9: не больше двух изменений пользо
     );
 
     it(
-      'F14 T103-9 R-20, C19, contracts «Порядок отказов»: 401 и 403 FORBIDDEN — без ожидания и до очереди',
+      'F14 T103-9, T103-14 R-20, C19, contracts «Порядок отказов»: 401 и 403 FORBIDDEN — без ожидания и до очереди',
       async () => {
         const app = await start();
         const { own } = await setup(app);
@@ -500,7 +569,7 @@ describe('F14 T103-9: не больше двух изменений пользо
         assertCan.mockImplementation(actualPolicy.assertCan);
 
         expect(queueCalls.entered, 'отказы до очереди не дошли').toBe(3);
-        await releaseWishes();
+        await releaseRows();
         expect(await statusesOf([...running, waiting])).toEqual([200, 204, 204]);
       },
       TIMEOUT_MS,
@@ -509,7 +578,7 @@ describe('F14 T103-9: не больше двух изменений пользо
 
   describe('срок ожидания', () => {
     it.each(NAMES)(
-      'F14 T103-9 FR-045, C14: %s ждёт дольше срока — 500, данные и лента прежние, в журнале нет данных пользователя; повтор — успех',
+      'F14 T103-9, T103-14 FR-045, C14: %s ждёт дольше срока — 500, данные и лента прежние, в журнале нет данных пользователя; повтор — успех',
       async (name) => {
         const app = await start({ queueWaitMs: 150 });
         const { own, owner } = await setup(app);
@@ -524,11 +593,11 @@ describe('F14 T103-9: не больше двух изменений пользо
         expect(queueCalls.started).toBe(2);
         expectSafeLog(owner, own);
 
-        await releaseWishes();
+        await releaseRows();
         expect(await statusesOf(running)).toEqual([200, 204]);
         const retry = await answered(change(app, own, name), 'повтор');
         expect(retry.statusCode).toBe(CHANGES[name].status);
-        expect(await feedRows(app)).toHaveLength(3);
+        expect(await feedRows(app)).toHaveLength(2 + CHANGES[name].rows);
       },
       TIMEOUT_MS,
     );
@@ -608,6 +677,9 @@ describe('F14 T103-9: не больше двух изменений пользо
       ['W-5 желания нет', (app, p) => deleteWish(app, p.cookie, UNKNOWN_ID)],
       ['L-7 вишлиста нет', (app, p) => addWishes(app, p.cookie, UNKNOWN_ID, [p.free.toAdd.id])],
       ['L-8 желания в вишлисте нет', (app, p) => excludeWish(app, p.cookie, p.list.id, UNKNOWN_ID)],
+      ['L-5 вишлиста нет', (app, p) => deleteWishlist(app, p.cookie, UNKNOWN_ID)],
+      ['L-12 вишлиста нет', (app, p) => openTo(app, p.cookie, UNKNOWN_ID, [p.recipientId])],
+      ['L-13 доступа нет', (app, p) => closeTo(app, p.cookie, p.free.toOpen.id, p.recipientId)],
       ['W-5 неверный путь', (app, p) => deleteWish(app, p.cookie, 'not-a-uuid')],
       [
         'W-5 чужой X-Profile-Id',
@@ -616,7 +688,7 @@ describe('F14 T103-9: не больше двух изменений пользо
     ];
 
     it.each(MISSES)(
-      'F14 T103-9 R-20: после 404 (%s) — следующее изменение проходит',
+      'F14 T103-9, T103-14 R-20: после 404 (%s) — следующее изменение проходит',
       async (_name, miss) => {
         const app = await start({ queueWaitMs: LEAK_WAIT_MS });
         const { own } = await setup(app);
@@ -632,17 +704,17 @@ describe('F14 T103-9: не больше двух изменений пользо
     );
 
     it.each(NAMES)(
-      'F14 T103-9 R-20: после успеха и после ошибки БД (57014) в %s — следующее изменение проходит',
+      'F14 T103-9, T103-14 R-20: после успеха и после ошибки БД (57014) в %s — следующее изменение проходит',
       async (name) => {
         const app = await start({ queueWaitMs: LEAK_WAIT_MS, lockBudgetMs: 100 });
         const { own } = await setup(app);
-        await holdWishes(own);
+        await holdRows(own);
         for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
           expectInternalError(await answered(block(app, own, name)));
         }
         // Ошибка — из БД: до задачи дошли все три изменения.
         expect(queueCalls.started).toBe(ATTEMPTS);
-        await releaseWishes();
+        await releaseRows();
 
         for (const next of NAMES) {
           const response = await answered(change(app, own, next), next);
@@ -734,7 +806,7 @@ describe('F14 T103-9: не больше двух изменений пользо
         const app = await start({ queueWaitMs: 2_000 });
         const { own } = await setup(app);
         const { port, closed } = await listen(app);
-        await holdWishes(own);
+        await holdRows(own);
         const sent = [
           edit(app, port, own, own.held.toUpdate, '20'),
           remove(app, port, own, own.held.toDelete),
@@ -749,7 +821,7 @@ describe('F14 T103-9: не больше двух изменений пользо
           expect(closed()).toBe(3);
         });
         for (const { answer } of sent) await expect(answer).rejects.toThrow();
-        await releaseWishes();
+        await releaseRows();
 
         for (const name of NAMES) {
           const response = await answered(change(app, own, name), name);
@@ -777,7 +849,7 @@ describe('F14 T103-9: не больше двух изменений пользо
         });
         const { own } = await setup(app);
         const { port } = await listen(app);
-        await holdWishes(own);
+        await holdRows(own);
         const running = [
           edit(app, port, own, own.held.toUpdate, '20'),
           edit(app, port, own, own.held.toDelete, '20'),
@@ -796,7 +868,7 @@ describe('F14 T103-9: не больше двух изменений пользо
         expect(events).toEqual(['ответ 500']);
         expect(queueCalls.started).toBe(2);
 
-        await releaseWishes();
+        await releaseRows();
         for (const { answer } of running) expect((await answered(answer)).status).toBe(200);
         await answered(closing, 'остановка');
         expect(events).toEqual([

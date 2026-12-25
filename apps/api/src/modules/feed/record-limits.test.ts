@@ -3,7 +3,7 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Db } from '../../db/client.js';
-import { wish as wishTable, wishlistItem, wishlistShare } from '../../db/schema/index.js';
+import { wish as wishTable, wishlist, wishlistItem, wishlistShare } from '../../db/schema/index.js';
 import { buildLoggerOptions } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
@@ -24,6 +24,7 @@ import {
   addWishes,
   closeTo,
   deleteWish,
+  deleteWishlist,
   excludeWish,
   feedRows,
   longAgo,
@@ -34,7 +35,7 @@ import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { waitUntilBlockedBy } from '../../test/lock-wait.js';
 import { sessionSettings, withSettingsProbe } from '../../test/settings-probe.js';
 
-// F14 T025 · пределы записи ленты. Источник: specs/009-updates-feed/tasks.md T025; research.md R-3,
+// F14 T025, T103-14 · пределы записи ленты и предел L-5 (QR-1). Источник: specs/009-updates-feed/tasks.md T025, T103-14; research.md R-3,
 // «Предел ожидания» (S-7, N-3, N-5, N-8, ✅ Q-101); contracts/api.md, «Уточнения» (500 по пределу);
 // spec.md SC-002; data-model.md I-9. Пределы уменьшены через `overrides.feedLimits`; ожиданий 5 с и
 // 30 с нет. Данные вымышленные (C14).
@@ -393,6 +394,56 @@ describe('F14 T025: пределы записи ленты (R-3)', () => {
 
         expect((await closeTo(app, s.cookie, s.list.id, profileId)).statusCode).toBe(204);
         expect(await sharesOf(app, s.list.id)).toEqual([]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 T103-14 QR-1, R-3: бюджет 0,5 с, L-5 ждёт строку вишлиста → 500, вишлист, состав, доступ и лента на месте; после отпускания повтор → 204',
+      async () => {
+        const app = await appWith({ lockBudgetMs: 500 });
+        const s = await setup(app);
+        expect((await rename(app, s)).statusCode).toBe(200);
+        const stored = async () => ({
+          lists: await app.db.select().from(wishlist),
+          items: await app.db.select().from(wishlistItem),
+          shares: await app.db.select().from(wishlistShare),
+          feed: await feedRows(app),
+        });
+        const before = await stored();
+        expect(Object.values(before).map((rows) => rows.length)).toEqual([1, 1, 1, 1]);
+        // Так строку вишлиста держат W-4, W-5 и L-8 (R-3).
+        const holder = await hold('SELECT id FROM wishlist WHERE id = $1 FOR KEY SHARE', [
+          s.list.id,
+        ]);
+
+        const response = await answered(start(deleteWishlist(app, s.cookie, s.list.id)));
+        await holder.query('ROLLBACK');
+
+        expectInternalError(response);
+        expect(chunks.join('')).toContain('57014');
+        expect(await stored()).toEqual(before);
+
+        expect((await deleteWishlist(app, s.cookie, s.list.id)).statusCode).toBe(204);
+        expect(await stored()).toEqual({ lists: [], items: [], shares: [], feed: [] });
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 T103-14 QR-1, R-3: предел L-5 снят до DELETE — при каскадном удалении строк ленты statement_timeout равен пределу соединения',
+      async () => {
+        const app = await appWith({ lockBudgetMs: 2_000 });
+        const s = await setup(app);
+        expect((await rename(app, s)).statusCode).toBe(200);
+        const { statementTimeout } = await sessionSettings(app.db);
+
+        const { result, settings } = await withSettingsProbe(app.db, 'feed_entry', 'DELETE', () =>
+          deleteWishlist(app, s.cookie, s.list.id),
+        );
+
+        expect(result.statusCode).toBe(204);
+        expect(settings.map((row) => row.statementTimeout)).toEqual([statementTimeout]);
       },
       TIMEOUT_MS,
     );

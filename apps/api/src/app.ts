@@ -115,8 +115,8 @@ export async function buildApp(
 
   const app = base.withTypeProvider<ZodTypeProvider>();
 
-  // Одна очередь на W-4, W-5, L-7, L-8 (F14 R-20). Хук — `preClose`: до `onClose` сервер ждёт начатые
-  // запросы, в том числе стоящие в очереди.
+  // Одна очередь на W-4, W-5, L-5, L-7, L-8, L-12, L-13 (F14 R-20). Хук — `preClose`: до `onClose` сервер
+  // ждёт начатые запросы, в том числе стоящие в очереди.
   const changeQueue = createChangeQueue({ waitMs: feedLimits?.queueWaitMs });
   app.addHook('preClose', (done) => {
     changeQueue.close();
@@ -138,7 +138,7 @@ export async function buildApp(
   });
   app.register(wishlistRoutes, { db, changeQueue, feedLimits, feedMaintenance });
   app.register(eventRoutes, { db });
-  app.register(wishlistAccessRoutes, { db, config, feedLimits });
+  app.register(wishlistAccessRoutes, { db, config, changeQueue, feedLimits });
   app.register(publicRoutes, { db });
   app.register(sharedWishlistRoutes, { db });
   app.register(reminderRoutes, { db });
