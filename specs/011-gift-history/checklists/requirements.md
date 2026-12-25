@@ -13,8 +13,8 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
-- [ ] Requirements are testable and unambiguous
+- [x] No [NEEDS CLARIFICATION] markers remain
+- [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
 - [x] All acceptance scenarios are defined
@@ -24,7 +24,7 @@
 
 ## Feature Readiness
 
-- [ ] All functional requirements have clear acceptance criteria
+- [x] All functional requirements have clear acceptance criteria
 - [x] User scenarios cover primary flows
 - [x] Feature meets measurable outcomes defined in Success Criteria
 - [x] No implementation details leak into specification
@@ -32,7 +32,7 @@
 ## Notes
 
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
-- ⚠️ Три пункта не пройдены по одной причине: FR-015 ждёт решения Q-114 (`spec.md`, «Открытый вопрос»). После ответа FR-015 получает сценарий в User Story 2.
+- Q-114 решён владельцем 2026-12-25: FR-015, сценарии US2.9 и US2.10.
 - Покрытие AC брифа (US — User Story, цифра после точки — сценарий):
 
 | AC   | Где          | AC    | Где                                      |
@@ -51,10 +51,10 @@
 | -------- | ---------------------- | -------- | ---------------------- |
 | R-HIS-01 | FR-001, FR-005         | R-HIS-07 | FR-026, FR-028, FR-029 |
 | R-HIS-02 | FR-002, FR-003         | R-HIS-08 | FR-010                 |
-| R-HIS-03 | FR-012, FR-013, FR-014 | R-HIS-09 | FR-021                 |
+| R-HIS-03 | FR-012…FR-015          | R-HIS-09 | FR-021                 |
 | R-HIS-04 | FR-016, FR-022         | R-HIS-10 | FR-038, FR-039, FR-040 |
 | R-HIS-05 | FR-032, FR-033, FR-034 | R-HIS-11 | FR-041                 |
 | R-HIS-06 | FR-019, FR-020         | —        | —                      |
 
 - Слова «API», «токен» и имена сущностей сохранены из брифа: канал проверки, требование безопасности и ссылки на `docs/domain-model.md`.
-- «Допущения спеки» и риск «круг дарящих» ждут утверждения владельца.
+- «Допущения спеки» и риск «круг дарящих» утверждены владельцем 2026-12-25.
