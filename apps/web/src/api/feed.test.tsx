@@ -481,6 +481,7 @@ describe('F14 T060 useFeedCount и отметка просмотра', () => {
 
   it.each<[string, FetchHandler]>([
     ['500', () => errorResponse(500, 'INTERNAL_ERROR')],
+    ['429', () => errorResponse(429, 'RATE_LIMITED')],
     [
       'сетевая ошибка',
       () => {
@@ -512,6 +513,8 @@ describe('F14 T060 useFeedCount и отметка просмотра', () => {
       await settle();
       await expectCount('success|2');
       expect(screen.queryByRole('alert')).toBeNull();
+      expect(await entryShown('Книги')).toBeDefined();
+      expect(queries(fetchMock)).toEqual([[]]);
       click('Показать ещё');
       await entryShown('Для дачи');
       expect(viewedBodies(fetchMock)).toHaveLength(1);
