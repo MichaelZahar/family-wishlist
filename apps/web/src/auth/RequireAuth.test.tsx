@@ -10,6 +10,7 @@ import { SharedWishlistPage } from '../pages/SharedWishlistPage';
 import { deferredResponse, requestsTo } from '../test/page';
 import { refocusWindow, settle } from '../test/reminders';
 import { errorResponse, jsonResponse, makeMe, renderWithProviders } from '../test/render';
+import { reservationsHandler, sharedReservationsRoute } from '../test/reservations';
 import { RequireAuth } from './RequireAuth';
 import { RequireGuest } from './RequireGuest';
 
@@ -174,6 +175,7 @@ describe('F6 T016 RequireAuth: E-2 вернул другого пользова�
           server.session
             ? jsonResponse(200, server.session)
             : errorResponse(401, 'UNAUTHENTICATED'),
+        [sharedReservationsRoute(WISHLIST_ID)]: reservationsHandler(),
         [`GET ${PAGE_PATH}`]: () => {
           const next = shared[index];
           index += 1;

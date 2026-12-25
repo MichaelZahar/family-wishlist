@@ -187,3 +187,35 @@ describe('SharedWishRow', () => {
     expectBidiIsolated(description, row());
   });
 });
+
+// F6 T028 · строка с бронью (specs/010-reservations/research.md, R-12, R-15; spec.md FR-052).
+// Интерфейс (реализует T032): `<SharedWishRow wish reservation={ReactNode} />` — слот состояния и
+// действия брони; без него строка прежняя (`/s` в US1), её проверяют тесты F5 выше. Кнопки строки
+// с настоящим `WishReservation` — `WishReservation.test.tsx`.
+describe('F6 T028 SharedWishRow: слот брони', () => {
+  const ACTION = 'действие брони';
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each<[string, SharedWish, string[]]>([
+    ['без описания', BARE, [ACTION]],
+    ['с описанием', FULL, [text('ru', 'shared.wish.showDescription'), ACTION]],
+  ])(
+    'F6 T028 R-15: %s — слот внутри строки один раз; кнопки — точно по имени',
+    (_title, wish, names) => {
+      render(
+        <MemoryRouter>
+          <ul>
+            <SharedWishRow wish={wish} reservation={<button type="button">{ACTION}</button>} />
+          </ul>
+        </MemoryRouter>,
+      );
+
+      const buttons = within(row()).getAllByRole('button');
+      expect(buttons.map((button) => button.textContent).sort()).toEqual([...names].sort());
+      expect(within(row()).getByText(wish.title)).toBeDefined();
+    },
+  );
+});

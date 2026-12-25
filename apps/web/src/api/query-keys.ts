@@ -39,6 +39,12 @@ export const wishlistAccessQueryKey = (profileId: string | undefined, wishlistId
 // открытый вишлист. Без профиля: страницы без выбранного профиля — свои (FR-010).
 export const sharedWishlistsQueryKey = ['shared'] as const;
 export const sharedWishlistQueryKey = (wishlistId: string) => ['shared', wishlistId] as const;
+// Состояния броней открытого вишлиста, SH-3 (F6, specs/010-reservations/research.md, R-12): под
+// `['shared']` — инвалидируются вместе с желаниями.
+export const sharedReservationsQueryKey = (wishlistId: string) =>
+  [...sharedWishlistQueryKey(wishlistId), 'reservations'] as const;
+// «Мои брони», RS-2 (F6, R-12).
+export const reservationsQueryKey = ['reservations'] as const;
 // Напоминания RM-1 (F15, specs/008-event-reminders/research.md, R-9): всегда вошедшего взрослого —
 // отдельно от `['shared']` и вне префикса профиля.
 export const remindersQueryKey = ['reminders'] as const;

@@ -15,7 +15,10 @@ import {
   deferredResponse,
   eventDateText,
   expectBidiIsolated,
+  findAlert,
   findButton,
+  findDialog,
+  jsonBody,
   requestsTo,
   respondInOrder,
   text,
@@ -30,7 +33,25 @@ import {
   remindersHandler,
   settle,
 } from '../test/reminders';
-import { errorResponse, jsonResponse, renderWithProviders } from '../test/render';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandlers,
+} from '../test/render';
+import {
+  cancelRoute,
+  mine,
+  noContentResponse,
+  RESERVATION_ID,
+  RESERVE_PATH,
+  RESERVE_ROUTE,
+  reservationsHandler,
+  reservationsResponse,
+  sharedReservationsPath,
+  sharedReservationsRoute,
+  taken,
+} from '../test/reservations';
 import { SharedWishlistPage } from './SharedWishlistPage';
 
 // F5 T023 · User Story 1 (сценарии 3, 4, 7), страница открытого вишлиста `/shared/:wishlistId`: SH-2
@@ -41,6 +62,10 @@ import { SharedWishlistPage } from './SharedWishlistPage';
 
 const WISHLIST_ID = '00000000-0000-4000-8000-000000000951';
 const PAGE_PATH = `/api/shared-wishlists/${WISHLIST_ID}`;
+// F6: страница запрашивает SH-3; в тестах F5 и F15 все желания свободны.
+const NO_RESERVATIONS: FetchHandlers = {
+  [sharedReservationsRoute(WISHLIST_ID)]: reservationsHandler(),
+};
 
 const PAGE: PageData = sharedWishlistPageSchema.parse({
   wishlist: {
@@ -101,7 +126,7 @@ function TestRoutes() {
 function renderPage(page: PageData) {
   return renderWithProviders(<TestRoutes />, {
     route: `/shared/${WISHLIST_ID}`,
-    handlers: { [`GET ${PAGE_PATH}`]: () => jsonResponse(200, page) },
+    handlers: { ...NO_RESERVATIONS, [`GET ${PAGE_PATH}`]: () => jsonResponse(200, page) },
   });
 }
 
@@ -237,7 +262,10 @@ describe('SharedWishlistPage', () => {
         await i18n.changeLanguage(language);
         const { queryClient, fetchMock } = renderWithProviders(<TestRoutes />, {
           route: `/shared/${WISHLIST_ID}`,
-          handlers: { [`GET ${PAGE_PATH}`]: () => errorResponse(404, 'NOT_FOUND') },
+          handlers: {
+            ...NO_RESERVATIONS,
+            [`GET ${PAGE_PATH}`]: () => errorResponse(404, 'NOT_FOUND'),
+          },
         });
         seedSharedList(queryClient);
 
@@ -251,6 +279,7 @@ describe('SharedWishlistPage', () => {
       const { queryClient } = renderWithProviders(<TestRoutes />, {
         route: `/shared/${WISHLIST_ID}`,
         handlers: {
+          ...NO_RESERVATIONS,
           [`GET ${PAGE_PATH}`]: () =>
             status === 200 ? jsonResponse(200, PAGE) : errorResponse(404, 'NOT_FOUND'),
         },
@@ -288,6 +317,7 @@ describe('SharedWishlistPage', () => {
           {
             route: `/shared/${WISHLIST_ID}`,
             handlers: {
+              ...NO_RESERVATIONS,
               [`GET ${PAGE_PATH}`]: respondInOrder(
                 ...(opened ? [() => jsonResponse(200, PAGE)] : []),
                 () => denied.promise,
@@ -369,7 +399,7 @@ describe('SharedWishlistPage F5 T065: следующие страницы (FR-03
   function renderPaged(...responses: (() => Response | Promise<Response>)[]) {
     return renderWithProviders(<TestRoutes />, {
       route: `/shared/${WISHLIST_ID}`,
-      handlers: { [`GET ${PAGE_PATH}`]: respondInOrder(...responses) },
+      handlers: { ...NO_RESERVATIONS, [`GET ${PAGE_PATH}`]: respondInOrder(...responses) },
     });
   }
 
@@ -495,4 +525,240 @@ describe('SharedWishlistPage F5 T065: следующие страницы (FR-03
       });
     },
   );
+});
+
+// F6 T028 · брони на странице открытого вишлиста (specs/010-reservations/spec.md US1.1, US1.3, US1.7,
+// FR-005…FR-007, FR-052; contracts/api.md, «Страницы web», «Итог действия и фокус»; research.md,
+// R-12). Данные вымышленные (C14).
+//
+// Интерфейс (реализует T032): страница запрашивает SH-3 один раз на вишлист; `role="status"` — один
+// на страницу, вне строк; сообщение об ошибке SH-3 и «Повторить» — одно на страницу.
+describe('SharedWishlistPage F6 T028: брони', () => {
+  const STATE_PATH = sharedReservationsPath(WISHLIST_ID);
+  const [HEADPHONES, TEA, BOOK] = PAGE.wishes as [Wish, Wish, Wish];
+  type Wish = PageData['wishes'][number];
+  type Answer = Response | Promise<Response>;
+
+  function renderReservations(
+    states: (() => Answer)[],
+    handlers: FetchHandlers = {},
+    pages: (() => Answer)[] = [],
+  ) {
+    let index = 0;
+    return renderWithProviders(<TestRoutes />, {
+      route: `/shared/${WISHLIST_ID}`,
+      handlers: {
+        // После ответов `pages` SH-2 отвечает прежней страницей: мутации перечитывают `['shared']`.
+        [`GET ${PAGE_PATH}`]: () => {
+          const next = pages[index];
+          index += 1;
+          return next ? next() : jsonResponse(200, PAGE);
+        },
+        [sharedReservationsRoute(WISHLIST_ID)]: respondInOrder(...states),
+        ...handlers,
+      },
+    });
+  }
+
+  function rowOf(wish: Wish): HTMLElement {
+    const row = screen.getByText(wish.title).closest('li');
+    if (!row) throw new Error(`Нет строки «${wish.title}»`);
+    return row;
+  }
+
+  function label(key: 'reserveLabel' | 'cancelLabel', wish: Wish, language: Language = 'ru') {
+    return text(language, `reservations.${key}`).replace('{{title}}', wish.title);
+  }
+
+  // Кнопки броней всей страницы: по имени, без раскрытия описания.
+  function reservationButtons(language: Language = 'ru'): string[] {
+    const names = PAGE.wishes.flatMap((wish) => [
+      label('reserveLabel', wish, language),
+      label('cancelLabel', wish, language),
+    ]);
+    return names.filter((name) => screen.queryAllByRole('button', { name }).length === 1);
+  }
+
+  function status(): HTMLElement {
+    return screen.getByRole('status');
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T028 US1.1, FR-005, FR-006: свободно, mine, taken — у своих строк; один SH-3, записей нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderReservations([
+        () => reservationsResponse(taken(BOOK.id), mine(HEADPHONES.id)),
+      ]);
+      await screen.findByRole('button', { name: label('reserveLabel', TEA, language) });
+
+      expect(reservationButtons(language)).toEqual([
+        label('cancelLabel', HEADPHONES, language),
+        label('reserveLabel', TEA, language),
+      ]);
+      expect(
+        within(rowOf(HEADPHONES)).getByText(text(language, 'reservations.mine')),
+      ).toBeDefined();
+      expect(within(rowOf(BOOK)).getByText(text(language, 'reservations.taken'))).toBeDefined();
+      expect(within(rowOf(BOOK)).queryAllByRole('button')).toHaveLength(0);
+      expect(screen.getAllByText(text(language, 'reservations.mine'))).toHaveLength(1);
+      expect(screen.getAllByText(text(language, 'reservations.taken'))).toHaveLength(1);
+      expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(1);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F6 T028 FR-005: SH-3 без ответа — желания показаны, действий и состояний ещё нет', async () => {
+    const state = deferredResponse();
+    renderReservations([() => state.promise]);
+    await screen.findByText(HEADPHONES.title);
+    await settle();
+
+    expect(reservationButtons()).toEqual([]);
+    expect(screen.queryByText(text('ru', 'reservations.taken'))).toBeNull();
+
+    state.resolve(reservationsResponse(taken(HEADPHONES.id)));
+    await screen.findByText(text('ru', 'reservations.taken'));
+    expect(reservationButtons()).toEqual([label('reserveLabel', TEA), label('reserveLabel', BOOK)]);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T028 R-12: ошибка SH-3 — желания показаны, вместо действий reservations.loadError и «Повторить»; повтор показывает состояния (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderReservations([
+        () => errorResponse(500, 'INTERNAL_ERROR'),
+        () => reservationsResponse(taken(BOOK.id)),
+      ]);
+
+      await findAlert(text(language, 'reservations.loadError'));
+      expect(rowTitles()).toEqual(PAGE.wishes.map((wish) => wish.title));
+      expect(reservationButtons(language)).toEqual([]);
+
+      fireEvent.click(await findButton(text(language, 'reservations.retry')));
+
+      expect(await screen.findByText(text(language, 'reservations.taken'))).toBeDefined();
+      expect(reservationButtons(language)).toEqual([
+        label('reserveLabel', HEADPHONES, language),
+        label('reserveLabel', TEA, language),
+      ]);
+      expect(screen.queryByText(text(language, 'reservations.loadError'))).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: text(language, 'reservations.retry') }),
+      ).toBeNull();
+      expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(2);
+    },
+  );
+
+  it('F6 T028 US1.1, FR-052: бронь меняет свою строку; role="status" — один, был до действия, вне строк; фокус на «Отменить»', async () => {
+    const { fetchMock } = renderReservations(
+      [
+        () => reservationsResponse(taken(BOOK.id)),
+        () => reservationsResponse(taken(BOOK.id), mine(TEA.id)),
+      ],
+      { [RESERVE_ROUTE]: noContentResponse },
+    );
+    const reserve = await findButton(label('reserveLabel', TEA));
+    const region = status();
+    expect(region.textContent).toBe('');
+    expect(region.closest('li')).toBeNull();
+
+    fireEvent.click(reserve);
+
+    const cancel = await findButton(label('cancelLabel', TEA));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(cancel);
+      expect(status().textContent).toBe(text('ru', 'reservations.mine'));
+    });
+    expect(status()).toBe(region);
+    expect(jsonBody(requestsTo(fetchMock, 'POST', RESERVE_PATH)[0])).toEqual({ wishId: TEA.id });
+    expect(reservationButtons()).toEqual([
+      label('reserveLabel', HEADPHONES),
+      label('cancelLabel', TEA),
+    ]);
+    expect(rowTitles()).toEqual(PAGE.wishes.map((wish) => wish.title));
+  });
+
+  it('F6 T028 US1.3, FR-007, FR-052: отмена с подтверждением — reservations.cancelled в том же role="status", фокус на «Забронировать»', async () => {
+    renderReservations([() => reservationsResponse(mine(TEA.id)), () => reservationsResponse()], {
+      [cancelRoute(RESERVATION_ID)]: noContentResponse,
+    });
+    const cancel = await findButton(label('cancelLabel', TEA));
+    const region = status();
+    cancel.focus();
+    fireEvent.click(cancel);
+    const dialog = await findDialog(text('ru', 'reservations.confirm.title'));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'reservations.confirm.submit') }),
+    );
+
+    const reserve = await findButton(label('reserveLabel', TEA));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(reserve);
+      expect(region.textContent).toBe(text('ru', 'reservations.cancelled'));
+    });
+    expect(status()).toBe(region);
+  });
+
+  it('F6 T028 FR-052: отменённое желание исчезло из вишлиста — reservations.cancelled остаётся на странице', async () => {
+    renderReservations(
+      [() => reservationsResponse(mine(TEA.id)), () => reservationsResponse()],
+      { [cancelRoute(RESERVATION_ID)]: noContentResponse },
+      [
+        () => jsonResponse(200, PAGE),
+        () => jsonResponse(200, { ...PAGE, wishes: [HEADPHONES, BOOK] }),
+      ],
+    );
+    fireEvent.click(await findButton(label('cancelLabel', TEA)));
+    const dialog = await findDialog(text('ru', 'reservations.confirm.title'));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'reservations.confirm.submit') }),
+    );
+
+    await waitFor(() => {
+      expect(rowTitles()).toEqual([HEADPHONES.title, BOOK.title]);
+      expect(status().textContent).toBe(text('ru', 'reservations.cancelled'));
+    });
+  });
+
+  it('F6 T028 FR-010, «Страницы web»: 404 RS-1 — список перечитан, исчезнувшего желания нет', async () => {
+    const { fetchMock } = renderReservations(
+      [() => reservationsResponse(), () => reservationsResponse()],
+      { [RESERVE_ROUTE]: () => errorResponse(404, 'NOT_FOUND') },
+      [
+        () => jsonResponse(200, PAGE),
+        () => jsonResponse(200, { ...PAGE, wishes: [HEADPHONES, BOOK] }),
+      ],
+    );
+
+    fireEvent.click(await findButton(label('reserveLabel', TEA)));
+
+    await waitFor(() => {
+      expect(rowTitles()).toEqual([HEADPHONES.title, BOOK.title]);
+    });
+    expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(2);
+    expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(2);
+  });
+
+  it('F6 T028 SH-3 «без страниц»: желания второй страницы SH-2 берут состояние из первого ответа SH-3', async () => {
+    const { fetchMock } = renderReservations([() => reservationsResponse(taken(BOOK.id))], {}, [
+      () => jsonResponse(200, { ...PAGE, wishes: [HEADPHONES], nextCursor: 'sh2-cursor' }),
+      () => jsonResponse(200, { ...PAGE, wishes: [TEA, BOOK] }),
+    ]);
+    await findButton(label('reserveLabel', HEADPHONES));
+
+    fireEvent.click(await findButton(text('ru', 'shared.view.loadMore')));
+
+    await screen.findByText(BOOK.title);
+    expect(within(rowOf(BOOK)).getByText(text('ru', 'reservations.taken'))).toBeDefined();
+    expect(reservationButtons()).toEqual([
+      label('reserveLabel', HEADPHONES),
+      label('reserveLabel', TEA),
+    ]);
+    expect(requestsTo(fetchMock, 'GET', STATE_PATH)).toHaveLength(1);
+  });
 });

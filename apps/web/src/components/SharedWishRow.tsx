@@ -1,7 +1,8 @@
 import type { SharedWish } from '@family-wishlist/shared';
-import { useId, useState } from 'react';
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useFocusLossOnRemoval } from './focus-loss';
 import { Price } from './Price';
 import { WishImage } from './WishImage';
 import { WishUrl } from './WishUrl';
@@ -11,13 +12,25 @@ import { WishUrl } from './WishUrl';
 // свёрнуто: до раскрытия оно в элементе с `hidden`. Название, магазин и описание — в `<bdi>`:
 // строки до F5 могут содержать U+202E (S-10). Картинка — `WishImage` (ADR-008, C24).
 // `locale` — локаль цены на `/s` (R-17, FR-031); без него — язык интерфейса.
-export function SharedWishRow({ wish, locale }: { wish: SharedWish; locale?: string | undefined }) {
+// `reservation` — состояние и действие брони (F6, specs/010-reservations/research.md, R-12): меняет
+// только свою часть строки, `WishImage` не перемонтируется (FR-016). `focusLost` — строка с фокусом
+// исчезла, фокус переводит страница.
+interface SharedWishRowProps {
+  wish: SharedWish;
+  locale?: string | undefined;
+  reservation?: ReactNode;
+  focusLost?: RefObject<boolean> | undefined;
+}
+
+export function SharedWishRow({ wish, locale, reservation, focusLost }: SharedWishRowProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const descriptionId = useId();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useFocusLossOnRemoval(rowRef, focusLost);
 
   return (
-    <li className="item-row shared-wish-row">
+    <li ref={rowRef} className="item-row shared-wish-row">
       <WishImage
         src={wish.imageUrl}
         width={64}
@@ -42,6 +55,7 @@ export function SharedWishRow({ wish, locale }: { wish: SharedWish; locale?: str
             <WishUrl url={wish.url} />
           </p>
         )}
+        {reservation}
         {wish.description !== null && (
           <>
             <button

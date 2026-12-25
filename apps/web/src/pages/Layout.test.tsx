@@ -46,6 +46,7 @@ import {
   remindersHandler,
   settle,
 } from '../test/reminders';
+import { reservationsHandler, sharedReservationsRoute } from '../test/reservations';
 import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { FamilyPage } from './FamilyPage';
 import { Layout } from './Layout';
@@ -797,6 +798,7 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
     'GET /api/wishlists': () => jsonResponse(200, { wishlists: [] }),
     'GET /api/events': () => jsonResponse(200, { events: [] }),
     'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+    [sharedReservationsRoute('00000000-0000-4000-8000-0000000000f1')]: reservationsHandler(),
     'GET /api/family/members': () => jsonResponse(200, { members: [] }),
   };
 

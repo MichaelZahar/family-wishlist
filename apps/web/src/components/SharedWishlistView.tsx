@@ -1,4 +1,5 @@
 import type { SharedEvent, SharedWish, SharedWishlistHeader } from '@family-wishlist/shared';
+import type { ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { EventDate } from './EventDate';
@@ -27,6 +28,13 @@ interface SharedWishlistViewProps {
   hasNextPage: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+  // F6 (specs/010-reservations/contracts/api.md, «Страницы web»): сообщения броней между
+  // заголовком и желаниями; состояние и действие в строке желания.
+  notice?: ReactNode;
+  renderReservation?: ((wish: SharedWish) => ReactNode) | undefined;
+  // Строка с фокусом исчезла — страница переводит фокус на `h1` («Итог действия и фокус»).
+  headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
+  focusLost?: RefObject<boolean> | undefined;
   // Локаль дат и цен гостевой страницы `/s` (R-17, FR-031); без неё — язык интерфейса.
   locale?: string | undefined;
 }
@@ -40,23 +48,34 @@ export function SharedWishlistView({
   hasNextPage,
   loadingMore,
   onLoadMore,
+  notice,
+  renderReservation,
+  headingRef,
+  focusLost,
   locale,
 }: SharedWishlistViewProps) {
   const { t } = useTranslation();
 
   return (
     <>
-      <h1>
+      <h1 ref={headingRef} tabIndex={headingRef && -1}>
         <bdi>{wishlist.title}</bdi>
       </h1>
       <OwnerName name={wishlist.ownerDisplayName} />
       {wishlist.event && <SharedEventLine event={wishlist.event} locale={locale} />}
+      {notice}
       {wishes.length === 0 ? (
         <p>{t('shared.view.empty')}</p>
       ) : (
         <ul className="item-list">
           {wishes.map((wish) => (
-            <SharedWishRow key={wish.id} wish={wish} locale={locale} />
+            <SharedWishRow
+              key={wish.id}
+              wish={wish}
+              locale={locale}
+              reservation={renderReservation?.(wish)}
+              focusLost={focusLost}
+            />
           ))}
         </ul>
       )}

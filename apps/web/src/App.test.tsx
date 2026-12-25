@@ -35,6 +35,7 @@ import {
   remindersResponse,
   settle,
 } from './test/reminders';
+import { reservationsHandler, sharedReservationsRoute } from './test/reservations';
 import { openOtherTab } from './test/session-channel';
 
 // Маршруты приложения. `Layout` запрашивает RM-1 на каждой странице с сессией (F15 T018, R-12).
@@ -854,6 +855,7 @@ describe('F6 T016 App: сессию сменила соседняя вкладк
         'GET /api/me': () => (switched ? secondMe.promise : jsonResponse(200, MANAGER)),
         [CHILDREN_ROUTE]: childrenHandler(),
         [REMINDERS_ROUTE]: remindersHandler(),
+        [sharedReservationsRoute(WISHLIST_ID)]: reservationsHandler(),
         [`GET ${PAGE_PATH}`]: () => {
           if (switched) return second.promise;
           sharedRequests += 1;

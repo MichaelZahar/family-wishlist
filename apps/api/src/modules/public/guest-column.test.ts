@@ -8,6 +8,7 @@ import {
   addToWishlist,
   createEvent,
   createFamily,
+  createReservation,
   createShareLink,
   createWish,
   createWishlist,
@@ -96,6 +97,12 @@ const F8_US6_ROUTES = ['PUT /api/family/children/:profileId/manager'];
 const F15_ROUTES = ['GET /api/reminders'];
 // F15 RM-2 (specs/008-event-reminders/tasks.md T047; FR-032): обход ДОЛЖЕН его содержать.
 const F15_US5_ROUTES = ['POST /api/reminders/:eventId/hide'];
+// F6 SH-3, RS-1, RS-3 (specs/010-reservations/tasks.md T026; FR-050): обход ДОЛЖЕН их содержать.
+const F6_US1_ROUTES = [
+  'GET /api/shared-wishlists/:wishlistId/reservations',
+  'POST /api/reservations',
+  'DELETE /api/reservations/:reservationId',
+];
 const HIDE_REMINDER_BODY = { today: '2027-02-14', occurrenceDate: '2027-02-28' };
 
 type Ids = {
@@ -103,6 +110,8 @@ type Ids = {
   wishId: string;
   eventId: string;
   profileId: string;
+  // F6 RS-3: действующая бронь получателя.
+  reservationId: string;
 };
 
 // Значения тела: каждое — допустимое тело хотя бы одного роута F1–F5, F7. Подбирается по схеме тела
@@ -125,6 +134,8 @@ function bodyCandidates(ids: Ids): unknown[] {
     { name: 'Гостевая семья' },
     // F15 RM-2 `{ today, occurrenceDate }` (T047): расширение обхода, не ослабление.
     HIDE_REMINDER_BODY,
+    // F6 RS-1 `{ wishId }` (T026): расширение обхода, не ослабление.
+    { wishId: ids.wishId },
     {},
   ];
 }
@@ -208,11 +219,13 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
     await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
     await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
     const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const reservation = await createReservation(ctx, { wish, reserver: recipient });
     const ids: Ids = {
       wishlistId: list.id,
       wishId: wish.id,
       eventId: event.id,
       profileId: recipient.profileId,
+      reservationId: reservation.id,
     };
 
     return { admin, ids, token: link.token };
@@ -358,6 +371,26 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
     for (const route of listed.filter((item) => F15_US5_ROUTES.includes(routeKey(item)))) {
       const request = guestRequest(route, ids, token);
       expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual(HIDE_REMINDER_BODY);
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(request);
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it('F6 T026 FR-050: обход содержит SH-3, RS-1, RS-3; тело RS-1 — форма { wishId }; с Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, бронь прежняя, новой нет', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F6_US1_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((item) => F6_US1_ROUTES.includes(routeKey(item)))) {
+      const request = guestRequest(route, ids, token);
+      if (route.method === 'POST') {
+        expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual({ wishId: ids.wishId });
+      }
       const before = await dbSnapshot(ctx.db);
 
       const response = await ctx.app.inject(request);

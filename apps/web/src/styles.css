@@ -526,6 +526,54 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* F6: состояние и действие брони в строке желания (specs/010-reservations/research.md, R-12).
+   Состояние и кнопка — в строку, при 360 px переносятся; подпись кнопки — в одну строку (P-18). */
+.wish-reservation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.wish-reservation button {
+  white-space: nowrap;
+}
+
+.wish-reservation button[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.reservation-state {
+  margin: 0;
+  font-weight: 700;
+}
+
+.reservation-error {
+  flex-basis: 100%;
+}
+
+.reservation-dialog-title {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* Итог действия: пустой элемент есть до действия и места не занимает (FR-052). */
+.reservation-status {
+  margin: 0.5rem 0;
+}
+
+.reservation-status:empty {
+  margin: 0;
+}
+
+.reservations-load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
 /* Пометка «Открыт» в списке вишлистов (FR-007). */
 .wishlist-open-mark {
   font-size: 0.875rem;
