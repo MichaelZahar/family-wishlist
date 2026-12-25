@@ -16,6 +16,7 @@ import {
 } from '../api/query-keys';
 import i18n from '../i18n';
 import {
+  allRequests,
   deferredResponse,
   expectNoBody,
   findAlert,
@@ -51,6 +52,7 @@ import {
   MANAGER,
   profileHeaderOf,
 } from '../test/profiles';
+import { settle } from '../test/reminders';
 import { WishlistPage } from './WishlistPage';
 
 // F4 T031 · User Story 1, L-3 `GET /api/wishlists/:wishlistId`, L-6 `GET /api/wishlists/:wishlistId/wishes`
@@ -1060,4 +1062,73 @@ describe('F8 T041 WishlistPage: выбранный профиль', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expectNoProfileLabel(text('ru', 'profiles.label'));
   });
+});
+
+// F6 T039 · свой вишлист: владелец о бронях не узнаёт (specs/010-reservations/spec.md US2.1, US2.6,
+// FR-012, FR-016, SC-003, AC-17; contracts/api.md, «Страницы web»: у своего вишлиста запроса и
+// элементов нет). Вишлист открыт получателю: брони в нём возможны. Данные вымышленные (C14).
+describe('F6 T039 WishlistPage: свой вишлист без броней', () => {
+  const IMAGE_URL = 'https://img.example.test/same.jpg';
+  const TWINS: WishlistWishesResponse = {
+    wishes: WISHES.wishes.map((wish) => ({ ...wish, imageUrl: IMAGE_URL })),
+    nextCursor: null,
+  };
+  // Тексты блока брони в строке и на странице; «Отменить» и «Повторить» проверяет счёт кнопок.
+  const RESERVATION_KEYS = ['reserve', 'mine', 'taken', 'takenBy', 'loadError', 'my.title'];
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T039 US2.1, US2.6, FR-012, SC-003, AC-17: запросов броней нет; в строке — одна кнопка «Исключить», текстов брони и role="status" нет; картинки одинаковы (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderWithProviders(
+        <Routes>
+          <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
+        </Routes>,
+        {
+          route: `/wishlists/${WISHLIST_ID}`,
+          me: MANAGER,
+          handlers: {
+            [CHILDREN_ROUTE]: childrenHandler(CHILD),
+            [`GET /api/wishlists/${WISHLIST_ID}`]: () =>
+              jsonResponse(200, { ...WISHLIST, isOpen: true }),
+            [`GET ${WISHES_PATH}`]: () => jsonResponse(200, TWINS),
+            [`GET /api/wishlists/${WISHLIST_ID}/access`]: () =>
+              jsonResponse(200, {
+                recipients: [
+                  { profileId: '00000000-0000-4000-8000-000000000e21', displayName: 'Борис' },
+                ],
+                link: { active: true },
+              }),
+            'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+          },
+        },
+      );
+      await screen.findByText('Борис');
+      await screen.findByRole('link', { name: 'Наушники' });
+      await settle();
+
+      const items = TWINS.wishes.map((wish) => itemOf(wish.title));
+      for (const item of items) {
+        expect(
+          within(item)
+            .getAllByRole('button')
+            .map((button) => button.getAttribute('aria-label') ?? button.textContent),
+        ).toEqual([text(language, 'wishlists.view.removeWish')]);
+      }
+      const body = visibleText(document.body.textContent);
+      for (const key of RESERVATION_KEYS) {
+        expect(body).not.toContain(text(language, `reservations.${key}`));
+      }
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      const images = items.map((item) => item.querySelector('img')?.outerHTML);
+      expect(images[0]).toContain(IMAGE_URL);
+      expect(images[1]).toBe(images[0]);
+      expect(
+        allRequests(fetchMock)
+          .map((request) => request.url.pathname)
+          .filter((path) => path.includes('reservation')),
+      ).toEqual([]);
+    },
+  );
 });

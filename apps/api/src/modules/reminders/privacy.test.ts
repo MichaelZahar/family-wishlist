@@ -1,12 +1,14 @@
 import type { RemindersResponse } from '@family-wishlist/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { reservation } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
   addToWishlist,
   createEvent,
   createFamily,
+  createGuestReservation,
   createShareLink,
   createWish,
   createWishlist,
@@ -15,12 +17,19 @@ import {
   shareWishlist,
 } from '../../test/factories.js';
 import type { TestResponse } from '../../test/http.js';
+import { comparable } from '../../test/owner-privacy.js';
+import {
+  cancelReservation,
+  expectNoContent,
+  reservationRows,
+  reserve,
+} from '../../test/reservation-requests.js';
 
 // F15 T029, RM-1: состав ответа. Источник: specs/008-event-reminders/tasks.md T029; spec.md US2
 // (сценарий 6), FR-029, FR-030, SC-007; contracts/api.md, «Типы», «Общие правила»; ✅ Q-59, ✅ Q-64;
 // AC-15, C13, N-PRV-01, N-PRV-02.
-// F6: броней ещё нет, поэтому здесь проверяется состав ответа. F6 ДОЛЖЕН повторить этот файл с
-// забронированным желанием: ответ RM-1 до и после брони одинаков (FR-030, AC-15, R-13).
+// Повтор с забронированным желанием (FR-030, AC-15, R-13) — случай «F6 T037» в конце файла:
+// specs/010-reservations/tasks.md T037; spec.md F6 US2 (сценарий 5), FR-015, AC-16.
 // Реализация уже есть: падение подтверждает временная поломка продукта, T032 (P-8, P-10).
 
 const TODAY = '2027-02-14';
@@ -227,5 +236,38 @@ describe('F15 T029 RM-1: состав ответа', () => {
       [event.id]: [list.id, openedToOther.id].sort(),
       [otherEvent.id]: [otherEventList.id],
     });
+  });
+
+  it('F6 T037 US2.5, FR-015, AC-16 (F15 AC-15, FR-030, SC-007): ответ RM-1 получателя до брони, после его брони, брони другого участника, брони гостя и после каждой отмены одинаков', async () => {
+    const { family, other, list, wish, cookie } = await setup();
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: other.profileId });
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const seen = async () => comparable(await getReminders(cookie), {});
+    const expectRows = async (count: number) =>
+      expect(await reservationRows(ctx)).toHaveLength(count);
+
+    const free = await seen();
+    // Контроль: напоминание с вишлистом желания в ответе есть.
+    expect((await getReminders(cookie)).json<RemindersResponse>().reminders).toHaveLength(1);
+
+    for (const reserverCookie of [cookie, await sessionCookie(ctx, other)]) {
+      expectNoContent(await reserve(ctx, wish.id, { cookie: reserverCookie }));
+      await expectRows(1);
+      expect(await seen(), 'бронь участника').toEqual(free);
+
+      const [row] = await reservationRows(ctx);
+      expectNoContent(await cancelReservation(ctx, row!.id, { cookie: reserverCookie }));
+      await expectRows(0);
+      expect(await seen(), 'отмена участника').toEqual(free);
+    }
+
+    await createGuestReservation(ctx, { wish, link, guestName: 'Тётя Зоя' });
+    await expectRows(1);
+    expect(await seen(), 'бронь гостя').toEqual(free);
+
+    // Отмена гостя через API — G-5, T074…T077; здесь строка удаляется напрямую.
+    await ctx.db.delete(reservation);
+    await expectRows(0);
+    expect(await seen(), 'отмена гостя').toEqual(free);
   });
 });

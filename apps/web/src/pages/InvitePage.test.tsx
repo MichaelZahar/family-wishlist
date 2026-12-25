@@ -668,4 +668,14 @@ describe('F6 T016 InvitePage: сигнал смены сессии', () => {
     expect(await screen.findByText(HOME)).toBeDefined();
     await expectOneSignal(tab);
   });
+
+  it('F6 T043-1, R-13: успешный ответ не по контракту — сигнал отправлен: cookie уже сменилась', async () => {
+    const tab = openOtherTab();
+    renderInviteWithSession(() => jsonResponse(201, {}));
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    await findAlert(text('ru', 'errors.generic'));
+    await expectOneSignal(tab);
+  });
 });

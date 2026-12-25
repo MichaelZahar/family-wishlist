@@ -43,13 +43,21 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['setup'],
-      testIgnore: [/access\.spec\.ts/, /children\.spec\.ts/],
+      testIgnore: [/access\.spec\.ts/, /children\.spec\.ts/, /reservations\.spec\.ts/],
     },
     {
       name: 'children',
       testMatch: /children\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['access'],
+    },
+    // F6 (specs/010-reservations/research.md, R-16): аккаунты те же, что у `access` и `children`,
+    // поэтому проект идёт после них. Запуск одного файла тянет `setup`, `access`, `children`.
+    {
+      name: 'reservations',
+      testMatch: /reservations\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['children'],
     },
   ],
   webServer: {

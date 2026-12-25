@@ -273,12 +273,19 @@ test.describe('US1: открыть вишлист участнику семьи'
           await expect(recipientPage).toHaveURL(`/shared/${wishlistId}`);
         }
 
-        // FR-015: действий изменения нет — только кнопки описания и ссылки желаний.
+        // FR-015: действий изменения нет — только кнопки описания, «Забронировать» (F6 R-15) и ссылки
+        // желаний. Общее число кнопок равно сумме названных: другой кнопки на странице нет.
         const buttons = main.getByRole('button');
-        await expect(buttons).toHaveCount(wishInputs.length);
+        await expect(buttons).toHaveCount(wishInputs.length * 2);
         await expect(
           main.getByRole('button', { name: t('shared.wish.hideDescription'), exact: true }),
         ).toHaveCount(wishInputs.length);
+        for (const [index, input] of wishlistOrder.entries()) {
+          const reserveName = t('reservations.reserveLabel').replace('{{title}}', input.title);
+          await expect(
+            rows.nth(index).getByRole('button', { name: reserveName, exact: true }),
+          ).toHaveCount(1);
+        }
         const links = main.getByRole('link');
         await expect(links).toHaveCount(wishInputs.length);
         for (const [index, input] of wishlistOrder.entries()) {

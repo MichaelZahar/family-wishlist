@@ -609,4 +609,14 @@ describe('F6 T016 RegisterPage: сигнал смены сессии', () => {
     });
     await expectOneSignal(tab);
   });
+
+  it('F6 T043-1, R-13: успешный ответ не по контракту — сигнал отправлен: cookie уже сменилась', async () => {
+    const tab = openOtherTab();
+    renderRegister(() => jsonResponse(201, {}));
+
+    await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+    await findAlert(text('ru', 'errors.generic'));
+    await expectOneSignal(tab);
+  });
 });
