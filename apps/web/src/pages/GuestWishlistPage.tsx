@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 
 import { isNotFoundError } from '../api/client';
 import { usePublicWishlist, useReservedWishes } from '../api/public';
 import {
+  guestReservationQueryKey,
   guestReservationsQueryKey,
   publicWishlistQueryKey,
   reservedWishesQueryKey,
@@ -15,9 +16,10 @@ import { useMe } from '../auth/use-me';
 import { BrowserReservations } from '../components/BrowserReservations';
 import { GuestWishReservation } from '../components/GuestWishReservation';
 import { SharedWishlistView } from '../components/SharedWishlistView';
-import i18n, { detectLanguage } from '../i18n';
+import { tokenFromHash } from '../guest/token';
 import { browserLocale } from '../i18n/browser-locale';
 import { errorMessageKey } from '../i18n/error-message';
+import { useBrowserLanguage } from '../i18n/use-browser-language';
 
 // User Story 3, гостевой просмотр `/s#<token>`, G-1 `GET /api/public/wishlist`
 // (specs/006-wishlist-access/contracts/api.md, «Страницы web» → `/s`; research.md, R-5, R-6, R-15,
@@ -31,15 +33,6 @@ import { errorMessageKey } from '../i18n/error-message';
 // F6 US3 (specs/010-reservations/contracts/api.md, «Страницы web», «Итог действия и фокус»;
 // research.md, R-12): занятые желания — только после «Показать занятые», гостевая бронь, личная
 // ссылка, «Мои брони в этом браузере».
-
-// Формат токена R-4: 43 символа base64url. Фрагмент не декодируется: `%`-последовательность —
-// просто не токен, исключения разбора нет (S-11).
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-
-function tokenFromHash(hash: string): string | null {
-  const fragment = hash.startsWith('#') ? hash.slice(1) : hash;
-  return TOKEN_PATTERN.test(fragment) ? fragment : null;
-}
 
 function InvalidLink() {
   const { t } = useTranslation();
@@ -55,16 +48,25 @@ interface GuestWishlistProps {
   token: string;
   // E-2 ответил `401`. Вошёл, загрузка, другая ошибка — `false` (S-2).
   signedOut: boolean;
+  cancelledTokens: ReadonlySet<string>;
+  onCancelled: (wishId: string, reservationToken: string) => void;
   onRecordsChanged: () => void;
+  onAnnounce: (message: string) => void;
 }
 
-function GuestWishlist({ token, signedOut, onRecordsChanged }: GuestWishlistProps) {
+function GuestWishlist({
+  token,
+  signedOut,
+  cancelledTokens,
+  onCancelled,
+  onRecordsChanged,
+  onAnnounce,
+}: GuestWishlistProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const query = usePublicWishlist(token);
   const [takenShown, setTakenShown] = useState(false);
   const reserved = useReservedWishes(token, takenShown);
-  const [announcement, setAnnouncement] = useState('');
   const warningId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusLost = useRef(false);
@@ -95,9 +97,9 @@ function GuestWishlist({ token, signedOut, onRecordsChanged }: GuestWishlistProp
   // Повторное нажатие перечитывает G-2; запрос, который уже идёт, не дублируется.
   async function showTaken() {
     setTakenShown(true);
-    setAnnouncement('');
+    onAnnounce('');
     const result = await reserved.refetch({ cancelRefetch: false });
-    if (result.isSuccess) setAnnouncement(t('reservations.guest.takenShown'));
+    if (result.isSuccess) onAnnounce(t('reservations.guest.takenShown'));
   }
 
   const wishes = mergePages(query.data.pages);
@@ -110,32 +112,27 @@ function GuestWishlist({ token, signedOut, onRecordsChanged }: GuestWishlistProp
       headingRef={headingRef}
       focusLost={focusLost}
       notice={
-        <>
-          <p role="status" className="reservation-status">
-            {announcement}
-          </p>
-          {wishes.length > 0 && (
-            <div className="guest-reservations">
-              <button
-                type="button"
-                aria-describedby={warningId}
-                onClick={() => {
-                  void showTaken();
-                }}
-              >
-                {t('reservations.guest.showTaken')}
-              </button>
-              <p id={warningId} className="item-line">
-                {t('reservations.guest.ownerWarning')}
+        wishes.length > 0 && (
+          <div className="guest-reservations">
+            <button
+              type="button"
+              aria-describedby={warningId}
+              onClick={() => {
+                void showTaken();
+              }}
+            >
+              {t('reservations.guest.showTaken')}
+            </button>
+            <p id={warningId} className="item-line">
+              {t('reservations.guest.ownerWarning')}
+            </p>
+            {reserved.isError && !reserved.isFetching && (
+              <p role="alert" className="form-error">
+                {t(errorMessageKey(reserved.error))}
               </p>
-              {reserved.isError && !reserved.isFetching && (
-                <p role="alert" className="form-error">
-                  {t(errorMessageKey(reserved.error))}
-                </p>
-              )}
-            </div>
-          )}
-        </>
+            )}
+          </div>
+        )
       }
       renderReservation={(wish, titleId) => (
         <GuestWishReservation
@@ -149,7 +146,9 @@ function GuestWishlist({ token, signedOut, onRecordsChanged }: GuestWishlistProp
           onTaken={() => queryClient.invalidateQueries({ queryKey: reservedWishesQueryKey })}
           onUnavailable={() => queryClient.invalidateQueries({ queryKey: publicWishlistQueryKey })}
           onRecordsChanged={onRecordsChanged}
-          onAnnounce={setAnnouncement}
+          cancelledTokens={cancelledTokens}
+          onCancelled={onCancelled}
+          onAnnounce={onAnnounce}
         />
       )}
       hasNextPage={query.hasNextPage}
@@ -162,24 +161,48 @@ function GuestWishlist({ token, signedOut, onRecordsChanged }: GuestWishlistProp
   );
 }
 
-// Содержимое одной ссылки и одного пользователя. Блок броней браузера есть всегда, в том числе при
-// недействительной ссылке (FR-030).
+// Содержимое одной ссылки и одного пользователя. Блок броней браузера и `role="status"` есть всегда,
+// в том числе при недействительной ссылке (FR-030, FR-052).
 function GuestContent({ token, signedOut }: { token: string | null; signedOut: boolean }) {
+  const queryClient = useQueryClient();
   const [recordsVersion, setRecordsVersion] = useState(0);
+  const [cancelledTokens, setCancelledTokens] = useState<ReadonlySet<string>>(new Set());
+  const [announcement, setAnnouncement] = useState('');
+
+  function handleRecordsChanged() {
+    setRecordsVersion((version) => version + 1);
+  }
+
+  // Строка и раскрытый блок показывают одну бронь: отмена в любом из них убирает её из обоих.
+  function handleCancelled(wishId: string, reservationToken: string) {
+    queryClient.removeQueries({ queryKey: guestReservationQueryKey(wishId), exact: true });
+    setCancelledTokens((tokens) => new Set(tokens).add(reservationToken));
+    handleRecordsChanged();
+  }
+
   return (
     <>
+      <p role="status" className="reservation-status">
+        {announcement}
+      </p>
       {token !== null ? (
         <GuestWishlist
           token={token}
           signedOut={signedOut}
-          onRecordsChanged={() => {
-            setRecordsVersion((version) => version + 1);
-          }}
+          cancelledTokens={cancelledTokens}
+          onCancelled={handleCancelled}
+          onRecordsChanged={handleRecordsChanged}
+          onAnnounce={setAnnouncement}
         />
       ) : (
         <InvalidLink />
       )}
-      <BrowserReservations recordsVersion={recordsVersion} locale={browserLocale()} />
+      <BrowserReservations
+        recordsVersion={recordsVersion}
+        locale={browserLocale()}
+        onCancelled={handleCancelled}
+        onAnnounce={setAnnouncement}
+      />
     </>
   );
 }
@@ -216,11 +239,7 @@ export function GuestWishlistPage() {
     });
   }
 
-  // Язык интерфейса — браузера (FR-031): `ru`, `en`, иначе `en`.
-  useEffect(() => {
-    const language = detectLanguage();
-    if (i18n.language !== language) void i18n.changeLanguage(language);
-  }, []);
+  useBrowserLanguage();
 
   return (
     <main className="page">

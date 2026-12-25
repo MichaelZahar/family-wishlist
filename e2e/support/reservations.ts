@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 
 import { t } from './app.ts';
 
@@ -41,4 +41,63 @@ export async function cancelOwnReservationsViaApi(page: Page, wishlistId: string
   for (const status of statuses.cancelled) {
     expect([204, 404], 'ответ RS-3 `DELETE /api/reservations/:reservationId`').toContain(status);
   }
+}
+
+// Очистка броней, которых SH-3 уже не показывает (доступ отозван): RS-2 → RS-3 по части названия,
+// уникальной для запуска. Брони других сценариев того же участника не затрагиваются.
+export async function cancelMyReservationsViaApi(page: Page, titlePart: string) {
+  const statuses = await page.evaluate(async (part) => {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const url: string =
+        cursor === null
+          ? '/api/reservations'
+          : `/api/reservations?cursor=${encodeURIComponent(cursor)}`;
+      const response = await fetch(url, { credentials: 'include' });
+      if (response.status !== 200) return { list: response.status, cancelled: [] };
+      const body = (await response.json()) as {
+        reservations: { id: string; title: string }[];
+        nextCursor: string | null;
+      };
+      ids.push(
+        ...body.reservations.filter(({ title }) => title.includes(part)).map(({ id }) => id),
+      );
+      cursor = body.nextCursor;
+    } while (cursor !== null);
+    const cancelled: number[] = [];
+    for (const id of ids) {
+      const result = await fetch(`/api/reservations/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      cancelled.push(result.status);
+    }
+    return { list: 200, cancelled };
+  }, titlePart);
+  expect(statuses.list, 'ответ RS-2 `GET /api/reservations`').toBe(200);
+  for (const status of statuses.cancelled) {
+    expect([204, 404], 'ответ RS-3 `DELETE /api/reservations/:reservationId`').toContain(status);
+  }
+}
+
+// Запросы G-1…G-5 контекста по порядку (research.md, R-16): общий лимит — 60 в минуту на IP.
+// Токенов в списке нет: адрес их не содержит, заголовки не читаются (C14).
+const GUEST_REQUESTS: Record<string, string> = {
+  'GET /api/public/wishlist': 'G-1',
+  'GET /api/public/wishlist/reserved': 'G-2',
+  'POST /api/public/reservations': 'G-3',
+  'GET /api/public/reservation': 'G-4',
+  'DELETE /api/public/reservation': 'G-5',
+};
+
+export function recordGuestRequests(context: BrowserContext): string[] {
+  const requests: string[] = [];
+  context.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (!pathname.startsWith('/api/public/')) return;
+    const key = `${request.method()} ${pathname}`;
+    requests.push(GUEST_REQUESTS[key] ?? key);
+  });
+  return requests;
 }

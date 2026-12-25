@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, isNotFoundError } from '../api/client';
 import { useGuestReservation, useReserveAsGuest } from '../api/public';
 import { readGuestReservation } from '../guest/reservation-store';
+import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { useAnnounceWhenGone } from './announce-when-gone';
+import { CancelGuestReservation } from './CancelGuestReservation';
 import { GuestReservationForm } from './GuestReservationForm';
 import { PersonalReservationLink } from './PersonalReservationLink';
 import { ReservationAction } from './ReservationAction';
@@ -23,6 +25,9 @@ interface GuestWishReservationProps {
   onUnavailable: () => Promise<void>;
   // Записи броней браузера изменились.
   onRecordsChanged: () => void;
+  // Токены броней, отменённых на этой открытой странице — в строке или в блоке броней.
+  cancelledTokens: ReadonlySet<string>;
+  onCancelled: (wishId: string, token: string) => void;
   onAnnounce: (message: string) => void;
 }
 
@@ -43,6 +48,8 @@ export function GuestWishReservation({
   onTaken,
   onUnavailable,
   onRecordsChanged,
+  cancelledTokens,
+  onCancelled,
   onAnnounce,
 }: GuestWishReservationProps) {
   const { t } = useTranslation();
@@ -51,30 +58,38 @@ export function GuestWishReservation({
   const [created, setCreated] = useState<{ token: string | undefined; open: boolean } | null>(null);
   // После отправки состояние — итог действия, G-4 строки не нужен.
   const [attempted, setAttempted] = useState(false);
-  const [error, setError] = useState<'taken' | 'unavailable' | null>(null);
+  const [error, setError] = useState<ErrorMessageKey | 'reservations.wishUnavailable' | null>(null);
 
-  const record = useMemo(
+  const stored = useMemo(
     () => (ownAllowed ? readGuestReservation(wish.id) : undefined),
     [ownAllowed, wish.id],
   );
+  // Отменённая бронь: G-4 не повторяется.
+  const isCancelled = (token: string | undefined) =>
+    token !== undefined && cancelledTokens.has(token);
+  const record = isCancelled(stored?.token) ? undefined : stored;
   const own = useGuestReservation(wish.id, record?.token ?? '', record !== undefined && !attempted);
   // Ответ G-4 в кэше мог появиться от блока броней: отметку решает `ownAllowed` (S-2).
   const mine =
-    created ?? (record && own.data && !attempted ? { token: record.token, open: false } : null);
+    created && !isCancelled(created.token)
+      ? created
+      : record && own.data && !attempted
+        ? { token: record.token, open: false }
+        : null;
+  const mineToken = mine?.token;
 
   const rowRef = useRef<HTMLDivElement>(null);
-  const actionRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef<HTMLParagraphElement>(null);
   const focusLost = useRef(false);
   const announceWhenGone = useAnnounceWhenGone(onAnnounce);
 
-  // Форма или «Забронировать» с фокусом исчезли — фокус на действие строки, а если его нет — на
-  // текст состояния. В открытую личную ссылку фокус переводит её панель.
+  // Действие с фокусом исчезло — фокус на первое действие строки, а если его нет — на текст
+  // состояния. В открытую личную ссылку фокус переводит её панель.
   useLayoutEffect(() => {
     if (!focusLost.current) return;
     focusLost.current = false;
-    if (created?.open) return;
-    (actionRef.current?.querySelector('button') ?? stateRef.current)?.focus();
+    if (mine?.open) return;
+    (rowRef.current?.querySelector('button') ?? stateRef.current)?.focus();
   });
 
   async function handleSubmit(guestName: string): Promise<void> {
@@ -88,12 +103,12 @@ export function GuestWishReservation({
       if (reason instanceof ApiError && reason.code === 'WISH_ALREADY_RESERVED') {
         onRecordsChanged();
         await onTaken();
-        setError('taken');
+        setError(errorMessageKey(reason));
         return;
       }
       if (isNotFoundError(reason)) {
         await onUnavailable();
-        setError('unavailable');
+        setError('reservations.wishUnavailable');
         // Сообщение показывает строка; исчезла и она — страница.
         announceWhenGone(t('reservations.wishUnavailable'));
         return;
@@ -109,23 +124,31 @@ export function GuestWishReservation({
   return (
     <div ref={rowRef} className="wish-reservation">
       {(mine ?? taken) && (
-        <p ref={stateRef} className="reservation-state" tabIndex={mine?.token ? undefined : -1}>
+        <p ref={stateRef} className="reservation-state" tabIndex={mineToken ? undefined : -1}>
           {t(mine ? 'reservations.mine' : 'reservations.taken')}
         </p>
       )}
-      {mine?.token && (
-        <div ref={actionRef} className="reservation-action">
-          <PersonalReservationLink token={mine.token} titleId={titleId} defaultOpen={mine.open} />
-        </div>
+      {mineToken && (
+        <ReservationAction key={mineToken} className="reservation-action" focusLost={focusLost}>
+          <PersonalReservationLink token={mineToken} titleId={titleId} defaultOpen={mine.open} />
+          <CancelGuestReservation
+            token={mineToken}
+            title={wish.title}
+            onCancelled={() => {
+              onCancelled(wish.id, mineToken);
+            }}
+            onAnnounce={onAnnounce}
+          />
+        </ReservationAction>
       )}
       {!mine && !taken && (
-        <ReservationAction focusLost={focusLost}>
+        <ReservationAction key="reserve" focusLost={focusLost}>
           <GuestReservationForm wish={wish} onSubmit={handleSubmit} />
         </ReservationAction>
       )}
       {error && (
         <p role="alert" className="form-error reservation-error">
-          {t(error === 'taken' ? 'errors.wishAlreadyReserved' : 'reservations.wishUnavailable')}
+          {t(error)}
         </p>
       )}
     </div>

@@ -34,6 +34,7 @@ import {
   reservationKeys,
   type Reserver,
   RESERVERS,
+  withQueries,
 } from '../../test/owner-privacy.js';
 import {
   expectNoContent,
@@ -41,6 +42,8 @@ import {
   reservationRows,
   reservationsFor,
   reserve,
+  wishlistReservationsOf,
+  wishlistReservationsUrl,
 } from '../../test/reservation-requests.js';
 import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../../test/routes.js';
 
@@ -50,7 +53,7 @@ import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../..
 // забронировано. Коды, заголовки и тела после замены идентификаторов ДОЛЖНЫ совпасть на каждом шаге.
 // Реализация уже есть: падение подтверждает временная поломка продукта, T040 (P-8, P-10).
 // T048 — G-2…G-4: вход владельца прав гостя не расширяет (FR-028, РК-1). T062 — RS-2: в списке владельца
-// броней на его желания нет.
+// броней на его желания нет. T069 — L-16: владельцу — 404, управляющему — имена. T075 — G-5.
 
 // Роуты, ответы которых сравниваются. Новый роут приложения ДОЛЖЕН получить строку здесь и шаг в
 // `steps` либо причину в `EXCLUDED_ROUTES`: иначе падает тест перечня.
@@ -110,10 +113,14 @@ const EXCLUDED_ROUTES: Readonly<Record<string, string>> = {
   'DELETE /api/reservations/:reservationId': OWN_REFUSALS,
   // RS-2.
   'GET /api/reservations': 'брони актора, не брони его желаний; сравнивает случай T062 ниже',
-  // G-2, G-3, G-4.
+  // L-16.
+  'GET /api/wishlists/:wishlistId/reservations':
+    'владельцу — 404, управляющему — занятые желания ребёнка; сравнивает случай T069 ниже',
+  // G-2…G-5.
   'GET /api/public/wishlist/reserved': GUEST_ACCESS,
   'POST /api/public/reservations': GUEST_ACCESS,
   'GET /api/public/reservation': GUEST_ACCESS,
+  'DELETE /api/public/reservation': GUEST_ACCESS,
   // E-1, E-2, E-3, E-5, E-11, E-13.
   'POST /api/register': NO_WISHES,
   'GET /api/me': NO_WISHES,
@@ -600,9 +607,9 @@ describe('F6 T034: тайна брони в ответах владельцу и
     },
   );
 
-  describe('F6 T048 G-2…G-4: владелец прав гостя сверх токена не получает (FR-012, FR-028, РК-1)', () => {
+  describe('F6 T048, T075 G-2…G-5: владелец прав гостя сверх токена не получает (FR-012, FR-028, РК-1)', () => {
     it.each(CASES)(
-      'F6 T048 FR-012, FR-028, C13: %s, бронировал %s — cookie и X-Profile-Id без токена → тот же 404, что без брони; с токеном ссылки ответ побайтно как у гостя без входа',
+      'F6 T048, T075 FR-012, FR-028, C13: %s, бронировал %s — cookie и X-Profile-Id без токена → тот же 404, что без брони; с токеном ссылки ответ побайтно как у гостя без входа',
       async (_who, _by, viewpoint, reserver) => {
         const guestRequests = async (w: World) => {
           const as = { cookie: w.cookie, profileId: w.selected };
@@ -615,6 +622,7 @@ describe('F6 T034: тайна брони в ответах владельцу и
           for (const request of [
             { method: 'GET', url: RESERVED_URL },
             { method: 'GET', url: GUEST_RESERVATION_URL },
+            { method: 'DELETE', url: GUEST_RESERVATION_URL },
             { method: 'POST', url: GUEST_RESERVATIONS_URL, payload: body(w.first.id) },
             { method: 'POST', url: GUEST_RESERVATIONS_URL, payload: body(w.second.id) },
           ] as const) {
@@ -645,6 +653,68 @@ describe('F6 T034: тайна брони в ответах владельцу и
         expect(signedIn.body).toBe(anonymous.body);
         for (const secret of [reservationId, GUEST_NAME, world.giver.displayName]) {
           expect(signedIn.body.includes(secret)).toBe(false);
+        }
+      },
+    );
+  });
+
+  describe('F6 T069 L-16: брони своего вишлиста (FR-012, FR-018, F8 S-6, C13)', () => {
+    it.each(CASES)(
+      'F6 T069 FR-012, FR-013, F8 S-6, AC-12, C13: %s, бронировал %s — L-16 вишлиста без X-Profile-Id и со своим профилем (своего — и с профилем ребёнка) → 404, ответ и запросы к БД те же, что без брони; управляющий с профилем ребёнка видит имя',
+      async (_who, _by, viewpoint, reserver) => {
+        const read = (w: World, wishlistId: string, profileId?: string) =>
+          ownerSend(ctx, {
+            method: 'GET',
+            url: wishlistReservationsUrl(wishlistId),
+            cookie: w.cookie,
+            profileId,
+          });
+        const refusals = async (w: World) => {
+          const seen = [];
+          for (const profileId of [
+            undefined,
+            w.actor.profileId,
+            ...(viewpoint.child ? [] : [w.kid.profileId]),
+          ]) {
+            const { result, queries } = await withQueries(() => read(w, w.list.id, profileId));
+            expectRefusal(result, 404, 'NOT_FOUND');
+            seen.push({ response: comparable(result, {}), queries });
+          }
+          return seen;
+        };
+
+        const free = await refusals(await createWorld(viewpoint));
+        const world = await createWorld(viewpoint);
+        const reservationId = await reserveFirst(world, reserver);
+        expect(await refusals(world)).toEqual(free);
+
+        // Контроль: роут есть. Вишлист ребёнка — имя дарящего, у нового пустого — ничего.
+        if (viewpoint.child) {
+          expect(
+            wishlistReservationsOf(await read(world, world.list.id, world.kid.profileId)),
+          ).toEqual([
+            reserver === 'member'
+              ? {
+                  wishId: world.first.id,
+                  state: 'takenByMember',
+                  reserverName: world.giver.displayName,
+                }
+              : {
+                  wishId: world.first.id,
+                  state: 'takenByGuest',
+                  reserverName: GUEST_NAME,
+                  reservationId,
+                },
+          ]);
+        } else {
+          const { familyId } = world.list;
+          const kidList = await createWishlist(ctx, {
+            family: { id: familyId, name: 'Семья' },
+            profileId: world.kid.profileId,
+          });
+          expect(
+            wishlistReservationsOf(await read(world, kidList.id, world.kid.profileId)),
+          ).toEqual([]);
         }
       },
     );

@@ -283,6 +283,8 @@ body {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
+  /* Диалог внутри строки списка: картинки следующих строк не поверх него. */
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -545,16 +547,27 @@ body {
 
 .reservation-state {
   margin: 0;
+  min-width: 0;
   font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.reservation-guest-label {
+  color: #555;
+  font-weight: 400;
 }
 
 .reservation-error {
   flex-basis: 100%;
 }
 
+.reservation-dialog-title,
+.reservation-dialog-guest {
+  overflow-wrap: anywhere;
+}
+
 .reservation-dialog-title {
   font-weight: 700;
-  overflow-wrap: anywhere;
 }
 
 /* Итог действия: пустой элемент есть до действия и места не занимает (FR-052). */
@@ -577,6 +590,20 @@ body {
 /* F6: форма гостя и личная ссылка — на всю ширину сведений строки (N-UX-01). */
 .wish-reservation > div:has(> .guest-reservation-form),
 .reservation-action:has(.personal-reservation-link) {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+/* «Показать личную ссылку» и «Отменить» — в строку; открытая ссылка и ошибка — на всю ширину. */
+.reservation-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.reservation-action > .personal-reservation-link,
+.reservation-action > .form-error {
   flex-basis: 100%;
   min-width: 0;
 }

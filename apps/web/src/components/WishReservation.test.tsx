@@ -1,10 +1,12 @@
 import { sharedWishSchema, type SharedReservation, type SharedWish } from '@family-wishlist/shared';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { focusManager } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { useSharedReservations } from '../api/reservations';
 import i18n from '../i18n';
+import { expectNotInAttributes } from '../test/guest-reservations';
 import {
   deferredResponse,
   expectBidiIsolated,
@@ -18,10 +20,11 @@ import {
   writeRequests,
   type Language,
 } from '../test/page';
-import { settle } from '../test/reminders';
+import { refocusWindow, settle } from '../test/reminders';
 import { errorResponse, renderWithProviders, type FetchHandlers } from '../test/render';
 import {
   cancelRoute,
+  GUEST_RESERVATION_ID,
   mine,
   noContentResponse,
   RESERVATION_ID,
@@ -31,6 +34,8 @@ import {
   sharedReservationsPath,
   sharedReservationsRoute,
   taken,
+  takenByGuest,
+  takenByMember,
 } from '../test/reservations';
 import { SharedWishRow } from './SharedWishRow';
 import { WishReservation } from './WishReservation';
@@ -501,6 +506,220 @@ describe('F6 T028 WishReservation', () => {
   });
 });
 
+// F6 T070 · имя дарящего (specs/010-reservations/spec.md US5.1–US5.3, US5.8, FR-017, FR-019…FR-021;
+// contracts/api.md, «Типы», «Страницы web»; research.md, R-6, R-12, S-8). Реализует T072.
+// Имя с U+202E: без изоляции оно меняет порядок соседнего текста.
+describe('F6 T070 WishReservation: имя дарящего', () => {
+  const NAME = '\u202EБорис-образец';
+  const BY_MEMBER = shows(takenByMember(WISH.id, NAME));
+  const BY_GUEST = shows(takenByGuest(WISH.id, NAME));
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+  });
+
+  function stateText(): string {
+    const name = within(row()).getByText(NAME);
+    return (name.closest('p')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  it.each(LANGUAGES)(
+    'F6 T070 US5.1, US5.2, FR-017, FR-036, S-8: takenByMember — «Занято:» и имя в <bdi>, без метки «гость»; действий нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderRow([BY_MEMBER]);
+
+      const name = await within(row()).findByText(NAME);
+      expectBidiIsolated(NAME, row());
+      expect(name.tagName).toBe('BDI');
+      expect(stateText()).toBe(`${text(language, 'reservations.takenBy')} ${NAME}`);
+      expect(row().textContent.replace(/\s+/g, ' ').trim()).toBe(stateText());
+      expect(rowButtons()).toEqual([]);
+      expect(status()).toBe('');
+    },
+  );
+
+  it.each(LANGUAGES)(
+    'F6 T070 US5.3, FR-020, S-8: takenByGuest — имя в <bdi>, метка «гость» — отдельный элемент после имени (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderRow([BY_GUEST]);
+
+      const name = await within(row()).findByText(NAME);
+      expectBidiIsolated(NAME, row());
+      expect(name.tagName).toBe('BDI');
+      const mark = within(row()).getByText(text(language, 'reservations.guestLabel'));
+      expect(mark.textContent).toBe(text(language, 'reservations.guestLabel'));
+      expect(mark.contains(name) || name.contains(mark)).toBe(false);
+      expect(name.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(stateText()).toBe(
+        `${text(language, 'reservations.takenBy')} ${NAME} ${text(language, 'reservations.guestLabel')}`,
+      );
+    },
+  );
+
+  it.each([
+    ['takenByMember', BY_MEMBER],
+    ['takenByGuest', BY_GUEST],
+  ])('F6 T070 R-14: %s — имени нет ни в одном атрибуте', async (_title, state) => {
+    renderRow([state]);
+    await within(row()).findByText(NAME);
+
+    expectNotInAttributes(NAME);
+  });
+
+  it.each([
+    ['takenByMember', BY_MEMBER],
+    ['takenByGuest', BY_GUEST],
+  ])(
+    'F6 T070 US5.8, FR-021: %s, роль admin снята — после перечитывания SH-3 «Занято» без имени и действий, имени нет в кэше',
+    async (_title, state) => {
+      const { queryClient } = renderRow([state, TAKEN]);
+      await within(row()).findByText(NAME);
+
+      refocusWindow();
+
+      expect(await within(row()).findByText(text('ru', 'reservations.taken'))).toBeDefined();
+      expect(document.body.textContent).not.toContain(NAME);
+      expect(within(row()).queryByText(text('ru', 'reservations.guestLabel'))).toBeNull();
+      expect(rowButtons()).toEqual([]);
+      const cached = queryClient
+        .getQueryCache()
+        .getAll()
+        .map(({ state: { data } }) => JSON.stringify(data ?? null));
+      expect(cached.join()).not.toContain(NAME);
+    },
+  );
+
+  it('F6 T070 FR-004, FR-052: 409, желание занял участник — сообщение, имя и фокус на тексте состояния', async () => {
+    renderRow([FREE, BY_MEMBER], {
+      [RESERVE_ROUTE]: () => errorResponse(409, 'WISH_ALREADY_RESERVED'),
+    });
+
+    await reserve();
+
+    await findAlert(text('ru', 'errors.wishAlreadyReserved'));
+    await expectFocusOn(() => within(row()).getByText(NAME).closest('p') as HTMLElement);
+    expect(document.activeElement?.getAttribute('tabindex')).toBe('-1');
+  });
+});
+
+// F6 T077 · отмена гостевой брони admin или управляющим, RS-3 (spec.md US6.5, US6.7, FR-035, FR-036;
+// contracts/api.md, «Ключи i18n»: тело диалога; S-8). Реализует T081.
+describe('F6 T077 WishReservation: отмена гостевой брони', () => {
+  const NAME = '\u202EГость-образец';
+  const BY_GUEST = shows(takenByGuest(WISH.id, NAME));
+  const CANCEL_ROUTE = cancelRoute(GUEST_RESERVATION_ID);
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(LANGUAGES)(
+    'F6 T077 AC-21, US6.5, FR-035, S-8: диалог — название, имя, метка, confirm.guestText; подтверждение → один RS-3, «Забронировать», reservations.cancelled, фокус (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRow([BY_GUEST, FREE], { [CANCEL_ROUTE]: noContentResponse });
+
+      const cancelButton = await findRowButton('cancelLabel', language);
+      expect(cancelButton.textContent).toBe(text(language, 'reservations.cancel'));
+      expect(rowButtons()).toEqual([label('cancelLabel', language)]);
+
+      const dialog = await openCancelDialog(language);
+      expect(within(dialog).getByRole('heading').textContent).toBe(
+        text(language, 'reservations.confirm.title'),
+      );
+      for (const value of [WISH.title, NAME]) {
+        expectBidiIsolated(value, dialog);
+        expect(within(dialog).getByText(value).tagName).toBe('BDI');
+      }
+      const parts = [
+        WISH.title,
+        NAME,
+        text(language, 'reservations.guestLabel'),
+        text(language, 'reservations.confirm.guestText'),
+      ].map((value) => within(dialog).getByText(value));
+      parts.slice(1).forEach((part, index) => {
+        expect(
+          (parts[index] as HTMLElement).compareDocumentPosition(part) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      });
+      expect(within(dialog).queryByText(text(language, 'reservations.confirm.text'))).toBeNull();
+      expectNotInAttributes(NAME);
+      expect(writeRequests(fetchMock)).toEqual([]);
+
+      confirmCancel(dialog, language);
+
+      await expectFocusOn(button('reserveLabel', language));
+      expect(queryDialog()).toBeNull();
+      expect(document.body.textContent).not.toContain(NAME);
+      expect(status()).toBe(text(language, 'reservations.cancelled'));
+      expect(writeRequests(fetchMock)).toEqual([CANCEL_ROUTE]);
+    },
+  );
+
+  it('F6 T077 FR-007: диалог своей брони — прежний текст, без метки «гость»', async () => {
+    renderRow([MINE]);
+
+    const dialog = await openCancelDialog();
+
+    expect(within(dialog).getByText(text('ru', 'reservations.confirm.text'))).toBeDefined();
+    expect(within(dialog).queryByText(text('ru', 'reservations.confirm.guestText'))).toBeNull();
+    expect(within(dialog).queryByText(text('ru', 'reservations.guestLabel'))).toBeNull();
+  });
+
+  it('F6 T077 FR-035: «Не отменять» — запроса нет, бронь гостя и имя остаются, фокус на «Отменить»', async () => {
+    const { fetchMock } = renderRow([BY_GUEST]);
+    const dialog = await openCancelDialog();
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'reservations.confirm.back') }),
+    );
+
+    await expectFocusOn(button('cancelLabel'));
+    expect(within(row()).getByText(NAME)).toBeDefined();
+    expect(writeRequests(fetchMock)).toEqual([]);
+  });
+
+  it('F6 T077 «Итог действия и фокус»: 404 — гость уже отменил: без ошибки и без reservations.cancelled, фокус на «Забронировать»', async () => {
+    renderRow([BY_GUEST, FREE], { [CANCEL_ROUTE]: () => errorResponse(404, 'NOT_FOUND') });
+
+    confirmCancel(await openCancelDialog());
+
+    await expectFocusOn(button('reserveLabel'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(status()).toBe('');
+  });
+
+  it('F6 T077 N-UX-02: 500 — сообщение в строке, бронь гостя остаётся', async () => {
+    renderRow([BY_GUEST, BY_GUEST], {
+      [CANCEL_ROUTE]: () => errorResponse(500, 'INTERNAL_ERROR'),
+    });
+
+    confirmCancel(await openCancelDialog());
+
+    expect(row().contains(await findAlert(text('ru', 'errors.generic')))).toBe(true);
+    expect(within(row()).getByText(NAME)).toBeDefined();
+    expect(status()).toBe('');
+  });
+
+  it('F6 T077 «Итог действия и фокус»: 409, желание занял гость — фокус на действии строки «Отменить»', async () => {
+    renderRow([FREE, BY_GUEST], {
+      [RESERVE_ROUTE]: () => errorResponse(409, 'WISH_ALREADY_RESERVED'),
+    });
+
+    await reserve();
+
+    await findAlert(text('ru', 'errors.wishAlreadyReserved'));
+    await expectFocusOn(button('cancelLabel'));
+  });
+});
+
 // R-15: счёт кнопок строки — точный, по имени: раскрытие описания и действие брони отдельно.
 describe('F6 T028 WishReservation в SharedWishRow', () => {
   const BARE: SharedWish = sharedWishSchema.parse({
@@ -528,6 +747,10 @@ describe('F6 T028 WishReservation в SharedWishRow', () => {
     ['с описанием, свободно', FULL, undefined, [DESCRIPTION, RESERVE]],
     ['с описанием, mine', FULL, mine(WISH.id), [DESCRIPTION, CANCEL]],
     ['с описанием, taken', FULL, taken(WISH.id), [DESCRIPTION]],
+    ['без описания, takenByMember', BARE, takenByMember(WISH.id, 'Борис'), []],
+    ['с описанием, takenByMember', FULL, takenByMember(WISH.id, 'Борис'), [DESCRIPTION]],
+    ['без описания, takenByGuest', BARE, takenByGuest(WISH.id, 'Оля'), [CANCEL]],
+    ['с описанием, takenByGuest', FULL, takenByGuest(WISH.id, 'Оля'), [DESCRIPTION, CANCEL]],
   ])(
     'F6 T028 R-15, FR-006: %s — кнопки точно по имени, поля желания прежние',
     (_title, wish, reservation, names) => {

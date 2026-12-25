@@ -1,6 +1,13 @@
-import { focusManager, useQuery, type QueryClient } from '@tanstack/react-query';
+import type { WishlistReservationsResponse } from '@family-wishlist/shared';
+import {
+  focusManager,
+  useQuery,
+  type QueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -11,7 +18,8 @@ import {
   respondInOrder,
   writeRequests,
 } from '../test/page';
-import { profileHeaderOf } from '../test/profiles';
+import { ProfileRoute } from '../profiles/ProfileRoute';
+import { CHILD, CHILDREN_ROUTE, childrenHandler, MANAGER, profileHeaderOf } from '../test/profiles';
 import { refocusWindow, settle } from '../test/reminders';
 import {
   errorResponse,
@@ -35,11 +43,18 @@ import {
   sharedReservationsPath,
   sharedReservationsRoute,
   taken,
+  takenByGuest,
+  takenByMember,
+  wishlistReservationsPath,
+  wishlistReservationsRoute,
 } from '../test/reservations';
 import { ApiError } from './client';
+import * as queryKeys from './query-keys';
 import { reservationsQueryKey, sharedReservationsQueryKey } from './query-keys';
+import * as reservationsApi from './reservations';
 import { useCancelReservation, useReserveWish, useSharedReservations } from './reservations';
 import { useSharedWishlist, useSharedWishlists } from './shared';
+import { useWishlistWishes } from './wishlists';
 
 // F6 T027 · SH-3, RS-1, RS-3 из web (specs/010-reservations/research.md, R-12, R-13; contracts/api.md;
 // spec.md FR-006…FR-008, FR-021). Данные вымышленные (C14).
@@ -431,6 +446,203 @@ describe('F6 T027 useReserveWish (RS-1), useCancelReservation (RS-3)', () => {
     stale.resolve(reservationsResponse());
     await settle();
     expect(screen.getByTestId('state').textContent).toBe(MINE);
+  });
+});
+
+// F6 T070 · L-16 из web (specs/010-reservations/contracts/api.md, L-16; research.md, R-6, R-12;
+// spec.md FR-002, FR-018, FR-021). Интерфейс (реализует T072):
+//   query-keys.ts — `wishlistReservationsQueryKey(profileId, wishlistId)` =
+//   `[...wishlistQueryKey(profileId, wishlistId), 'reservations']`;
+//   reservations.ts — `useWishlistReservations(wishlistId)`: результат `useQuery`, профиль — из
+//   контекста `ProfileRoute`; вне его запроса нет. `useReserveWish`, `useCancelReservation` — без
+//   новых аргументов: на странице ребёнка перечитывают и его вишлист.
+//
+// Тест написан раньше экспортов: модули читаются в обход типов, как `translation` — ключи локалей.
+const { useWishlistReservations } = reservationsApi as unknown as {
+  useWishlistReservations: (wishlistId: string) => UseQueryResult<WishlistReservationsResponse>;
+};
+const { wishlistReservationsQueryKey } = queryKeys as unknown as {
+  wishlistReservationsQueryKey: (
+    profileId: string | undefined,
+    wishlistId: string,
+  ) => readonly unknown[];
+};
+
+describe('F6 T070 useWishlistReservations (L-16)', () => {
+  const L16_PATH = wishlistReservationsPath(WISHLIST_ID);
+  const L16_ROUTE = wishlistReservationsRoute(WISHLIST_ID);
+  const L6_PATH = `/api/wishlists/${WISHLIST_ID}/wishes`;
+  const L16_KEY = ['profile', CHILD.id, 'wishlists', WISHLIST_ID, 'reservations'];
+
+  function ChildProbe() {
+    const { status, fetchStatus, data } = useWishlistReservations(WISHLIST_ID);
+    useWishlistWishes(WISHLIST_ID);
+    const states = data?.reservations.map((item) => `${item.wishId.slice(-2)}:${item.state}`) ?? [];
+    return <output data-testid="state">{`${status}|${fetchStatus}|${states.join(',')}`}</output>;
+  }
+
+  function renderChild(handlers: FetchHandlers, base = `/profiles/${CHILD.id}`) {
+    const page = (
+      <>
+        <ChildProbe />
+        <MutationProbe />
+      </>
+    );
+    return renderWithProviders(
+      <Routes>
+        <Route path="/wishlists/:wishlistId" element={page} />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route path="wishlists/:wishlistId" element={page} />
+        </Route>
+      </Routes>,
+      {
+        route: `${base}/wishlists/${WISHLIST_ID}`,
+        me: MANAGER,
+        handlers: {
+          [CHILDREN_ROUTE]: childrenHandler(CHILD),
+          [`GET ${L6_PATH}`]: () => jsonResponse(200, { wishes: [], nextCursor: null }),
+          ...handlers,
+        },
+      },
+    );
+  }
+
+  it('F6 T070 R-12: ключ вложен в ключ вишлиста и содержит profileId', () => {
+    expect(wishlistReservationsQueryKey(CHILD.id, WISHLIST_ID)).toEqual(L16_KEY);
+    expect(wishlistReservationsQueryKey(undefined, WISHLIST_ID)).toEqual([
+      'profile',
+      'own',
+      'wishlists',
+      WISHLIST_ID,
+      'reservations',
+    ]);
+  });
+
+  it('F6 T070 US5.4, FR-018: вишлист ребёнка — один GET с X-Profile-Id; ответ в кэше под ключом R-12, gcTime: 0', async () => {
+    const { fetchMock, queryClient, unmount } = renderChild({
+      [L16_ROUTE]: reservationsHandler(
+        takenByMember(WISH_ID, 'Борис'),
+        takenByGuest(OTHER_WISH_ID, 'Оля'),
+      ),
+    });
+
+    await expectOutput('state', 'success|idle|21:takenByMember,22:takenByGuest');
+    expect(queryClient.getQueryData(L16_KEY)).toEqual(
+      reservationsBody(takenByMember(WISH_ID, 'Борис'), takenByGuest(OTHER_WISH_ID, 'Оля')),
+    );
+    const requests = requestsTo(fetchMock, 'GET', L16_PATH);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url.search).toBe('');
+    expect(profileHeaderOf(requests[0])).toBe(CHILD.id);
+
+    unmount();
+    await waitFor(() => {
+      expect(queryClient.getQueryCache().find({ queryKey: L16_KEY })).toBeUndefined();
+    });
+  });
+
+  it('F6 T070 FR-012, «Страницы web»: свой вишлист — запроса L-16 нет, в том числе после возврата фокуса', async () => {
+    const { fetchMock } = renderChild({}, '');
+
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', L6_PATH)).toHaveLength(1);
+    });
+    refocusWindow();
+    await settle();
+    expect(screen.getByTestId('state').textContent).toBe('pending|idle|');
+    expect(requestsTo(fetchMock, 'GET', L16_PATH)).toEqual([]);
+  });
+
+  it('F6 T070 contracts/api.md, «Типы»: taken в ответе L-16 — ошибка разбора', async () => {
+    renderChild({
+      [L16_ROUTE]: () => jsonResponse(200, { reservations: [taken(WISH_ID)] }),
+    });
+
+    await expectOutput('state', 'error|idle|');
+  });
+
+  it.each<[string, string, string, FetchHandlers]>([
+    ['RS-1 204', RESERVE, 'success|', { [RESERVE_ROUTE]: noContentResponse }],
+    [
+      'RS-1 409',
+      RESERVE,
+      'error|WISH_ALREADY_RESERVED',
+      { [RESERVE_ROUTE]: () => errorResponse(409, 'WISH_ALREADY_RESERVED') },
+    ],
+    [
+      'RS-1 404',
+      RESERVE,
+      'error|NOT_FOUND',
+      { [RESERVE_ROUTE]: () => errorResponse(404, 'NOT_FOUND') },
+    ],
+    [
+      'RS-3 204',
+      CANCEL,
+      'success|cancelled|',
+      { [cancelRoute(RESERVATION_ID)]: noContentResponse },
+    ],
+    [
+      'RS-3 404',
+      CANCEL,
+      'success|gone|',
+      { [cancelRoute(RESERVATION_ID)]: () => errorResponse(404, 'NOT_FOUND') },
+    ],
+  ])(
+    'F6 T070 US5.6, FR-002, R-12: %s на странице ребёнка — без X-Profile-Id; L-16 и L-6 перечитаны по одному разу',
+    async (_title, action, result, handlers) => {
+      const { fetchMock } = renderChild({
+        [L16_ROUTE]: respondInOrder(
+          () => reservationsResponse(),
+          () => reservationsResponse(mine(WISH_ID)),
+        ),
+        ...handlers,
+      });
+      await expectOutput('state', 'success|idle|');
+      expect(requestsTo(fetchMock, 'GET', L6_PATH)).toHaveLength(1);
+
+      click(action);
+
+      await expectOutput(action === RESERVE ? 'reserve' : 'cancel', result);
+      await expectOutput('state', 'success|idle|21:mine');
+      await settle();
+      expect(requestsTo(fetchMock, 'GET', L16_PATH)).toHaveLength(2);
+      expect(requestsTo(fetchMock, 'GET', L6_PATH)).toHaveLength(2);
+      const [method, path] =
+        action === RESERVE ? ['POST', RESERVE_PATH] : ['DELETE', cancelPath(RESERVATION_ID)];
+      const [request, ...rest] = requestsTo(fetchMock, method, path);
+      expect(rest).toEqual([]);
+      expect(profileHeaderOf(request)).toBeNull();
+    },
+  );
+});
+
+describe('F6 T070 useSharedReservations: имена admin (SH-3)', () => {
+  it('F6 T070 US5.8, FR-021: роль снята — ответ без имён заменяет прежний, имён в кэше нет', async () => {
+    const { queryClient } = renderWithProviders(<StateProbe />, {
+      handlers: {
+        [SH3_ROUTE]: respondInOrder(
+          () =>
+            reservationsResponse(
+              takenByMember(WISH_ID, 'Борис'),
+              takenByGuest(OTHER_WISH_ID, 'Оля'),
+            ),
+          () => reservationsResponse(taken(WISH_ID), taken(OTHER_WISH_ID)),
+        ),
+      },
+    });
+    await expectOutput('state', 'success|21:takenByMember,22:takenByGuest');
+
+    refocusWindow();
+
+    await expectOutput('state', 'success|21:taken,22:taken');
+    const cached = JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map(({ state }) => state),
+    );
+    expect(cached).not.toContain('Борис');
+    expect(cached).not.toContain('Оля');
   });
 });
 

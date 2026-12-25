@@ -1,6 +1,8 @@
 import { APP_INFO, type Me } from '@family-wishlist/shared';
 import { focusManager } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createRef, useImperativeHandle, type Ref } from 'react';
+import { useNavigate, type NavigateFunction } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App, AppRoutes } from './App';
@@ -15,6 +17,8 @@ import {
   expectNoProfileHeaderOutsideScope,
   expectProfileHeader,
   MANAGER,
+  profileHeaderOf,
+  SECOND_CHILD,
 } from './test/profiles';
 import {
   errorResponse,
@@ -35,7 +39,22 @@ import {
   remindersResponse,
   settle,
 } from './test/reminders';
-import { reservationsHandler, sharedReservationsRoute } from './test/reservations';
+import {
+  availableView,
+  bearerOf,
+  GUEST_RESERVATION_PATH,
+  GUEST_RESERVATION_ROUTE,
+  OWN_TOKEN,
+  viewResponse,
+} from './test/guest-reservations';
+import {
+  reservationsHandler,
+  reservationsResponse,
+  sharedReservationsRoute,
+  takenByMember,
+  wishlistReservationsPath,
+  wishlistReservationsRoute,
+} from './test/reservations';
 import { openOtherTab } from './test/session-channel';
 
 // Маршруты приложения. `Layout` запрашивает RM-1 на каждой странице с сессией (F15 T018, R-12).
@@ -418,6 +437,7 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
     'GET /api/wishlists': () => jsonResponse(200, { wishlists: [CHILD_WISHLIST] }),
     [`GET /api/wishlists/${CHILD_WISHLIST_ID}`]: () => jsonResponse(200, CHILD_WISHLIST),
     [`GET /api/wishlists/${CHILD_WISHLIST_ID}/wishes`]: () => jsonResponse(200, EMPTY_PAGE),
+    [wishlistReservationsRoute(CHILD_WISHLIST_ID)]: reservationsHandler(),
     [`GET /api/wishlists/${CHILD_WISHLIST_ID}/pool`]: () => jsonResponse(200, EMPTY_PAGE),
     [`GET /api/wishlists/${CHILD_WISHLIST_ID}/access`]: () =>
       jsonResponse(200, { recipients: [], link: { active: false } }),
@@ -986,4 +1006,172 @@ describe('F6 T063 маршрут /reservations', () => {
     await settle();
     expect(requestsTo(fetchMock, 'GET', LIST_PATH)).toEqual([]);
   });
+});
+
+// F6 T070 · имена дарящих и смена выбранного профиля (specs/010-reservations/research.md, R-12: ключ
+// L-16 содержит `profileId`; spec.md US5.4, US5.5, FR-012, FR-018). Данные вымышленные (C14).
+describe('F6 T070 вишлисты детских профилей: имена не переходят между профилями', () => {
+  const NAME = 'Борис-образец';
+  const L16_PATH = wishlistReservationsPath(WISHLIST_ID);
+  const WISHLIST = {
+    id: WISHLIST_ID,
+    title: 'Подарки',
+    event: null,
+    createdAt: '2026-12-05T10:00:00.000Z',
+    isOpen: true,
+  };
+  const navigateInApp = createRef<NavigateFunction>();
+
+  function Navigator({ ref }: { ref: Ref<NavigateFunction> }) {
+    const navigate = useNavigate();
+    useImperativeHandle(ref, () => navigate, [navigate]);
+    return null;
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  // Один и тот же `wishlistId`: различие ключей — только в профиле.
+  function renderChild(second: () => Response | Promise<Response>) {
+    return renderWithProviders(
+      <>
+        <AppRoutes />
+        <Navigator ref={navigateInApp} />
+      </>,
+      {
+        route: `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`,
+        me: MANAGER,
+        handlers: {
+          [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
+          [REMINDERS_ROUTE]: remindersHandler(),
+          'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+          [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, WISHLIST),
+          [`GET /api/wishlists/${WISHLIST_ID}/wishes`]: () =>
+            jsonResponse(200, { wishes: [WISH], nextCursor: null }),
+          [`GET /api/wishlists/${WISHLIST_ID}/access`]: () =>
+            jsonResponse(200, { recipients: [], link: { active: false } }),
+          [wishlistReservationsRoute(WISHLIST_ID)]: (init) =>
+            new Headers(init?.headers).get('X-Profile-Id') === CHILD.id
+              ? reservationsResponse(takenByMember(WISH_ID, NAME))
+              : second(),
+        },
+      },
+    );
+  }
+
+  it('F6 T070 US5.4, FR-012: с вишлиста ребёнка на свой — имени и действий брони нет, L-16 не отправлен', async () => {
+    const { fetchMock } = renderChild(() => errorResponse(404, 'NOT_FOUND'));
+    await screen.findByText(NAME);
+    expect(requestsTo(fetchMock, 'GET', L16_PATH).map(profileHeaderOf)).toEqual([CHILD.id]);
+
+    await act(async () => {
+      await navigateInApp.current?.(`/wishlists/${WISHLIST_ID}`);
+    });
+    await screen.findByRole('link', { name: WISH.title });
+    await settle(50);
+
+    expect(document.body.textContent).not.toContain(NAME);
+    expect(document.body.textContent).not.toContain(text('ru', 'reservations.takenBy'));
+    expect(screen.queryByRole('button', { name: /Забронировать/ })).toBeNull();
+    expect(requestsTo(fetchMock, 'GET', L16_PATH)).toHaveLength(1);
+  });
+
+  it('F6 T070 R-12: с вишлиста одного ребёнка на вишлист другого — до ответа L-16 прежнего имени нет', async () => {
+    const second = deferredResponse();
+    const { fetchMock } = renderChild(() => second.promise);
+    await screen.findByText(NAME);
+
+    await act(async () => {
+      await navigateInApp.current?.(`/profiles/${SECOND_CHILD.id}/wishlists/${WISHLIST_ID}`);
+    });
+    await waitFor(() => {
+      expect(requestsTo(fetchMock, 'GET', L16_PATH).map(profileHeaderOf)).toEqual([
+        CHILD.id,
+        SECOND_CHILD.id,
+      ]);
+    });
+    await screen.findByRole('link', { name: WISH.title });
+    expect(document.body.textContent).not.toContain(NAME);
+
+    second.resolve(reservationsResponse());
+    expect(
+      await screen.findByRole('button', {
+        name: text('ru', 'reservations.reserveLabel').replace('{{title}}', WISH.title),
+      }),
+    ).toBeDefined();
+    expect(document.body.textContent).not.toContain(NAME);
+  });
+});
+
+// F6 T076 · маршрут `/s/reservation` (contracts/api.md, «Страницы web»; research.md, R-12, S-5: защита
+// `static.ts` действует только на `/s`). Страница — `pages/GuestReservationPage.test.tsx`.
+describe('F6 T076 маршрут /s/reservation', () => {
+  const handlers = {
+    [GUEST_RESERVATION_ROUTE]: () => viewResponse(availableView({ title: 'Лампа' })),
+  };
+
+  function renderApp(route: string, me: Me | null) {
+    return renderWithProviders(
+      <>
+        <AppRoutes />
+        <LocationProbe />
+      </>,
+      {
+        route,
+        me,
+        handlers: {
+          ...handlers,
+          [REMINDERS_ROUTE]: remindersHandler(),
+          [CHILDREN_ROUTE]: childrenHandler(),
+        },
+      },
+    );
+  }
+
+  beforeEach(async () => {
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['ru-RU']);
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each<[string, Me | null]>([
+    ['без сессии', null],
+    ['с сессией', makeMe()],
+  ])(
+    'F6 T076 US6.2, FR-028, FR-032: %s — страница брони вне каркаса приложения, без переадресации; G-4 с токеном фрагмента',
+    async (_title, me) => {
+      const { fetchMock } = renderApp(`/s/reservation#${OWN_TOKEN}`, me);
+
+      await expectPage('reservations.link.title');
+      expect(await screen.findByText('Лампа')).toBeDefined();
+      await settle();
+      expect(currentPath()).toBe('/s/reservation');
+      expect(screen.queryByRole('navigation')).toBeNull();
+      expect(requestsTo(fetchMock, 'GET', GUEST_RESERVATION_PATH).map(bearerOf)).toEqual([
+        `Bearer ${OWN_TOKEN}`,
+      ]);
+      expect(requestsTo(fetchMock, 'GET', REMINDERS_PATH)).toEqual([]);
+    },
+  );
+
+  it.each(['/S/reservation', '/s/Reservation', '/s/RESERVATION'])(
+    'F6 T076 S-5: %s — не страница брони: G-4 нет, адрес сменился',
+    async (path) => {
+      // Контроль: адрес строчными буквами страницу открывает.
+      const lower = renderApp(`/s/reservation#${OWN_TOKEN}`, null);
+      await screen.findByText('Лампа');
+      lower.unmount();
+
+      const { fetchMock } = renderApp(`${path}#${OWN_TOKEN}`, null);
+      await expectPage('login.title');
+      await settle();
+
+      expect(requestsTo(fetchMock, 'GET', GUEST_RESERVATION_PATH)).toEqual([]);
+      expect(currentPath()).toBe('/login');
+    },
+  );
 });

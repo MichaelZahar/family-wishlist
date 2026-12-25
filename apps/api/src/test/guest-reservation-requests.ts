@@ -29,7 +29,7 @@ import {
 import { nextIp } from './family-requests.js';
 import { expectEnvelope, setCookies, type TestResponse } from './http.js';
 
-// Запросы и данные тестов гостевых броней F6 (specs/010-reservations/contracts/api.md, G-2…G-4).
+// Запросы и данные тестов гостевых броней F6 (specs/010-reservations/contracts/api.md, G-2…G-5).
 // Токены — случайные значения, данные вымышленные (C14).
 
 export const RESERVED_URL = '/api/public/wishlist/reserved';
@@ -109,6 +109,14 @@ export function getGuestReservation(
   options: GuestRequestOptions = {},
 ): Promise<TestResponse> {
   return guestSend(ctx, 'GET', GUEST_RESERVATION_URL, options);
+}
+
+// G-5 `DELETE /api/public/reservation`.
+export function cancelGuestReservation(
+  ctx: TestApp,
+  options: GuestRequestOptions = {},
+): Promise<TestResponse> {
+  return guestSend(ctx, 'DELETE', GUEST_RESERVATION_URL, options);
 }
 
 // Токен брони, как его создаёт браузер: 32 случайных байта, base64url, 43 символа (R-3).

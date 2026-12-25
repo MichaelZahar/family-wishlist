@@ -21,6 +21,7 @@ import {
 import {
   confirmGuestReservation,
   forgetGuestReservation,
+  forgetGuestReservationByToken,
   forgetMissingGuestReservation,
   readGuestReservation,
   startGuestReservation,
@@ -28,17 +29,19 @@ import {
 } from '../guest/reservation-store';
 import { ApiError, isAbortError, isNotFoundError } from './client';
 import {
+  guestReservationLinkQueryKey,
   guestReservationQueryKey,
   publicWishlistQueryKey,
   reservedWishesQueryKey,
 } from './query-keys';
+import type { CancelReservationResult } from './reservations';
 
 // G-1 `GET /api/public/wishlist` — гостевой просмотр по ссылке (specs/006-wishlist-access/
 // contracts/api.md, G-1, «Гостевой просмотр»; research.md, R-5, R-15, R-17). Токен — только в
 // заголовке `Authorization: Bearer <token>`: в пути, query и теле его нет (FR-018). `apiFetch` не
 // используется: он отправляет cookie сессии (`credentials: 'include'`), а G-1 — без неё.
 // Токен не входит в текст ошибок (S-11): ошибка — `ApiError` по коду конверта F1.
-// Так же отправляются гостевые брони G-2, G-3, G-4 (specs/010-reservations/contracts/api.md; FR-028,
+// Так же отправляются гостевые брони G-2…G-5 (specs/010-reservations/contracts/api.md; FR-028,
 // FR-031).
 
 export const PUBLIC_WISHLIST_PATH = '/api/public/wishlist';
@@ -51,12 +54,15 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-async function publicFetch(path: string, token: string, body?: unknown): Promise<Response> {
+async function publicFetch(
+  path: string,
+  token: string,
+  { method = 'GET', body }: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown } = {},
+): Promise<Response> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-  const request: RequestInit = { method: 'GET', headers, credentials: 'omit', cache: 'no-store' };
+  const request: RequestInit = { method, headers, credentials: 'omit', cache: 'no-store' };
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
-    request.method = 'POST';
     request.body = JSON.stringify(body);
   }
 
@@ -124,12 +130,20 @@ export async function createGuestReservation(
   linkToken: string,
   { wishId, guestName, reservationToken }: CreateGuestReservationInput,
 ): Promise<void> {
-  await publicFetch('/api/public/reservations', linkToken, { wishId, guestName, reservationToken });
+  await publicFetch('/api/public/reservations', linkToken, {
+    method: 'POST',
+    body: { wishId, guestName, reservationToken },
+  });
 }
 
 // G-4: одна бронь по её токену.
 export async function fetchGuestReservation(reservationToken: string): Promise<ReservationView> {
   return publicGet('/api/public/reservation', reservationToken, reservationViewSchema);
+}
+
+// G-5: отмена брони по её токену.
+export async function deleteGuestReservation(reservationToken: string): Promise<void> {
+  await publicFetch('/api/public/reservation', reservationToken, { method: 'DELETE' });
 }
 
 // G-1…G-5 делят 60 запросов в минуту на адрес: G-2 и G-4 — только по действию или при открытии,
@@ -186,6 +200,31 @@ export function useGuestReservations(
   });
 }
 
+// G-4 личной ссылки `/s/reservation`.
+export function useGuestReservationLink(reservationToken: string, enabled: boolean) {
+  return useQuery({
+    ...guestQueryDefaults,
+    queryKey: guestReservationLinkQueryKey,
+    queryFn: () => fetchGuestReservation(reservationToken),
+    enabled,
+  });
+}
+
+// `reset` и `gcTime: 0` — имя гостя и токен брони не остаются в кэше мутаций (R-14).
+function useGuestMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
+  const { mutateAsync, reset, isPending } = useMutation({ mutationFn, gcTime: 0 });
+
+  async function run(input: TInput): Promise<TResult> {
+    try {
+      return await mutateAsync(input);
+    } finally {
+      reset();
+    }
+  }
+
+  return { run, isPending };
+}
+
 interface GuestReserveInput {
   wishId: string;
   guestName: string;
@@ -229,22 +268,39 @@ async function reserveAsGuest(
   dropCachedView();
 }
 
-// G-3 вместе с записью браузера. `reset` и `gcTime: 0` — имя гостя не остаётся в кэше мутаций
-// (R-14).
+// G-3 вместе с записью браузера.
 export function useReserveAsGuest(linkToken: string) {
   const queryClient = useQueryClient();
-  const { mutateAsync, reset, isPending } = useMutation({
-    mutationFn: (input: GuestReserveInput) => reserveAsGuest(queryClient, linkToken, input),
-    gcTime: 0,
-  });
+  const { run, isPending } = useGuestMutation((input: GuestReserveInput) =>
+    reserveAsGuest(queryClient, linkToken, input),
+  );
+  return { reserve: run, isPending };
+}
 
-  async function reserve(input: GuestReserveInput): Promise<void> {
-    try {
-      await mutateAsync(input);
-    } finally {
-      reset();
-    }
+// `404` — брони уже нет: не ошибка, но и не отмена. Запись браузера удаляется в обоих случаях;
+// показанные занятые перечитываются до завершения («Итог действия и фокус»). Ответ G-4 удаляет
+// вызвавший вместе со своим состоянием: иначе смонтированный наблюдатель запросил бы его снова.
+async function cancelAsGuest(
+  queryClient: QueryClient,
+  reservationToken: string,
+): Promise<CancelReservationResult> {
+  let result: CancelReservationResult = 'cancelled';
+  try {
+    await deleteGuestReservation(reservationToken);
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+    result = 'gone';
   }
+  forgetGuestReservationByToken(reservationToken);
+  await queryClient.invalidateQueries({ queryKey: reservedWishesQueryKey });
+  return result;
+}
 
-  return { reserve, isPending };
+// G-5 вместе с записью браузера.
+export function useCancelAsGuest() {
+  const queryClient = useQueryClient();
+  const { run, isPending } = useGuestMutation((reservationToken: string) =>
+    cancelAsGuest(queryClient, reservationToken),
+  );
+  return { cancel: run, isPending };
 }

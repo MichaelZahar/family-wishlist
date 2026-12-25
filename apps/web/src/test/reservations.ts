@@ -18,6 +18,15 @@ export function sharedReservationsRoute(wishlistId: string): string {
   return `GET ${sharedReservationsPath(wishlistId)}`;
 }
 
+// L-16 — состояния желаний вишлиста детского профиля, с именами (US5).
+export function wishlistReservationsPath(wishlistId: string): string {
+  return `/api/wishlists/${wishlistId}/reservations`;
+}
+
+export function wishlistReservationsRoute(wishlistId: string): string {
+  return `GET ${wishlistReservationsPath(wishlistId)}`;
+}
+
 // RS-1 — бронь.
 export const RESERVE_PATH = '/api/reservations';
 export const RESERVE_ROUTE = `POST ${RESERVE_PATH}`;
@@ -44,6 +53,21 @@ export function mine(wishId: string, reservationId = RESERVATION_ID): SharedRese
 
 export function taken(wishId: string): SharedReservation {
   return { wishId, state: 'taken' };
+}
+
+// Состояния с именем: SH-3 у admin, L-16 у управляющего (R-6).
+export function takenByMember(wishId: string, reserverName: string): SharedReservation {
+  return { wishId, state: 'takenByMember', reserverName };
+}
+
+export const GUEST_RESERVATION_ID = '00000000-0000-4000-8000-000000000e02';
+
+export function takenByGuest(
+  wishId: string,
+  reserverName: string,
+  reservationId = GUEST_RESERVATION_ID,
+): SharedReservation {
+  return { wishId, state: 'takenByGuest', reserverName, reservationId };
 }
 
 // Фикстура проходит схему контракта: иначе тест проверял бы ошибку разбора.

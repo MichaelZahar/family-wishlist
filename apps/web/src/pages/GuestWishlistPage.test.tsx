@@ -17,6 +17,7 @@ import {
   closedView,
   dateTimeText,
   expectNotInAttributes,
+  GUEST_CANCEL_ROUTE,
   GUEST_RESERVATION_PATH,
   GUEST_RESERVATION_ROUTE,
   GUEST_RESERVE_PATH,
@@ -38,10 +39,13 @@ import {
   allRequests,
   deferredResponse,
   expectBidiIsolated,
+  expectNoBody,
   expectNotInMarkup,
   expectNotPersisted,
   findAlert,
+  findDialog,
   jsonBody,
+  queryDialog,
   removeClipboard,
   requestsTo,
   resetWindowLocation,
@@ -766,7 +770,7 @@ describe('GuestWishlistPage /s F5 T065: следующие страницы (FR-
 // F6 T052 · гостевая бронь на `/s` (specs/010-reservations/spec.md US2.6, US3.1–US3.3, US3.7, US3.9,
 // US3.12, US6.1, FR-016, FR-023, FR-024, FR-028…FR-030, SC-005; contracts/api.md, «Страницы web»,
 // «Итог действия и фокус»; research.md, R-3, R-12, S-2, S-4, S-5; plan.md, РК-6). Реализует T059.
-// Страница `/s/reservation` и отмена G-5 — US6. `localStorage` недоступен —
+// Отмена G-5 — T077 ниже, страница `/s/reservation` — `GuestReservationPage.test.tsx`. `localStorage` недоступен —
 // `GuestWishlistPage.fallback.test.tsx`. Токены и данные фиктивные (C14).
 //
 // Разметка, которую ищут тесты: блок броней — ближайший общий предок кнопки раскрытия
@@ -824,7 +828,7 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
     g1: sent(fetchMock, G1_PATH).length,
     g2: sent(fetchMock, RESERVED_PATH).length,
     g3: sent(fetchMock, GUEST_RESERVE_PATH).length,
-    g4: sent(fetchMock, GUEST_RESERVATION_PATH).length,
+    g4: requestsTo(fetchMock, 'GET', GUEST_RESERVATION_PATH).length,
   });
 
   function t(key: string): string {
@@ -848,6 +852,15 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
     return within(container)
       .queryAllByRole('button')
       .map((button) => button.getAttribute('aria-label') ?? button.textContent);
+  }
+
+  function cancelLabel(title: string): string {
+    return t('reservations.cancelLabel').replace('{{title}}', title);
+  }
+
+  // Кнопки — точно по имени и числу; порядок документы не задают.
+  function expectButtons(container: HTMLElement, names: string[]): void {
+    expect(buttonNames(container).sort()).toEqual([...names].sort());
   }
 
   function rowState(title: string): string[] {
@@ -1020,6 +1033,75 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
     });
   });
 
+  describe('«Показать занятые» повторно, отказ G-2', () => {
+    it('F6 T077 «Итог действия и фокус»: повторное нажатие перечитывает G-2; нажатие во время запроса его не дублирует', async () => {
+      const second = deferredResponse();
+      const { fetchMock } = await renderTwo({
+        handlers: {
+          [RESERVED_ROUTE]: respondInOrder(
+            () => reservedResponse(KETTLE),
+            () => second.promise,
+          ),
+        },
+      });
+      showTaken();
+      await waitFor(() => {
+        expect(rowState('Чайник')).toEqual(['reservations.taken']);
+      });
+      expect(pageStatus()).toBe(t('reservations.guest.takenShown'));
+
+      showTaken();
+      showTaken();
+      await settle();
+      expect(counts(fetchMock).g2).toBe(2);
+      // Прежний ответ остаётся на экране до нового.
+      expect(rowState('Чайник')).toEqual(['reservations.taken']);
+
+      second.resolve(reservedResponse(BLANKET));
+      await waitFor(() => {
+        expect(rowState('Плед')).toEqual(['reservations.taken']);
+      });
+      expect(rowState('Чайник')).toEqual([]);
+      await waitFor(() => {
+        expect(pageStatus()).toBe(t('reservations.guest.takenShown'));
+      });
+      expect(counts(fetchMock).g2).toBe(2);
+    });
+
+    it('F6 T077 «Итог действия и фокус»: двойное первое нажатие — один G-2', async () => {
+      const reserved = deferredResponse();
+      const { fetchMock } = await renderTwo({
+        handlers: { [RESERVED_ROUTE]: () => reserved.promise },
+      });
+
+      showTaken();
+      showTaken();
+      await settle();
+      expect(counts(fetchMock).g2).toBe(1);
+
+      reserved.resolve(reservedResponse(KETTLE));
+      await waitFor(() => {
+        expect(rowState('Чайник')).toEqual(['reservations.taken']);
+      });
+      expect(counts(fetchMock).g2).toBe(1);
+    });
+
+    it('F6 T077 «Итог действия и фокус», FR-024: 404 G-2 — экран недействительной ссылки, желаний нет, блок броней остаётся', async () => {
+      const { fetchMock } = await renderTwo({
+        handlers: { [RESERVED_ROUTE]: () => errorResponse(404, 'NOT_FOUND') },
+      });
+
+      showTaken();
+
+      await findInvalidPage();
+      expect(screen.queryByText('Чайник')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(blockToggle()).toBeDefined();
+      await settle();
+      expect(counts(fetchMock).g2).toBe(1);
+    });
+  });
+
   describe('свои брони браузера (S-2)', () => {
     const OWN: Record<string, StoredRecord> = {
       [KETTLE]: record(),
@@ -1039,7 +1121,7 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
       await waitFor(() => {
         expect(rowState('Чайник')).toEqual(['reservations.mine']);
       });
-      expect(buttonNames(row('Чайник'))).toEqual([t('reservations.guest.showLink')]);
+      expectButtons(row('Чайник'), [t('reservations.guest.showLink'), cancelLabel('Чайник')]);
       expect(buttonNames(row('Плед'))).toEqual([reserveLabel('Плед')]);
       expect(counts(fetchMock)).toEqual({ g1: 1, g2: 0, g3: 0, g4: 1 });
       const [request] = sent(fetchMock, GUEST_RESERVATION_PATH);
@@ -1113,7 +1195,7 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
           expect(rowState('Чайник')).toEqual(['reservations.mine']);
           expect(rowState('Плед')).toEqual(['reservations.taken']);
         });
-        expect(buttonNames(row('Чайник'))).toEqual([t('reservations.guest.showLink')]);
+        expectButtons(row('Чайник'), [t('reservations.guest.showLink'), cancelLabel('Чайник')]);
         expect(counts(fetchMock)).toEqual({ g1: 1, g2: 1, g3: 0, g4: 1 });
       },
     );
@@ -1267,9 +1349,10 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
         expect(linkField(row('Чайник')).value).toBe(personalLink(body.reservationToken as string));
         expect(within(row('Чайник')).getByText(t('reservations.guest.linkHint'))).toBeDefined();
         expect(rowState('Чайник')).toEqual(['reservations.mine']);
-        expect(buttonNames(row('Чайник'))).toEqual([
+        expectButtons(row('Чайник'), [
           t('reservations.guest.copyLink'),
           t('reservations.guest.hideLink'),
+          cancelLabel('Чайник'),
         ]);
         expect(pageStatus()).toBe(t('reservations.mine'));
         await settle(50);
@@ -1319,7 +1402,7 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
       hide.focus();
       fireEvent.click(hide);
       await expectFocusOn(() => button('reservations.guest.showLink'));
-      expect(buttonNames(row('Чайник'))).toEqual([t('reservations.guest.showLink')]);
+      expectButtons(row('Чайник'), [t('reservations.guest.showLink'), cancelLabel('Чайник')]);
       expect(within(row('Чайник')).queryByRole('textbox')).toBeNull();
 
       fireEvent.click(button('reservations.guest.showLink'));
@@ -1551,14 +1634,12 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
         await settle(50);
         expect(rowState('Чайник')).toEqual(state);
         expect(document.activeElement).toBe(other);
-        // Ссылка доступна: панель открыта или есть кнопка.
+        // Панель перехватила бы фокус: она закрыта, ссылка — за кнопкой.
+        expect(
+          within(row('Чайник')).queryByLabelText(t('reservations.guest.linkLabel')),
+        ).toBeNull();
         if (state.length > 0) {
-          expect(
-            within(row('Чайник')).queryByLabelText(t('reservations.guest.linkLabel')) ??
-              within(row('Чайник')).queryByRole('button', {
-                name: t('reservations.guest.showLink'),
-              }),
-          ).not.toBeNull();
+          expectButtons(row('Чайник'), [t('reservations.guest.showLink'), cancelLabel('Чайник')]);
         }
       },
     );
@@ -1732,8 +1813,11 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
 
       fireEvent.click(blockToggle());
       const item = await within(block()).findByRole('listitem');
-      expect(buttonNames(item)).toEqual([t('reservations.guest.showLink')]);
-      fireEvent.click(within(item).getByRole('button'));
+      expectButtons(item, [
+        t('reservations.guest.showLink'),
+        cancelLabel('Чайник на момент брони'),
+      ]);
+      fireEvent.click(within(item).getByRole('button', { name: t('reservations.guest.showLink') }));
       await expectFocusOn(() => linkField(item));
       expect(linkField(item).value).toBe(personalLink(OWN_TOKEN));
 
@@ -1805,6 +1889,689 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
       );
       expect(item).not.toContain(dateTimeText('en', view.reservedAt));
       expect(item).toContain('1.234,50 RUB');
+    });
+
+    it('F6 T077 «Итог действия и фокус»: блок раскрыт в момент G-3 204 — ровно один G-4 с токеном новой брони, она в блоке', async () => {
+      const { fetchMock } = await renderTwo({
+        handlers: {
+          [GUEST_RESERVE_ROUTE]: noContentResponse,
+          [GUEST_RESERVATION_ROUTE]: () => viewResponse(),
+        },
+      });
+      fireEvent.click(blockToggle());
+      await within(block()).findByText(t('reservations.guest.browserListEmpty'));
+
+      await submitReservation('Чайник');
+
+      const item = await within(block()).findByRole('listitem');
+      expect(within(item).getByText('Чайник')).toBeDefined();
+      expect(within(block()).queryByText(t('reservations.guest.browserListEmpty'))).toBeNull();
+      await settle(50);
+      const { reservationToken } = jsonBody(sent(fetchMock, GUEST_RESERVE_PATH)[0]);
+      expect(requestsTo(fetchMock, 'GET', GUEST_RESERVATION_PATH).map(bearerOf)).toEqual([
+        `Bearer ${String(reservationToken)}`,
+      ]);
+    });
+
+    it('F6 T077 S-4, S-5: прежняя запись в раскрытом блоке заменяется новой бронью — G-4 с новым токеном, прежней брони нет', async () => {
+      seedRecords({ [KETTLE]: record() });
+      let cancelledElsewhere = false;
+      const { fetchMock } = await renderTwo({
+        me: makeMe(),
+        handlers: {
+          [GUEST_RESERVE_ROUTE]: noContentResponse,
+          [GUEST_RESERVATION_ROUTE]: (init) => {
+            const own = new Headers(init?.headers).get('Authorization') === `Bearer ${OWN_TOKEN}`;
+            if (!own) return viewResponse(availableView({ title: 'Чайник, новая бронь' }));
+            return cancelledElsewhere
+              ? errorResponse(404, 'NOT_FOUND')
+              : viewResponse(availableView({ title: 'Чайник, прежняя бронь' }));
+          },
+        },
+      });
+      fireEvent.click(blockToggle());
+      await within(block()).findByText('Чайник, прежняя бронь');
+
+      cancelledElsewhere = true;
+      await submitReservation('Чайник');
+
+      const shown = await within(block()).findByText('Чайник, новая бронь');
+      expect(within(block()).queryByText('Чайник, прежняя бронь')).toBeNull();
+      expect(within(block()).getAllByRole('listitem')).toHaveLength(1);
+      await settle(50);
+      const { reservationToken } = jsonBody(sent(fetchMock, GUEST_RESERVE_PATH)[0]);
+      expect(reservationToken).not.toBe(OWN_TOKEN);
+      // Раскрытие, проверка перед G-3 (S-4), новая бронь.
+      expect(requestsTo(fetchMock, 'GET', GUEST_RESERVATION_PATH).map(bearerOf)).toEqual([
+        `Bearer ${OWN_TOKEN}`,
+        `Bearer ${OWN_TOKEN}`,
+        `Bearer ${String(reservationToken)}`,
+      ]);
+      // Ссылка брони блока — новая.
+      const item = shown.closest('li') as HTMLElement;
+      fireEvent.click(within(item).getByRole('button', { name: t('reservations.guest.showLink') }));
+      expect(linkField(item).value).toBe(personalLink(reservationToken as string));
+    });
+
+    it('F6 T077 «Итог действия и фокус»: aria-describedby у «Показать личную ссылку» — название желания, в строке и в блоке', async () => {
+      seedRecords({ [KETTLE]: record() });
+      await renderTwo({
+        handlers: {
+          [GUEST_RESERVATION_ROUTE]: () =>
+            viewResponse(closedView('unavailable', 'Чайник на момент брони')),
+        },
+      });
+      await waitFor(() => {
+        expect(rowState('Чайник')).toEqual(['reservations.mine']);
+      });
+      fireEvent.click(blockToggle());
+      const item = await within(block()).findByRole('listitem');
+
+      const described = (container: HTMLElement) => {
+        const id = within(container)
+          .getByRole('button', { name: t('reservations.guest.showLink') })
+          .getAttribute('aria-describedby');
+        // `id` в документе один: иначе описание берётся у чужого элемента.
+        const found = Array.from(document.querySelectorAll('[id]')).filter(
+          (element) => element.id === id,
+        );
+        expect(found).toHaveLength(1);
+        expect(container.contains(found[0] ?? null)).toBe(true);
+        return found[0]?.textContent;
+      };
+      expect(described(row('Чайник'))).toBe('Чайник');
+      expect(described(item)).toBe('Чайник на момент брони');
+    });
+  });
+
+  // F6 T077 · отмена G-5 (spec.md US3.10, US3.11, US6.1–US6.3, FR-029, FR-031, FR-032, FR-037;
+  // contracts/api.md, «Итог действия и фокус»; research.md, R-12, S-4). Реализует T081.
+  describe('отмена (G-5)', () => {
+    function cancelButton(container: HTMLElement, title = 'Чайник'): HTMLElement {
+      return within(container).getByRole('button', { name: cancelLabel(title) });
+    }
+
+    async function openCancel(container: HTMLElement, title = 'Чайник'): Promise<HTMLElement> {
+      const button = cancelButton(container, title);
+      button.focus();
+      fireEvent.click(button);
+      return findDialog(t('reservations.confirm.title'));
+    }
+
+    function confirmCancel(dialog: HTMLElement): void {
+      const submit = within(dialog).getByRole('button', { name: t('reservations.confirm.submit') });
+      submit.focus();
+      fireEvent.click(submit);
+    }
+
+    const cancels = (fetchMock: FetchMock) =>
+      requestsTo(fetchMock, 'DELETE', GUEST_RESERVATION_PATH);
+
+    // `role="status"` страницы вне строк и списков.
+    const statusElements = () =>
+      screen
+        .getAllByRole('status')
+        .filter((element) => element.closest('main') && !element.closest('li'));
+
+    const networkFailure = () => {
+      throw new TypeError('Failed to fetch');
+    };
+
+    // Бронь этого браузера, посетитель не вошёл: «Вы забронировали» без действия.
+    async function renderMine(options: RenderOptions = {}) {
+      seedRecords({ [KETTLE]: record() });
+      const result = await renderTwo({
+        ...options,
+        handlers: {
+          [GUEST_RESERVATION_ROUTE]: guestReservationHandler({ [OWN_TOKEN]: () => viewResponse() }),
+          [GUEST_CANCEL_ROUTE]: noContentResponse,
+          ...options.handlers,
+        },
+      });
+      await waitFor(() => {
+        expect(rowState('Чайник')).toEqual(['reservations.mine']);
+      });
+      return result;
+    }
+
+    // Недействительная ссылка: бронь видна только в раскрытом блоке.
+    async function renderBlock(
+      cancel: FetchHandler,
+      route = '/s#abc',
+      options: RenderOptions = {},
+    ) {
+      seedRecords({ [KETTLE]: record() });
+      const result = renderGuest(route, {
+        ...options,
+        handlers: {
+          [GUEST_RESERVATION_ROUTE]: () => viewResponse(closedView('unavailable', 'Чайник')),
+          [GUEST_CANCEL_ROUTE]: cancel,
+        },
+      });
+      await findInvalidPage(i18n.language as Language);
+      fireEvent.click(blockToggle());
+      const item = await within(block()).findByRole('listitem');
+      return { ...result, item };
+    }
+
+    describe('в строке желания', () => {
+      it.each(['ru', 'en'] as const)(
+        'F6 T077 AC-11, US6.1, US3.11, FR-032, FR-052: подтверждение → один G-5 с токеном брони; «Забронировать», reservations.cancelled в role="status", фокус на «Забронировать», запись удалена (%s)',
+        async (language) => {
+          stubBrowserLanguages(language === 'ru' ? ['ru-RU'] : ['en-US']);
+          await i18n.changeLanguage(language);
+          const { fetchMock, queryClient } = await renderMine();
+          const before = statusElements();
+          expect(cancelButton(row('Чайник')).textContent).toBe(t('reservations.cancel'));
+
+          const dialog = await openCancel(row('Чайник'));
+          // До подтверждения запроса нет.
+          expect(cancels(fetchMock)).toEqual([]);
+          expect(within(dialog).getByRole('heading').textContent).toBe(
+            t('reservations.confirm.title'),
+          );
+          expect(within(dialog).getByText('Чайник').tagName).toBe('BDI');
+          expect(within(dialog).getByText(t('reservations.confirm.text'))).toBeDefined();
+          confirmCancel(dialog);
+
+          await expectFocusOn(() =>
+            within(row('Чайник')).getByRole('button', { name: reserveLabel('Чайник') }),
+          );
+          expect(queryDialog()).toBeNull();
+          expect(rowState('Чайник')).toEqual([]);
+          expect(buttonNames(row('Чайник'))).toEqual([reserveLabel('Чайник')]);
+          expect(pageStatus()).toBe(t('reservations.cancelled'));
+          // Элемент был на странице до действия.
+          expect(before).toContain(
+            statusElements().find(({ textContent }) => textContent !== '') ?? null,
+          );
+          expect(storedRecords()).toEqual({});
+          expect(screen.queryByRole('alert')).toBeNull();
+
+          const [request, ...rest] = cancels(fetchMock);
+          expect(rest).toEqual([]);
+          expect(bearerOf(request)).toBe(`Bearer ${OWN_TOKEN}`);
+          expect(request?.init.credentials).toBe('omit');
+          expect(request?.init.cache).toBe('no-store');
+          expectNoBody(request);
+          // Занятые не показаны — G-2 нет; G-4 после отмены не нужен (бюджет R-16).
+          await settle(50);
+          expect(counts(fetchMock)).toEqual({ g1: 1, g2: 0, g3: 0, g4: 1 });
+          expect(writeRequests(fetchMock)).toEqual([GUEST_CANCEL_ROUTE]);
+          expect(
+            queryClient.getQueryCache().find({ queryKey: ['guest-reservations', 'own', KETTLE] })
+              ?.state.data,
+          ).toBeUndefined();
+        },
+      );
+
+      it.each(['reservations.confirm.back', 'Escape'])(
+        'F6 T077 FR-007: %s — запроса нет, бронь и запись прежние, фокус на «Отменить»',
+        async (way) => {
+          const { fetchMock } = await renderMine();
+          const stored = storedRecords();
+          const dialog = await openCancel(row('Чайник'));
+
+          if (way === 'Escape') fireEvent.keyDown(dialog, { key: 'Escape' });
+          else fireEvent.click(within(dialog).getByRole('button', { name: t(way) }));
+
+          await expectFocusOn(() => cancelButton(row('Чайник')));
+          expect(queryDialog()).toBeNull();
+          expect(rowState('Чайник')).toEqual(['reservations.mine']);
+          expect(cancels(fetchMock)).toEqual([]);
+          expect(storedRecords()).toEqual(stored);
+          expect(pageStatus()).toBe('');
+        },
+      );
+
+      it('F6 T077 FR-008: двойное подтверждение и нажатие «Отменить» во время запроса — один G-5', async () => {
+        const answer = deferredResponse();
+        const { fetchMock } = await renderMine({
+          handlers: { [GUEST_CANCEL_ROUTE]: () => answer.promise },
+        });
+        const dialog = await openCancel(row('Чайник'));
+        const submit = within(dialog).getByRole('button', {
+          name: t('reservations.confirm.submit'),
+        });
+
+        fireEvent.click(submit);
+        if (submit.isConnected) fireEvent.click(submit);
+        await settle();
+        const again = within(row('Чайник')).queryByRole('button', { name: cancelLabel('Чайник') });
+        if (again) fireEvent.click(again);
+        const second = queryDialog();
+        if (second) confirmCancel(second);
+        await settle();
+        answer.resolve(noContentResponse());
+
+        await waitFor(() => {
+          expect(rowState('Чайник')).toEqual([]);
+        });
+        await settle();
+        expect(cancels(fetchMock)).toHaveLength(1);
+      });
+
+      it('F6 T077 FR-008, «Итог действия и фокус»: 404 — без ошибки и без reservations.cancelled; запись удалена, фокус на «Забронировать»', async () => {
+        const { fetchMock } = await renderMine({
+          handlers: { [GUEST_CANCEL_ROUTE]: () => errorResponse(404, 'NOT_FOUND') },
+        });
+
+        confirmCancel(await openCancel(row('Чайник')));
+
+        await expectFocusOn(() =>
+          within(row('Чайник')).getByRole('button', { name: reserveLabel('Чайник') }),
+        );
+        expect(rowState('Чайник')).toEqual([]);
+        expect(storedRecords()).toEqual({});
+        expect(pageStatus()).toBe('');
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(cancels(fetchMock)).toHaveLength(1);
+      });
+
+      it.each<[string, () => Response, string]>([
+        ['429', () => errorResponse(429, 'RATE_LIMITED'), 'errors.rateLimited'],
+        ['500', () => errorResponse(500, 'INTERNAL_ERROR'), 'errors.generic'],
+        ['сбой сети', networkFailure, 'errors.generic'],
+      ])(
+        'F6 T077 R-12: %s — сообщение в строке, бронь и запись остаются, reservations.cancelled нет; повтор отменяет',
+        async (_title, answer, message) => {
+          const own = record();
+          await renderMine({
+            handlers: { [GUEST_CANCEL_ROUTE]: respondInOrder(answer, noContentResponse) },
+          });
+          seedRecords({ [KETTLE]: own });
+
+          confirmCancel(await openCancel(row('Чайник')));
+
+          const alert = await findAlert(t(message));
+          expect(row('Чайник').contains(alert)).toBe(true);
+          await settle();
+          expect(rowState('Чайник')).toEqual(['reservations.mine']);
+          expect(storedRecords()).toEqual({ [KETTLE]: own });
+          expect(pageStatus()).toBe('');
+
+          confirmCancel(await openCancel(row('Чайник')));
+          await waitFor(() => {
+            expect(rowState('Чайник')).toEqual([]);
+          });
+          expect(screen.queryByRole('alert')).toBeNull();
+          expect(pageStatus()).toBe(t('reservations.cancelled'));
+        },
+      );
+
+      it('F6 T077 «Итог действия и фокус»: фокус, уведённый за время запроса, не перехватывается', async () => {
+        const answer = deferredResponse();
+        await renderMine({ handlers: { [GUEST_CANCEL_ROUTE]: () => answer.promise } });
+        confirmCancel(await openCancel(row('Чайник')));
+        await settle();
+        const other = within(row('Плед')).getByRole('button', { name: reserveLabel('Плед') });
+        other.focus();
+
+        answer.resolve(noContentResponse());
+
+        await waitFor(() => {
+          expect(rowState('Чайник')).toEqual([]);
+        });
+        await settle(50);
+        expect(document.activeElement).toBe(other);
+        expect(pageStatus()).toBe(t('reservations.cancelled'));
+      });
+
+      it.each<[string, () => Response, string[], () => HTMLElement]>([
+        [
+          'желание свободно → «Забронировать»',
+          () => reservedResponse(BLANKET),
+          [],
+          () => within(row('Чайник')).getByRole('button', { name: reserveLabel('Чайник') }),
+        ],
+        [
+          'желание занял другой → текст состояния',
+          () => reservedResponse(KETTLE, BLANKET),
+          ['reservations.taken'],
+          () => within(row('Чайник')).getByText(t('reservations.taken')),
+        ],
+      ])(
+        'F6 T077 FR-023, FR-052: занятые показаны — после 204 G-2 перечитан: %s',
+        async (_title, after, state, focused) => {
+          const { fetchMock } = await renderMine({
+            handlers: {
+              [RESERVED_ROUTE]: respondInOrder(() => reservedResponse(KETTLE, BLANKET), after),
+            },
+          });
+          showTaken();
+          await waitFor(() => {
+            expect(rowState('Плед')).toEqual(['reservations.taken']);
+          });
+
+          confirmCancel(await openCancel(row('Чайник')));
+
+          await expectFocusOn(focused);
+          expect(rowState('Чайник')).toEqual(state);
+          expect(rowState('Плед')).toEqual(['reservations.taken']);
+          expect(pageStatus()).toBe(t('reservations.cancelled'));
+          expect(counts(fetchMock).g2).toBe(2);
+        },
+      );
+
+      it.each<[string, () => Response]>([
+        ['204', noContentResponse],
+        ['404', () => errorResponse(404, 'NOT_FOUND')],
+      ])(
+        'F6 T077 US3.10, S-4, R-3: после G-5 %s новая бронь — с новым токеном; ссылка новая',
+        async (_title, answer) => {
+          const { fetchMock } = await renderMine({
+            handlers: {
+              [GUEST_CANCEL_ROUTE]: answer,
+              [GUEST_RESERVE_ROUTE]: noContentResponse,
+            },
+          });
+          confirmCancel(await openCancel(row('Чайник')));
+          await waitFor(() => {
+            expect(rowState('Чайник')).toEqual([]);
+          });
+
+          await submitReservation('Чайник');
+
+          await expectFocusOn(() => linkField(row('Чайник')));
+          const { reservationToken } = jsonBody(sent(fetchMock, GUEST_RESERVE_PATH)[0]);
+          expect(reservationToken).toMatch(TOKEN_FORMAT);
+          expect(reservationToken).not.toBe(OWN_TOKEN);
+          expect(linkField(row('Чайник')).value).toBe(personalLink(reservationToken as string));
+          expect(storedRecords()[KETTLE]).toMatchObject({
+            token: reservationToken,
+            confirmed: true,
+          });
+          expect(rowState('Чайник')).toEqual(['reservations.mine']);
+          expect(pageStatus()).toBe(t('reservations.mine'));
+        },
+      );
+
+      it.each(ANY_VISITOR)(
+        'F6 T077 US6.1, FR-028: me — %s: бронь, созданная на этой странице, отменяется, затем бронируется с другим токеном',
+        async (_title, me) => {
+          const { fetchMock } = await renderTwo({
+            handlers: {
+              'GET /api/me': me,
+              [GUEST_RESERVE_ROUTE]: noContentResponse,
+              [GUEST_CANCEL_ROUTE]: noContentResponse,
+            },
+          });
+          await submitReservation('Чайник');
+          await expectFocusOn(() => linkField(row('Чайник')));
+
+          confirmCancel(await openCancel(row('Чайник')));
+          await expectFocusOn(() =>
+            within(row('Чайник')).getByRole('button', { name: reserveLabel('Чайник') }),
+          );
+          expect(within(row('Чайник')).queryByRole('textbox')).toBeNull();
+          expect(pageStatus()).toBe(t('reservations.cancelled'));
+          expect(storedRecords()).toEqual({});
+
+          await submitReservation('Чайник');
+          await expectFocusOn(() => linkField(row('Чайник')));
+          const [first, second] = sent(fetchMock, GUEST_RESERVE_PATH).map(
+            (request) => jsonBody(request).reservationToken,
+          );
+          expect(bearerOf(cancels(fetchMock)[0])).toBe(`Bearer ${String(first)}`);
+          expect(second).toMatch(TOKEN_FORMAT);
+          expect(second).not.toBe(first);
+        },
+      );
+
+      it('F6 T077 R-12: запись, которую за время G-5 завела другая вкладка, не удаляется', async () => {
+        const answer = deferredResponse();
+        await renderMine({
+          handlers: {
+            [GUEST_CANCEL_ROUTE]: () => answer.promise,
+            [GUEST_RESERVATION_ROUTE]: () => viewResponse(),
+          },
+        });
+        confirmCancel(await openCancel(row('Чайник')));
+        await settle();
+        const other = record({ token: SECOND_OWN_TOKEN });
+        seedRecords({ [KETTLE]: other });
+
+        answer.resolve(noContentResponse());
+        await settle(50);
+
+        // Подтверждение новой записи ответом G-4 допустимо: сравнивается токен.
+        expect(storedRecords()[KETTLE]?.token).toBe(SECOND_OWN_TOKEN);
+      });
+
+      it('F6 T077 FR-031, R-14: токена брони нет в адресах, ключах, кэше запросов и мутаций', async () => {
+        const { fetchMock, queryClient } = await renderMine({
+          handlers: {
+            [GUEST_CANCEL_ROUTE]: respondInOrder(
+              () => errorResponse(500, 'INTERNAL_ERROR'),
+              noContentResponse,
+            ),
+          },
+        });
+        const expectNoToken = () => {
+          const cache = JSON.stringify([
+            queryClient
+              .getQueryCache()
+              .getAll()
+              .map(({ queryKey, state }) => [queryKey, state]),
+            queryClient
+              .getMutationCache()
+              .getAll()
+              .map(({ options, state }) => [options.mutationKey, state]),
+          ]);
+          expect(cache).not.toContain(OWN_TOKEN);
+        };
+
+        confirmCancel(await openCancel(row('Чайник')));
+        await findAlert(t('errors.generic'));
+        await settle();
+        expectNoToken();
+        confirmCancel(await openCancel(row('Чайник')));
+        await waitFor(() => {
+          expect(rowState('Чайник')).toEqual([]);
+        });
+        await settle();
+        expectNoToken();
+        expectNotPersisted(OWN_TOKEN, queryClient);
+        for (const { url } of allRequests(fetchMock)) expect(url.href).not.toContain(OWN_TOKEN);
+      });
+    });
+
+    describe('в «Мои брони в этом браузере»', () => {
+      it.each([
+        ['ru', null],
+        ['en', null],
+        ['ru', makeMe()],
+      ] as const)(
+        'F6 T077 FR-030, FR-032, US3.11: недействительная ссылка — отмена освобождает: брони в блоке нет, reservations.cancelled, фокус на кнопке раскрытия, запись удалена (%s, me %j)',
+        async (language, me) => {
+          stubBrowserLanguages(language === 'ru' ? ['ru-RU'] : ['en-US']);
+          await i18n.changeLanguage(language);
+          const { fetchMock, item } = await renderBlock(noContentResponse, '/s#abc', { me });
+          const before = statusElements();
+
+          const dialog = await openCancel(item);
+          expect(within(dialog).getByText('Чайник').tagName).toBe('BDI');
+          expect(cancels(fetchMock)).toEqual([]);
+          confirmCancel(dialog);
+
+          await expectFocusOn(blockToggle);
+          expect(blockToggle().getAttribute('aria-expanded')).toBe('true');
+          expect(within(block()).queryByRole('listitem')).toBeNull();
+          expect(within(block()).getByText(t('reservations.guest.browserListEmpty'))).toBeDefined();
+          expect(pageStatus()).toBe(t('reservations.cancelled'));
+          expect(before).toContain(
+            statusElements().find(({ textContent }) => textContent !== '') ?? null,
+          );
+          expect(storedRecords()).toEqual({});
+          expect(cancels(fetchMock).map(bearerOf)).toEqual([`Bearer ${OWN_TOKEN}`]);
+          await settle(50);
+          expect(requestsTo(fetchMock, 'GET', GUEST_RESERVATION_PATH)).toHaveLength(1);
+        },
+      );
+
+      it('F6 T077 FR-032, US6.3: ссылка отозвана — 404 G-1, отмена в блоке проходит', async () => {
+        const { fetchMock, item } = await renderBlock(noContentResponse, `/s#${TOKEN}`, {
+          g1: () => errorResponse(404, 'NOT_FOUND'),
+        });
+
+        confirmCancel(await openCancel(item));
+
+        await expectFocusOn(blockToggle);
+        expect(pageStatus()).toBe(t('reservations.cancelled'));
+        expect(storedRecords()).toEqual({});
+        expect(cancels(fetchMock)).toHaveLength(1);
+      });
+
+      it('F6 T077 FR-008, «Итог действия и фокус»: 404 G-5 — брони нет, без ошибки и без reservations.cancelled; фокус на кнопке раскрытия', async () => {
+        const { item } = await renderBlock(() => errorResponse(404, 'NOT_FOUND'));
+
+        confirmCancel(await openCancel(item));
+
+        await expectFocusOn(blockToggle);
+        expect(within(block()).queryByRole('listitem')).toBeNull();
+        expect(storedRecords()).toEqual({});
+        expect(pageStatus()).toBe('');
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+
+      it('F6 T077 R-12: 500 G-5 — сообщение в блоке, бронь и запись остаются', async () => {
+        const { item } = await renderBlock(() => errorResponse(500, 'INTERNAL_ERROR'));
+        const stored = storedRecords();
+
+        confirmCancel(await openCancel(item));
+
+        const alert = await findAlert(t('errors.generic'));
+        expect(block().contains(alert)).toBe(true);
+        await settle();
+        expect(within(block()).getByRole('listitem')).toBeDefined();
+        expect(storedRecords()).toEqual(stored);
+        expect(pageStatus()).toBe('');
+      });
+
+      it('F6 T077 «Итог действия и фокус»: фокус, уведённый за время запроса, не перехватывается', async () => {
+        const answer = deferredResponse();
+        const { item } = await renderBlock(() => answer.promise, '/s#abc', { me: makeMe() });
+        confirmCancel(await openCancel(item));
+        await settle();
+        const other = screen.getByRole('link', { name: t('guest.openInApp') });
+        other.focus();
+
+        answer.resolve(noContentResponse());
+
+        await waitFor(() => {
+          expect(within(block()).queryByRole('listitem')).toBeNull();
+        });
+        await settle(50);
+        expect(document.activeElement).toBe(other);
+      });
+
+      it('F6 T077 FR-032: из двух броней отменяется выбранная, вторая и её запись остаются', async () => {
+        seedRecords({
+          [KETTLE]: record(),
+          [ELSEWHERE]: record({ token: SECOND_OWN_TOKEN }),
+        });
+        const { fetchMock } = renderGuest('/s#abc', {
+          handlers: {
+            [GUEST_RESERVATION_ROUTE]: guestReservationHandler({
+              [OWN_TOKEN]: () => viewResponse(),
+              [SECOND_OWN_TOKEN]: () => viewResponse(availableView({ title: 'Лампа' })),
+            }),
+            [GUEST_CANCEL_ROUTE]: noContentResponse,
+          },
+        });
+        await findInvalidPage();
+        fireEvent.click(blockToggle());
+        const lamp = (await within(block()).findByText('Лампа')).closest('li') as HTMLElement;
+
+        confirmCancel(await openCancel(lamp, 'Лампа'));
+
+        await expectFocusOn(blockToggle);
+        expect(within(block()).queryByText('Лампа')).toBeNull();
+        expect(within(block()).getByText('Чайник')).toBeDefined();
+        expect(Object.keys(storedRecords())).toEqual([KETTLE]);
+        expect(cancels(fetchMock).map(bearerOf)).toEqual([`Bearer ${SECOND_OWN_TOKEN}`]);
+      });
+
+      it('F6 T077 FR-029, FR-032: бронь желания страницы отменена в блоке — строка свободна; занятые показаны — G-2 перечитан', async () => {
+        const { fetchMock } = await renderMine({
+          handlers: {
+            [RESERVED_ROUTE]: respondInOrder(
+              () => reservedResponse(KETTLE),
+              () => reservedResponse(),
+            ),
+          },
+        });
+        showTaken();
+        await waitFor(() => {
+          expect(pageStatus()).toBe(t('reservations.guest.takenShown'));
+        });
+        fireEvent.click(blockToggle());
+        const item = await within(block()).findByRole('listitem');
+
+        confirmCancel(await openCancel(item));
+
+        await expectFocusOn(blockToggle);
+        await waitFor(() => {
+          expect(rowState('Чайник')).toEqual([]);
+        });
+        expect(buttonNames(row('Чайник'))).toEqual([reserveLabel('Чайник')]);
+        expect(counts(fetchMock).g2).toBe(2);
+      });
+
+      it('F6 T077 FR-029, FR-032: бронь, созданная на этой странице, отменена в блоке — строка свободна, личной ссылки нет', async () => {
+        await renderTwo({
+          me: makeMe(),
+          handlers: {
+            [GUEST_RESERVE_ROUTE]: noContentResponse,
+            [GUEST_RESERVATION_ROUTE]: () => viewResponse(),
+            [GUEST_CANCEL_ROUTE]: noContentResponse,
+          },
+        });
+        await submitReservation('Чайник');
+        await expectFocusOn(() => linkField(row('Чайник')));
+        fireEvent.click(blockToggle());
+        const item = await within(block()).findByRole('listitem');
+
+        confirmCancel(await openCancel(item));
+
+        await expectFocusOn(blockToggle);
+        expect(rowState('Чайник')).toEqual([]);
+        expect(buttonNames(row('Чайник'))).toEqual([reserveLabel('Чайник')]);
+        expect(pageStatus()).toBe(t('reservations.cancelled'));
+      });
+
+      it('F6 T077 FR-029, FR-032: бронь отменена в строке — в раскрытом блоке её нет', async () => {
+        await renderMine();
+        fireEvent.click(blockToggle());
+        await within(block()).findByRole('listitem');
+
+        confirmCancel(await openCancel(row('Чайник')));
+
+        await waitFor(() => {
+          expect(within(block()).queryByRole('listitem')).toBeNull();
+        });
+        await expectFocusOn(() =>
+          within(row('Чайник')).getByRole('button', { name: reserveLabel('Чайник') }),
+        );
+      });
+    });
+
+    it('F6 T077 R-12, «Запись»: отмена по личной ссылке в том же браузере удаляет запись', async () => {
+      const kept = record({ token: SECOND_OWN_TOKEN });
+      seedRecords({ [KETTLE]: record(), [ELSEWHERE]: kept });
+      renderGuest(`/s/reservation#${OWN_TOKEN}`, {
+        handlers: {
+          [GUEST_RESERVATION_ROUTE]: () => viewResponse(),
+          [GUEST_CANCEL_ROUTE]: noContentResponse,
+        },
+      });
+      await screen.findByText('Чайник');
+
+      confirmCancel(await openCancel(screen.getByRole('main')));
+
+      await waitFor(() => {
+        expect(storedRecords()).toEqual({ [ELSEWHERE]: kept });
+      });
     });
   });
 });

@@ -18,7 +18,7 @@ import { dbSnapshot } from '../test/isolation.js';
 // с параметром пути: 400 — параметр длиннее 100 символов (ошибка маршрутизатора F1, fields: [])»;
 // specs/001-auth-family/contracts/api.md: путь запроса в ответ не попадает. Образец —
 // `wishlists/get.test.ts` (L-3). Здесь — L-5, L-8 (оба параметра), L-10, EV-3, EV-5;
-// F5 (T077) — L-11, L-12, L-13 (оба параметра), L-14, L-15, SH-2; F6 (T026) — SH-3, RS-3.
+// F5 (T077) — L-11, L-12, L-13 (оба параметра), L-14, L-15, SH-2; F6 — SH-3, RS-3 (T026), L-16 (T069).
 
 const LONG_ID = 'a'.repeat(101);
 const ROUTER_ERROR = {
@@ -98,6 +98,11 @@ const ROUTES: [string, (ids: Ids) => InjectOptions][] = [
   [
     'F6 RS-3 DELETE /api/reservations/:reservationId',
     () => ({ method: 'DELETE', url: `/api/reservations/${LONG_ID}` }),
+  ],
+  // F6 T069.
+  [
+    'F6 L-16 GET /api/wishlists/:wishlistId/reservations',
+    () => ({ method: 'GET', url: `/api/wishlists/${LONG_ID}/reservations` }),
   ],
 ];
 

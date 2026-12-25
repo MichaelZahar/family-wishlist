@@ -1,8 +1,11 @@
 import {
   SELECTED_PROFILE_HEADER,
   sharedReservationsResponseSchema,
+  wishlistReservationsResponseSchema,
+  type NamedReservation,
   type SharedReservation,
   type SharedReservationsResponse,
+  type WishlistReservationsResponse,
 } from '@family-wishlist/shared';
 import { asc } from 'drizzle-orm';
 import type { InjectOptions } from 'fastify';
@@ -24,10 +27,11 @@ import {
 import { nextIp, type SendOptions } from './family-requests.js';
 import { expectEnvelope, type TestResponse } from './http.js';
 
-// Запросы и данные тестов броней F6 (specs/010-reservations/contracts/api.md, SH-3, RS-1…RS-3).
+// Запросы и данные тестов броней F6 (specs/010-reservations/contracts/api.md, SH-3, L-16, RS-1…RS-3).
 // Данные вымышленные (C14).
 
-// `profileId` — значение заголовка `X-Profile-Id`: роуты броней его игнорируют (✅ Q-68).
+// `profileId` — значение заголовка `X-Profile-Id`: L-16 его читает, SH-3 и RS-1…RS-3 игнорируют
+// (✅ Q-68).
 export type ReservationRequestOptions = SendOptions & { profileId?: string };
 
 function request(
@@ -111,6 +115,30 @@ export function reservationsOf(response: TestResponse): SharedReservation[] {
 
   expect(Object.keys(body)).toEqual(['reservations']);
   expect(sharedReservationsResponseSchema.safeParse(body).success).toBe(true);
+
+  return byWishId(body.reservations);
+}
+
+export function wishlistReservationsUrl(wishlistId: string): string {
+  return `/api/wishlists/${wishlistId}/reservations`;
+}
+
+// L-16 `GET /api/wishlists/:wishlistId/reservations`; `wishlistId` — уже сегмент URL.
+export function getWishlistReservations(
+  ctx: TestApp,
+  wishlistId: string,
+  options: ReservationRequestOptions = {},
+): Promise<TestResponse> {
+  return request(ctx, 'GET', wishlistReservationsUrl(wishlistId), undefined, options);
+}
+
+// Успешный ответ L-16: как `reservationsOf`, схема — без `taken`.
+export function wishlistReservationsOf(response: TestResponse): NamedReservation[] {
+  expect(response.statusCode, response.body).toBe(200);
+  const body = response.json<WishlistReservationsResponse>();
+
+  expect(Object.keys(body)).toEqual(['reservations']);
+  expect(wishlistReservationsResponseSchema.safeParse(body).success).toBe(true);
 
   return byWishId(body.reservations);
 }

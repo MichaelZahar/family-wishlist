@@ -14,6 +14,7 @@ import {
   resetDb,
 } from '../../test/factories.js';
 import {
+  cancelGuestReservation,
   createGuestFixture,
   getGuestReservation,
   getReservedWishes,
@@ -173,10 +174,10 @@ describe('F5 T042 C19, R-3: G-1 — отказ assertCan → 403 FORBIDDEN до 
   );
 });
 
-// F6 T048, C19: G-2, G-3, G-4. Источник: specs/010-reservations/tasks.md T048; contracts/api.md,
+// F6 T048, C19: G-2, G-3, G-4; T075 — G-5. Источник: specs/010-reservations/tasks.md T048, T075; contracts/api.md,
 // «Роуты» (столбец `assertCan`), «Порядок отказов»; research.md R-7, R-8. Субъект устанавливается до
 // `assertCan`: один запрос по хешу токена; желания и брони читаются только после.
-describe('F6 T048 C19: G-2, G-3, G-4 — отказ assertCan → 403 FORBIDDEN до чтения желаний и броней', () => {
+describe('F6 T048, T075 C19: G-2…G-5 — отказ assertCan → 403 FORBIDDEN до чтения желаний и броней', () => {
   let ctx: TestApp;
 
   beforeAll(async () => {
@@ -255,6 +256,18 @@ describe('F6 T048 C19: G-2, G-3, G-4 — отказ assertCan → 403 FORBIDDEN 
         familyId: s.family.id,
       }),
       run: (_s, options) => getGuestReservation(ctx, options),
+    },
+    {
+      route: 'G-5 DELETE /api/public/reservation',
+      action: 'reservation.cancel',
+      successStatus: 204,
+      token: (s) => s.guest.token,
+      subject: (s) => ({
+        kind: 'reservationGuest',
+        reservationId: s.guest.reservation.id,
+        familyId: s.family.id,
+      }),
+      run: (_s, options) => cancelGuestReservation(ctx, options),
     },
   ];
 

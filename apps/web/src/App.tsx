@@ -11,6 +11,7 @@ import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
+import { GuestReservationPage } from './pages/GuestReservationPage';
 import { GuestWishlistPage } from './pages/GuestWishlistPage';
 import { InvitationsPage } from './pages/InvitationsPage';
 import { InvitePage } from './pages/InvitePage';
@@ -87,6 +88,8 @@ export function AppRoutes() {
       </Route>
       {/* Гостевой просмотр (R-6, R-17): без входа, без `SessionLayout`; `/S` — не гостевая (S-6). */}
       <Route path="/s" caseSensitive element={<GuestWishlistPage />} />
+      {/* F6 (R-12, S-5): личная ссылка гостевой брони — те же правила. */}
+      <Route path="/s/reservation" caseSensitive element={<GuestReservationPage />} />
       <Route path="/invite" element={<InvitePage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />

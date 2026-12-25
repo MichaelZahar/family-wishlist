@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 
@@ -8,7 +8,7 @@ import { remindersQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
 import { useSharedReservations } from '../api/reservations';
 import { useSharedWishlist } from '../api/shared';
 import { mergePages } from '../api/wishlists';
-import { useFocusLossOnRemoval } from '../components/focus-loss';
+import { ReservationsError } from '../components/ReservationsError';
 import { SharedWishlistView } from '../components/SharedWishlistView';
 import { WishReservation } from '../components/WishReservation';
 import { errorMessageKey } from '../i18n/error-message';
@@ -115,29 +115,5 @@ export function SharedWishlistPage() {
         }}
       />
     </main>
-  );
-}
-
-// Ошибка SH-3 — одна на страницу (R-12).
-function ReservationsError({
-  focusLost,
-  onRetry,
-}: {
-  focusLost: RefObject<boolean>;
-  onRetry: () => void;
-}) {
-  const { t } = useTranslation();
-  const ref = useRef<HTMLDivElement>(null);
-  useFocusLossOnRemoval(ref, focusLost);
-
-  return (
-    <div ref={ref} className="reservations-load-error">
-      <p role="alert" className="form-error">
-        {t('reservations.loadError')}
-      </p>
-      <button type="button" onClick={onRetry}>
-        {t('reservations.retry')}
-      </button>
-    </div>
   );
 }

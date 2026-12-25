@@ -1,10 +1,12 @@
 import {
   myReservationsResponseSchema,
   sharedReservationsResponseSchema,
+  wishlistReservationsResponseSchema,
   type CreateReservationInput,
   type MyReservation,
   type MyReservationsResponse,
   type SharedReservationsResponse,
+  type WishlistReservationsResponse,
 } from '@family-wishlist/shared';
 import {
   useInfiniteQuery,
@@ -14,15 +16,19 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 
+import { useSelectedProfile } from '../profiles/selected-profile';
 import { ApiError, apiFetch, isNotFoundError } from './client';
+import { useProfileApi, type ProfileRequest } from './profile-api';
 import {
   reservationsQueryKey,
   sharedReservationsQueryKey,
   sharedWishlistsQueryKey,
+  wishlistReservationsQueryKey,
+  wishlistsQueryKey,
 } from './query-keys';
 
-// Брони вошедшего взрослого (specs/010-reservations/contracts/api.md, SH-3,
-// RS-1…RS-3; research.md, R-12, R-13). `X-Profile-Id` не отправляется: дарящий — всегда сам взрослый (FR-002).
+// Брони вошедшего взрослого (specs/010-reservations/contracts/api.md, SH-3, L-16, RS-1…RS-3;
+// research.md, R-12, R-13). `X-Profile-Id` — только у L-16: дарящий — всегда сам взрослый (FR-002).
 
 async function fetchSharedReservations(wishlistId: string): Promise<SharedReservationsResponse> {
   return sharedReservationsResponseSchema.parse(
@@ -36,6 +42,27 @@ export function useSharedReservations(wishlistId: string) {
   return useQuery({
     queryKey: sharedReservationsQueryKey(wishlistId),
     queryFn: () => fetchSharedReservations(wishlistId),
+    gcTime: 0,
+  });
+}
+
+async function fetchWishlistReservations(
+  request: ProfileRequest,
+  wishlistId: string,
+): Promise<WishlistReservationsResponse> {
+  return wishlistReservationsResponseSchema.parse(
+    await request<unknown>(`/api/wishlists/${encodeURIComponent(wishlistId)}/reservations`),
+  );
+}
+
+// L-16: брони вишлиста детского профиля. О своём вишлисте запроса нет (FR-012). `gcTime: 0` — после
+// снятия управления имена не показываются (FR-021).
+export function useWishlistReservations(wishlistId: string) {
+  const { profileId, request } = useProfileApi();
+  return useQuery({
+    queryKey: wishlistReservationsQueryKey(profileId, wishlistId),
+    queryFn: () => fetchWishlistReservations(request, wishlistId),
+    enabled: profileId !== undefined,
     gcTime: 0,
   });
 }
@@ -68,8 +95,15 @@ export function mergeMyReservations(
 // Только инвалидация: `setQueryData` в мутациях броней ЗАПРЕЩЁН — поздний ответ прежнего
 // пользователя записал бы его данные в кэш нового (R-13, «Остаток, мутации»). Мутация ждёт
 // перечитывания: до него она `pending`, и повторное нажатие второй запрос не отправляет.
-async function refreshReservations(queryClient: QueryClient): Promise<void> {
+//
+// На странице ребёнка устарел и его вишлист: состав L-6 и состояния L-16.
+async function refreshReservations(
+  queryClient: QueryClient,
+  profileId: string | undefined,
+): Promise<void> {
   await Promise.all([
+    profileId !== undefined &&
+      queryClient.invalidateQueries({ queryKey: wishlistsQueryKey(profileId) }),
     queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey }),
     queryClient.invalidateQueries({ queryKey: reservationsQueryKey }),
   ]);
@@ -78,16 +112,17 @@ async function refreshReservations(queryClient: QueryClient): Promise<void> {
 // RS-1. `409` — желание уже занято, `404` — недоступно: показанное состояние устарело.
 export function useReserveWish() {
   const queryClient = useQueryClient();
+  const { profileId } = useSelectedProfile();
   return useMutation({
     mutationFn: async ({ wishId }: CreateReservationInput): Promise<void> => {
       await apiFetch<undefined>('/api/reservations', { method: 'POST', body: { wishId } });
     },
-    onSuccess: () => refreshReservations(queryClient),
+    onSuccess: () => refreshReservations(queryClient, profileId),
     onError: async (error) => {
       const outdated =
         isNotFoundError(error) ||
         (error instanceof ApiError && error.code === 'WISH_ALREADY_RESERVED');
-      if (outdated) await refreshReservations(queryClient);
+      if (outdated) await refreshReservations(queryClient, profileId);
     },
   });
 }
@@ -99,6 +134,7 @@ export type CancelReservationResult = 'cancelled' | 'gone';
 // RS-3.
 export function useCancelReservation() {
   const queryClient = useQueryClient();
+  const { profileId } = useSelectedProfile();
   return useMutation({
     mutationFn: async (reservationId: string): Promise<CancelReservationResult> => {
       try {
@@ -111,6 +147,6 @@ export function useCancelReservation() {
         throw error;
       }
     },
-    onSuccess: () => refreshReservations(queryClient),
+    onSuccess: () => refreshReservations(queryClient, profileId),
   });
 }

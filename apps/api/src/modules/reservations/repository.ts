@@ -2,6 +2,7 @@ import {
   MY_RESERVATIONS_PAGE_SIZE,
   type CreateGuestReservationInput,
   type MyReservationsResponse,
+  type NamedReservation,
   type ReservationView,
   type SharedReservation,
 } from '@family-wishlist/shared';
@@ -10,7 +11,9 @@ import { alias } from 'drizzle-orm/pg-core';
 
 import type {
   CancelScope,
+  ChildReservationsScope,
   GuestWishlistScope,
+  NamedReservationsScope,
   RecipientScope,
   ReservationGuest,
   ReserverScope,
@@ -37,7 +40,7 @@ import { reservationView } from './view.js';
 
 type Executor = Db | Tx;
 
-// Состояния без имён: других вариантов SH-3 эта выборка не строит (FR-019).
+// Состояния без имён: других вариантов SH-3 выборка listTaken не строит (FR-019).
 type UnnamedReservation = Extract<SharedReservation, { state: 'mine' | 'taken' }>;
 
 // Занятые живые желания из состава вишлиста; удалённых и исключённых нет. Доступ к вишлисту и
@@ -110,31 +113,131 @@ async function listTaken(
 
 const child = alias(profile, 'child');
 
-// Строка `wish` внешнего запроса видна дарящему (R-7, D-40): входит в вишлист своего владельца,
-// который открыт актору или принадлежит ребёнку под его управлением. Своё желание исключено явно
-// (D-05, I-3, S-6). Удалённое желание отсекает вызывающий.
-function visibleToReserver(db: Executor, scope: ReserverScope) {
-  const shared = db
-    .select({ wishlistId: wishlistShare.wishlistId })
-    .from(wishlistShare)
-    .where(
-      and(
-        eq(wishlistShare.wishlistId, wishlist.id),
-        eq(wishlistShare.familyId, scope.familyId),
-        eq(wishlistShare.recipientProfileId, scope.profileId),
+// Вишлист внешнего запроса открыт профилю (L-12).
+function sharedWith(db: Executor, familyId: string, recipientProfileId: string) {
+  return exists(
+    db
+      .select({ wishlistId: wishlistShare.wishlistId })
+      .from(wishlistShare)
+      .where(
+        and(
+          eq(wishlistShare.wishlistId, wishlist.id),
+          eq(wishlistShare.familyId, familyId),
+          eq(wishlistShare.recipientProfileId, recipientProfileId),
+        ),
       ),
-    );
-  const managed = db
-    .select({ id: child.id })
-    .from(child)
-    .where(
-      and(
-        eq(child.id, wishlist.ownerProfileId),
-        eq(child.familyId, scope.familyId),
-        eq(child.managedByProfileId, scope.profileId),
-      ),
-    );
+  );
+}
 
+// Вишлист внешнего запроса принадлежит ребёнку под управлением профиля.
+function managedBy(db: Executor, familyId: string, managerProfileId: string) {
+  return exists(
+    db
+      .select({ id: child.id })
+      .from(child)
+      .where(
+        and(
+          eq(child.id, wishlist.ownerProfileId),
+          eq(child.familyId, familyId),
+          eq(child.managedByProfileId, managerProfileId),
+        ),
+      ),
+  );
+}
+
+// Занятые желания с именами дарящих (R-6): SH-3 для admin и L-16. `access` — условие области на
+// строку wishlist, `viewerProfileId` — чьи брони `mine`. Имя участника — текущее (FR-020). Вишлист
+// вне области — null (404), без броней — [].
+async function selectNamed(
+  db: Db,
+  familyId: string,
+  wishlistId: string,
+  viewerProfileId: string,
+  access: SQL | undefined,
+): Promise<NamedReservation[] | null> {
+  // and() с аргументами всегда даёт SQL; пустое условие открыло бы имена — отказ.
+  if (!access) throw new Error('reservations: пустое условие доступа');
+
+  const taken = takenWishes(db, familyId, wishlistId);
+
+  const rows = await db
+    .select({
+      reservationId: taken.reservationId,
+      wishId: taken.wishId,
+      reserverProfileId: taken.reserverProfileId,
+      memberName: profile.displayName,
+      guestName: reservation.guestName,
+    })
+    .from(wishlist)
+    .leftJoin(taken, eq(taken.ownerProfileId, wishlist.ownerProfileId))
+    .leftJoin(
+      reservation,
+      and(eq(reservation.id, taken.reservationId), eq(reservation.familyId, familyId)),
+    )
+    .leftJoin(profile, and(eq(profile.id, taken.reserverProfileId), eq(profile.familyId, familyId)))
+    .where(and(eq(wishlist.id, wishlistId), eq(wishlist.familyId, familyId), access));
+  if (rows.length === 0) return null;
+
+  return rows.flatMap((row): NamedReservation[] => {
+    const { reservationId, wishId, reserverProfileId } = row;
+    if (reservationId === null || wishId === null) return [];
+    if (reserverProfileId === viewerProfileId) return [{ wishId, state: 'mine', reservationId }];
+
+    const reserverName = reserverProfileId === null ? row.guestName : row.memberName;
+    // Исключают CHECK и FK таблицы reservation (data-model.md, I-1).
+    if (reserverName === null) throw new Error('reservations: бронь без имени дарящего');
+
+    // Бронь участника — без reservationId: отменить её может только он (FR-036).
+    return reserverProfileId === null
+      ? [{ wishId, state: 'takenByGuest', reserverName, reservationId }]
+      : [{ wishId, state: 'takenByMember', reserverName }];
+  });
+}
+
+// SH-3 с именами: вишлист открыт admin; свой вишлист исключён, как в listTaken (C13).
+function listNamed(
+  db: Db,
+  scope: NamedReservationsScope,
+  wishlistId: string,
+): Promise<NamedReservation[] | null> {
+  return selectNamed(
+    db,
+    scope.familyId,
+    wishlistId,
+    scope.profileId,
+    and(
+      ne(wishlist.ownerProfileId, scope.profileId),
+      sharedWith(db, scope.familyId, scope.profileId),
+    ),
+  );
+}
+
+// L-16: вишлист выбранного ребёнка. Управление проверяет и сам запрос: CH-4 мог пройти после
+// resolveSelectedProfile. `mine` — брони управляющего (FR-002).
+function listNamedOfChild(
+  db: Db,
+  scope: ChildReservationsScope,
+  wishlistId: string,
+): Promise<NamedReservation[] | null> {
+  return selectNamed(
+    db,
+    scope.familyId,
+    wishlistId,
+    scope.managerProfileId,
+    and(
+      eq(wishlist.ownerProfileId, scope.profileId),
+      managedBy(db, scope.familyId, scope.managerProfileId),
+    ),
+  );
+}
+
+// Строка `wish` внешнего запроса входит в вишлист своего владельца, для которого верно `access`.
+// Своё желание исключено явно (D-05, I-3, S-6). Удалённое желание отсекает вызывающий.
+function visibleWish(
+  db: Executor,
+  scope: ReserverScope | CancelScope,
+  access: SQL | undefined,
+): SQL | undefined {
   return and(
     eq(wish.familyId, scope.familyId),
     ne(wish.ownerProfileId, scope.profileId),
@@ -154,9 +257,22 @@ function visibleToReserver(db: Executor, scope: ReserverScope) {
             eq(wishlistItem.wishId, wish.id),
             eq(wishlistItem.familyId, scope.familyId),
             eq(wishlist.ownerProfileId, wish.ownerProfileId),
-            or(exists(shared), exists(managed)),
+            access,
           ),
         ),
+    ),
+  );
+}
+
+// Желание видно дарящему (R-7, D-40): вишлист открыт актору или принадлежит ребёнку под его
+// управлением.
+function visibleToReserver(db: Executor, scope: ReserverScope) {
+  return visibleWish(
+    db,
+    scope,
+    or(
+      sharedWith(db, scope.familyId, scope.profileId),
+      managedBy(db, scope.familyId, scope.profileId),
     ),
   );
 }
@@ -415,19 +531,46 @@ async function findForGuest(db: Db, guest: ReservationGuest): Promise<Reservatio
   return row ? reservationView(row) : null;
 }
 
-// RS-3 (R-4, FR-007, FR-036): своя бронь в любом состоянии желания (FR-043). Предел statement_timeout
-// не снимается: DELETE — и ожидание блокировки, и последний запрос транзакции. false — 404.
-async function cancel(db: Db, scope: CancelScope, reservationId: string): Promise<boolean> {
+// Чужая гостевая бронь, которую вправе снять актор (R-7, FR-035): желание живое и видимое —
+// в вишлисте ребёнка под его управлением, у admin также в открытом ему вишлисте. Бронь участника
+// условие не проходит (FR-036).
+function foreignGuestReservation(db: Executor, scope: CancelScope) {
+  const managed = managedBy(db, scope.familyId, scope.profileId);
+  const access = scope.guestInShared
+    ? or(sharedWith(db, scope.familyId, scope.profileId), managed)
+    : managed;
+
+  return and(
+    isNull(reservation.reserverProfileId),
+    exists(
+      db
+        .select({ id: wish.id })
+        .from(wish)
+        .where(
+          and(
+            eq(wish.id, reservation.wishId),
+            isNull(wish.deletedAt),
+            visibleWish(db, scope, access),
+          ),
+        ),
+    ),
+  );
+}
+
+// Удаление одной брони (R-4): один DELETE, желание не блокируется. Предел statement_timeout не
+// снимается: DELETE — и ожидание блокировки, и последний запрос транзакции. false — 404.
+async function deleteReservation(
+  db: Db,
+  familyId: string,
+  reservationId: string,
+  condition?: (tx: Tx) => SQL | undefined,
+): Promise<boolean> {
   return db.transaction(async (tx) => {
     await applyLockLimits(tx);
     const deleted = await tx
       .delete(reservation)
       .where(
-        and(
-          eq(reservation.id, reservationId),
-          eq(reservation.familyId, scope.familyId),
-          eq(reservation.reserverProfileId, scope.profileId),
-        ),
+        and(eq(reservation.id, reservationId), eq(reservation.familyId, familyId), condition?.(tx)),
       )
       .returning({ id: reservation.id });
 
@@ -435,8 +578,26 @@ async function cancel(db: Db, scope: CancelScope, reservationId: string): Promis
   });
 }
 
+// RS-3 (FR-007, FR-035, FR-036): своя бронь в любом состоянии желания (FR-043) или чужая гостевая.
+function cancel(db: Db, scope: CancelScope, reservationId: string): Promise<boolean> {
+  return deleteReservation(db, scope.familyId, reservationId, (tx) =>
+    or(eq(reservation.reserverProfileId, scope.profileId), foreignGuestReservation(tx, scope)),
+  );
+}
+
+// G-5 (FR-032, FR-037): бронь субъекта в любом состоянии желания и ссылки. Бронь стёрта после
+// resolveReservationGuest — false (404).
+function cancelForGuest(db: Db, guest: ReservationGuest): Promise<boolean> {
+  return deleteReservation(db, guest.familyId, guest.reservationId);
+}
+
 export interface ReservationRepository {
   listTaken(scope: RecipientScope, wishlistId: string): Promise<UnnamedReservation[] | null>;
+  listNamed(scope: NamedReservationsScope, wishlistId: string): Promise<NamedReservation[] | null>;
+  listNamedOfChild(
+    scope: ChildReservationsScope,
+    wishlistId: string,
+  ): Promise<NamedReservation[] | null>;
   reserve(scope: ReserverScope, wishId: string): Promise<ReserveResult>;
   cancel(scope: CancelScope, reservationId: string): Promise<boolean>;
   listOwn(scope: ReserverScope, after?: WishCursor): Promise<MyReservationsResponse>;
@@ -446,17 +607,21 @@ export interface ReservationRepository {
     input: CreateGuestReservationInput,
   ): Promise<ReserveResult>;
   findForGuest(guest: ReservationGuest): Promise<ReservationView | null>;
+  cancelForGuest(guest: ReservationGuest): Promise<boolean>;
 }
 
 // Соединение с БД связано заранее.
 export function createReservationRepository(db: Db): ReservationRepository {
   return {
     listTaken: (scope, wishlistId) => listTaken(db, scope, wishlistId),
+    listNamed: (scope, wishlistId) => listNamed(db, scope, wishlistId),
+    listNamedOfChild: (scope, wishlistId) => listNamedOfChild(db, scope, wishlistId),
     reserve: (scope, wishId) => reserve(db, scope, wishId),
     cancel: (scope, reservationId) => cancel(db, scope, reservationId),
     listOwn: (scope, after) => listOwn(db, scope, after),
     listTakenForGuest: (scope) => listTakenForGuest(db, scope),
     reserveAsGuest: (scope, input) => reserveAsGuest(db, scope, input),
     findForGuest: (guest) => findForGuest(db, guest),
+    cancelForGuest: (guest) => cancelForGuest(db, guest),
   };
 }

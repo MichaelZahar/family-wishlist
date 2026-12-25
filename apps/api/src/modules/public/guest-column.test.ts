@@ -108,6 +108,8 @@ const F6_US1_ROUTES = [
 ];
 // F6 RS-2 (specs/010-reservations/tasks.md T062; FR-050): обход ДОЛЖЕН его содержать.
 const F6_US4_ROUTE = 'GET /api/reservations';
+// F6 L-16 (specs/010-reservations/tasks.md T069; FR-050): обход ДОЛЖЕН его содержать.
+const F6_US5_ROUTE = 'GET /api/wishlists/:wishlistId/reservations';
 const HIDE_REMINDER_BODY = { today: '2027-02-14', occurrenceDate: '2027-02-28' };
 
 type Ids = {
@@ -405,26 +407,32 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
     }
   });
 
-  it('F6 T062 FR-050, FR-028: обход содержит RS-2; с Authorization: Bearer <токен ссылки> и <токен брони> без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
-    const { ids, token } = await setup();
-    const listed = covered();
-    expect(listed.map(routeKey)).toContain(F6_US4_ROUTE);
-    const route = listed.find((item) => routeKey(item) === F6_US4_ROUTE)!;
-    const [reserved] = await ctx.db.select().from(wishTable).where(eq(wishTable.id, ids.wishId));
-    const family = { id: reserved!.familyId, name: 'Семья' };
-    const wish = await createWish(ctx, { family, profileId: reserved!.ownerProfileId });
-    const [link] = await ctx.db.select().from(shareLink);
-    const guest = await createGuestReservation(ctx, {
-      wish,
-      link: link!,
-      guestName: 'Тётя Зоя',
-    });
-    const before = await dbSnapshot(ctx.db);
+  it.each([
+    ['F6 T062', 'RS-2', F6_US4_ROUTE],
+    ['F6 T069', 'L-16', F6_US5_ROUTE],
+  ])(
+    '%s FR-050, FR-028: обход содержит %s; с Authorization: Bearer <токен ссылки> и <токен брони> без cookie → 401 UNAUTHENTICATED, БД без изменений',
+    async (_task, _code, key) => {
+      const { ids, token } = await setup();
+      const listed = covered();
+      expect(listed.map(routeKey)).toContain(key);
+      const route = listed.find((item) => routeKey(item) === key)!;
+      const [reserved] = await ctx.db.select().from(wishTable).where(eq(wishTable.id, ids.wishId));
+      const family = { id: reserved!.familyId, name: 'Семья' };
+      const wish = await createWish(ctx, { family, profileId: reserved!.ownerProfileId });
+      const [link] = await ctx.db.select().from(shareLink);
+      const guest = await createGuestReservation(ctx, {
+        wish,
+        link: link!,
+        guestName: 'Тётя Зоя',
+      });
+      const before = await dbSnapshot(ctx.db);
 
-    for (const bearer of [token, guest.token]) {
-      const response = await ctx.app.inject(guestRequest(route, ids, bearer));
-      expectEnvelope(response, 401, 'UNAUTHENTICATED');
-    }
-    expect(await dbSnapshot(ctx.db)).toEqual(before);
-  });
+      for (const bearer of [token, guest.token]) {
+        const response = await ctx.app.inject(guestRequest(route, ids, bearer));
+        expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      }
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    },
+  );
 });

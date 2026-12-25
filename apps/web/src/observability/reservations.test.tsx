@@ -10,6 +10,7 @@ import { AppRoutes } from '../App';
 import i18n from '../i18n';
 import {
   availableView,
+  GUEST_CANCEL_ROUTE,
   GUEST_RESERVATION_ROUTE,
   GUEST_RESERVE_ROUTE,
   record,
@@ -20,10 +21,18 @@ import {
   storedRecords,
   viewResponse,
 } from '../test/guest-reservations';
-import { resetWindowLocation, setWindowLocation, text } from '../test/page';
-import { settle } from '../test/reminders';
-import { errorResponse, jsonResponse, type FetchHandlers } from '../test/render';
-import { noContentResponse } from '../test/reservations';
+import { findDialog, resetWindowLocation, setWindowLocation, text } from '../test/page';
+import { CHILDREN_ROUTE, childrenHandler } from '../test/profiles';
+import { REMINDERS_ROUTE, remindersHandler, settle } from '../test/reminders';
+import { errorResponse, jsonResponse, makeMe, type FetchHandlers } from '../test/render';
+import {
+  cancelRoute,
+  GUEST_RESERVATION_ID,
+  noContentResponse,
+  reservationsHandler,
+  sharedReservationsRoute,
+  takenByGuest,
+} from '../test/reservations';
 import { buildSentryOptions } from './sentry-options';
 
 // F6 T053 · AC-19, US3.10, SC-009, FR-031 (specs/010-reservations/research.md, R-14, S-3): настоящий
@@ -106,32 +115,35 @@ function label(key: string): string {
   return text('ru', `reservations.${key}`);
 }
 
-function renderPage(answers: FetchHandlers): void {
+// Вишлист с одним желанием: G-1 и SH-2 отвечают одинаково.
+function wishlistPage(): Response {
+  return jsonResponse(
+    200,
+    sharedWishlistPageSchema.parse({
+      wishlist: { title: 'Для дома', ownerDisplayName: 'Анна', event: null },
+      wishes: [
+        {
+          id: WISH_ID,
+          title: TITLE,
+          description: null,
+          url: null,
+          price: null,
+          currency: null,
+          imageUrl: null,
+          store: null,
+        },
+      ],
+      nextCursor: null,
+    }),
+  );
+}
+
+function renderPage(answers: FetchHandlers, route = `/s#${LINK_TOKEN}`): void {
   handlers = {
     'GET /api/me': () => errorResponse(401, 'UNAUTHENTICATED'),
-    'GET /api/public/wishlist': () =>
-      jsonResponse(
-        200,
-        sharedWishlistPageSchema.parse({
-          wishlist: { title: 'Для дома', ownerDisplayName: 'Анна', event: null },
-          wishes: [
-            {
-              id: WISH_ID,
-              title: TITLE,
-              description: null,
-              url: null,
-              price: null,
-              currency: null,
-              imageUrl: null,
-              store: null,
-            },
-          ],
-          nextCursor: null,
-        }),
-      ),
+    'GET /api/public/wishlist': wishlistPage,
     ...answers,
   };
-  const route = `/s#${LINK_TOKEN}`;
   setWindowLocation(route);
   render(
     <QueryClientProvider client={createQueryClient()}>
@@ -163,6 +175,19 @@ async function reserve(): Promise<void> {
   const submit = input.closest('form')?.querySelector('[type="submit"]');
   if (!submit) throw new Error('В форме нет кнопки отправки');
   fireEvent.click(submit);
+}
+
+// «Отменить» и подтверждение в диалоге.
+async function cancelReservation(container: HTMLElement): Promise<void> {
+  fireEvent.click(
+    await within(container).findByRole('button', {
+      name: label('cancelLabel').replace('{{title}}', TITLE),
+    }),
+  );
+  const dialog = await findDialog(label('confirm.title'));
+  // Название в тексте диалога — тоже цель клика.
+  fireEvent.click(within(dialog).getByText(TITLE));
+  fireEvent.click(within(dialog).getByRole('button', { name: label('confirm.submit') }));
 }
 
 function expectClean(event: SentEvent, tokens: string[]): void {
@@ -296,4 +321,99 @@ describe('F6 T053 Sentry web: действия гостя', () => {
     expect(categories(event)).toContain('ui.click');
     expectClean(event, [token]);
   });
+
+  // F6 T077 · отмена G-5 и отмена гостевой брони RS-3 (SC-009, FR-031, R-14, S-3).
+  const CANCEL_OUTCOMES: [string, () => Response][] = [
+    ['204', noContentResponse],
+    ['404', () => errorResponse(404, 'NOT_FOUND')],
+    ['429', () => errorResponse(429, 'RATE_LIMITED')],
+    ['500', () => errorResponse(500, 'INTERNAL_ERROR')],
+    [
+      'сбой сети',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ];
+
+  it.each(CANCEL_OUTCOMES)(
+    'F6 T077 SC-009, FR-031: «Отменить» на /s после брони, G-5 %s — в событии нет названия, имени и токенов',
+    async (_title, answer) => {
+      renderPage({ [GUEST_RESERVE_ROUTE]: noContentResponse, [GUEST_CANCEL_ROUTE]: answer });
+      await reserve();
+      await screen.findByLabelText(label('guest.linkLabel'));
+      const token = storedRecords()[WISH_ID]?.token ?? '';
+
+      await cancelReservation(wishRow());
+      await waitFor(() => {
+        expect(requests).toContain(GUEST_CANCEL_ROUTE);
+      });
+      await settle(50);
+
+      const event = await captureEvent();
+      expect(categories(event)).toEqual(expect.arrayContaining(['ui.click', 'ui.input', 'fetch']));
+      expect(fetchUrls(event)).toContain('/api/public/reservation');
+      expectClean(event, [token]);
+    },
+  );
+
+  it.each(CANCEL_OUTCOMES)(
+    'F6 T077 SC-009, FR-031: личная ссылка /s/reservation, «Отменить», G-5 %s — в событии нет названия и токена',
+    async (_title, answer) => {
+      const { token } = record();
+      renderPage(
+        {
+          [GUEST_RESERVATION_ROUTE]: () => viewResponse(availableView({ title: TITLE })),
+          [GUEST_CANCEL_ROUTE]: answer,
+        },
+        `/s/reservation#${token}`,
+      );
+      await screen.findByText(TITLE);
+
+      await cancelReservation(screen.getByRole('main'));
+      await waitFor(() => {
+        expect(requests).toContain(GUEST_CANCEL_ROUTE);
+      });
+      await settle(50);
+
+      const event = await captureEvent();
+      expect(categories(event)).toEqual(expect.arrayContaining(['ui.click', 'fetch']));
+      expectClean(event, [token]);
+    },
+  );
+
+  it.each<[string, () => Response]>([
+    ['204', noContentResponse],
+    ['500', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])(
+    'F6 T077 SC-009, R-14: admin отменяет гостевую бронь, RS-3 %s — в событии нет названия и имени гостя',
+    async (_title, answer) => {
+      const wishlistId = '00000000-0000-4000-8000-000000000f11';
+      const route = cancelRoute(GUEST_RESERVATION_ID);
+      renderPage(
+        {
+          'GET /api/me': () => jsonResponse(200, makeMe()),
+          [REMINDERS_ROUTE]: remindersHandler(),
+          [CHILDREN_ROUTE]: childrenHandler(),
+          [`GET /api/shared-wishlists/${wishlistId}`]: wishlistPage,
+          [sharedReservationsRoute(wishlistId)]: reservationsHandler(
+            takenByGuest(WISH_ID, GUEST_NAME),
+          ),
+          [route]: answer,
+        },
+        `/shared/${wishlistId}`,
+      );
+      fireEvent.click(await screen.findByText(GUEST_NAME));
+
+      await cancelReservation(wishRow());
+      await waitFor(() => {
+        expect(requests).toContain(route);
+      });
+      await settle(50);
+
+      const event = await captureEvent();
+      expect(categories(event)).toEqual(expect.arrayContaining(['ui.click', 'fetch']));
+      expectClean(event, []);
+    },
+  );
 });

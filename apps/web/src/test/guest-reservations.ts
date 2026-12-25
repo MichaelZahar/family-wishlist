@@ -8,7 +8,7 @@ import { expect } from 'vitest';
 import type { SentRequest } from './page';
 import { errorResponse, jsonResponse, type FetchHandler } from './render';
 
-// F6 · помощники тестов гостевой брони (specs/010-reservations/contracts/api.md, G-2…G-4;
+// F6 · помощники тестов гостевой брони (specs/010-reservations/contracts/api.md, G-2…G-5;
 // research.md, R-3, R-12). Пути, ключ хранилища и формат записи — литералы документов, не импорт из
 // продукта: расхождение роняет тест. Данные вымышленные (C14).
 
@@ -18,6 +18,7 @@ export const GUEST_RESERVE_PATH = '/api/public/reservations';
 export const GUEST_RESERVE_ROUTE = `POST ${GUEST_RESERVE_PATH}`;
 export const GUEST_RESERVATION_PATH = '/api/public/reservation';
 export const GUEST_RESERVATION_ROUTE = `GET ${GUEST_RESERVATION_PATH}`;
+export const GUEST_CANCEL_ROUTE = `DELETE ${GUEST_RESERVATION_PATH}`;
 
 export const TOKEN_FORMAT = /^[A-Za-z0-9_-]{43}$/;
 export const STORAGE_KEY = 'family-wishlist.guest-reservations';

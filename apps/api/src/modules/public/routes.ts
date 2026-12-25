@@ -21,7 +21,7 @@ import { resolveReservationGuest } from './reservation-guest.js';
 // просмотр»; research.md R-3…R-5, R-12…R-15; ADR-009. Порядок G-1 (R-3, C19): схема query (400) →
 // лимит (429, preHandler) → субъект «гость» из `Authorization` (иначе 404) → assertCan →
 // поиск в области guestWishlist (иначе 404).
-// Брони гостя G-2…G-4: specs/010-reservations/contracts/api.md, «Порядок отказов»; research.md R-3…R-9,
+// Брони гостя G-2…G-5: specs/010-reservations/contracts/api.md, «Порядок отказов»; research.md R-3…R-9,
 // R-11; ADR-011. Порядок тот же; у G-3 после assertCan — лимит 10 в час на ссылку и адрес (429).
 //
 // Каждый роут `/api/public/*`:
@@ -147,6 +147,23 @@ export const publicRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
       if (!view) throw new AppError('NOT_FOUND');
 
       return view;
+    },
+  );
+
+  // G-5. Отмена брони её токеном: от ссылки вишлиста и состояния желания не зависит (FR-032). Брони
+  // нет — тот же 404, что у G-4 (FR-034).
+  app.delete(
+    '/api/public/reservation',
+    { config: { session: 'skip' }, preHandler: [guestLimit] },
+    async (request, reply) => {
+      const guest = await resolveReservationGuest(db, request.headers.authorization);
+      if (!guest) throw new AppError('NOT_FOUND');
+
+      assertCan(guest, 'reservation.cancel');
+
+      if (!(await reservations.cancelForGuest(guest))) throw new AppError('NOT_FOUND');
+
+      return reply.code(204).send();
     },
   );
 

@@ -34,6 +34,9 @@ export const eventQueryKey = (profileId: string | undefined, eventId: string) =>
 // Доступ к вишлисту (F5, R-17): вложен в ключ вишлиста.
 export const wishlistAccessQueryKey = (profileId: string | undefined, wishlistId: string) =>
   [...wishlistQueryKey(profileId, wishlistId), 'access'] as const;
+// Состояния броней вишлиста детского профиля, L-16 (F6, specs/010-reservations/research.md, R-12).
+export const wishlistReservationsQueryKey = (profileId: string | undefined, wishlistId: string) =>
+  [...wishlistQueryKey(profileId, wishlistId), 'reservations'] as const;
 
 // Открытые вишлисты (F5, R-17): `['shared']` — список «Открытые мне»; `['shared', wishlistId]` —
 // открытый вишлист. Без профиля: страницы без выбранного профиля — свои (FR-010).
@@ -56,5 +59,7 @@ export const guestReservationsQueryKey = ['guest-reservations'] as const;
 export const reservedWishesQueryKey = [...guestReservationsQueryKey, 'reserved'] as const;
 export const guestReservationQueryKey = (wishId: string) =>
   [...guestReservationsQueryKey, 'own', wishId] as const;
+// Бронь личной ссылки `/s/reservation`.
+export const guestReservationLinkQueryKey = [...guestReservationsQueryKey, 'link'] as const;
 // Детские профили семьи (F8 CH-1, specs/007-child-profiles/research.md, R-11).
 export const childProfilesQueryKey = ['family', 'children'] as const;

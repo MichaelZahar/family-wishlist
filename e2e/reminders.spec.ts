@@ -29,6 +29,7 @@ import {
   familyProfileIdViaApi,
   listItems,
   localDate,
+  revokeShareViaApi,
   shareWishlistViaApi,
   type CreatedEvent,
   type CreatedWishlist,
@@ -178,15 +179,6 @@ function ownerData(page: Page) {
       await deleteEventsViaApi(page, eventIds);
     },
   };
-}
-
-// L-13: отзыв доступа получателя.
-async function revokeShareViaApi(page: Page, wishlistId: string, profileId: string) {
-  const status = await page.evaluate(
-    async (path) => (await fetch(path, { method: 'DELETE', credentials: 'include' })).status,
-    `/api/wishlists/${encodeURIComponent(wishlistId)}/shares/${encodeURIComponent(profileId)}`,
-  );
-  expect(status, 'ответ L-13 `DELETE /api/wishlists/:wishlistId/shares/:profileId`').toBe(204);
 }
 
 // Названия предельной длины: одно слово и слова через пробел.

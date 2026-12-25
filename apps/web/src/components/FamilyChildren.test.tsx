@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import i18n from '../i18n';
 import { fieldErrorKey } from '../i18n/error-message';
 import {
+  allRequests,
   expectBidiIsolated,
   expectNoBody,
   fieldErrorText,
@@ -34,6 +35,7 @@ import {
   renderWithProviders,
   type FetchHandler,
 } from '../test/render';
+import { settle } from '../test/reminders';
 import { FamilyChildren } from './FamilyChildren';
 
 // F8 T024 · блок «Детские профили» на странице семьи, US1: CH-1 `GET /api/family/children`, CH-2
@@ -976,6 +978,68 @@ describe('FamilyChildren: изменение имени и удаление (F8 
         expect(childrenCalls(fetchMock)).toBeGreaterThan(before);
       });
       expect(requestsTo(fetchMock, 'DELETE', childPath(VASYA.id))).toHaveLength(1);
+    });
+
+    // F6 T084 · specs/010-reservations/spec.md US7.3, FR-047, AC-13. Реализация — F8: падение
+    // подтверждает T086.
+    it.each(['ru', 'en'] as const)(
+      'F6 T084 US7.3, FR-047, AC-13: диалог — только имя и прежний текст; запросов кроме E-2, E-4, CH-1 и CH-5 нет; итог — как у семьи без этого ребёнка (%s)',
+      async (language) => {
+        await i18n.changeLanguage(language);
+        const requestKeys = (fetchMock: Parameters<typeof allRequests>[0]) => [
+          ...new Set(allRequests(fetchMock).map(({ method, url }) => `${method} ${url.pathname}`)),
+        ];
+        const allowed = ['GET /api/me', `GET ${MEMBERS_PATH}`, `GET ${CHILDREN_PATH}`];
+        const reference = renderEdit({ children: [ANYA] });
+        await findRows(1, language);
+        await settle();
+        const expected = document.body.textContent;
+        reference.unmount();
+
+        const { fetchMock } = renderEdit();
+        const [vasya] = await findRows(2, language);
+        const action = await within(vasya as HTMLElement).findByRole('button', {
+          name: text(language, 'family.children.delete.action'),
+        });
+        fireEvent.click(action);
+        const title = withName('family.children.delete.confirmTitle', 'Вася', language);
+        const dialog = await findDialog(title);
+        await settle();
+
+        expect(dialog.textContent).toBe(
+          [
+            title,
+            text(language, 'family.children.delete.confirmText'),
+            text(language, 'family.children.delete.cancel'),
+            text(language, 'family.children.delete.confirm'),
+          ].join(''),
+        );
+        expect(requestKeys(fetchMock).sort()).toEqual([...allowed].sort());
+
+        fireEvent.click(
+          within(dialog).getByRole('button', {
+            name: text(language, 'family.children.delete.confirm'),
+          }),
+        );
+        await findRows(1, language);
+        await settle();
+
+        expect(queryDialog()).toBeNull();
+        expect(document.body.textContent).toBe(expected);
+        expect(requestKeys(fetchMock).sort()).toEqual(
+          [...allowed, `DELETE ${childPath(VASYA.id)}`].sort(),
+        );
+      },
+    );
+
+    // Литералы: ключ нельзя дополнить сообщением о бронях незаметно.
+    it('F6 T084 FR-047: family.children.delete.confirmText в ru и en — прежний', () => {
+      expect(text('ru', 'family.children.delete.confirmText')).toBe(
+        'Будут удалены желания, вишлисты и события детского профиля, ссылки на его вишлисты перестанут работать. Восстановить их нельзя.',
+      );
+      expect(text('en', 'family.children.delete.confirmText')).toBe(
+        'The child profile’s wishes, wishlists and events will be deleted, and links to its wishlists will stop working. They cannot be restored.',
+      );
     });
   });
 });

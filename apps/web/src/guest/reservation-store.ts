@@ -97,9 +97,16 @@ export function confirmGuestReservation(wishId: string, token: string): void {
   writeRecord(wishId, { ...record, confirmed: true });
 }
 
-// G-3 — `409`, G-5 — `204` и `404`.
+// G-3 — `409`.
 export function forgetGuestReservation(wishId: string, token: string): void {
   if (readGuestReservation(wishId)?.token === token) writeRecord(wishId, null);
+}
+
+// G-5 — `204` и `404`. Личная ссылка желания не знает: запись ищется по токену.
+export function forgetGuestReservationByToken(token: string): void {
+  for (const { wishId, token: stored } of listGuestReservations()) {
+    if (stored === token) writeRecord(wishId, null);
+  }
 }
 
 // G-4 — `404`.

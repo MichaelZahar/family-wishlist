@@ -1,10 +1,13 @@
-import { useId, useMemo, useState } from 'react';
+import type { ReservationView } from '@family-wishlist/shared';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isNotFoundError } from '../api/client';
 import { useGuestReservations } from '../api/public';
 import { listGuestReservations } from '../guest/reservation-store';
 import { errorMessageKey } from '../i18n/error-message';
+import { CancelGuestReservation } from './CancelGuestReservation';
+import { useFocusLossOnRemoval } from './focus-loss';
 import { PersonalReservationLink } from './PersonalReservationLink';
 import { ReservationItem } from './ReservationItem';
 
@@ -12,19 +15,32 @@ interface BrowserReservationsProps {
   // Меняется, когда страница изменила записи браузера: раскрытый список читает их заново.
   recordsVersion: number;
   locale: string | undefined;
+  onCancelled: (wishId: string, token: string) => void;
+  onAnnounce: (message: string) => void;
 }
 
 // «Мои брони в этом браузере» на `/s` (specs/010-reservations/research.md, R-12, S-2; FR-030).
 // Записи читаются, и G-4 отправляется только после раскрытия: до него блок одинаков при записях и
-// без них.
-export function BrowserReservations({ recordsVersion, locale }: BrowserReservationsProps) {
+// без них. «Отменить» работает и без активной ссылки вишлиста (FR-032).
+export function BrowserReservations(props: BrowserReservationsProps) {
   const { t } = useTranslation();
   const warningId = useId();
   const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const focusLost = useRef(false);
+
+  // Бронь с фокусом исчезла — фокус на кнопку раскрытия. Без зависимостей: она исчезает только при
+  // рендере блока.
+  useLayoutEffect(() => {
+    if (!focusLost.current) return;
+    focusLost.current = false;
+    toggleRef.current?.focus();
+  });
 
   return (
     <section className="guest-reservations">
       <button
+        ref={toggleRef}
         type="button"
         aria-expanded={open}
         aria-describedby={warningId}
@@ -37,14 +53,19 @@ export function BrowserReservations({ recordsVersion, locale }: BrowserReservati
       <p id={warningId} className="item-line">
         {t('reservations.guest.ownerWarning')}
       </p>
-      {open && <BrowserReservationList recordsVersion={recordsVersion} locale={locale} />}
+      {open && <BrowserReservationList {...props} focusLost={focusLost} />}
     </section>
   );
 }
 
-function BrowserReservationList({ recordsVersion, locale }: BrowserReservationsProps) {
+function BrowserReservationList({
+  recordsVersion,
+  locale,
+  focusLost,
+  onCancelled,
+  onAnnounce,
+}: BrowserReservationsProps & { focusLost: RefObject<boolean> }) {
   const { t } = useTranslation();
-  const listId = useId();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `recordsVersion` — сигнал перечитать.
   const records = useMemo(() => listGuestReservations(), [recordsVersion]);
   const results = useGuestReservations(records);
@@ -70,21 +91,64 @@ function BrowserReservationList({ recordsVersion, locale }: BrowserReservationsP
       )}
       {items.length > 0 && (
         <ul className="item-list">
-          {items.map(({ wishId, token, reservation }) => {
-            const titleId = `${listId}-${wishId}`;
-            return (
-              <li key={wishId} className="item-row">
-                <ReservationItem
-                  reservation={reservation}
-                  locale={locale}
-                  titleId={titleId}
-                  actions={<PersonalReservationLink key={token} token={token} titleId={titleId} />}
-                />
-              </li>
-            );
-          })}
+          {items.map(({ wishId, token, reservation }) => (
+            <BrowserReservationRow
+              key={token}
+              token={token}
+              reservation={reservation}
+              locale={locale}
+              focusLost={focusLost}
+              onCancelled={() => {
+                onCancelled(wishId, token);
+              }}
+              onAnnounce={onAnnounce}
+            />
+          ))}
         </ul>
       )}
     </>
+  );
+}
+
+interface BrowserReservationRowProps {
+  token: string;
+  reservation: ReservationView;
+  locale: string | undefined;
+  focusLost: RefObject<boolean>;
+  onCancelled: () => void;
+  onAnnounce: (message: string) => void;
+}
+
+function BrowserReservationRow({
+  token,
+  reservation,
+  locale,
+  focusLost,
+  onCancelled,
+  onAnnounce,
+}: BrowserReservationRowProps) {
+  const titleId = useId();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useFocusLossOnRemoval(rowRef, focusLost);
+
+  return (
+    <li ref={rowRef} className="item-row">
+      <ReservationItem
+        reservation={reservation}
+        locale={locale}
+        titleId={titleId}
+        actions={
+          <>
+            <PersonalReservationLink token={token} titleId={titleId} />
+            <CancelGuestReservation
+              token={token}
+              title={reservation.title}
+              onCancelled={onCancelled}
+              onAnnounce={onAnnounce}
+            />
+          </>
+        }
+      />
+    </li>
   );
 }

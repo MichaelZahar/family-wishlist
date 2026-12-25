@@ -113,6 +113,11 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
     route: 'DELETE /api/reservations/:reservationId',
     test: 'modules/reservations/cancel.test.ts',
   },
+  // F6 L-16 · specs/010-reservations/tasks.md T068, T071.
+  {
+    route: 'GET /api/wishlists/:wishlistId/reservations',
+    test: 'modules/reservations/child.test.ts',
+  },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

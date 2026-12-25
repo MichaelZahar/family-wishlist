@@ -2,22 +2,32 @@ import {
   createReservationInputSchema,
   myReservationsQuerySchema,
   myReservationsResponseSchema,
+  SELECTED_PROFILE_HEADER,
   sharedReservationsResponseSchema,
+  wishlistReservationsResponseSchema,
 } from '@family-wishlist/shared';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import { requireActor } from '../../auth/session.js';
-import { assertCan, cancellableBy, recipientOf, reserverOf } from '../../authz/policy.js';
+import {
+  assertCan,
+  cancellableBy,
+  childReservations,
+  namedReservationsOf,
+  recipientOf,
+  reserverOf,
+} from '../../authz/policy.js';
+import { resolveSelectedProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { decodeCursor } from '../wishes/cursor.js';
 import { createReservationRepository } from './repository.js';
 
-// Брони: specs/010-reservations/contracts/api.md, SH-3, RS-1…RS-3. Порядок (C19): Origin (плагин) →
+// Брони: specs/010-reservations/contracts/api.md, SH-3, L-16, RS-1…RS-3. Порядок (C19): Origin (плагин) →
 // схема тела или query → requireActor → assertCan → область authz → формат параметра пути (isUuid, иначе 404) →
-// репозиторий. X-Profile-Id не читается: дарящий — вошедший взрослый (FR-002, ✅ Q-68).
+// репозиторий. X-Profile-Id читает только L-16: дарящий — вошедший взрослый (FR-002, ✅ Q-68).
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
 const reservationParamsSchema = z.object({ reservationId: z.string() });
 
@@ -40,8 +50,9 @@ const myReservationsCursorSchema = myReservationsQuerySchema.superRefine(({ curs
 export const reservationRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
   const reservations = createReservationRepository(db);
 
-  // SH-3. Только занятые желания, без страниц (R-5). Чужая бронь — taken без имени (FR-019); имена
-  // для admin добавляет T071. Нет доступа, свой, несуществующий вишлист — один 404 (FR-010).
+  // SH-3. Только занятые желания, без страниц (R-5). Имена дарящих — только в области
+  // namedReservationsOf (admin, FR-017); иначе чужая бронь — taken без имени (FR-019). Нет доступа,
+  // свой, несуществующий вишлист — один 404 (FR-010).
   app.get(
     '/api/shared-wishlists/:wishlistId/reservations',
     {
@@ -54,11 +65,41 @@ export const reservationRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { d
       const actor = requireActor(request);
       assertCan(actor, 'reservation.view');
 
-      const scope = recipientOf(actor);
+      const named = namedReservationsOf(actor);
       const { wishlistId } = request.params;
       if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      const taken = await reservations.listTaken(scope, wishlistId);
+      const taken = named
+        ? await reservations.listNamed(named, wishlistId)
+        : await reservations.listTaken(recipientOf(actor), wishlistId);
+      if (!taken) throw new AppError('NOT_FOUND');
+
+      return { reservations: taken };
+    },
+  );
+
+  // L-16. Занятые желания вишлиста выбранного ребёнка с именами (FR-018). Свой профиль — 404 до
+  // поиска вишлиста: владелец броней не видит (C13, FR-012).
+  app.get(
+    '/api/wishlists/:wishlistId/reservations',
+    {
+      schema: {
+        params: wishlistParamsSchema,
+        response: { 200: wishlistReservationsResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'reservation.view');
+
+      const scope = childReservations(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
+      if (!scope) throw new AppError('NOT_FOUND');
+      const { wishlistId } = request.params;
+      if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
+
+      const taken = await reservations.listNamedOfChild(scope, wishlistId);
       if (!taken) throw new AppError('NOT_FOUND');
 
       return { reservations: taken };
@@ -103,7 +144,8 @@ export const reservationRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { d
     },
   );
 
-  // RS-3. Любой отказ — один 404 (FR-036).
+  // RS-3. Своя бронь или чужая гостевая в области cancellableBy (FR-007, FR-035). Любой отказ — один
+  // 404 (FR-036).
   app.delete(
     '/api/reservations/:reservationId',
     { schema: { params: reservationParamsSchema } },

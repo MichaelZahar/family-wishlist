@@ -1,8 +1,27 @@
-import type { Locator, Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
-import { expect, expectRowButtonFits, t, test, uniqueSuffix } from './support/app.ts';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
+
+import {
+  describeSecretLink,
+  expect,
+  expectRowButtonFits,
+  LOCALE,
+  openSecretLink,
+  readSecretLink,
+  t,
+  test,
+  uniqueSuffix,
+  type SecretLink,
+} from './support/app.ts';
 import { LINK_PAGE_IMAGE_ORIGIN, routeLinkImages } from './support/link-pages.ts';
-import { cancelLabel, cancelOwnReservationsViaApi, reserveLabel } from './support/reservations.ts';
+import {
+  cancelLabel,
+  cancelMyReservationsViaApi,
+  cancelOwnReservationsViaApi,
+  recordGuestRequests,
+  reserveLabel,
+} from './support/reservations.ts';
 import {
   readSharedFamily,
   SHARED_ACCESS_OWNER_STATE,
@@ -13,6 +32,7 @@ import {
   createWishesViaApi,
   createWishViaApi,
   deleteWishesViaApi,
+  updateWishViaApi,
   type WishRequest,
 } from './support/wishes.ts';
 import {
@@ -21,13 +41,16 @@ import {
   deleteWishlistsViaApi,
   familyProfileIdViaApi,
   listItems,
+  revokeShareViaApi,
   shareWishlistViaApi,
 } from './support/wishlists.ts';
 
 // F6 · Бронирование (specs/010-reservations). Роли общей семьи (research.md, R-16): владелец —
 // `accessOwner`, получатели — `parseMember1` и `parseMember2`; вишлисты — без события, чтобы не
 // менять счётчик `reminders.spec.ts`. Проект `reservations` идёт после `access` и `children`.
-// Каждый сценарий отменяет свои брони и удаляет вишлисты и желания. Выход из общих сессий ЗАПРЕЩЁН.
+// Каждый сценарий отменяет брони участников и удаляет вишлисты и желания. Гостевая бронь US3
+// остаётся у удалённого желания: её отмена (G-5) вышла бы за бюджет R-16, а в списках участников её
+// нет. Выход из общих сессий ЗАПРЕЩЁН.
 //
 // Подпись «Вы забронировали» есть и в строке, и в `role="status"` страницы: состояние ищется
 // внутри строки.
@@ -63,6 +86,28 @@ async function expectTaken(row: Locator) {
   await expect(stateText(row, 'reservations.taken')).toBeVisible();
   await expect(row.getByRole('button')).toHaveCount(0);
   await expect(stateText(row, 'reservations.mine')).toHaveCount(0);
+}
+
+// Ключи броней во всех ответах контракта F6 («Типы»): `reservation…`, `reserver…`, `reserved…`,
+// `guestName`, `state`, а также возможные имена того же (`giver`, `taken`).
+const RESERVATION_KEY = /reserv|guest|giver|taken|^state$/i;
+
+function keysOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(keysOf);
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.entries(value).flatMap(([key, nested]) => [key, ...keysOf(nested)]);
+}
+
+function ownerText(displayName: string): string {
+  return t('shared.owner').replace('{{name}}', displayName);
+}
+
+// Имя из E-2: `access.spec.ts` US6 меняет имя `accessOwner` (R-16).
+async function ownDisplayName(page: Page): Promise<string> {
+  return page.evaluate(async () => {
+    const response = await fetch('/api/me', { credentials: 'include' });
+    return ((await response.json()) as { profile: { displayName: string } }).profile.displayName;
+  });
 }
 
 test.describe('US1: бронь получателя и «занято»', () => {
@@ -219,16 +264,6 @@ test.describe('US2: владелец о брони не узнаёт', () => {
   // с картинками, одно бронирует `parseMember1` через UI.
   // Расход лимитов: 0 × E-1, 0 × E-10, 0 × B-1, 0 × G-1…G-5, 0 × L-14, 0 × W-6, 0 × RM-2.
   test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
-
-  // Ключи броней во всех ответах контракта F6 («Типы»): `reservation…`, `reserver…`, `reserved…`,
-  // `guestName`, `state`, а также возможные имена того же (`giver`, `taken`).
-  const RESERVATION_KEY = /reserv|guest|giver|taken|^state$/i;
-
-  function keysOf(value: unknown): string[] {
-    if (Array.isArray(value)) return value.flatMap(keysOf);
-    if (typeof value !== 'object' || value === null) return [];
-    return Object.entries(value).flatMap(([key, nested]) => [key, ...keysOf(nested)]);
-  }
 
   // Ответы `/api/*` страницы владельца: путь и тело.
   function recordApi(page: Page) {
@@ -396,6 +431,403 @@ test.describe('US2: владелец о брони не узнаёт', () => {
       });
     } finally {
       if (wishlistId) await cancelOwnReservationsViaApi(recipientPage, wishlistId);
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
+  });
+});
+
+test.describe('US3: гостевая бронь', () => {
+  // T060 · User Story 3 (US3.1–US3.3, US3.12; SC-001, SC-005; FR-016, FR-023, FR-029, FR-030; AC-9,
+  // AC-10; S-2). Вишлист открыт только по ссылке; гость — контексты без сессии.
+  // Расход лимитов: 1 × L-14 у `accessOwner`; 9 × G- (R-16): гость — G-1, G-3; второй контекст —
+  // G-1, G-2; перезагрузка гостя — G-1, G-4; владелец в браузере гостя — G-1, G-2, G-4.
+  // 0 × E-1, 0 × E-10, 0 × B-1, 0 × W-6, 0 × RM-2.
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  // Строки желаний `/s`: у блока «Мои брони в этом браузере» — свои строки списка.
+  function guestRow(page: Page, title: string): Locator {
+    return page.locator('li.shared-wish-row').filter({ hasText: title });
+  }
+
+  function showTakenButton(page: Page): Locator {
+    return page.getByRole('button', { name: t('reservations.guest.showTaken'), exact: true });
+  }
+
+  async function openGuestWishlist(page: Page, link: SecretLink, title: string) {
+    await openSecretLink(page, link);
+    await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+  }
+
+  async function expectMineOnGuestPage(page: Page, title: string) {
+    const row = guestRow(page, title);
+    await expect(stateText(row, 'reservations.mine')).toBeVisible();
+    await expect(
+      row.getByRole('button', { name: t('reservations.guest.showLink'), exact: true }),
+    ).toBeVisible();
+    await expect(row.getByRole('button')).toHaveCount(1);
+    await expect(stateText(row, 'reservations.taken')).toHaveCount(0);
+  }
+
+  // Вход в браузере гостя: cookie сессии из файла добавлены в контекст, `localStorage` остаётся.
+  async function signInAsAccessOwner(context: BrowserContext) {
+    const state = JSON.parse(readFileSync(SHARED_ACCESS_OWNER_STATE, 'utf8')) as {
+      cookies: Parameters<BrowserContext['addCookies']>[0];
+    };
+    await context.addCookies(state.cookies);
+  }
+
+  test('US3.1–US3.3, US3.12, AC-9, AC-10, FR-016, FR-023, FR-029, FR-030, SC-001, SC-005: гость бронирует за 3 действия; в другом браузере занятость — только после «Показать занятые», без имени; вошедший владелец в браузере гостя до действия брони не видит', async ({
+    page,
+    openContext,
+    baseURL,
+  }) => {
+    const run = uniqueSuffix();
+    const wishTitle = `Телескоп ${run}`;
+    const otherTitle = `Термос ${run}`;
+    const wishlistTitle = `Для гостей с бронью ${run}`;
+    const guestName = `Гость-образец ${run}`;
+    const imagePath = `/reservations/guest-${run}.png`;
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    let link: SecretLink = { url: '' };
+    let personalLink: SecretLink = { url: '' };
+    let untouchedView = '';
+
+    await routeLinkImages(page.context());
+    const guestContext = await openContext();
+    const guestImages = await routeLinkImages(guestContext);
+    const guestRequests = recordGuestRequests(guestContext);
+    const guestPage = await guestContext.newPage();
+    const otherContext = await openContext();
+    await routeLinkImages(otherContext);
+    const otherRequests = recordGuestRequests(otherContext);
+    await page.goto('/');
+
+    try {
+      await test.step('подготовка: вишлист с двумя желаниями, ссылка для гостей (1 × L-14)', async () => {
+        const wishes = await createWishesViaApi(page, [
+          { title: otherTitle },
+          {
+            title: wishTitle,
+            url: `https://shop.example.test/telescope?run=${run}`,
+            imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}${imagePath}`,
+            parseStatus: 'success',
+          },
+        ]);
+        wishIds.push(...wishes.map((wish) => wish.id));
+        const wishlist = await createWishlistViaApi(page, wishlistTitle);
+        wishlistIds.push(wishlist.id);
+        await addWishesViaApi(page, wishlist.id, wishIds);
+        await page.goto(`/wishlists/${wishlist.id}`);
+        await page
+          .getByRole('button', { name: t('wishlists.access.link.issue'), exact: true })
+          .click();
+        link = await readSecretLink(page, t('wishlists.access.link.panelLink'));
+      });
+
+      await test.step('US3.3, AC-10, FR-030, SC-001: гость бронирует за 3 действия и получает личную ссылку; картинка заново не запрошена (FR-016)', async () => {
+        await openGuestWishlist(guestPage, link, wishlistTitle);
+        await expect.poll(() => guestImages.count(imagePath)).toBe(1);
+        const row = guestRow(guestPage, wishTitle);
+        await expectFree(row, wishTitle);
+        await expectFree(guestRow(guestPage, otherTitle), otherTitle);
+        untouchedView = await guestPage.getByRole('main').innerText();
+
+        // Три действия: открыть форму, ввести имя, отправить.
+        const reserve = row.getByRole('button', { name: reserveLabel(wishTitle), exact: true });
+        await reserve.click();
+        await row.getByLabel(t('reservations.guest.name'), { exact: true }).fill(guestName);
+        await reserve.click();
+
+        await expect(stateText(row, 'reservations.mine')).toBeVisible();
+        await expect(
+          guestPage.getByRole('status').filter({ hasText: t('reservations.mine') }),
+        ).toHaveCount(1);
+        personalLink = await readSecretLink(guestPage, t('reservations.guest.linkLabel'));
+        await expect(
+          row.getByLabel(t('reservations.guest.linkLabel'), { exact: true }),
+        ).toBeFocused();
+        expect(describeSecretLink(personalLink, baseURL)).toEqual({
+          sameOrigin: true,
+          pathname: '/s/reservation',
+          hasQuery: false,
+          hasTokenInFragment: true,
+        });
+        await expectFree(guestRow(guestPage, otherTitle), otherTitle);
+        await guestPage.waitForLoadState('networkidle');
+        expect(guestImages.count(imagePath), 'после G-3 нового запроса картинки нет').toBe(1);
+        expect(guestRequests.splice(0)).toEqual(['G-1', 'G-3']);
+      });
+
+      await test.step('US3.1, AC-9, SC-005: другой браузер до действия — страница как без броней, в ответе G-1 полей брони нет, G-2 нет', async () => {
+        const otherPage = await otherContext.newPage();
+        const answer = otherPage.waitForResponse(
+          (response) => new URL(response.url()).pathname === '/api/public/wishlist',
+        );
+        await openGuestWishlist(otherPage, link, wishlistTitle);
+        expect(
+          keysOf(await (await answer).json()).filter((key) => RESERVATION_KEY.test(key)),
+          'поля брони в ответе G-1',
+        ).toEqual([]);
+        await otherPage.waitForLoadState('networkidle');
+        expect(await otherPage.getByRole('main').innerText()).toBe(untouchedView);
+        expect(otherRequests).toEqual(['G-1']);
+
+        await test.step('US3.2, AC-9, FR-023: одно нажатие рядом с предупреждением — «Занято» без имени', async () => {
+          await expect(showTakenButton(otherPage)).toHaveAccessibleDescription(
+            t('reservations.guest.ownerWarning'),
+          );
+          const reserved = otherPage.waitForResponse(
+            (response) => new URL(response.url()).pathname === '/api/public/wishlist/reserved',
+          );
+          await showTakenButton(otherPage).click();
+          // Имени нет и в ответе G-2, не только на экране.
+          expect(await (await reserved).json()).toEqual({ wishIds: [wishIds[1]] });
+          await expectTaken(guestRow(otherPage, wishTitle));
+          await expectFree(guestRow(otherPage, otherTitle), otherTitle);
+          await expect(otherPage.getByRole('main')).not.toContainText(guestName);
+          await otherPage.waitForLoadState('networkidle');
+          expect(otherRequests.splice(0)).toEqual(['G-1', 'G-2']);
+        });
+      });
+
+      await test.step('FR-029, FR-030: перезагрузка у гостя — «Вы забронировали» без действия, личная ссылка — та же', async () => {
+        await guestPage.reload();
+        await expectMineOnGuestPage(guestPage, wishTitle);
+        await expectFree(guestRow(guestPage, otherTitle), otherTitle);
+        const row = guestRow(guestPage, wishTitle);
+        await expectRowButtonFits(
+          row,
+          stateText(row, 'reservations.mine'),
+          t('reservations.guest.showLink'),
+        );
+        await row
+          .getByRole('button', { name: t('reservations.guest.showLink'), exact: true })
+          .click();
+        const shown = await readSecretLink(guestPage, t('reservations.guest.linkLabel'));
+        expect(shown.url === personalLink.url, 'личная ссылка не изменилась').toBe(true);
+        await guestPage.waitForLoadState('networkidle');
+        expect(guestRequests.splice(0)).toEqual(['G-1', 'G-4']);
+      });
+
+      await test.step('US3.12, S-2, FR-029, SC-005: владелец вошёл в браузере гостя — до действия страница как без броней, G-4 нет', async () => {
+        // Вкладка гостя закрыта: по фокусу она перечитала бы пользователя и расходовала G-.
+        await guestPage.close();
+        await signInAsAccessOwner(guestContext);
+        const ownerPage = await guestContext.newPage();
+        await openGuestWishlist(ownerPage, link, wishlistTitle);
+        // Подсказка есть только после ответа E-2: пользователь установлен.
+        await expect(
+          ownerPage.getByRole('link', { name: t('guest.openInApp'), exact: true }),
+        ).toBeVisible();
+        await ownerPage.waitForLoadState('networkidle');
+        const view = await ownerPage.getByRole('main').innerText();
+        expect(view.replace(t('guest.openInApp'), '').trim()).toBe(untouchedView.trim());
+        expect(guestRequests).toEqual(['G-1']);
+
+        // Запись гостя в браузере есть: после действия бронь видна.
+        await showTakenButton(ownerPage).click();
+        await expectMineOnGuestPage(ownerPage, wishTitle);
+        await expectFree(guestRow(ownerPage, otherTitle), otherTitle);
+        await ownerPage.waitForLoadState('networkidle');
+        expect(guestRequests.splice(0).sort()).toEqual(['G-1', 'G-2', 'G-4']);
+      });
+    } finally {
+      await deleteWishlistsViaApi(page, wishlistIds);
+      await deleteWishesViaApi(page, wishIds);
+    }
+  });
+});
+
+test.describe('US4: «Мои брони»', () => {
+  // T066 · User Story 4 (US4.1, US4.2, US4.6–US4.8; FR-039…FR-043; SC-008, SC-010; AC-1, AC-6, AC-8,
+  // AC-17). Дарящий — `parseMember1`, второй получатель — `parseMember2`. Бронь — через UI, правки
+  // владельца — через W-4 и L-13. Брони ищутся по названию: список делят сценарии (R-16).
+  // Расход лимитов: 0 × E-1, 0 × E-10, 0 × B-1, 0 × G-1…G-5, 0 × L-14, 0 × W-6, 0 × RM-2.
+  test.use({ storageState: SHARED_ACCESS_OWNER_STATE });
+
+  type Mark = 'changed' | 'unavailable' | 'deleted';
+
+  async function expectMark(row: Locator, expected: Mark | null) {
+    for (const mark of ['changed', 'unavailable', 'deleted'] as const) {
+      await expect(row.getByText(t(`reservations.mark.${mark}`), { exact: true })).toHaveCount(
+        mark === expected ? 1 : 0,
+      );
+    }
+  }
+
+  function priceText(row: Locator, amount: number): Locator {
+    const text = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'EUR' });
+    return row.getByText(text.format(amount), { exact: true });
+  }
+
+  test('US4.1, US4.2, US4.6–US4.8, AC-1, AC-6, AC-8, AC-17, FR-039…FR-043, SC-008, SC-010: бронь из «Открытые мне»; «изменено»; после отзыва — «недоступно» без новых данных; отмена освобождает желание; картинок не запрошено', async ({
+    page,
+    openContext,
+  }) => {
+    const { parseMember1, parseMember2 } = readSharedFamily();
+    const run = uniqueSuffix();
+    const wishlistTitle = `Вишлист дарящего ${run}`;
+    const otherTitle = `Чайник ${run}`;
+    const renamedTitle = `Переименованный подарок ${run}`;
+    const imagePath = `/reservations/mine-${run}.png`;
+    const wish = {
+      title: `Велосипед ${run}`,
+      url: `https://shop.example.test/bike?run=${run}`,
+      price: '1500',
+      currency: 'EUR',
+      imageUrl: `${LINK_PAGE_IMAGE_ORIGIN}${imagePath}`,
+      store: `Магазин ${run}`,
+      parseStatus: 'success',
+    } satisfies WishRequest;
+    const wishIds: string[] = [];
+    const wishlistIds: string[] = [];
+    let wishlistId = '';
+    let wishId = '';
+
+    await routeLinkImages(page.context());
+    const giverContext = await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE });
+    const giverImages = await routeLinkImages(giverContext);
+    const giverPage = await giverContext.newPage();
+    // «Мои брони» — в новом контексте без кэша картинок: 0 запросов не объясняются кэшем.
+    const listContext = await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE });
+    const listImages = await routeLinkImages(listContext);
+    const listPage = await listContext.newPage();
+    const recipientContext = await openContext({ storageState: SHARED_PARSE_MEMBER_2_STATE });
+    await routeLinkImages(recipientContext);
+    const recipientPage = await recipientContext.newPage();
+    await Promise.all([page.goto('/'), giverPage.goto('/'), recipientPage.goto('/')]);
+    const ownerName = await ownDisplayName(page);
+    const row = rowOf(listPage, wish.title);
+
+    async function reloadMyReservations() {
+      await listPage.reload();
+      await expect(row).toHaveCount(1);
+    }
+
+    try {
+      await test.step('подготовка: вишлист открыт `parseMember1` и `parseMember2`; `parseMember1` бронирует', async () => {
+        const wishes = await createWishesViaApi(page, [{ title: otherTitle }, wish]);
+        wishIds.push(...wishes.map(({ id }) => id));
+        wishId = wishIds[1] ?? '';
+        const wishlist = await createWishlistViaApi(page, wishlistTitle);
+        wishlistIds.push(wishlist.id);
+        wishlistId = wishlist.id;
+        await addWishesViaApi(page, wishlistId, wishIds);
+        await shareWishlistViaApi(page, wishlistId, [
+          await familyProfileIdViaApi(page, parseMember1.displayName),
+          await familyProfileIdViaApi(page, parseMember2.displayName),
+        ]);
+
+        await openShared(giverPage, wishlistId, wishlistTitle);
+        // Картинка у желания есть и загружается в вишлисте.
+        await expect.poll(() => giverImages.count(imagePath)).toBe(1);
+        await rowOf(giverPage, wish.title)
+          .getByRole('button', { name: reserveLabel(wish.title), exact: true })
+          .click();
+        await expectMine(rowOf(giverPage, wish.title), wish.title);
+      });
+
+      await test.step('US4.1, AC-1, FR-039: «Открытые мне» → «Мои брони» — желание, владелец, цена, магазин, ссылка, дата, «Отменить»', async () => {
+        await listPage.goto('/');
+        await listPage
+          .getByRole('navigation', { name: t('nav.label') })
+          .getByRole('link', { name: t('nav.shared'), exact: true })
+          .click();
+        await expect(listPage).toHaveURL('/shared');
+        await listPage
+          .getByRole('main')
+          .getByRole('link', { name: t('reservations.my.title'), exact: true })
+          .click();
+        await expect(listPage).toHaveURL('/reservations');
+        await expect(
+          listPage.getByRole('heading', { level: 1, name: t('reservations.my.title') }),
+        ).toBeVisible();
+
+        await expect(row).toHaveCount(1);
+        await expect(row.getByText(wish.title, { exact: true })).toBeVisible();
+        await expect(row.getByText(ownerText(ownerName), { exact: true })).toBeVisible();
+        await expect(priceText(row, 1500)).toBeVisible();
+        await expect(row.getByText(wish.store, { exact: true })).toBeVisible();
+        await expect(row.getByRole('link', { name: wish.url, exact: true })).toHaveAttribute(
+          'href',
+          wish.url,
+        );
+        const time = row.getByRole('time');
+        const reservedAt = new Date((await time.getAttribute('datetime')) ?? '');
+        const date = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'short' });
+        await expect(
+          row.getByText(t('reservations.reservedAt').replace('{{date}}', date.format(reservedAt)), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expectMark(row, null);
+        await expectRowButtonFits(
+          row,
+          row.getByText(wish.title, { exact: true }),
+          t('reservations.cancel'),
+          cancelLabel(wish.title),
+        );
+        // Незабронированного желания того же вишлиста нет.
+        await expect(rowOf(listPage, otherTitle)).toHaveCount(0);
+      });
+
+      await test.step('US4.2, AC-6, FR-044: владелец меняет цену — новая цена и «изменено»', async () => {
+        await updateWishViaApi(page, wishId, { ...wish, price: '1750' });
+        await reloadMyReservations();
+        await expectMark(row, 'changed');
+        await expect(priceText(row, 1750)).toBeVisible();
+        await expect(priceText(row, 1500)).toHaveCount(0);
+      });
+
+      await test.step('US4.6, AC-8, FR-042, FR-043, SC-008: доступ отозван, желание переименовано — прежнее название и «недоступно» без «изменено» и новых данных; у `parseMember2` — «Занято»', async () => {
+        await revokeShareViaApi(
+          page,
+          wishlistId,
+          await familyProfileIdViaApi(page, parseMember1.displayName),
+        );
+        await updateWishViaApi(page, wishId, { ...wish, title: renamedTitle, price: '1999' });
+
+        await reloadMyReservations();
+        await expectMark(row, 'unavailable');
+        await expect(row.getByText(ownerText(ownerName), { exact: true })).toBeVisible();
+        for (const amount of [1500, 1750, 1999]) {
+          await expect(priceText(row, amount)).toHaveCount(0);
+        }
+        await expect(row.getByRole('link')).toHaveCount(0);
+        await expect(row).not.toContainText(wish.store);
+        await expect(listPage.getByRole('main')).not.toContainText(renamedTitle);
+
+        await openShared(recipientPage, wishlistId, wishlistTitle);
+        await expectTaken(rowOf(recipientPage, renamedTitle));
+      });
+
+      await test.step('US4.7, AC-8, FR-043: `parseMember1` отменяет бронь после потери доступа — у `parseMember2` желание свободно', async () => {
+        await row.getByRole('button', { name: cancelLabel(wish.title), exact: true }).click();
+        const dialog = listPage.getByRole('alertdialog', { name: t('reservations.confirm.title') });
+        await expect(dialog).toContainText(wish.title);
+        await dialog
+          .getByRole('button', { name: t('reservations.confirm.submit'), exact: true })
+          .click();
+        await expect(listPage.getByRole('main').getByRole('status')).toHaveText(
+          t('reservations.cancelled'),
+        );
+        await expect(row).toHaveCount(0);
+        await expect(
+          listPage.getByRole('heading', { level: 1, name: t('reservations.my.title') }),
+        ).toBeFocused();
+
+        await openShared(recipientPage, wishlistId, wishlistTitle);
+        await expectFree(rowOf(recipientPage, renamedTitle), renamedTitle);
+      });
+
+      await test.step('US4.8, AC-17, FR-040, SC-010: за весь сценарий «Мои брони» картинок не запросили', async () => {
+        await listPage.waitForLoadState('networkidle');
+        expect(listImages.requests.map(({ path }) => path)).toEqual([]);
+      });
+    } finally {
+      await cancelMyReservationsViaApi(giverPage, run);
       await deleteWishlistsViaApi(page, wishlistIds);
       await deleteWishesViaApi(page, wishIds);
     }

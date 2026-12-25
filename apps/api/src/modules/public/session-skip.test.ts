@@ -22,7 +22,7 @@ import { listRoutes, routeKey, type ListedRoute } from '../../test/routes.js';
 // из перечня `listRoutes` — с `config.session === 'skip'` и общим обработчиком лимита G-1:
 // один счётчик на все гостевые роуты; новый роут F6 попадает в проверку без правки теста.
 // F6 T048 (specs/010-reservations/tasks.md; research.md R-8, R-9, R-15): перечень ДОЛЖЕН содержать
-// G-2…G-4; роуту с телом нужно тело-образец — иначе ответ `400` наступает раньше лимита.
+// G-2…G-4, T075 — G-5; роуту с телом нужно тело-образец — иначе ответ `400` наступает раньше лимита.
 
 // Запись роутов: фабрика `fastify` подменяется, как в `modules/route-coverage.test.ts`.
 vi.mock('fastify', async (importOriginal) => {
@@ -37,11 +37,12 @@ vi.mock('fastify', async (importOriginal) => {
 const PUBLIC_PREFIX = '/api/public/';
 const GUEST_ROUTE = 'GET /api/public/wishlist';
 const GUEST_URL = '/api/public/wishlist';
-// F6 G-2…G-4 (specs/010-reservations/contracts/api.md).
+// F6 G-2…G-5 (specs/010-reservations/contracts/api.md).
 const F6_ROUTES = [
   'GET /api/public/wishlist/reserved',
   'POST /api/public/reservations',
   'GET /api/public/reservation',
+  'DELETE /api/public/reservation',
 ];
 // Допустимое тело роута с телом: желания и токена в БД нет, ответ — отказ лимита или 404.
 const SAMPLE_BODIES: Readonly<Record<string, object>> = {
@@ -103,7 +104,7 @@ describe('F5 T041 /api/public/*: session skip и общий обработчик
     expect(keys).not.toContain('HEAD /api/public/wishlist');
   });
 
-  it('F6 T048 R-8, ADR-009: перечень содержит G-2, G-3, G-4; HEAD нет ни у одного роута /api/public/*', () => {
+  it('F6 T048, T075 R-8, ADR-009: перечень содержит G-2…G-5; HEAD нет ни у одного роута /api/public/*', () => {
     const keys = publicRoutes().map(routeKey);
 
     expect(keys).toEqual(expect.arrayContaining(F6_ROUTES));
@@ -189,7 +190,7 @@ describe('F5 T041 /api/public/*: session skip и общий обработчик
     );
 
     it.each(F6_ROUTES)(
-      'F6 T048 R-9, N-SEC-07, FR-027: 60 запросов %s с адреса проходят лимит, 61-й → 429; G-1 с того же адреса → 429, с другого — нет',
+      'F6 T048, T075 R-9, N-SEC-07, FR-027: 60 запросов %s с адреса проходят лимит, 61-й → 429; G-1 с того же адреса → 429, с другого — нет',
       { timeout: 30_000 },
       async (key) => {
         const route = (await listRoutes(limited.app)).find((item) => routeKey(item) === key);

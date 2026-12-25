@@ -60,6 +60,7 @@ import {
 } from './test/factories.js';
 import {
   addListedWish,
+  cancelGuestReservation,
   createGuestFixture,
   getGuestReservation,
   getReservedWishes,
@@ -2879,12 +2880,17 @@ describe('F6 T026 SH-3, RS-1, RS-3: в логах нет имён, назван�
       cookie,
       payload,
       origin = ctx.config.appUrl,
-    }: { cookie?: string; payload?: object; origin?: string } = {},
+      profileId,
+    }: { cookie?: string; payload?: object; origin?: string; profileId?: string } = {},
   ) {
     return ctx.app.inject({
       method,
       url,
-      headers: { origin, ...(cookie ? { cookie } : {}) },
+      headers: {
+        origin,
+        ...(cookie ? { cookie } : {}),
+        ...(profileId === undefined ? {} : { [SELECTED_PROFILE_HEADER]: profileId }),
+      },
       remoteAddress: nextIp(),
       ...(payload === undefined ? {} : { payload }),
     });
@@ -3109,15 +3115,96 @@ describe('F6 T026 SH-3, RS-1, RS-3: в логах нет имён, назван�
       'токен сессии из БД': sessionRows.map((row) => row.token),
     });
   });
+
+  it('F6 T069 L-16 и SH-3 admin, N-PRV-03, FR-031, C14: имена дарящих в ответах есть; 200, 401, 404 — в логах и console нет имён участников и гостя, названий, email, cookie', async () => {
+    const { family, admin } = await createFamily(ctx, {
+      familyName: RESERVATION_FAMILY_NAME,
+      admin: { email: RESERVATION_EMAILS.owner, displayName: RESERVATION_NAMES.owner },
+    });
+    const manager = await addMember(ctx, family, {
+      email: RESERVATION_EMAILS.second,
+      displayName: RESERVATION_NAMES.second,
+    });
+    const giver = await addMember(ctx, family, {
+      email: RESERVATION_EMAILS.giver,
+      displayName: RESERVATION_NAMES.giver,
+    });
+    const child = await createChildProfile(ctx, family, manager, RESERVATION_NAMES.outsider);
+    const list = await createWishlist(ctx, {
+      family,
+      profileId: child.profileId,
+      title: RESERVATION_WISHLIST_TITLE,
+    });
+    await shareWishlist(ctx, { family, wishlistId: list.id, profileId: admin.profileId });
+    const link = await createShareLink(ctx, { family, wishlistId: list.id });
+    const wishes = [];
+    for (const suffix of ['member', 'guest']) {
+      const wish = await createWish(ctx, {
+        family,
+        profileId: child.profileId,
+        title: `${RESERVATION_WISH_TITLE}-${suffix}`,
+      });
+      await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+      wishes.push(wish);
+    }
+    await createReservation(ctx, { wish: wishes[0]!, reserver: giver });
+    const guest = await createGuestReservation(ctx, {
+      wish: wishes[1]!,
+      link,
+      guestName: RESERVATION_GUEST_NAME,
+    });
+    const adminCookie = await sessionCookie(ctx, admin);
+    const managerCookie = await sessionCookie(ctx, manager);
+    const childUrl = `/api/wishlists/${list.id}/reservations`;
+    const sharedUrl = `/api/shared-wishlists/${list.id}/reservations`;
+
+    const seen = await send('GET', childUrl, {
+      cookie: managerCookie,
+      profileId: child.profileId,
+    });
+    const shared = await send('GET', sharedUrl, { cookie: adminCookie });
+    for (const response of [seen, shared]) {
+      expect(response.statusCode, response.body).toBe(200);
+      // Имена прошли через роут: без этого их отсутствие в логе ничего не доказывает.
+      expect(response.body).toContain(RESERVATION_NAMES.giver);
+      expect(response.body).toContain(RESERVATION_GUEST_NAME);
+    }
+    expect((await send('GET', childUrl, { cookie: managerCookie })).statusCode).toBe(404);
+    expect(
+      (await send('GET', childUrl, { cookie: managerCookie, profileId: 'not-a-uuid' })).statusCode,
+    ).toBe(404);
+    expect((await send('GET', childUrl, { profileId: child.profileId })).statusCode).toBe(401);
+
+    const lines = loggedLines();
+    expect(lines.filter((line) => line.req !== undefined).map((line) => line.req?.url)).toEqual([
+      childUrl,
+      sharedUrl,
+      childUrl,
+      childUrl,
+      childUrl,
+    ]);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(5);
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expectNoSecrets({
+      email: [RESERVATION_EMAILS.owner, RESERVATION_EMAILS.second, RESERVATION_EMAILS.giver],
+      имя: [...Object.values(RESERVATION_NAMES), RESERVATION_FAMILY_NAME],
+      'имя гостя': [RESERVATION_GUEST_NAME],
+      'токен брони и его хеш': [guest.token, guest.reservation.guestTokenHash ?? ''],
+      'название желания': [RESERVATION_WISH_TITLE],
+      'название вишлиста': [RESERVATION_WISHLIST_TITLE],
+      'cookie сессии': [adminCookie, managerCookie].flatMap(cookieForms),
+      'токен сессии из БД': sessionRows.map((row) => row.token),
+    });
+  });
 });
 
-// F6 T048 (specs/010-reservations/tasks.md; spec.md US3.10, FR-031, SC-009, AC-19; research.md R-14;
-// N-PRV-03, C14). G-2, G-3, G-4, все исходы: в журнале и `console` нет имени гостя, названий, токенов
+// F6 T048, T075 (specs/010-reservations/tasks.md; spec.md US3.10, FR-031, SC-009, AC-19; research.md
+// R-14; N-PRV-03, C14). G-2…G-5, все исходы: в журнале и `console` нет имени гостя, названий, токенов
 // ссылки и брони и их хешей; в адресах — только путь.
 const GUEST_BOOKING_NAMES = ['leak-f6-guest-booking', 'leak-f6-guest-repeat', 'leak-f6-guest-late'];
 const GUEST_OWNER_WISH_TITLE = 'leak-f6-guest-wish-title';
 
-describe('F6 T048 G-2, G-3, G-4: в логах нет имени гостя, названий, токенов и их хешей (FR-031, SC-009, AC-19, C14)', () => {
+describe('F6 T048, T075 G-2…G-5: в логах нет имени гостя, названий, токенов и их хешей (FR-031, SC-009, AC-19, C14)', () => {
   let ctx: TestApp;
   let consoleSpies: MockInstance[];
   const chunks: string[] = [];
@@ -3152,6 +3239,37 @@ describe('F6 T048 G-2, G-3, G-4: в логах нет имени гостя, н�
     await resetDb(ctx.db);
     await ctx.close();
   });
+
+  // Каждый запрос дошёл до логгера; адрес — без query и токена.
+  function expectLogged(expected: string[], unhandled: number): void {
+    const lines = chunks
+      .join('')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } });
+
+    expect(
+      lines.filter((line) => line.req !== undefined).map((l) => `${l.req?.method} ${l.req?.url}`),
+    ).toEqual(expected);
+    expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(expected.length);
+    expect(lines.filter((line) => line.msg === 'необработанная ошибка')).toHaveLength(unhandled);
+  }
+
+  function expectNoSecrets(secrets: Record<string, string[]>): void {
+    const outputs = {
+      'логгер приложения': chunks.join(''),
+      console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
+    };
+
+    for (const [source, output] of Object.entries(outputs)) {
+      for (const [kind, values] of Object.entries(secrets)) {
+        for (const [index, value] of values.entries()) {
+          // Сообщение без значения: секрет в отчёт о падении не попадает.
+          expect(output.includes(value), `${source}: найдено «${kind}» №${index + 1}`).toBe(false);
+        }
+      }
+    }
+  }
 
   it(
     'F6 T048 US3.10, FR-031, SC-009, AC-19, R-14: 200, 204, 400, 403, 404, 409, 429 (минута и час), 500 — секретов нет, адреса без query',
@@ -3242,27 +3360,9 @@ describe('F6 T048 G-2, G-3, G-4: в логах нет имени гостя, н�
       await step('G-3', book(late.id, link), 404);
       await step('G-4', getGuestReservation(ctx, { token }), 200);
 
-      // Каждый запрос дошёл до логгера; адрес — без query и токена; ошибки 500 записаны.
-      const lines = chunks
-        .join('')
-        .split('\n')
-        .filter((line) => line !== '')
-        .map(
-          (line) => JSON.parse(line) as { msg?: string; req?: { method?: string; url?: string } },
-        );
-      expect(
-        lines.filter((line) => line.req !== undefined).map((l) => `${l.req?.method} ${l.req?.url}`),
-      ).toEqual(expectedLog);
-      expect(lines.filter((line) => line.msg === 'request completed')).toHaveLength(
-        expectedLog.length,
-      );
-      expect(lines.filter((line) => line.msg === 'необработанная ошибка')).toHaveLength(5);
-
-      const outputs = {
-        'логгер приложения': chunks.join(''),
-        console: render(consoleSpies.flatMap((spy) => spy.mock.calls as unknown[][])),
-      };
-      const secrets: Record<string, string[]> = {
+      // Ошибки 500 записаны.
+      expectLogged(expectedLog, 5);
+      expectNoSecrets({
         'имя гостя': GUEST_BOOKING_NAMES,
         'название желания': [GUEST_OWNER_WISH_TITLE],
         'название вишлиста': [f.list.title],
@@ -3272,17 +3372,74 @@ describe('F6 T048 G-2, G-3, G-4: в логах нет имени гостя, н�
           value,
           invitationTokenHash(value),
         ]),
+      });
+    },
+  );
+
+  it(
+    'F6 T075 G-5 и RS-3 гостевой брони, US3.10, FR-031, FR-037, SC-009, AC-19: 204, 403, 404, 429, 500 — секретов нет, адреса без query',
+    { timeout: 30_000 },
+    async () => {
+      const f = await createGuestFixture(ctx, 0);
+      const book = async (index: number) =>
+        createGuestReservation(ctx, {
+          wish: await addListedWish(ctx, f, { title: `${GUEST_OWNER_WISH_TITLE}-${index}` }),
+          link: f.link,
+          guestName: GUEST_BOOKING_NAMES[index]!,
+        });
+      const [own, late, byAdmin] = [await book(0), await book(1), await book(2)];
+      await shareWishlist(ctx, {
+        family: f.family,
+        wishlistId: f.list.id,
+        profileId: f.admin.profileId,
+      });
+      const cookie = await sessionCookie(ctx, f.admin);
+      const unknown = newReservationToken();
+      const expectedLog: string[] = [];
+      const cancel = async (options: GuestRequestOptions, status: number) => {
+        expectedLog.push(`DELETE ${GUEST_RESERVATION_URL}`);
+        const response = await cancelGuestReservation(ctx, options);
+        expect(response.statusCode, `G-5: ${response.body}`).toBe(status);
       };
-      for (const [source, output] of Object.entries(outputs)) {
-        for (const [kind, values] of Object.entries(secrets)) {
-          for (const [index, value] of values.entries()) {
-            // Сообщение без значения: секрет в отчёт о падении не попадает.
-            expect(output.includes(value), `${source}: найдено «${kind}» №${index + 1}`).toBe(
-              false,
-            );
-          }
-        }
-      }
+      const cancelByAdmin = async (status: number) => {
+        const url = `/api/reservations/${byAdmin.reservation.id}`;
+        expectedLog.push(`DELETE ${url}`);
+        const response = await ctx.app.inject({
+          method: 'DELETE',
+          url,
+          headers: { origin: ctx.config.appUrl, cookie },
+          remoteAddress: nextIp(),
+        });
+        expect(response.statusCode, `RS-3: ${response.body}`).toBe(status);
+      };
+
+      await cancel({ token: own.token, origin: 'https://evil.example.com' }, 403);
+      await cancel({ token: own.token }, 204);
+      await cancel({ token: own.token }, 404);
+      await cancel({ token: unknown }, 404);
+      await cancel({ token: f.link.token }, 404);
+      await cancel({ authorization: `Bearer ${late.token}!` }, 404);
+      await cancelByAdmin(204);
+      await cancelByAdmin(404);
+
+      const limited = { token: unknown, ip: nextIp() };
+      for (let attempt = 1; attempt <= 60; attempt += 1) await cancel(limited, 404);
+      await cancel({ ...limited, token: late.token }, 429);
+
+      // 500: ошибка БД содержит хеш токена.
+      await withoutTable(ctx, 'reservation', () => cancel({ token: late.token }, 500));
+
+      expectLogged(expectedLog, 1);
+      expectNoSecrets({
+        'имя гостя': GUEST_BOOKING_NAMES,
+        'название желания': [GUEST_OWNER_WISH_TITLE],
+        'название вишлиста': [f.list.title],
+        'имя участника': [f.owner.displayName, f.admin.displayName],
+        'cookie сессии': cookieForms(cookie),
+        'токен или хеш': [own.token, late.token, byAdmin.token, unknown, f.link.token].flatMap(
+          (value) => [value, invitationTokenHash(value)],
+        ),
+      });
     },
   );
 });

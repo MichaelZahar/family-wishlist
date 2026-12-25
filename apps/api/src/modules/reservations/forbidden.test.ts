@@ -1,3 +1,4 @@
+import { SELECTED_PROFILE_HEADER } from '@family-wishlist/shared';
 import type { InjectOptions } from 'fastify';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,10 +8,13 @@ import * as policy from '../../authz/policy.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
+  createChildProfile,
   createReservation,
   createTwoFamilies,
   resetDb,
   sessionCookie,
+  type TestFamily,
+  type TestUser,
 } from '../../test/factories.js';
 import { expectEnvelope } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
@@ -18,9 +22,10 @@ import {
   createOpenedWish,
   expectRefusal,
   sharedReservationsUrl,
+  wishlistReservationsUrl,
 } from '../../test/reservation-requests.js';
 
-// F6 T026, T062 (RS-2), C19: SH-3, RS-1…RS-3 — отказ `assertCan` → 403 FORBIDDEN до формата параметра, поиска и
+// F6 T026, T062 (RS-2), T069 (L-16), C19: SH-3, RS-1…RS-3 — отказ `assertCan` → 403 FORBIDDEN до формата параметра, поиска и
 // обращения к репозиторию. Источник: specs/010-reservations/tasks.md T026; contracts/api.md, «Роуты»
 // (столбец `assertCan`), «Порядок отказов»; research.md R-7, R-8. Обе роли имеют эти действия: отказ
 // даёт только подмена. Мок действует на файл целиком: изоляция — в `shared.test.ts`,
@@ -40,7 +45,12 @@ const REPOSITORY_TABLES = /"(reservation|wish|wishlist|wishlist_item|wishlist_sh
 
 type Target = 'own' | 'sameFamily' | 'otherFamily';
 type Ids = { wishlistId: string; wishId: string; reservationId: string };
-type Fixture = { cookie: string; ids: Record<Target, Ids> };
+type Fixture = {
+  family: TestFamily;
+  member: TestUser;
+  cookie: string;
+  ids: Record<Target, Ids>;
+};
 
 type RouteCase = {
   route: string;
@@ -135,6 +145,8 @@ describe('F6 T026 C19: SH-3, RS-1, RS-3 — отказ assertCan → 403 FORBIDD
     const otherRow = await createReservation(ctx, { wish: otherFamily.wish, reserver: b.member });
 
     return {
+      family: a.family,
+      member: a.member,
       cookie: await sessionCookie(ctx, a.member),
       ids: {
         own: { wishlistId: own.list.id, wishId: own.wish.id, reservationId: ownRow.id },
@@ -175,7 +187,7 @@ describe('F6 T026 C19: SH-3, RS-1, RS-3 — отказ assertCan → 403 FORBIDD
     try {
       const response = await ctx.app.inject({
         ...options,
-        headers: { cookie, origin: ctx.config.appUrl },
+        headers: { ...options.headers, cookie, origin: ctx.config.appUrl },
       });
       return { response, repository: queries.filter((text) => REPOSITORY_TABLES.test(text)) };
     } finally {
@@ -267,6 +279,76 @@ describe('F6 T026 C19: SH-3, RS-1, RS-3 — отказ assertCan → 403 FORBIDD
       );
       expect(queries.length).toBeGreaterThan(0);
       expect(repository).toEqual([]);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+  });
+
+  describe('F6 T069 L-16 GET /api/wishlists/:wishlistId/reservations', () => {
+    // Вишлист ребёнка под управлением актора, желание занято.
+    async function setupChild() {
+      const fixture = await setup();
+      const child = await createChildProfile(ctx, fixture.family, fixture.member);
+      const { list, wish } = await createOpenedWish(ctx, {
+        family: fixture.family,
+        profileId: child.profileId,
+        recipients: [],
+      });
+      await createReservation(ctx, { wish, reserver: fixture.member });
+
+      return { ...fixture, child, list, wish };
+    }
+
+    const read = (cookie: string, wishlistId: string, profileId?: string) =>
+      send(
+        {
+          method: 'GET',
+          url: wishlistReservationsUrl(wishlistId),
+          headers: profileId === undefined ? {} : { [SELECTED_PROFILE_HEADER]: profileId },
+        },
+        cookie,
+      );
+
+    it('F6 T069 контроль: с настоящим assertCan вишлист ребёнка → 200; действие reservation.view; запросы репозитория видны', async () => {
+      const f = await setupChild();
+
+      const { response, repository } = await read(f.cookie, f.list.id, f.child.profileId);
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.body).toContain(f.wish.id);
+      expect(assertCan).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'member' }),
+        'reservation.view',
+      );
+      expect(repository.length).toBeGreaterThan(0);
+    });
+
+    it('F6 T069 C19, «Порядок отказов»: assertCan отказывает → 403 FORBIDDEN раньше выбранного профиля, своего профиля и формата :wishlistId; запросов репозитория нет, БД без изменений', async () => {
+      const f = await setupChild();
+      const before = await dbSnapshot(ctx.db);
+      denyAll();
+
+      for (const [wishlistId, profileId] of [
+        [f.list.id, f.child.profileId],
+        [f.list.id, undefined],
+        [f.list.id, 'not-a-uuid'],
+        [f.list.id, UNKNOWN_ID],
+        [f.ids.sameFamily.wishlistId, undefined],
+        [f.ids.otherFamily.wishlistId, f.child.profileId],
+        [UNKNOWN_ID, f.child.profileId],
+        ['not-a-uuid', f.child.profileId],
+      ] as const) {
+        assertCan.mockClear();
+        const { response, repository } = await read(f.cookie, wishlistId, profileId);
+
+        expectRefusal(response, 403, 'FORBIDDEN');
+        expect(assertCan.mock.calls).toEqual([
+          [expect.objectContaining({ role: 'member' }), 'reservation.view'],
+        ]);
+        expect(queries.length).toBeGreaterThan(0);
+        expect(repository).toEqual([]);
+        // Выбранный профиль ищется после assertCan: ни один запрос не читает управляющего.
+        expect(queries.filter((text) => text.includes('"managed_by_profile_id"'))).toEqual([]);
+      }
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     });
   });

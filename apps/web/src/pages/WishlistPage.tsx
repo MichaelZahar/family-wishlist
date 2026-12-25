@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import type { WishlistWishesResponse } from '@family-wishlist/shared';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { isNotFoundError } from '../api/client';
+import { useWishlistReservations } from '../api/reservations';
 import {
   mergePages,
   useDeleteWishlist,
@@ -12,9 +14,12 @@ import {
 } from '../api/wishlists';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EventDate } from '../components/EventDate';
+import { useFocusLossOnRemoval } from '../components/focus-loss';
 import { Price } from '../components/Price';
+import { ReservationsError } from '../components/ReservationsError';
 import { WishlistAccess } from '../components/WishlistAccess';
 import { WishImage } from '../components/WishImage';
+import { WishReservation } from '../components/WishReservation';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { ProfileLabel } from '../profiles/ProfileLabel';
@@ -27,11 +32,20 @@ import { useSelectedProfile } from '../profiles/selected-profile';
 // (FR-022, FR-024).
 // F3, User Story 3: миниатюра 64 × 64 или заглушка и магазин — как в строке пула
 // (specs/004-link-parsing/spec.md FR-049; research.md R-29, R-22).
+// F6 (specs/010-reservations/contracts/api.md, «Страницы web»; research.md, R-12): под
+// `/profiles/:profileId` — состояния и действия броней по L-16; о своём вишлисте ничего (FR-012).
 export function WishlistPage() {
+  const { profileId } = useSelectedProfile();
+  const { wishlistId = '' } = useParams();
+  // Итог действия и открытый диалог не переходят в другой вишлист или профиль.
+  return <WishlistView key={`${profileId ?? ''}/${wishlistId}`} wishlistId={wishlistId} />;
+}
+
+function WishlistView({ wishlistId }: { wishlistId: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { profilePath } = useSelectedProfile();
-  const { wishlistId = '' } = useParams();
+  const { profileId, profilePath } = useSelectedProfile();
+  const isChild = profileId !== undefined;
   const wishlist = useWishlist(wishlistId);
   const wishesQuery = useWishlistWishes(wishlistId);
   const removeWish = useRemoveWish(wishlistId);
@@ -41,6 +55,18 @@ export function WishlistPage() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ErrorMessageKey | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const reservations = useWishlistReservations(wishlistId);
+  const [announcement, setAnnouncement] = useState('');
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusLost = useRef(false);
+
+  // Фокус исчез вместе со строкой желания или «Повторить» — на `h1` («Итог действия и фокус»).
+  // Без зависимостей: они исчезают только при рендере страницы.
+  useLayoutEffect(() => {
+    if (!focusLost.current) return;
+    focusLost.current = false;
+    headingRef.current?.focus();
+  });
 
   // `404` — желание уже исключено в другой вкладке: состав перезапрошен, ошибки нет.
   async function handleRemove(wishId: string) {
@@ -84,9 +110,19 @@ export function WishlistPage() {
     return <WishlistNotAvailable messageKey={errorMessageKey(wishlist.error)} />;
   }
 
+  // Прежние состояния остаются и при ошибке перечитывания; до первого ответа их нет.
+  const states =
+    isChild && reservations.data
+      ? new Map(
+          reservations.data.reservations.map((reservation) => [reservation.wishId, reservation]),
+        )
+      : undefined;
+
   return (
     <main className="page">
-      <h1>{wishlist.data.title}</h1>
+      <h1 ref={headingRef} tabIndex={isChild ? -1 : undefined}>
+        {wishlist.data.title}
+      </h1>
       <ProfileLabel />
       {/* Событие вишлиста: название и дата (FR-003, FR-038). */}
       {wishlist.data.event && (
@@ -114,6 +150,19 @@ export function WishlistPage() {
           {t(actionError)}
         </p>
       )}
+      {isChild && (
+        <p role="status" className="reservation-status">
+          {announcement}
+        </p>
+      )}
+      {isChild && reservations.isError && wishes.length > 0 && (
+        <ReservationsError
+          focusLost={focusLost}
+          onRetry={() => {
+            void reservations.refetch();
+          }}
+        />
+      )}
       {wishesQuery.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {wishesQuery.status === 'error' && (
         <p role="alert" className="form-error">
@@ -126,43 +175,24 @@ export function WishlistPage() {
       {wishes.length > 0 && (
         <ul className="item-list">
           {wishes.map((wish) => (
-            <li key={wish.id} className="item-row wish-row">
-              <WishImage
-                src={wish.imageUrl}
-                width={64}
-                height={64}
-                loading="lazy"
-                className="wish-image-thumbnail"
-              />
-              <div className="wish-info">
-                <Link
-                  to={profilePath(`/wishes/${encodeURIComponent(wish.id)}`)}
-                  className="wish-title"
-                >
-                  {wish.title}
-                </Link>
-                {wish.store !== null && <p className="item-line wish-store">{wish.store}</p>}
-                {wish.price !== null && (
-                  <p className="item-line">
-                    <Price price={wish.price} currency={wish.currency} />
-                  </p>
-                )}
-                {wish.url !== null && (
-                  <p className="item-line">
-                    <WishUrl url={wish.url} />
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={removingId !== null}
-                onClick={() => {
-                  void handleRemove(wish.id);
-                }}
-              >
-                {t('wishlists.view.removeWish')}
-              </button>
-            </li>
+            <WishlistWishRow
+              key={wish.id}
+              wish={wish}
+              reservation={
+                states && (
+                  <WishReservation
+                    wish={wish}
+                    reservation={states.get(wish.id)}
+                    onAnnounce={setAnnouncement}
+                  />
+                )
+              }
+              focusLost={isChild ? focusLost : undefined}
+              removeDisabled={removingId !== null}
+              onRemove={() => {
+                void handleRemove(wish.id);
+              }}
+            />
           ))}
         </ul>
       )}
@@ -202,6 +232,60 @@ export function WishlistPage() {
         </ConfirmDialog>
       )}
     </main>
+  );
+}
+
+interface WishlistWishRowProps {
+  wish: WishlistWishesResponse['wishes'][number];
+  // Состояние и действие брони; `WishImage` при их смене не перемонтируется (FR-016).
+  reservation: ReactNode;
+  focusLost: RefObject<boolean> | undefined;
+  removeDisabled: boolean;
+  onRemove: () => void;
+}
+
+function WishlistWishRow({
+  wish,
+  reservation,
+  focusLost,
+  removeDisabled,
+  onRemove,
+}: WishlistWishRowProps) {
+  const { t } = useTranslation();
+  const { profilePath } = useSelectedProfile();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useFocusLossOnRemoval(rowRef, focusLost);
+
+  return (
+    <li ref={rowRef} className="item-row wish-row">
+      <WishImage
+        src={wish.imageUrl}
+        width={64}
+        height={64}
+        loading="lazy"
+        className="wish-image-thumbnail"
+      />
+      <div className="wish-info">
+        <Link to={profilePath(`/wishes/${encodeURIComponent(wish.id)}`)} className="wish-title">
+          {wish.title}
+        </Link>
+        {wish.store !== null && <p className="item-line wish-store">{wish.store}</p>}
+        {wish.price !== null && (
+          <p className="item-line">
+            <Price price={wish.price} currency={wish.currency} />
+          </p>
+        )}
+        {wish.url !== null && (
+          <p className="item-line">
+            <WishUrl url={wish.url} />
+          </p>
+        )}
+        {reservation}
+      </div>
+      <button type="button" disabled={removeDisabled} onClick={onRemove}>
+        {t('wishlists.view.removeWish')}
+      </button>
+    </li>
   );
 }
 

@@ -4,10 +4,10 @@ import {
   type Wishlist,
   type WishlistWishesResponse,
 } from '@family-wishlist/shared';
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { focusManager, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
   wishlistsQueryKey,
@@ -15,15 +15,18 @@ import {
   wishWishlistsQueryKey,
 } from '../api/query-keys';
 import i18n from '../i18n';
+import { expectNotInAttributes } from '../test/guest-reservations';
 import {
   allRequests,
   deferredResponse,
+  expectBidiIsolated,
   expectNoBody,
   findAlert,
   findButton,
   findDialog,
   queryDialog,
   requestsTo,
+  respondInOrder,
   text,
   urlOf,
   visibleText,
@@ -35,6 +38,7 @@ import {
   jsonResponse,
   makeMe,
   renderWithProviders,
+  type FetchHandler,
   type FetchHandlers,
   type FetchMock,
 } from '../test/render';
@@ -52,7 +56,22 @@ import {
   MANAGER,
   profileHeaderOf,
 } from '../test/profiles';
-import { settle } from '../test/reminders';
+import { refocusWindow, settle } from '../test/reminders';
+import {
+  cancelRoute,
+  GUEST_RESERVATION_ID,
+  mine,
+  noContentResponse,
+  RESERVATION_ID,
+  RESERVE_PATH,
+  RESERVE_ROUTE,
+  reservationsHandler,
+  reservationsResponse,
+  takenByGuest,
+  takenByMember,
+  wishlistReservationsPath,
+  wishlistReservationsRoute,
+} from '../test/reservations';
 import { WishlistPage } from './WishlistPage';
 
 // F4 T031 · User Story 1, L-3 `GET /api/wishlists/:wishlistId`, L-6 `GET /api/wishlists/:wishlistId/wishes`
@@ -956,6 +975,8 @@ describe('F8 T041 WishlistPage: выбранный профиль', () => {
               },
             ],
           }),
+        // F6 L-16: вишлист ребёнка читает брони.
+        [wishlistReservationsRoute(WISHLIST_ID)]: reservationsHandler(),
         [DELETE_ROUTE]: () => new Response(null, { status: 204 }),
       },
     });
@@ -1129,6 +1150,357 @@ describe('F6 T039 WishlistPage: свой вишлист без броней', ()
           .map((request) => request.url.pathname)
           .filter((path) => path.includes('reservation')),
       ).toEqual([]);
+    },
+  );
+});
+
+// F6 T070, T077 · вишлист детского профиля: состояния и действия управляющего (specs/010-reservations/
+// spec.md US5.4–US5.7, US6.7, FR-002, FR-012, FR-016, FR-018, FR-021, FR-035; contracts/api.md, L-16,
+// «Страницы web», «Итог действия и фокус»; research.md, R-12, S-8). Реализуют T072, T081. Данные
+// вымышленные (C14).
+describe('F6 WishlistPage: брони в вишлисте ребёнка', () => {
+  const L16_PATH = wishlistReservationsPath(WISHLIST_ID);
+  const L16_ROUTE = wishlistReservationsRoute(WISHLIST_ID);
+  const CHILD_ROUTE = `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`;
+  const [HEADPHONES, TEA] = ['Наушники', 'Что-нибудь к чаю'];
+  const NAME = '\u202EБорис-образец';
+  type Answer = () => Response | Promise<Response>;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+  });
+
+  function childHandlers(handlers: FetchHandlers = {}): FetchHandlers {
+    return {
+      [CHILDREN_ROUTE]: childrenHandler(CHILD),
+      [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, WISHLIST),
+      [`GET ${WISHES_PATH}`]: () => jsonResponse(200, WISHES),
+      [`GET /api/wishlists/${WISHLIST_ID}/access`]: () =>
+        jsonResponse(200, { recipients: [], link: { active: false } }),
+      'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+      ...handlers,
+    };
+  }
+
+  // `states` — ответы L-16 по порядку.
+  async function renderChild(states: Answer[], handlers: FetchHandlers = {}) {
+    const result = renderWithProviders(
+      <>
+        <Routes>
+          <Route path="/wishes" element={<p>свой пул</p>} />
+          <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
+          <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+            <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </>,
+      {
+        route: CHILD_ROUTE,
+        me: MANAGER,
+        handlers: childHandlers({ [L16_ROUTE]: respondInOrder(...states), ...handlers }),
+      },
+    );
+    await screen.findByRole('link', { name: HEADPHONES });
+    await settle();
+    return { ...result, l16: () => requestsTo(result.fetchMock, 'GET', L16_PATH) };
+  }
+
+  const shows =
+    (...reservations: Parameters<typeof reservationsResponse>): Answer =>
+    () =>
+      reservationsResponse(...reservations);
+
+  function t(key: string): string {
+    return text(i18n.language as 'ru' | 'en', key);
+  }
+
+  function label(key: 'reserveLabel' | 'cancelLabel', title: string): string {
+    return t(`reservations.${key}`).replace('{{title}}', title);
+  }
+
+  function buttonNames(title: string): string[] {
+    return within(itemOf(title))
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent)
+      .sort();
+  }
+
+  // Кнопки строки — точно: действие брони и «Исключить» F4.
+  function expectButtons(title: string, ...actions: string[]): void {
+    expect(buttonNames(title)).toEqual([...actions, t('wishlists.view.removeWish')].sort());
+  }
+
+  // Итог действия: элемент страницы вне строк; `role="status"` блока «Доступ» не считается.
+  function pageStatus(): string {
+    return screen
+      .getAllByRole('status')
+      .filter((element) => !element.closest('li') && !element.closest('section'))
+      .map((element) => element.textContent)
+      .join('');
+  }
+
+  function press(title: string, key: 'reserveLabel' | 'cancelLabel'): void {
+    const button = within(itemOf(title)).getByRole('button', { name: label(key, title) });
+    button.focus();
+    fireEvent.click(button);
+  }
+
+  async function confirmCancel(title: string): Promise<void> {
+    press(title, 'cancelLabel');
+    const dialog = await findDialog(t('reservations.confirm.title'));
+    fireEvent.click(within(dialog).getByRole('button', { name: t('reservations.confirm.submit') }));
+  }
+
+  async function expectFocusOn(find: () => HTMLElement): Promise<void> {
+    await waitFor(() => {
+      expect(document.activeElement).toBe(find());
+    });
+    await settle();
+    expect(document.activeElement).toBe(find());
+  }
+
+  const heading = () => screen.getByRole('heading', { level: 1 });
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T070 US5.4, FR-018, FR-020, S-8: занято участником — имя в <bdi> без метки и без «Отменить»; свободно — «Забронировать»; один L-16 с X-Profile-Id (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { l16, fetchMock } = await renderChild([shows(takenByMember(CONCRETE_ID, NAME))]);
+
+      const item = itemOf(HEADPHONES);
+      expect(visibleText(item.textContent)).toContain(`${t('reservations.takenBy')} ${NAME}`);
+      expectBidiIsolated(NAME, item);
+      expect(within(item).queryByText(t('reservations.guestLabel'))).toBeNull();
+      expectButtons(HEADPHONES);
+      expectButtons(TEA, label('reserveLabel', TEA));
+      expect(visibleText(itemOf(TEA).textContent)).not.toContain(t('reservations.taken'));
+      expectNotInAttributes(NAME);
+      expect(pageStatus()).toBe('');
+      expect(l16()).toHaveLength(1);
+      expect(profileHeaderOf(l16()[0])).toBe(CHILD.id);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F6 T070 US5.4, FR-020: занято гостем — имя и метка «гость» отдельным элементом', async () => {
+    await renderChild([shows(takenByGuest(CONCRETE_ID, NAME))]);
+
+    const item = itemOf(HEADPHONES);
+    expectBidiIsolated(NAME, item);
+    expect(within(item).getByText(t('reservations.guestLabel'))).toBeDefined();
+    expect(visibleText(item.textContent)).toContain(
+      `${t('reservations.takenBy')} ${NAME} ${t('reservations.guestLabel')}`,
+    );
+  });
+
+  it('F6 T070 US5.6, FR-002, FR-052: бронь управляющего — RS-1 без X-Profile-Id, «Вы забронировали» в строке и role="status", фокус на «Отменить»; отмена — «Забронировать»', async () => {
+    const { fetchMock, l16 } = await renderChild([shows(), shows(mine(CONCRETE_ID)), shows()], {
+      [RESERVE_ROUTE]: noContentResponse,
+      [cancelRoute(RESERVATION_ID)]: noContentResponse,
+    });
+    const status = screen
+      .getAllByRole('status')
+      .find((element) => !element.closest('section') && !element.closest('li'));
+
+    press(HEADPHONES, 'reserveLabel');
+
+    await expectFocusOn(() =>
+      within(itemOf(HEADPHONES)).getByRole('button', { name: label('cancelLabel', HEADPHONES) }),
+    );
+    expectButtons(HEADPHONES, label('cancelLabel', HEADPHONES));
+    expect(within(itemOf(HEADPHONES)).getByText(t('reservations.mine'))).toBeDefined();
+    expect(pageStatus()).toBe(t('reservations.mine'));
+    // Элемент был на странице до действия.
+    expect(status?.textContent).toBe(t('reservations.mine'));
+    expect(profileHeaderOf(requestsTo(fetchMock, 'POST', RESERVE_PATH)[0])).toBeNull();
+
+    await confirmCancel(HEADPHONES);
+
+    await expectFocusOn(() =>
+      within(itemOf(HEADPHONES)).getByRole('button', { name: label('reserveLabel', HEADPHONES) }),
+    );
+    expect(pageStatus()).toBe(t('reservations.cancelled'));
+    expect(writeRequests(fetchMock)).toEqual([RESERVE_ROUTE, cancelRoute(RESERVATION_ID)]);
+    expect(l16()).toHaveLength(3);
+  });
+
+  it('F6 T070 FR-005: L-16 без ответа — желания и «Исключить» есть, действий и состояний брони ещё нет', async () => {
+    const pending = deferredResponse();
+    await renderChild([() => pending.promise]);
+
+    expectButtons(HEADPHONES);
+    expectButtons(TEA);
+    expect(screen.queryByText(t('reservations.loadError'))).toBeNull();
+
+    pending.resolve(reservationsResponse());
+    expect(
+      await screen.findByRole('button', { name: label('reserveLabel', HEADPHONES) }),
+    ).toBeDefined();
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T070 R-12, FR-052: ошибка L-16 — желания показаны, одно reservations.loadError и «Повторить»; повтор показывает состояния, фокус на h1 (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { l16 } = await renderChild([
+        () => errorResponse(500, 'INTERNAL_ERROR'),
+        shows(takenByMember(CONCRETE_ID, NAME)),
+      ]);
+      await findAlert(t('reservations.loadError'));
+      expectButtons(HEADPHONES);
+      const retry = await findButton(t('reservations.retry'));
+
+      retry.focus();
+      fireEvent.click(retry);
+
+      expect(await within(itemOf(HEADPHONES)).findByText(NAME)).toBeDefined();
+      expect(screen.queryByText(t('reservations.loadError'))).toBeNull();
+      await expectFocusOn(heading);
+      expect(l16()).toHaveLength(2);
+    },
+  );
+
+  it('F6 T070 FR-010, FR-052: 404 RS-1, желание исчезло — «Желание недоступно.» в role="status", фокус на h1', async () => {
+    const [, tea] = WISHES.wishes;
+    await renderChild([shows(), shows()], {
+      [`GET ${WISHES_PATH}`]: respondInOrder(
+        () => jsonResponse(200, WISHES),
+        () => jsonResponse(200, { wishes: [tea], nextCursor: null }),
+      ),
+      [RESERVE_ROUTE]: () => errorResponse(404, 'NOT_FOUND'),
+    });
+
+    press(HEADPHONES, 'reserveLabel');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: HEADPHONES })).toBeNull();
+    });
+    await expectFocusOn(heading);
+    await waitFor(() => {
+      expect(pageStatus()).toBe(t('reservations.wishUnavailable'));
+    });
+  });
+
+  it('F6 T070 US5.7, FR-021, N-SEC-06: управление снято — после перечитывания имён нет ни на экране, ни в кэше', async () => {
+    let managed = true;
+    const lost =
+      (handler: () => Response): FetchHandler =>
+      () =>
+        managed ? handler() : errorResponse(404, 'NOT_FOUND');
+    const { queryClient } = await renderChild([], {
+      [CHILDREN_ROUTE]: (init) => childrenHandler(...(managed ? [CHILD] : []))(init),
+      [`GET /api/wishlists/${WISHLIST_ID}`]: lost(() => jsonResponse(200, WISHLIST)),
+      [`GET ${WISHES_PATH}`]: lost(() => jsonResponse(200, WISHES)),
+      [L16_ROUTE]: lost(() => reservationsResponse(takenByMember(CONCRETE_ID, NAME))),
+    });
+    expect(document.body.textContent).toContain(NAME);
+
+    managed = false;
+    refocusWindow();
+
+    await waitFor(() => {
+      expect(document.body.textContent).not.toContain(NAME);
+      expect(currentPath()).toBe('/wishes');
+    });
+    await settle();
+    const cached = queryClient
+      .getQueryCache()
+      .getAll()
+      .map(({ state }) => JSON.stringify(state.data ?? null));
+    expect(cached.join()).not.toContain(NAME);
+  });
+
+  it('F6 T070 FR-016, R-12: ответ L-16 и бронь картинку не перемонтируют', async () => {
+    const pending = deferredResponse();
+    await renderChild([() => pending.promise, shows(mine(CONCRETE_ID))], {
+      [`GET ${WISHES_PATH}`]: () =>
+        jsonResponse(200, {
+          wishes: WISHES.wishes.map((wish) => ({
+            ...wish,
+            imageUrl: 'https://img.example.test/child.jpg',
+          })),
+          nextCursor: null,
+        }),
+      [RESERVE_ROUTE]: noContentResponse,
+    });
+    const images = Array.from(document.querySelectorAll('img'));
+    expect(images).toHaveLength(2);
+
+    pending.resolve(reservationsResponse());
+    await screen.findByRole('button', { name: label('reserveLabel', HEADPHONES) });
+    press(HEADPHONES, 'reserveLabel');
+    await within(itemOf(HEADPHONES)).findByText(t('reservations.mine'));
+
+    Array.from(document.querySelectorAll('img')).forEach((image, index) => {
+      expect(image).toBe(images[index]);
+    });
+  });
+
+  it('F6 T070 FR-012, «Страницы web»: адрес /profiles/<свой id>/… — свой вишлист: L-16 нет, элементов брони нет', async () => {
+    const { fetchMock } = renderWithProviders(
+      <Routes>
+        <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
+        </Route>
+      </Routes>,
+      {
+        route: `/profiles/${MANAGER.profile.id}/wishlists/${WISHLIST_ID}`,
+        me: MANAGER,
+        handlers: childHandlers(),
+      },
+    );
+    await screen.findByRole('link', { name: HEADPHONES });
+    refocusWindow();
+    await settle(50);
+
+    expectButtons(HEADPHONES);
+    expectButtons(TEA);
+    expect(screen.queryByText(t('reservations.loadError'))).toBeNull();
+    expect(
+      allRequests(fetchMock).filter(({ url }) => url.pathname.includes('reservation')),
+    ).toEqual([]);
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F6 T077 US6.7, AC-21, FR-035, S-8: управляющий отменяет гостевую бронь — в теле диалога имя, метка и confirm.guestText; один RS-3 без X-Profile-Id, желание свободно (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = await renderChild([shows(takenByGuest(CONCRETE_ID, NAME)), shows()], {
+        [cancelRoute(GUEST_RESERVATION_ID)]: noContentResponse,
+      });
+      expectButtons(HEADPHONES, label('cancelLabel', HEADPHONES));
+
+      press(HEADPHONES, 'cancelLabel');
+      const dialog = await findDialog(t('reservations.confirm.title'));
+      expectBidiIsolated(HEADPHONES, dialog);
+      expectBidiIsolated(NAME, dialog);
+      expect(within(dialog).getByText(t('reservations.guestLabel'))).toBeDefined();
+      expect(within(dialog).getByText(t('reservations.confirm.guestText'))).toBeDefined();
+      expect(within(dialog).getByRole('heading').textContent).toBe(t('reservations.confirm.title'));
+      expect(writeRequests(fetchMock)).toEqual([]);
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: t('reservations.confirm.submit') }),
+      );
+
+      await expectFocusOn(() =>
+        within(itemOf(HEADPHONES)).getByRole('button', {
+          name: label('reserveLabel', HEADPHONES),
+        }),
+      );
+      expectButtons(HEADPHONES, label('reserveLabel', HEADPHONES));
+      expect(document.body.textContent).not.toContain(NAME);
+      expect(pageStatus()).toBe(t('reservations.cancelled'));
+      const route = cancelRoute(GUEST_RESERVATION_ID);
+      expect(writeRequests(fetchMock)).toEqual([route]);
+      expect(
+        profileHeaderOf(requestsTo(fetchMock, 'DELETE', route.replace('DELETE ', ''))[0]),
+      ).toBeNull();
     },
   );
 });

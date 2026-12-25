@@ -175,6 +175,15 @@ export async function shareWishlistViaApi(
   });
 }
 
+// L-13: отзыв доступа получателя `profileId`.
+export async function revokeShareViaApi(page: Page, wishlistId: string, profileId: string) {
+  const status = await page.evaluate(
+    async (path) => (await fetch(path, { method: 'DELETE', credentials: 'include' })).status,
+    `/api/wishlists/${encodeURIComponent(wishlistId)}/shares/${encodeURIComponent(profileId)}`,
+  );
+  expect(status, 'ответ L-13 `DELETE /api/wishlists/:wishlistId/shares/:profileId`').toBe(204);
+}
+
 export async function openWishlists(page: Page) {
   await page
     .getByRole('navigation', { name: t('nav.label') })
