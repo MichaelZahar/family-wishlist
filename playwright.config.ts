@@ -12,6 +12,8 @@ for (const file of ['.env.local', '.env']) {
 const webPort = Number(process.env.WEB_PORT ?? 5173);
 const baseURL = `http://localhost:${webPort}`;
 const isCI = Boolean(process.env.CI);
+// Облачная сессия: свой Chromium вместо `playwright install` (`scripts/cloud-setup.sh`).
+const chromiumPath = process.env.E2E_CHROMIUM_PATH;
 
 export default defineConfig({
   testDir: 'e2e',
@@ -21,6 +23,7 @@ export default defineConfig({
   use: {
     baseURL,
     trace: 'retain-on-failure',
+    ...(chromiumPath ? { launchOptions: { executablePath: chromiumPath } } : {}),
   },
   projects: [
     // Общая семья прогона: одна регистрация вместо регистрации в каждом сценарии (FR-020,
