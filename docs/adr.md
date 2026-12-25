@@ -256,6 +256,9 @@
 - `pnpm wt:new` и `pnpm wt:rm` работают только с локальным Postgres: `DATABASE_URL` на `localhost`, `127.0.0.1` или `[::1]`.
 - `pnpm wt:rm` отказывает при незакоммиченных изменениях и для основного worktree; ветку не удаляет.
 - Dev-контейнер для автономных агентов — TBD, фаза 4.
+- Облачная сессия Claude Code (решение владельца 2026-12-24): у каждой своя машина, `pnpm wt:new` не нужен. Окружение готовит `scripts/cloud-setup.sh`: Node.js из `.nvmrc`, зависимости, `.env`, Docker, `postgres:17`, миграции. После паузы сессии скрипт запускается снова.
+- Скрипт запускает агент по `CLAUDE.md`: hooks из `.claude/settings.json` в облачных тредах проекта не выполняются. Запреты `guard-files.mjs` агент соблюдает сам, `pnpm format`, `pnpm lint` и `pnpm typecheck` запускает сам.
+- e2e в облаке идут в Chromium образа (`E2E_CHROMIUM_PATH`): `cdn.playwright.dev` закрыт сетевой политикой. Сборку Chromium, закреплённую в Playwright, проверяет CI.
 
 ## ADR-005. Доступ к вишлисту по ссылке
 
