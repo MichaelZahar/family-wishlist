@@ -1,3 +1,4 @@
+import { SELECTED_PROFILE_HEADER } from '@family-wishlist/shared';
 import { and, eq } from 'drizzle-orm';
 import type { InjectOptions } from 'fastify';
 import { expect } from 'vitest';
@@ -17,6 +18,8 @@ export type SendOptions = {
   origin?: string | null;
   // Лимиты входа и B-4 — по адресу (F1 R-7): запрос без явного адреса идёт с нового адреса.
   ip?: string;
+  // F14 T047: выбранный профиль, `X-Profile-Id`.
+  profileId?: string;
 };
 
 // Пароль только для тестов (C14), не короче minPasswordLength.
@@ -42,6 +45,7 @@ export function send(
 
   if (origin !== null) headers.origin = origin;
   if (options.cookie) headers.cookie = options.cookie;
+  if (options.profileId !== undefined) headers[SELECTED_PROFILE_HEADER] = options.profileId;
 
   return ctx.app.inject({
     method,

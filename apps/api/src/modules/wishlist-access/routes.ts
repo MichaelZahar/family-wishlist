@@ -14,16 +14,19 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
-import { limitShareLinkByUser } from '../../plugins/rate-limit.js';
+import { limitFeedRouteByUser, limitShareLinkByUser } from '../../plugins/rate-limit.js';
+import type { ChangeQueue } from '../feed/change-queue.js';
+import type { FeedLimits } from '../feed/record.js';
 import { generateToken, hashToken } from '../invitations/token.js';
 import { createWishlistAccessRepository } from './repository.js';
 
 // Доступ к вишлисту: specs/006-wishlist-access/contracts/api.md, L-11…L-15. Порядок (R-3, C19):
-// Origin (плагин) → схема тела → лимит (только L-14, preHandler) → requireActor → assertCan →
+// Origin (плагин) → схема тела → лимит (L-12…L-14, preHandler) → requireActor → assertCan →
 // resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) → формат параметров пути (isUuid,
 // иначе 404) → репозиторий. Область — только profileScope выбранного профиля: получатель, член семьи без
 // доступа и admin без владения вишлист не находят — 404 (✅ Q-64, AC-8). Фильтров доступа
-// в обработчике нет (C12, R-2).
+// в обработчике нет (C12, R-2). L-12 и L-13 после assertCan ждут очереди изменений пользователя,
+// остальные шаги — внутри неё (F14 FR-045, R-20).
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
 const shareParamsSchema = z.object({ wishlistId: z.string(), profileId: z.string() });
 
@@ -33,8 +36,10 @@ const LINK_ISSUE_LIMIT = limitShareLinkByUser(30, '1 hour');
 export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
   db: Db;
   config: Pick<Config, 'appUrl'>;
-}> = (app, { db, config }, done) => {
-  const access = createWishlistAccessRepository(db);
+  changeQueue: ChangeQueue;
+  feedLimits?: FeedLimits | undefined;
+}> = (app, { db, config, changeQueue, feedLimits }, done) => {
+  const access = createWishlistAccessRepository(db, feedLimits);
 
   // L-11. Получатели и признак активной ссылки; только владелец (FR-002).
   app.get(
@@ -58,23 +63,28 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
   );
 
   // L-12. Тело проверяет схема роута до обработчика: невалидное — 400 и без сессии (R-3).
+  // Лимит L-12 и L-13 — 60 в минуту на пользователя у каждого роута (F14 FR-044).
   // Недопустимый получатель — 404, ни один доступ не создан (FR-005, R-8). Ответ 204 без тела.
   app.post(
     '/api/wishlists/:wishlistId/shares',
-    { schema: { params: wishlistParamsSchema, body: shareWishlistInputSchema } },
+    {
+      schema: { params: wishlistParamsSchema, body: shareWishlistInputSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlistShare.edit');
 
-      const scope = profileScope(
-        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
-      );
-      const { wishlistId } = request.params;
-      if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
+      const shared = await changeQueue.run(actor.userId, async () => {
+        const scope = profileScope(
+          await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+        );
+        const { wishlistId } = request.params;
+        if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      if (!(await access.shareWishlist(scope, wishlistId, request.body.profileIds))) {
-        throw new AppError('NOT_FOUND');
-      }
+        return access.shareWishlist(scope, wishlistId, request.body.profileIds);
+      });
+      if (!shared) throw new AppError('NOT_FOUND');
 
       return reply.code(204).send();
     },
@@ -84,20 +94,24 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
   // Подтверждения нет (Clarifications). Ответ 204 без тела.
   app.delete(
     '/api/wishlists/:wishlistId/shares/:profileId',
-    { schema: { params: shareParamsSchema } },
+    {
+      schema: { params: shareParamsSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlistShare.edit');
 
-      const scope = profileScope(
-        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
-      );
-      const { wishlistId, profileId } = request.params;
-      if (!isUuid(wishlistId) || !isUuid(profileId)) throw new AppError('NOT_FOUND');
+      const unshared = await changeQueue.run(actor.userId, async () => {
+        const scope = profileScope(
+          await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+        );
+        const { wishlistId, profileId } = request.params;
+        if (!isUuid(wishlistId) || !isUuid(profileId)) throw new AppError('NOT_FOUND');
 
-      if (!(await access.unshareWishlist(scope, wishlistId, profileId))) {
-        throw new AppError('NOT_FOUND');
-      }
+        return access.unshareWishlist(scope, wishlistId, profileId);
+      });
+      if (!unshared) throw new AppError('NOT_FOUND');
 
       return reply.code(204).send();
     },

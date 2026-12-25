@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, numeric, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, index, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 
 import { organization } from './auth.js';
 import { profile } from './profile.js';
@@ -46,6 +46,9 @@ export const wish = pgTable(
         table.id.desc().nullsFirst(),
       )
       .where(sql`${table.deletedAt} IS NULL`),
+    // F14, D-01: цель составного FK feed_entry_wish_family_fk (specs/009-updates-feed/data-model.md,
+    // «Изменения таблиц»).
+    unique('wish_id_family_uidx').on(table.id, table.familyId),
     // FR-006.
     check(
       'wish_title_check',

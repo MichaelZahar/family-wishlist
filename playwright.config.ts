@@ -46,13 +46,22 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['setup'],
-      testIgnore: [/access\.spec\.ts/, /children\.spec\.ts/],
+      testIgnore: [/access\.spec\.ts/, /children\.spec\.ts/, /feed\.spec\.ts/],
     },
     {
       name: 'children',
       testMatch: /children\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['access'],
+    },
+    // F14 (R-17): получатель `feed.spec.ts` — admin общей семьи. `children.spec.ts` (US5–US7)
+    // временно открывает admin вишлист ребёнка: параллельно с ним лента и счётчик admin
+    // не однозначны. Запуск одного файла тянет `setup`, `access` и `children` — 5 × E-10.
+    {
+      name: 'feed',
+      testMatch: /feed\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['children'],
     },
   ],
   webServer: {

@@ -119,6 +119,15 @@ function expectCandidates(names: string[]): void {
   for (const name of names) checkbox(name);
 }
 
+function accessSection(language: Language): HTMLElement {
+  const heading = screen.getByRole('heading', {
+    name: text(language, 'wishlists.access.title'),
+  });
+  const section = heading.closest('section');
+  expect(section, 'блок «Доступ» — <section>').not.toBeNull();
+  return section as HTMLElement;
+}
+
 // Ключ запроса покрыт инвалидацией: префикс ключа вызова совпадает, `exact` не задан.
 function invalidates(spy: MockInstance<QueryClient['invalidateQueries']>, key: QueryKey): boolean {
   return spy.mock.calls.some(([filters]) => {
@@ -254,6 +263,66 @@ describe('WishlistAccess: получатели', () => {
     expect(jsonBody(requestsTo(fetchMock, 'POST', SHARES_PATH)[0])).toEqual({ profileIds: [GLEB] });
   });
 
+  // F14 (specs/009-updates-feed/spec.md FR-044; contracts/api.md, «Страницы web»).
+  it.each(['ru', 'en'] as const)(
+    'F14 FR-044: 429 на L-12 — errors.rateLimited в блоке «Доступ», получатели и отметка прежние; повтор отправляет тот же выбор, сообщения нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const recipients = [BORIS];
+      let limited = true;
+      const { fetchMock } = renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} />, {
+        me: ME,
+        handlers: {
+          [`GET ${ACCESS_PATH}`]: () =>
+            jsonResponse(200, {
+              recipients: recipients.map((id) => ({ profileId: id, displayName: nameOf(id) })),
+              link: { active: false },
+            }),
+          'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+          [`POST ${SHARES_PATH}`]: () => {
+            if (limited) return errorResponse(429, 'RATE_LIMITED');
+            recipients.push(VERA);
+            return new Response(null, { status: 204 });
+          },
+        },
+      });
+      await waitFor(() => {
+        expectCandidates(['Вера', 'Глеб']);
+      });
+      fireEvent.click(checkbox('Вера'));
+      const openButton = () =>
+        screen.getByRole<HTMLButtonElement>('button', {
+          name: text(language, 'wishlists.access.open'),
+        });
+
+      fireEvent.click(openButton());
+
+      const message = await screen.findByText(text(language, 'errors.rateLimited'));
+      expect(message.closest('[role="alert"]')).not.toBeNull();
+      expect(accessSection(language).contains(message)).toBe(true);
+      await waitFor(() => {
+        expect(openButton().disabled).toBe(false);
+      });
+      expectCandidates(['Вера', 'Глеб']);
+      expect(checkbox('Вера').checked).toBe(true);
+      expect(checkbox('Глеб').checked).toBe(false);
+      expect(
+        screen.getAllByRole('button', { name: text(language, 'wishlists.access.revoke') }),
+      ).toHaveLength(1);
+
+      limited = false;
+      fireEvent.click(openButton());
+
+      await waitFor(() => {
+        expectCandidates(['Глеб']);
+      });
+      expect(
+        requestsTo(fetchMock, 'POST', SHARES_PATH).map((request) => jsonBody(request)),
+      ).toEqual([{ profileIds: [VERA] }, { profileIds: [VERA] }]);
+      expect(screen.queryByText(text(language, 'errors.rateLimited'))).toBeNull();
+    },
+  );
+
   it('F5 T022 S-10, R-17: имя получателя с U+202E — в <bdi> или с unicode-bidi: isolate', async () => {
     const spoofed = '‮Алиса';
     const members = membersResponseSchema.parse({
@@ -352,15 +421,6 @@ describe('WishlistAccess: ссылка для гостя', () => {
       },
     });
     return result;
-  }
-
-  function accessSection(language: Language): HTMLElement {
-    const heading = screen.getByRole('heading', {
-      name: text(language, 'wishlists.access.title'),
-    });
-    const section = heading.closest('section');
-    expect(section, 'блок «Доступ» — <section>').not.toBeNull();
-    return section as HTMLElement;
   }
 
   function linkField(): HTMLInputElement | null {
@@ -646,7 +706,8 @@ describe('WishlistAccess: отзыв доступа', () => {
   }
 
   // Состояние доступа меняется L-13: перезапрос L-11 видит получателей без отозванного.
-  function renderRevokeBlock(recipientIds: string[]) {
+  // `refuse` — отказ L-13 вместо отзыва.
+  function renderRevokeBlock(recipientIds: string[], refuse?: () => Response | undefined) {
     const recipients = [...recipientIds];
     const access = (): WishlistAccessData =>
       wishlistAccessSchema.parse({
@@ -654,6 +715,8 @@ describe('WishlistAccess: отзыв доступа', () => {
         link: { active: false },
       });
     const unshare = (profileId: string) => () => {
+      const refusal = refuse?.();
+      if (refusal) return refusal;
       const index = recipients.indexOf(profileId);
       if (index === -1) return errorResponse(404, 'NOT_FOUND');
       recipients.splice(index, 1);
@@ -756,6 +819,45 @@ describe('WishlistAccess: отзыв доступа', () => {
     revokeButtonOf('Борис');
     expect(requestsTo(fetchMock, 'DELETE', sharePath(BORIS))).toHaveLength(0);
   });
+
+  // F14 (specs/009-updates-feed/spec.md FR-044; contracts/api.md, «Страницы web»).
+  it.each(['ru', 'en'] as const)(
+    'F14 FR-044: 429 на L-13 — errors.rateLimited в блоке «Доступ», получатели и кандидаты прежние; повтор отзывает доступ, сообщения нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      let limited = true;
+      const { fetchMock } = renderRevokeBlock([BORIS, VERA], () =>
+        limited ? errorResponse(429, 'RATE_LIMITED') : undefined,
+      );
+      await waitFor(() => {
+        expectCandidates(['Глеб']);
+      });
+
+      fireEvent.click(revokeButtonOf('Вера', language));
+
+      const message = await screen.findByText(text(language, 'errors.rateLimited'));
+      expect(message.closest('[role="alert"]')).not.toBeNull();
+      expect(accessSection(language).contains(message)).toBe(true);
+      await waitFor(() => {
+        expect(revokeButtonOf('Вера', language).disabled).toBe(false);
+      });
+      revokeButtonOf('Борис', language);
+      expectCandidates(['Глеб']);
+      expect(writeRequests(fetchMock)).toEqual([`DELETE ${sharePath(VERA)}`]);
+
+      limited = false;
+      fireEvent.click(revokeButtonOf('Вера', language));
+
+      await waitFor(() => {
+        expectCandidates(['Вера', 'Глеб']);
+      });
+      expect(writeRequests(fetchMock)).toEqual([
+        `DELETE ${sharePath(VERA)}`,
+        `DELETE ${sharePath(VERA)}`,
+      ]);
+      expect(screen.queryByText(text(language, 'errors.rateLimited'))).toBeNull();
+    },
+  );
 });
 
 // F8 T045 · User Story 5 (сценарий 5), блок «Доступ» на вишлисте выбранного ребёнка

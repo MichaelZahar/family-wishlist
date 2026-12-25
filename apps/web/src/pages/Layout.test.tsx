@@ -1,6 +1,6 @@
 import { APP_INFO, type Me, type Member } from '@family-wishlist/shared';
-import { focusManager } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { focusManager, onlineManager } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -19,6 +19,20 @@ import {
   type FetchHandlers,
   type FetchMock,
 } from '../test/render';
+import {
+  FEED_COUNT_PATH,
+  FEED_COUNT_ROUTE,
+  FEED_PATH,
+  FEED_VIEWED_ROUTE,
+  feedCountHandler,
+  feedHandlers,
+  feedResponse,
+  makeAddedEntry,
+  makeUpdatedEntry,
+  SECOND_ME,
+  viewedBodies,
+  viewedResponse,
+} from '../test/feed';
 import { LocationProbe } from '../test/location';
 import {
   CHILD,
@@ -95,6 +109,7 @@ function renderLayout(signOut: () => Response | Promise<Response>, me: Me = ME) 
     handlers: {
       // F15 T018 (R-12): каркас запрашивает RM-1.
       [REMINDERS_ROUTE]: remindersHandler(),
+      [FEED_COUNT_ROUTE]: feedCountHandler(),
       'GET /api/me': () =>
         signedOut ? errorResponse(401, 'UNAUTHENTICATED') : jsonResponse(200, me),
       [SIGN_OUT_ROUTE]: async () => {
@@ -365,7 +380,7 @@ describe('Layout: навигация F4, события', () => {
   });
 
   it.each(['ru', 'en'] as const)(
-    'F4 T064, T065, F5 T022, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.shared, nav.events на /events (%s)',
+    'F4 T064, T065, F5 T022, F14 T029, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.shared, nav.feed, nav.events на /events (%s)',
     async (language) => {
       await i18n.changeLanguage(language);
       renderLayout(signOutSuccess, { ...ME, profile: { ...ME.profile, language } });
@@ -374,13 +389,16 @@ describe('Layout: навигация F4, события', () => {
       const links = within(nav).getAllByRole('link');
       // F5 T022: «Открытые мне» (`/shared`) — между «Мои вишлисты» и «События»
       // (specs/006-wishlist-access/contracts/api.md, «Страницы web»; ✅ Q-58).
-      expect(links.slice(1, 5).map((link) => link.getAttribute('href'))).toEqual([
+      // F14 T029: «Обновления» (`/feed`) — сразу после «Открытые мне» (FR-001;
+      // specs/009-updates-feed/contracts/api.md, «Страницы web»).
+      expect(links.slice(1, 6).map((link) => link.getAttribute('href'))).toEqual([
         '/wishes',
         '/wishlists',
         '/shared',
+        '/feed',
         '/events',
       ]);
-      expect(links[4]?.textContent.trim()).toBe(text(language, 'nav.events'));
+      expect(links[5]?.textContent.trim()).toBe(text(language, 'nav.events'));
     },
   );
 
@@ -434,6 +452,53 @@ describe('Layout: навигация F5', () => {
   });
 });
 
+// F14 T029 · пункт навигации «Обновления» (specs/009-updates-feed/spec.md FR-001, FR-016;
+// contracts/api.md, «Страницы web»). Счётчик — T061.
+describe('Layout: навигация F14', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    ['ru', 'member', 'Обновления'],
+    ['ru', 'admin', 'Обновления'],
+    ['en', 'member', 'Updates'],
+  ] as const)(
+    'F14 T029 FR-001: ссылка nav.feed на /feed — сразу после nav.shared (%s, %s)',
+    async (language, role, label) => {
+      await i18n.changeLanguage(language);
+      renderLayout(signOutSuccess, { ...ME, role, profile: { ...ME.profile, language } });
+
+      const nav = await screen.findByRole('navigation', { name: text(language, 'nav.label') });
+      const links = within(nav).getAllByRole('link');
+      const shared = links.findIndex((link) => link.getAttribute('href') === '/shared');
+      expect(shared).toBeGreaterThan(0);
+      const feed = links[shared + 1];
+      expect(feed?.getAttribute('href')).toBe('/feed');
+      expect(feed?.textContent.trim()).toBe(label);
+    },
+  );
+
+  it('F14 T029 FR-016: на странице ребёнка ссылка nav.feed — без префикса профиля', async () => {
+    renderWithProviders(<AppRoutes />, {
+      route: `/profiles/${CHILD.id}/wishes`,
+      me: MANAGER,
+      handlers: {
+        [CHILDREN_ROUTE]: childrenHandler(CHILD),
+        [REMINDERS_ROUTE]: remindersHandler(),
+        [FEED_COUNT_ROUTE]: feedCountHandler(),
+        'GET /api/wishes': () => jsonResponse(200, { wishes: [], nextCursor: null }),
+      },
+    });
+
+    await findProfileLabel(text('ru', 'profiles.label'), CHILD.displayName);
+    const nav = screen.getByRole('navigation', { name: text('ru', 'nav.label') });
+    expect(within(nav).getByRole('link', { name: 'Обновления' }).getAttribute('href')).toBe(
+      '/feed',
+    );
+  });
+});
+
 // F7 T023 · contracts/api.md F7, «Страницы web»: после смены своей роли (E-11) и после отказа
 // `403 FORBIDDEN` (актор снят с роли другим admin) — перезапрос E-2; ссылка «Приглашения»
 // исчезает без перезагрузки страницы (FR-004; research.md R-11). Данные вымышленные (C14).
@@ -475,6 +540,7 @@ describe('Layout: смена своей роли (F7 US2)', () => {
         // F8 T024 (P-21): блок «Детские профили» FamilyPage запрашивает CH-1.
         'GET /api/family/children': () => jsonResponse(200, { children: [] }),
         [REMINDERS_ROUTE]: remindersHandler(),
+        [FEED_COUNT_ROUTE]: feedCountHandler(),
         [`PUT /api/family/members/${SELF.profileId}/role`]: (init) => {
           const { role } = JSON.parse(init?.body as string) as { role: Member['role'] };
           me = { ...me, role: 'member' };
@@ -544,6 +610,7 @@ describe('F8 T032 Layout: выбранный профиль', () => {
   const handlers = {
     [CHILDREN_ROUTE]: childrenHandler(CHILD, SECOND_CHILD),
     [REMINDERS_ROUTE]: remindersHandler(),
+    [FEED_COUNT_ROUTE]: feedCountHandler(),
     'GET /api/wishes': () => jsonResponse(200, EMPTY_PAGE),
     'GET /api/wishlists': () => jsonResponse(200, { wishlists: [] }),
     'GET /api/events': () => jsonResponse(200, { events: [] }),
@@ -786,6 +853,7 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
   const NAMES: Record<Language, string> = { ru: 'Открытые мне', en: text('en', 'nav.shared') };
   const PAGE_HANDLERS: FetchHandlers = {
     [CHILDREN_ROUTE]: childrenHandler(CHILD),
+    [FEED_COUNT_ROUTE]: feedCountHandler(),
     'GET /api/wishes': () => jsonResponse(200, { wishes: [], nextCursor: null }),
     'GET /api/wishlists': () => jsonResponse(200, { wishlists: [] }),
     'GET /api/events': () => jsonResponse(200, { events: [] }),
@@ -1035,5 +1103,305 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
     me = MANAGER;
     refocusWindow();
     await expectCounter('Открытые мне, 2 напоминания', 2);
+  });
+});
+
+// F14 T061 · счётчик новых записей у «Обновления» (US3.1, US3.2, US3.5, US3.8;
+// specs/009-updates-feed/spec.md FR-025, FR-027, FR-030; research.md, R-14, R-15; SR-3). Разметка — как
+// у счётчика F15: внутри ссылки число — `aria-hidden`, рядом скрытый визуально текст. Данные
+// вымышленные (C14).
+describe('F14 T061 Layout: счётчик новых записей', () => {
+  const PAGE_HANDLERS: FetchHandlers = {
+    ...feedHandlers(),
+    [REMINDERS_ROUTE]: remindersHandler(),
+    [CHILDREN_ROUTE]: childrenHandler(CHILD),
+    'GET /api/wishes': () => jsonResponse(200, { wishes: [], nextCursor: null }),
+    'GET /api/wishlists': () => jsonResponse(200, { wishlists: [] }),
+    'GET /api/events': () => jsonResponse(200, { events: [] }),
+    'GET /api/shared-wishlists': () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+    'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    onlineManager.setOnline(true);
+  });
+
+  function renderApp(
+    route: string,
+    count: FetchHandler,
+    { me = MANAGER, ...extra }: { me?: Me; handlers?: FetchHandlers } = {},
+  ) {
+    return renderWithProviders(
+      <>
+        <AppRoutes />
+        <LocationProbe />
+      </>,
+      { route, me, handlers: { ...PAGE_HANDLERS, [FEED_COUNT_ROUTE]: count, ...extra.handlers } },
+    );
+  }
+
+  function countRequests(fetchMock: FetchMock): number {
+    return requestCount(fetchMock, 'GET', FEED_COUNT_PATH);
+  }
+
+  async function expectCounter(name: string, visible: string) {
+    const link = await screen.findByRole('link', { name });
+    expect(link.getAttribute('href')).toBe('/feed');
+    const hidden = [...link.querySelectorAll('[aria-hidden="true"]')];
+    expect(hidden.map((element) => element.textContent.trim())).toEqual([visible]);
+  }
+
+  function expectNoCounter() {
+    const link = screen.getByRole('link', { name: 'Обновления' });
+    expect(link.textContent.trim()).toBe('Обновления');
+  }
+
+  function reconnect() {
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+  }
+
+  // Больше 99 видимое число — «99+», текст для скринридера — точное число.
+  it.each<[Language, number, string, string]>([
+    ['ru', 1, 'Обновления, 1 новая запись', '1'],
+    ['ru', 2, 'Обновления, 2 новые записи', '2'],
+    ['ru', 5, 'Обновления, 5 новых записей', '5'],
+    ['ru', 99, 'Обновления, 99 новых записей', '99'],
+    ['ru', 100, 'Обновления, 100 новых записей', '99+'],
+    ['en', 1, 'Updates, 1 new update', '1'],
+    ['en', 2, 'Updates, 2 new updates', '2'],
+    ['en', 100, 'Updates, 100 new updates', '99+'],
+  ])(
+    'F14 T061 US3.1, FR-025, R-15: %s, %i — доступное имя «%s», видимое число %s',
+    async (language, count, name, visible) => {
+      await i18n.changeLanguage(language);
+      renderApp('/wishes', feedCountHandler(count), {
+        me: { ...MANAGER, profile: { ...MANAGER.profile, language } },
+      });
+
+      await expectCounter(name, visible);
+    },
+  );
+
+  it.each<[string, FetchHandler]>([
+    ['0 новых записей', feedCountHandler(0)],
+    ['ошибка FD-2', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])(
+    'F14 T061 US3.5, FR-025, R-14: %s — счётчика и сообщения нет; следующий ответ 2 — счётчик есть',
+    async (_title, first) => {
+      let handler = first;
+      const { fetchMock } = renderApp('/wishes', (init) => handler(init));
+
+      await waitFor(() => {
+        expect(countRequests(fetchMock)).toBe(1);
+      });
+      await settle();
+      expectNoCounter();
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      handler = feedCountHandler(2);
+      refocusWindow();
+      await expectCounter('Обновления, 2 новые записи', '2');
+    },
+  );
+
+  it.each<[string, FetchHandler]>([
+    ['0 новых записей', feedCountHandler(0)],
+    ['ошибка', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])(
+    'F14 T061 FR-025, R-14: повторный FD-2 — %s при числе в кэше: счётчик исчезает, сообщения нет',
+    async (_title, next) => {
+      let handler = feedCountHandler(2);
+      renderApp('/wishes', (init) => handler(init));
+      await expectCounter('Обновления, 2 новые записи', '2');
+
+      handler = next;
+      refocusWindow();
+
+      await waitFor(expectNoCounter);
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it.each([
+    ['возврат фокуса', refocusWindow],
+    ['восстановление сети', reconnect],
+  ])('F14 T061 R-14: %s — FD-2 запрошен снова, число новое', async (_title, event) => {
+    let handler = feedCountHandler(1);
+    const { fetchMock } = renderApp('/wishes', (init) => handler(init));
+    await expectCounter('Обновления, 1 новая запись', '1');
+
+    handler = feedCountHandler(5);
+    event();
+
+    await expectCounter('Обновления, 5 новых записей', '5');
+    expect(countRequests(fetchMock)).toBe(2);
+  });
+
+  it.each([
+    '/',
+    '/wishes',
+    '/wishlists',
+    '/events',
+    '/settings',
+    '/invitations',
+    '/shared',
+    '/shared/00000000-0000-4000-8000-0000000000f1',
+    `/profiles/${CHILD.id}/wishes`,
+  ])('F14 T061 FR-016, FR-025: счётчик на %s; один FD-2 без X-Profile-Id', async (route) => {
+    const { fetchMock } = renderApp(route, feedCountHandler(2));
+
+    await expectCounter('Обновления, 2 новые записи', '2');
+    await settle();
+    expect(currentPath()).toBe(route);
+    expect(countRequests(fetchMock)).toBe(1);
+    expectNoProfileHeaderOutsideScope(fetchMock);
+  });
+
+  it('F14 T061 US3.1, FR-030: счётчики F14 и F15 — рядом, каждый со своим числом; меняются независимо', async () => {
+    let count = feedCountHandler(2);
+    let reminders = remindersHandler(makeReminder());
+    renderApp('/wishes', (init) => count(init), {
+      handlers: { [REMINDERS_ROUTE]: (init) => reminders(init) },
+    });
+    await expectCounter('Обновления, 2 новые записи', '2');
+    const shared = await screen.findByRole('link', { name: 'Открытые мне, 1 напоминание' });
+    const links = within(screen.getByRole('navigation')).getAllByRole('link');
+    expect(links[links.indexOf(shared) + 1]?.getAttribute('href')).toBe('/feed');
+
+    count = () => errorResponse(500, 'INTERNAL_ERROR');
+    reminders = remindersHandler(...makeReminders(2));
+    refocusWindow();
+    await screen.findByRole('link', { name: 'Открытые мне, 2 напоминания' });
+    await waitFor(expectNoCounter);
+
+    count = feedCountHandler(5);
+    reminders = () => errorResponse(500, 'INTERNAL_ERROR');
+    refocusWindow();
+    await expectCounter('Обновления, 5 новых записей', '5');
+    await screen.findByRole('link', { name: 'Открытые мне' });
+  });
+
+  // Сервер: FD-3 обнуляет число.
+  function renderFeedServer(feed: FetchHandler) {
+    const server = { count: 2 };
+    const result = renderApp('/wishes', () => feedCountHandler(server.count)(undefined), {
+      handlers: {
+        [`GET ${FEED_PATH}`]: feed,
+        [FEED_VIEWED_ROUTE]: () => {
+          server.count = 0;
+          return viewedResponse();
+        },
+      },
+    });
+    return { ...result, server };
+  }
+
+  async function openFeed() {
+    await expectCounter('Обновления, 2 новые записи', '2');
+    fireEvent.click(screen.getByRole('link', { name: 'Обновления, 2 новые записи' }));
+    await screen.findByRole('heading', { level: 1, name: 'Обновления' });
+  }
+
+  it('F14 T061 US3.2, FR-027: открытие ленты — FD-3 с asOf, счётчика нет; новая запись — счётчик 1', async () => {
+    const response = feedResponse([makeAddedEntry(), makeUpdatedEntry()]);
+    const { fetchMock, server } = renderFeedServer(() => jsonResponse(200, response));
+    await openFeed();
+
+    await waitFor(expectNoCounter);
+    expect(viewedBodies(fetchMock)).toEqual([{ asOf: response.asOf }]);
+
+    server.count = 1;
+    refocusWindow();
+    await expectCounter('Обновления, 1 новая запись', '1');
+    expect(requestCount(fetchMock, 'GET', FEED_PATH)).toBe(1);
+  });
+
+  it('F14 T061 US3.8, FR-028: лента не загрузилась — сообщение об ошибке, счётчик прежний', async () => {
+    const { fetchMock } = renderFeedServer(() => errorResponse(500, 'INTERNAL_ERROR'));
+    await openFeed();
+
+    await findAlert(text('ru', 'errors.generic'));
+    await settle();
+    await expectCounter('Обновления, 2 новые записи', '2');
+    expect(viewedBodies(fetchMock)).toEqual([]);
+  });
+
+  // `Layout` без `RequireAuth`: каркас виден и без сессии.
+  function renderBareLayout(meHandler: FetchHandler) {
+    return renderWithProviders(
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/" element={<p>{HOME}</p>} />
+        </Route>
+      </Routes>,
+      {
+        handlers: {
+          ...PAGE_HANDLERS,
+          'GET /api/me': meHandler,
+          [FEED_COUNT_ROUTE]: feedCountHandler(2),
+        },
+      },
+    );
+  }
+
+  it('F14 T061 R-14: пока me не загружен, FD-2 не уходит; после загрузки — один запрос', async () => {
+    const pending = deferredResponse();
+    const { fetchMock } = renderBareLayout(() => pending.promise);
+
+    await settle();
+    expectNoCounter();
+    expect(countRequests(fetchMock)).toBe(0);
+
+    pending.resolve(jsonResponse(200, MANAGER));
+    await expectCounter('Обновления, 2 новые записи', '2');
+    expect(countRequests(fetchMock)).toBe(1);
+  });
+
+  it('F14 T061 R-14, FR-015: без сессии (me = null) FD-2 не уходит; с появлением сессии — уходит', async () => {
+    let me: Me | null = null;
+    const { fetchMock, queryClient } = renderBareLayout(() =>
+      me ? jsonResponse(200, me) : errorResponse(401, 'UNAUTHENTICATED'),
+    );
+    await waitFor(() => {
+      expect(queryClient.getQueryData(meQueryKey)).toBeNull();
+    });
+    await settle();
+    expectNoCounter();
+    expect(countRequests(fetchMock)).toBe(0);
+
+    me = MANAGER;
+    refocusWindow();
+    await expectCounter('Обновления, 2 новые записи', '2');
+  });
+
+  it('F14 T061 SR-3, FR-015, N-SEC-02: в другой вкладке вошёл Б — после обновления me числа А нет и до ответа FD-2, затем число Б', async () => {
+    const second = deferredResponse();
+    let me = MANAGER;
+    const { queryClient } = renderApp(
+      '/wishes',
+      // Копия: по фокусу FD-2 может уйти и под прежним ключом.
+      async (init) => (me === MANAGER ? feedCountHandler(2)(init) : (await second.promise).clone()),
+      { handlers: { 'GET /api/me': () => jsonResponse(200, me) } },
+    );
+    await expectCounter('Обновления, 2 новые записи', '2');
+
+    me = SECOND_ME;
+    refocusWindow();
+    await waitFor(() => {
+      expect(queryClient.getQueryData(meQueryKey)).toEqual(SECOND_ME);
+    });
+    await settle();
+    expectNoCounter();
+
+    second.resolve(await feedCountHandler(1)(undefined));
+    await expectCounter('Обновления, 1 новая запись', '1');
   });
 });

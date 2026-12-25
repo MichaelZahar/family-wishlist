@@ -8,6 +8,7 @@
     "wishes": "Мои желания",
     "wishlists": "Мои вишлисты",
     "shared": "Открытые мне",
+    "feed": "Обновления",
     "events": "События",
     "invitations": "Приглашения",
     "settings": "Настройки",
@@ -337,6 +338,33 @@
     "count_other": "{{count}} напоминания",
     "hide": "Скрыть",
     "hideLabel": "Скрыть: {{title}}"
+  },
+  "feed": {
+    "title": "Обновления",
+    "newCount_one": "{{count}} новая запись",
+    "newCount_few": "{{count}} новые записи",
+    "newCount_many": "{{count}} новых записей",
+    "newCount_other": "{{count}} новой записи",
+    "empty": "Обновлений пока нет",
+    "new": "Новое",
+    "loadMore": "Показать ещё",
+    "opened": "Вам открыли вишлист",
+    "addedOne": "Добавлено: «<bdi>{{title}}</bdi>»",
+    "added_one": "Добавлено {{count}} желание",
+    "added_few": "Добавлено {{count}} желания",
+    "added_many": "Добавлено {{count}} желаний",
+    "added_other": "Добавлено {{count}} желания",
+    "updated": "«<bdi>{{title}}</bdi>». Изменено: {{fields}}",
+    "removed": "Желания «<bdi>{{title}}</bdi>» больше нет в вишлисте",
+    "field": {
+      "title": "название",
+      "description": "описание",
+      "url": "ссылка",
+      "price": "цена",
+      "currency": "валюта",
+      "imageUrl": "картинка",
+      "store": "магазин"
+    }
   },
   "events": {
     "list": {

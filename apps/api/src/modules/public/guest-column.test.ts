@@ -96,6 +96,12 @@ const F8_US6_ROUTES = ['PUT /api/family/children/:profileId/manager'];
 const F15_ROUTES = ['GET /api/reminders'];
 // F15 RM-2 (specs/008-event-reminders/tasks.md T047; FR-032): обход ДОЛЖЕН его содержать.
 const F15_US5_ROUTES = ['POST /api/reminders/:eventId/hide'];
+// F14 FD-1 (specs/009-updates-feed/tasks.md T023; contracts/api.md, «Общие правила»; FR-015): обход
+// ДОЛЖЕН его содержать.
+const F14_ROUTES = ['GET /api/feed'];
+// F14 FD-2, FD-3 (specs/009-updates-feed/tasks.md T059; FR-015): обход ДОЛЖЕН их содержать.
+const F14_US3_ROUTES = ['GET /api/feed/count', 'PUT /api/feed/viewed'];
+const FEED_VIEWED_BODY = { asOf: '2027-02-14T09:30:00.120Z' };
 const HIDE_REMINDER_BODY = { today: '2027-02-14', occurrenceDate: '2027-02-28' };
 
 type Ids = {
@@ -126,6 +132,8 @@ function bodyCandidates(ids: Ids): unknown[] {
     // F15 RM-2 `{ today, occurrenceDate }` (T047): расширение обхода, не ослабление.
     HIDE_REMINDER_BODY,
     {},
+    // F14 FD-3 `{ asOf }` (T059): расширение обхода, не ослабление. Последним: тела прочих роутов прежние.
+    FEED_VIEWED_BODY,
   ];
 }
 
@@ -358,6 +366,42 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
     for (const route of listed.filter((item) => F15_US5_ROUTES.includes(routeKey(item)))) {
       const request = guestRequest(route, ids, token);
       expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual(HIDE_REMINDER_BODY);
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(request);
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it('F14 T023 FR-015, SC-003, R-13: обход содержит FD-1; с Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F14_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((candidate) => F14_ROUTES.includes(routeKey(candidate)))) {
+      const before = await dbSnapshot(ctx.db);
+
+      const response = await ctx.app.inject(guestRequest(route, ids, token));
+
+      expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      expect(await dbSnapshot(ctx.db), `${routeKey(route)}: БД изменилась`).toEqual(before);
+    }
+  });
+
+  it('F14 T059 FR-015, SC-003: обход содержит FD-2 и FD-3, тело FD-3 — форма { asOf }; с Authorization: Bearer <действующий токен> без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const listed = covered();
+    const keys = listed.map(routeKey);
+
+    for (const key of F14_US3_ROUTES) expect(keys, key).toContain(key);
+    for (const route of listed.filter((item) => F14_US3_ROUTES.includes(routeKey(item)))) {
+      const request = guestRequest(route, ids, token);
+      expect(request.payload, `${routeKey(route)}: тело обхода`).toEqual(
+        route.method === 'PUT' ? FEED_VIEWED_BODY : undefined,
+      );
       const before = await dbSnapshot(ctx.db);
 
       const response = await ctx.app.inject(request);

@@ -8,6 +8,7 @@
     "wishes": "My wishes",
     "wishlists": "My wishlists",
     "shared": "Shared with me",
+    "feed": "Updates",
     "events": "Events",
     "invitations": "Invitations",
     "settings": "Settings",
@@ -337,6 +338,33 @@
     "count_other": "{{count}} reminders",
     "hide": "Hide",
     "hideLabel": "Hide: {{title}}"
+  },
+  "feed": {
+    "title": "Updates",
+    "newCount_one": "{{count}} new update",
+    "newCount_few": "{{count}} new updates",
+    "newCount_many": "{{count}} new updates",
+    "newCount_other": "{{count}} new updates",
+    "empty": "No updates yet",
+    "new": "New",
+    "loadMore": "Show more",
+    "opened": "A wishlist was shared with you",
+    "addedOne": "Added: “<bdi>{{title}}</bdi>”",
+    "added_one": "{{count}} wish added",
+    "added_few": "{{count}} wishes added",
+    "added_many": "{{count}} wishes added",
+    "added_other": "{{count}} wishes added",
+    "updated": "“<bdi>{{title}}</bdi>”. Changed: {{fields}}",
+    "removed": "“<bdi>{{title}}</bdi>” is no longer in the wishlist",
+    "field": {
+      "title": "title",
+      "description": "description",
+      "url": "link",
+      "price": "price",
+      "currency": "currency",
+      "imageUrl": "image",
+      "store": "store"
+    }
   },
   "events": {
     "list": {

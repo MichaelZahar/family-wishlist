@@ -36,7 +36,8 @@ export type Action =
   | 'wishlistShare.edit'
   | 'shareLink.edit'
   | 'reminder.view'
-  | 'reminder.hide';
+  | 'reminder.hide'
+  | 'feed.view';
 
 declare const guestBrand: unique symbol;
 
@@ -100,6 +101,10 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   // recipientOf, не право.
   'reminder.view': ['member', 'admin'],
   'reminder.hide': ['member', 'admin'],
+  // docs/permissions.md, «Вишлисты»: «Видеть ленту изменений» — FD-1…FD-3
+  // (specs/009-updates-feed/research.md, R-13). «Только если вишлист открыт ему» — область
+  // recipientOf, не право.
+  'feed.view': ['member', 'admin'],
 };
 
 export function can(subject: Subject, action: Action): boolean {
@@ -131,15 +136,21 @@ declare const wishScopeBrand: unique symbol;
 
 // Область поиска желаний: пул выбранного профиля (R-1, ✅ Q-30; F8 R-3). Брендированный тип —
 // значение создаёт только authz через poolScope; репозиторий желаний принимает его первым аргументом.
+// F14 R-3, S-5: `managerProfileId` — как у ProfileScope; его сверяет lockOwnerProfile.
 export type WishScope = {
   readonly familyId: string;
   readonly ownerProfileId: string;
+  readonly managerProfileId: string | null;
   readonly [wishScopeBrand]: true;
 };
 
 // Пул выбранного профиля (F8 R-3): прежнее условие F2 для владельца — выбранного профиля.
 export function poolScope(selected: SelectedProfile): WishScope {
-  return { familyId: selected.familyId, ownerProfileId: selected.profileId } as WishScope;
+  return {
+    familyId: selected.familyId,
+    ownerProfileId: selected.profileId,
+    managerProfileId: selected.managerProfileId,
+  } as WishScope;
 }
 
 declare const profileScopeBrand: unique symbol;
@@ -148,7 +159,7 @@ declare const profileScopeBrand: unique symbol;
 // ✅ Q-40, ✅ Q-41; F8 R-3). Брендированный тип — значение создаёт только authz через profileScope;
 // репозитории вишлистов и событий принимают его первым аргументом.
 // F8 R-3, R-7: `managerProfileId` — управляющий, если выбран детский профиль; `null` — свой профиль.
-// Используется в L-12 (lockSelectedProfile, исключение управляющего из получателей).
+// Используется в lockOwnerProfile (F14 R-3) и в L-12 (исключение управляющего из получателей).
 export type ProfileScope = {
   readonly familyId: string;
   readonly profileId: string;
@@ -164,6 +175,11 @@ export function profileScope(selected: SelectedProfile): ProfileScope {
     profileId: selected.profileId,
     managerProfileId: selected.managerProfileId,
   } as ProfileScope;
+}
+
+// Профиль — владелец области пула или вишлистов.
+export function ownerProfileIdOf(scope: ProfileScope | WishScope): string {
+  return 'ownerProfileId' in scope ? scope.ownerProfileId : scope.profileId;
 }
 
 declare const childScopeBrand: unique symbol;

@@ -1,0 +1,2 @@
+ALTER TABLE "wish" ADD CONSTRAINT "wish_id_family_uidx" UNIQUE("id","family_id");--> statement-breakpoint
+ALTER TABLE "wishlist_share" ADD CONSTRAINT "wishlist_share_recipient_family_uidx" UNIQUE("wishlist_id","recipient_profile_id","family_id");
