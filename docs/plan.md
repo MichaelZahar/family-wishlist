@@ -144,7 +144,9 @@ ID и приоритеты — `docs/prd.md`, раздел 8.
 
 Выполнено в F6: повторена проверка AC-15 с забронированным желанием — ответ RM-1 до и после брони одинаков, данных о бронях нет (FR-030, SC-007 `specs/008-event-reminders/spec.md`; C13). Тест — `apps/api/src/modules/reminders/privacy.test.ts`.
 
-Выполнено в F6: повторены AC-11 и US2.13 F14 с бронью и отменой — лента и ответы владельцу данных о бронях не содержат (FR-018, FR-020 `specs/009-updates-feed/spec.md`; FR-015 `specs/010-reservations/spec.md`; C13). Тест — `apps/api/src/modules/feed/privacy.test.ts`. Отметку «подарено» проверит F9.
+Выполнено в F6: повторены AC-11 и US2.13 F14 с бронью и отменой — лента и ответы владельцу данных о бронях не содержат (FR-018, FR-020 `specs/009-updates-feed/spec.md`; FR-015 `specs/010-reservations/spec.md`; C13). Тест — `apps/api/src/modules/feed/privacy.test.ts`.
+
+Выполнено в F9: переход в архив, «подарено» и «Не подарил(а)» не создают и не меняют записей ленты (FR-038, FR-039 `specs/011-gift-history/spec.md`; D-10). Тесты — `apps/api/src/modules/feed/privacy.test.ts`, `apps/api/src/modules/feed/changes.test.ts`.
 
 Выполнено вне фич: быстрый хеш пароля в тестах API — PR #16 (`chore/fast-test-hash`). Основание: шаг test в CI — 15 мин 22 с из-за scrypt Better Auth (`docs/process-log.md`, F5, сбой 8).
 

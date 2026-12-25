@@ -274,20 +274,26 @@ export async function listEventsViaApi(page: Page): Promise<CreatedEvent[]> {
 }
 
 // EV-5: очистка в конце сценария. `404` — событие уже удалено сценарием или не создано.
-export async function deleteEventsViaApi(page: Page, eventIds: readonly string[]) {
+// `options.profileId` — события детского профиля актора (`X-Profile-Id`, F8).
+export async function deleteEventsViaApi(
+  page: Page,
+  eventIds: readonly string[],
+  options: ProfileScopeOptions = {},
+) {
   const statuses = await page.evaluate(
-    async (ids) => {
+    async ({ ids, scope }) => {
       const result: number[] = [];
       for (const id of ids) {
         const response = await fetch(`/api/events/${encodeURIComponent(id)}`, {
           method: 'DELETE',
           credentials: 'include',
+          headers: scope,
         });
         result.push(response.status);
       }
       return result;
     },
-    [...eventIds],
+    { ids: [...eventIds], scope: profileHeaders(options) },
   );
   for (const status of statuses) {
     expect([204, 404], 'ответ EV-5 `DELETE /api/events/:eventId`').toContain(status);
