@@ -216,6 +216,18 @@ type Step = {
 
 type Recorded = { step: Step; response: TestResponse; seen: ComparableResponse };
 
+// L-10: порядок `wishlistIds` контракт не задаёт (specs/003-wishlists/contracts/api.md), сравнивается
+// состав. Остальное тело остаётся строкой: лишний ключ виден сравнению.
+function withSortedWishlistIds(seen: ComparableResponse): ComparableResponse {
+  const body = seen.body.replace(
+    /("wishlistIds":\[)([^\]]*)(\])/,
+    (_match, open: string, ids: string, close: string) =>
+      open + ids.split(',').sort().join(',') + close,
+  );
+
+  return { ...seen, body };
+}
+
 describe('F6 T034: тайна брони в ответах владельцу и управляющему', () => {
   let ctx: TestApp;
   let pages: LinkPages;
@@ -284,8 +296,14 @@ describe('F6 T034: тайна брони в ответах владельцу и
     for (const { id } of [old, first, second]) {
       await addToWishlist(ctx, { wishlistId: list.id, wishId: id, familyId: family.id });
     }
-    for (const recipient of [admin, giver]) {
-      await shareWishlist(ctx, { family, wishlistId: list.id, profileId: recipient.profileId });
+    // Время доступа задано: при совпадении до миллисекунды порядок получателей L-11 решает случайный id.
+    for (const [index, { profileId: recipient }] of [admin, giver].entries()) {
+      await shareWishlist(ctx, {
+        family,
+        wishlistId: list.id,
+        profileId: recipient,
+        createdAt: at(6 + index),
+      });
     }
     const link = await createShareLink(ctx, { family, wishlistId: list.id });
 
@@ -506,7 +524,12 @@ describe('F6 T034: тайна брони в ответах владельцу и
     for (const step of steps(w)) {
       const response = await ownerSend(ctx, requestOf(w, step));
       expect(response.statusCode, `${titleOf(step)}: ${response.body}`).toBe(step.status);
-      recorded.push({ step, response, seen: comparable(response, w.names) });
+      const seen = comparable(response, w.names);
+      recorded.push({
+        step,
+        response,
+        seen: step.code === 'L-10' ? withSortedWishlistIds(seen) : seen,
+      });
     }
 
     return recorded;
