@@ -368,15 +368,7 @@ export async function recordRemoved(
 
   if (merged.delete.length > 0) {
     // Запись «добавлено» — об одном вишлисте и одном получателе: entry_id и желание задают строку.
-    await tx.delete(feedEntry).where(
-      and(
-        live,
-        inArray(
-          feedEntry.entryId,
-          merged.delete.map(({ entryId }) => entryId),
-        ),
-      ),
-    );
+    await tx.delete(feedEntry).where(and(live, inArray(feedEntry.entryId, merged.delete)));
   }
   // Всегда: сколько живых строк осталось, операция не знает (SR-5).
   await tx

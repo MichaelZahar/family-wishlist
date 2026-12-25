@@ -28,8 +28,6 @@ export type FeedRow = {
   titleFrozenAt: Date | null;
 };
 
-export type FeedRowKey = Pick<FeedRow, 'entryId' | 'wishlistId' | 'wishId'>;
-
 type MergeContext = {
   shares: readonly FeedShare[];
   now: Date;
@@ -192,7 +190,7 @@ export function mergeUpdated({
 
 // W-5, L-8: `shares` — доступы к вишлистам, откуда желание исчезает. Из `rows` нужны только
 // «добавлено» не старше 24 часов, прочие не влияют на результат (SR-5). Фиксацию названия прочих строк
-// выполняет запись в БД (R-7).
+// выполняет запись в БД (R-7). `delete` — `entry_id` удаляемых записей «добавлено».
 export function mergeRemoved({
   shares,
   wishId,
@@ -200,8 +198,8 @@ export function mergeRemoved({
   rows,
   now,
   newEntryId,
-}: WishContext & { wishTitle: string }): { insert: FeedRow[]; delete: FeedRowKey[] } {
-  const result: { insert: FeedRow[]; delete: FeedRowKey[] } = { insert: [], delete: [] };
+}: WishContext & { wishTitle: string }): { insert: FeedRow[]; delete: string[] } {
+  const result: { insert: FeedRow[]; delete: string[] } = { insert: [], delete: [] };
   const freshAdded = freshAddedByShare(rows, now);
 
   for (const recipientShares of sharesByRecipient(shares).values()) {
@@ -212,13 +210,7 @@ export function mergeRemoved({
 
       if (added) {
         // FR-033: добавлено и исчезло за 24 часа — в ленте не остаётся ничего.
-        result.delete.push(
-          ...added.map((row) => ({
-            entryId: row.entryId,
-            wishlistId: row.wishlistId,
-            wishId: row.wishId,
-          })),
-        );
+        result.delete.push(...added.map(({ entryId }) => entryId));
       } else {
         result.insert.push(
           newRow(share, now, {

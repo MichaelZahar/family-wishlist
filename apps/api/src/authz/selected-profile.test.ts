@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 import { eq, sql } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Db } from '../db/client.js';
-import * as schema from '../db/schema/index.js';
 import { profile } from '../db/schema/index.js';
 import { AppError } from '../plugins/errors.js';
 import {
@@ -20,7 +18,6 @@ import {
   type TestFamily,
   type TestUser,
 } from '../test/factories.js';
-import { sessionSettings } from '../test/settings-probe.js';
 import { waitForLockWaitOrSettle } from '../test/tx-gate.js';
 import {
   type Actor,
@@ -29,22 +26,11 @@ import {
   type ProfileScope,
   type WishScope,
 } from './policy.js';
-import {
-  lockOwnerProfile,
-  lockSelectedProfile,
-  resolveSelectedProfile,
-} from './selected-profile.js';
+import { lockOwnerProfile, resolveSelectedProfile } from './selected-profile.js';
 
-// F8 T009: resolveSelectedProfile(db, actor, header) и lockSelectedProfile(tx, scope).
+// F8 T009: resolveSelectedProfile(db, actor, header).
 // Источник: specs/007-child-profiles/contracts/api.md, «Выбранный профиль»; research.md, R-2, R-3,
-// R-7, R-9; spec.md FR-011, FR-016, FR-033; /speckit-analyze, D1. Предел ожидания — R-7, P-23
-// (решение владельца 2026-12-22), по образцу теста lockFamily F7 (modules/family/last-admin.test.ts,
-// T027 R-4, S-6). Данные вымышленные (C14).
-
-const LOCK_TIMEOUT_MS = 5000;
-const LOCK_SLACK_MS = 2000;
-
-type LockTx = Parameters<typeof lockSelectedProfile>[0];
+// R-9; spec.md FR-011, FR-016, FR-033. Данные вымышленные (C14).
 
 // Заглушка БД: любое обращение — падение теста. Так проверяется «без запроса к БД».
 function throwingDb<T>(): T {
@@ -90,12 +76,6 @@ function expectNotFoundError(error: unknown): void {
   });
 }
 
-// Drizzle оборачивает ошибку драйвера: исходная лежит в cause.
-function pgCodeOf(error: unknown): string | undefined {
-  const source = error instanceof Error && error.cause ? error.cause : error;
-  return (source as { code?: string } | undefined)?.code;
-}
-
 type Setup = {
   family: TestFamily;
   admin: TestUser;
@@ -108,7 +88,7 @@ type Setup = {
   otherFamilyChild: TestChildProfile;
 };
 
-describe('F8 T009 resolveSelectedProfile и lockSelectedProfile (R-2, R-3, R-7, R-9)', () => {
+describe('F8 T009 resolveSelectedProfile (R-2, R-3, R-9)', () => {
   let ctx: TestContext;
   let setup: Setup;
 
@@ -236,144 +216,6 @@ describe('F8 T009 resolveSelectedProfile и lockSelectedProfile (R-2, R-3, R-7, 
         profileId: child.profileId,
         managerProfileId: admin.profileId,
       });
-    });
-  });
-
-  describe('F8 T009 lockSelectedProfile (R-7; /speckit-analyze, D1)', () => {
-    async function childScope(): Promise<ProfileScope> {
-      return profileScope(await resolveSelectedProfile(ctx.db, setup.actor, setup.child.profileId));
-    }
-
-    it('F8 T009 R-7: своя область (managerProfileId: null) — без запроса к БД', async () => {
-      const own = profileScope(
-        await resolveSelectedProfile(throwingDb<Db>(), setup.actor, undefined),
-      );
-
-      expect(await rejectionOf(lockSelectedProfile(throwingDb<LockTx>(), own))).toBe('resolved');
-    });
-
-    it('F8 T009 R-7: область ребёнка под управлением актора — успех', async () => {
-      const scope = await childScope();
-
-      const outcome = await rejectionOf(
-        ctx.db.transaction(async (tx) => {
-          await lockSelectedProfile(tx, scope);
-        }),
-      );
-
-      expect(outcome).toBe('resolved');
-    });
-
-    it('F8 T009 R-7, D-25: строка ребёнка удерживается FOR SHARE — параллельный UPDATE profile той же строки ждёт до COMMIT', async () => {
-      const scope = await childScope();
-      const other = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
-      let release!: () => void;
-      const hold = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let markLocked!: () => void;
-      const locked = new Promise<void>((resolve) => {
-        markLocked = resolve;
-      });
-
-      await other.connect();
-      try {
-        const transaction = ctx.db.transaction(async (tx) => {
-          await lockSelectedProfile(tx, scope);
-          markLocked();
-          await hold;
-        });
-        await locked;
-
-        const update = other.query('UPDATE profile SET display_name = $1 WHERE id = $2', [
-          'Мария',
-          setup.child.profileId,
-        ]);
-
-        expect(await waitForLockWaitOrSettle(ctx.db, update)).toBe('lock-wait');
-
-        release();
-        await transaction;
-        await update;
-      } finally {
-        release();
-        await other.end();
-      }
-
-      const [row] = await ctx.db
-        .select({ displayName: profile.displayName })
-        .from(profile)
-        .where(eq(profile.id, setup.child.profileId));
-      expect(row?.displayName).toBe('Мария');
-    });
-
-    it('F8 T009 R-7, FR-016: после прямого UPDATE managed_by_profile_id → AppError NOT_FOUND', async () => {
-      const scope = await childScope();
-      await ctx.db
-        .update(profile)
-        .set({ managedByProfileId: setup.admin.profileId })
-        .where(eq(profile.id, setup.child.profileId));
-
-      await expectNotFound(ctx.db.transaction((tx) => lockSelectedProfile(tx, scope)));
-    });
-
-    it('F8 T009 R-7, FR-016: после удаления ребёнка → AppError NOT_FOUND', async () => {
-      const scope = await childScope();
-      await ctx.db.delete(profile).where(eq(profile.id, setup.child.profileId));
-
-      await expectNotFound(ctx.db.transaction((tx) => lockSelectedProfile(tx, scope)));
-    });
-
-    it('F8 T009 R-7, C5: запрос фильтрует family_id = scope.familyId — область с чужой семьёй → NOT_FOUND', async () => {
-      const scope = await childScope();
-      const forged: ProfileScope = { ...scope, familyId: setup.otherFamily.id };
-
-      await expectNotFound(ctx.db.transaction((tx) => lockSelectedProfile(tx, forged)));
-    });
-
-    describe('F8 T009 R-7, P-23: предел ожидания FOR SHARE', () => {
-      let single: { db: Db; pool: pg.Pool };
-
-      beforeAll(() => {
-        // Одно соединение: настройки после отказа читаются с того же соединения, что и запрос.
-        const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL_TEST, max: 1 });
-        single = { db: drizzle(pool, { schema }), pool };
-      });
-
-      afterAll(async () => {
-        await single.pool.end();
-      });
-
-      it('F8 T009 R-7, P-23: второе соединение держит строку ребёнка FOR UPDATE дольше 5 с → lockSelectedProfile отклоняется с 55P03 через 5…7 с; statement_timeout соединения после отказа — прежний', async () => {
-        const scope = await childScope();
-        const before = await sessionSettings(single.db);
-
-        expect(before.statementTimeout).not.toBe('5500ms');
-
-        const holder = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
-        await holder.connect();
-        let error: unknown;
-        let elapsed: number | undefined;
-        try {
-          await holder.query('BEGIN');
-          await holder.query('SELECT id FROM profile WHERE id = $1 FOR UPDATE', [
-            setup.child.profileId,
-          ]);
-
-          const started = performance.now();
-          error = await rejectionOf(single.db.transaction((tx) => lockSelectedProfile(tx, scope)));
-          elapsed = performance.now() - started;
-        } finally {
-          await holder.query('ROLLBACK');
-          await holder.end();
-        }
-
-        expect(error).toBeInstanceOf(Error);
-        expect(pgCodeOf(error)).toBe('55P03');
-        expect(elapsed).toBeGreaterThanOrEqual(LOCK_TIMEOUT_MS - 100);
-        expect(elapsed).toBeLessThanOrEqual(LOCK_TIMEOUT_MS + LOCK_SLACK_MS);
-        expect(await sessionSettings(single.db)).toEqual(before);
-      }, 20_000);
     });
   });
 });

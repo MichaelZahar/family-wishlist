@@ -628,7 +628,7 @@ describe('F14 T006 исчезновение: mergeRemoved (FR-033, FR-034, FR-03
 
     expect(remove({ shares: [share(L1)], rows: [added], now: at(2) })).toEqual({
       insert: [],
-      delete: [keyOf(added)],
+      delete: [added.entryId],
     });
   });
 
@@ -637,7 +637,7 @@ describe('F14 T006 исчезновение: mergeRemoved (FR-033, FR-034, FR-03
 
     expect(remove({ shares: [share(L1)], rows: [added], now: at(24) })).toEqual({
       insert: [],
-      delete: [keyOf(added)],
+      delete: [added.entryId],
     });
   });
 
@@ -672,7 +672,7 @@ describe('F14 T006 исчезновение: mergeRemoved (FR-033, FR-034, FR-03
 
     expect(
       remove({ shares: [share(L1)], rows: [oldAdded, oldRemoved, newAdded], now: at(27) }),
-    ).toEqual({ insert: [], delete: [keyOf(newAdded)] });
+    ).toEqual({ insert: [], delete: [newAdded.entryId] });
   });
 
   it('F14 T006 FR-039: повторное исчезновение позже 24 часов — новая запись, прежняя не дополняется', () => {
@@ -708,7 +708,7 @@ describe('F14 T006 исчезновение: mergeRemoved (FR-033, FR-034, FR-03
     const result = remove({ shares: [share(L1), share(L2)], rows: [added], now: at(1) });
 
     expect(wishlistsOf(result.insert)).toEqual([L1]);
-    expect(result.delete).toEqual([keyOf(added)]);
+    expect(result.delete).toEqual([added.entryId]);
   });
 
   it('F14 T006 FR-004: исключение из вишлиста 1 не трогает «добавлено» вишлиста 2', () => {
@@ -729,6 +729,6 @@ describe('F14 T006 исчезновение: mergeRemoved (FR-033, FR-034, FR-03
 
     expect(new Set(both.insert.map(({ entryId }) => entryId)).size).toBe(2);
     expect(only(onlyC.insert).recipientProfileId).toBe(C);
-    expect(onlyC.delete).toEqual([keyOf(added)]);
+    expect(onlyC.delete).toEqual([added.entryId]);
   });
 });

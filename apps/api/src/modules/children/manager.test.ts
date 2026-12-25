@@ -41,9 +41,10 @@ import { pauseTransaction, type TxGate } from '../../test/tx-gate.js';
 // управляющий (`404`). Под блокировкой: тот же управляющий — `200` без записи; иначе `UPDATE profile`
 // и `DELETE` доступов нового управляющего к вишлистам ребёнка; `share_link` не трогается.
 //
-// Гонка D-25 (R-7): L-12 прежнего управляющего держит `FOR SHARE` строки ребёнка — `UPDATE` CH-4
-// ждёт его фиксации и затем удаляет вставленный доступ; CH-4 зафиксирован раньше — `FOR SHARE` L-12
-// видит нового управляющего и отвечает `404`. Данные вымышленные (C14).
+// Гонка D-25 (R-7): L-12 прежнего управляющего держит строку ребёнка `FOR NO KEY UPDATE`
+// (`lockOwnerProfile`, F14 R-3) — `UPDATE` CH-4 ждёт его фиксации и затем удаляет вставленный доступ;
+// CH-4 зафиксирован раньше — `lockOwnerProfile` в L-12 видит нового управляющего и отвечает `404`.
+// Данные вымышленные (C14).
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
 const FOREIGN_ORIGIN = 'https://evil.example.com';
@@ -875,9 +876,9 @@ describe('F8 T049 CH-4 PUT /api/family/children/:profileId/manager', () => {
       expect(first, 'транзакция не дошла до точки паузы').toBe('paused');
     }
 
-    it('T049 R-7, D-25 (a): L-12 держит FOR SHARE строки ребёнка до COMMIT → CH-4 ждёт; после обоих — 204 и 200, доступа В к вишлисту ребёнка нет, управляющий — В', async () => {
+    it('T049 R-7, D-25 (a): L-12 держит строку ребёнка FOR NO KEY UPDATE до COMMIT → CH-4 ждёт; после обоих — 204 и 200, доступа В к вишлисту ребёнка нет, управляющий — В', async () => {
       const s = await setup(ctx);
-      // Перед COMMIT L-12: доступ В вставлен, `FOR SHARE` строки ребёнка держится.
+      // Перед COMMIT L-12: доступ В вставлен, строка ребёнка держится `FOR NO KEY UPDATE`.
       gate = pauseTransaction(ctx.db, { at: 'commit', match: /^insert into "wishlist_share"/i });
 
       const pendingShare = shareToNew(s);

@@ -7,7 +7,7 @@ import { applyLockLimits, restoreStatementTimeout, type Tx } from '../../db/lock
 import { member, organization, profile } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
 
-// Пределы ожидания блокировки и `Tx` — `db/lock-limits.ts` (общие с authz/selected-profile.ts).
+// Пределы ожидания блокировки и `Tx` — `db/lock-limits.ts` (общие с RM-2 и лентой F14).
 export type { Tx } from '../../db/lock-limits.js';
 
 // Первые запросы транзакции E-11, E-12, E-13 (R-4, R-7): пределы, блокировка строки семьи, снятие
