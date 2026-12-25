@@ -59,7 +59,8 @@ export async function resolveSelectedProfile(
 }
 
 // Сила блокировки строки владельца (specs/009-updates-feed/research.md, R-3): `share` — W-4, W-5,
-// L-7, L-8; `no key update` — L-12 (S-8); `key share` — L-13, ждёт только удаление профиля (Q-101).
+// L-5, L-7, L-8; `no key update` — L-12 (S-8); `key share` — L-13, ждёт только удаление профиля
+// (Q-101).
 export type OwnerLockStrength = 'share' | 'no key update' | 'key share';
 
 // Первая блокировка операций F14: строка `profile` владельца области, свой профиль или детский.

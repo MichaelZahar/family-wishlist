@@ -461,8 +461,10 @@ async function updateWishlist(
 }
 
 // L-5 (R-11): удаление в области; состав удаляет ON DELETE CASCADE, желания не меняются.
-// Вишлист вне области — false. F14 R-3, QR-1, одна транзакция: строка вишлиста FOR UPDATE — её держат
-// W-4, W-5, L-7, L-8; предел истёк — 500, вишлист не удалён. Затем DELETE: на каскад предел не действует.
+// Вишлист вне области — false. F14 R-3, QR-1, одна транзакция, порядок — как в L-7: строка владельца
+// FOR SHARE — CH-4 ждёт L-5 либо L-5 ждёт CH-4, управление снято — `404`; строка вишлиста FOR UPDATE —
+// её держат W-4, W-5, L-7, L-8. Предел на обе блокировки один, истёк — 500, вишлист не удалён.
+// Затем DELETE: на каскад предел не действует.
 async function deleteWishlist(
   db: Db,
   feedLimits: FeedLimits,
@@ -472,6 +474,9 @@ async function deleteWishlist(
   return db.transaction(async (tx) => {
     const target = and(wishlistInScope(scope), eq(wishlist.id, wishlistId));
     const budget = lockBudget(tx, { budgetMs: feedLimits.lockBudgetMs });
+    await budget.beforeLock();
+    await lockOwnerProfile(tx, scope, 'share');
+
     await budget.beforeLock();
     const [locked] = await tx
       .select({ id: wishlist.id })

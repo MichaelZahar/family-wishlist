@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { profile, wishlistShare } from '../../db/schema/index.js';
+import { profile, wishlist, wishlistShare } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
@@ -27,6 +27,7 @@ import {
   closeTo,
   databaseNow,
   deleteWish,
+  deleteWishlist,
   excludeWish,
   expectStatus,
   feedCount,
@@ -48,7 +49,8 @@ import { waitUntilBlockedBy } from '../../test/lock-wait.js';
 import { createRace } from '../../test/race.js';
 
 // F14 T047, T059 · детский профиль и лента. Источник: specs/009-updates-feed/tasks.md T047, T059; spec.md US2
-// (сценарии 11, 12), FR-014, FR-016; research.md R-3 (S-5, ✅ Q-101), R-13; AC-12, D-25. Доступ открыт
+// (сценарии 11, 12), FR-014, FR-016; research.md R-3 (S-5, ✅ Q-101), R-13, R-20; AC-12, D-25. L-5 —
+// находка QS-1 (T103-17). Доступ открыт
 // 100 дней назад: «вам открыли вишлист» US4 в ленте нет. Гонки — шаги `test/race.ts`.
 // Данные вымышленные (C14).
 
@@ -86,6 +88,7 @@ describe('F14 T047: лента и детский профиль (US2.11, US2.12,
     start,
     pausedAtCommit,
     resume,
+    hold,
     holdShareLink,
     releaseHolder,
     waitersOrSettled,
@@ -199,6 +202,15 @@ describe('F14 T047: лента и детский профиль (US2.11, US2.12,
     return updateWish(ctx, s.managerCookie, s.wish, { price: '20' }, asChild(s));
   }
 
+  // L-5 вишлиста «Маши» от её имени.
+  function dropList(s: Setup): Promise<TestResponse> {
+    return deleteWishlist(ctx, s.managerCookie, s.list.id, asChild(s));
+  }
+
+  async function listIds(): Promise<string[]> {
+    return (await ctx.db.select({ id: wishlist.id }).from(wishlist)).map(({ id }) => id);
+  }
+
   async function sharesOf(wishlistId: string): Promise<string[]> {
     const rows = await ctx.db
       .select({ profileId: wishlistShare.recipientProfileId })
@@ -302,6 +314,7 @@ describe('F14 T047: лента и детский профиль (US2.11, US2.12,
         204,
         (s) => openTo(ctx, s.managerCookie, s.list.id, [s.admin.profileId], asChild(s)),
       ],
+      ['L-5 (QS-1)', 204, (s) => dropList(s)],
     ])(
       'F14 T047 S-5, FR-014, FR-016: CH-4 перед COMMIT, %s прежнего управляющего ждёт → 200 и 404, данные прежние; без CH-4 тот же запрос → %i',
       async (_route, status, run) => {
@@ -330,6 +343,52 @@ describe('F14 T047: лента и детский профиль (US2.11, US2.12,
           .set({ managedByProfileId: s.manager.profileId })
           .where(eq(profile.id, s.child.profileId));
         await expectStatus(run(s), status);
+      },
+      TIMEOUT_MS,
+    );
+  });
+
+  describe('QS-1: L-5 от имени ребёнка и строка владельца', () => {
+    it(
+      'F14 QS-1 S-5, R-3: смена управляющего «Маши» не зафиксирована, L-5 ждёт её; откат → 204, вишлиста нет',
+      async () => {
+        const s = await setup();
+        const newManager = await addMember(ctx, s.family);
+        // Запись CH-4 без COMMIT.
+        await hold('UPDATE profile SET managed_by_profile_id = $2 WHERE id = $1', [
+          s.child.profileId,
+          newManager.profileId,
+        ]);
+
+        const removing = start(dropList(s));
+        expect(await waitersOrSettled(1, removing), 'L-5 ждёт строку владельца').toBe('waiting');
+        expect(await listIds()).toEqual([s.list.id]);
+        await releaseHolder();
+
+        expectStatuses([await removing], [204]);
+        expect(await listIds()).toEqual([]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 QS-1 S-5, R-3 (порядок «профиль владельца → вишлист»): L-5 ждёт строку вишлиста, CH-4 ждёт L-5 → 204 и 200, без 40P01',
+      async () => {
+        const s = await setup();
+        const newManager = await addMember(ctx, s.family);
+        const client = await hold('SELECT id FROM wishlist WHERE id = $1 FOR KEY SHARE', [
+          s.list.id,
+        ]);
+        const removing = start(dropList(s));
+        await waitUntilBlockedBy(ctx, client);
+
+        // Иначе CH-4 завершилась бы, а вишлист удалил бы прежний управляющий.
+        const changing = start(changeManager(s, newManager));
+        expect(await waitersOrSettled(2, changing), 'CH-4 ждёт L-5').toBe('waiting');
+        await releaseHolder();
+
+        expectStatuses(await Promise.all([removing, changing]), [204, 200]);
+        expect(await listIds()).toEqual([]);
       },
       TIMEOUT_MS,
     );

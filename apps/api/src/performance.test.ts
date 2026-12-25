@@ -3950,6 +3950,87 @@ describe('F14 T094 SR-5: W-5 и L-8 желания с историей лент�
   );
 });
 
+// F14 T103-16, QS-2. Каскад L-5 удаляет всю историю вишлиста. Объём — как в RK-8: 50 желаний одного
+// вишлиста с правкой каждый день, 90 записей о каждом у каждого из 29 получателей, 130 500 строк.
+// Без порога: спека его не задаёт. Запросы идут по одному.
+const LIST_HISTORY_WISHES = 50;
+const LIST_HISTORY_ROWS = LIST_HISTORY_WISHES * (FEED_PROFILES - 1) * HISTORY_DAYS;
+const LIST_HISTORY_FAMILIES = 2;
+// У получателя 4 500 строк на вишлист, вместе 13 500: меньше предела 20 000.
+const LIST_HISTORY_LISTS_PER_FAMILY = 3;
+
+describe('F14 T103-16 QS-2: L-5 вишлиста с историей ленты за 90 дней, 130 500 строк (R-3, R-10)', () => {
+  let ctx: CleaningApp;
+  const owners: FeedOwner[] = [];
+
+  beforeAll(async () => {
+    ctx = await createCleaningApp();
+    await resetDb(ctx.db);
+
+    const startedAt = performance.now();
+    for (let index = 0; index < LIST_HISTORY_FAMILIES; index += 1) {
+      const members = await feedFamily(ctx);
+      for (const user of members.users.slice(0, LIST_HISTORY_LISTS_PER_FAMILY)) {
+        const owner = await feedOwner(ctx, members, user, LIST_HISTORY_WISHES, { listCount: 1 });
+        for (const recipient of owner.recipients) {
+          for (const { id } of owner.wishes) {
+            await fillFeed(ctx, {
+              family: owner.family,
+              recipient,
+              lists: owner.lists,
+              wishId: id,
+              entries: HISTORY_DAYS,
+              // Самая старая запись — 89,5 дня: срок не вышел.
+              newestAt: new Date(Date.now() - DAY_MS / 2),
+              stepMs: DAY_MS,
+            });
+          }
+        }
+        owners.push(owner);
+      }
+    }
+    await analyzeFeed(ctx);
+    expect(await countRows(ctx)).toBe(owners.length * LIST_HISTORY_ROWS);
+    console.info(
+      `T103-16 QS-2 заполнение: ${owners.length} вишлистов по ${LIST_HISTORY_ROWS} строк истории ` +
+        `за ${Math.round(performance.now() - startedAt)} мс`,
+    );
+
+    // Прогрев вне замера: вишлист без истории.
+    const { family, user, cookie } = owners[0]!;
+    const [empty] = await ctx.db
+      .insert(wishlist)
+      .values({ familyId: family.id, ownerProfileId: user.profileId, title: 'Perf feed empty' })
+      .returning({ id: wishlist.id });
+    expect((await deleteWishlist(ctx, cookie, empty!.id)).statusCode).toBe(204);
+    await ctx.maintenance.idle();
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ctx.close();
+  }, SEED_TIMEOUT_MS);
+
+  it(
+    'F14 T103-16 QS-2: 6 последовательных L-5 вишлистов со 130 500 строками истории — все 204, вся история удалена; время — в вывод, без порога',
+    async () => {
+      const loadBefore = loadNow();
+      const samples: Sample[] = [];
+      for (const { cookie, lists } of owners) {
+        const sample = await timed(() => deleteWishlist(ctx, cookie, lists[0]!.id));
+        samples.push(sample);
+        console.info(`T103-16 QS-2 L-5: ${Math.round(sample.ms)} мс`);
+        await ctx.maintenance.idle();
+      }
+      reportFeed('QS-2 L-5 вишлиста с историей', summary(samples), loadBefore, 'без порога');
+
+      expect(samples.map(({ status }) => status)).toEqual(Array(owners.length).fill(204));
+      expect(ctx.cleanupErrors).toEqual([]);
+      expect(await countRows(ctx)).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
 // F14 T094, T103-11, T103-16, SR-2 (RK-6). Пачка запросов одного пользователя, рядом пользователь другой семьи
 // открывает пул желаний (W-1). W-4 на одно желание (50 вишлистов × 29 получателей) и L-5, L-12,
 // L-13 идут через очередь R-20: порог W-1 — US2.15. L-4, L-14 и L-15 вне очереди: без порога, числа — для

@@ -431,6 +431,64 @@ describe('F14 T025: пределы записи ленты (R-3)', () => {
     );
 
     it(
+      'F14 QS-1 R-3: бюджет 0,5 с, L-5 ждёт строку владельца → 500, вишлист, доступ и лента на месте; после отпускания повтор → 204',
+      async () => {
+        const app = await appWith({ lockBudgetMs: 500 });
+        const s = await setup(app);
+        expect((await rename(app, s)).statusCode).toBe(200);
+        const stored = async () => ({
+          lists: await app.db.select().from(wishlist),
+          shares: await sharesOf(app, s.list.id),
+          feed: await feedRows(app),
+        });
+        const before = await stored();
+        expect(Object.values(before).map((rows) => rows.length)).toEqual([1, 1, 1]);
+        // Так строку профиля держат CH-4 и L-12 (R-3).
+        const holder = await hold('SELECT id FROM profile WHERE id = $1 FOR NO KEY UPDATE', [
+          s.owner.profileId,
+        ]);
+
+        const response = await answered(start(deleteWishlist(app, s.cookie, s.list.id)));
+        await holder.query('ROLLBACK');
+
+        expectInternalError(response);
+        expect(chunks.join('')).toContain('57014');
+        expect(await stored()).toEqual(before);
+
+        expect((await deleteWishlist(app, s.cookie, s.list.id)).statusCode).toBe(204);
+        expect(await stored()).toEqual({ lists: [], shares: [], feed: [] });
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'F14 QS-1 S-7: бюджет 2 с, L-5 ждёт строку владельца, затем строку вишлиста, каждую ≥ 1,2 с → 500, вишлист на месте',
+      async () => {
+        const app = await appWith({ lockBudgetMs: 2_000 });
+        const s = await setup(app);
+        const ownerHolder = await holdOwner(s);
+        const listHolder = await hold('SELECT id FROM wishlist WHERE id = $1 FOR KEY SHARE', [
+          s.list.id,
+        ]);
+
+        const pending = start(deleteWishlist(app, s.cookie, s.list.id));
+        await waitUntilBlockedBy(app, ownerHolder);
+        await pause(1_200);
+        await ownerHolder.query('ROLLBACK');
+        // Медленная машина могла исчерпать бюджет ещё на первой строке: ответ — тоже 500.
+        await Promise.race([waitUntilBlockedBy(app, listHolder), pending]);
+        await pause(1_200);
+        await listHolder.query('ROLLBACK');
+
+        expectInternalError(await pending);
+        expect(await app.db.select({ id: wishlist.id }).from(wishlist)).toEqual([
+          { id: s.list.id },
+        ]);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
       'F14 T103-14 QR-1, R-3: предел L-5 снят до DELETE — при каскадном удалении строк ленты statement_timeout равен пределу соединения',
       async () => {
         const app = await appWith({ lockBudgetMs: 2_000 });
