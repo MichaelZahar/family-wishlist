@@ -19,7 +19,7 @@ pnpm format:check && pnpm build && pnpm e2e
 pnpm exec playwright test e2e/feed.spec.ts
 ```
 
-- e2e F14: 0 × E-1, E-10, B-1, G-1, L-14, W-6; у `accessOwner` — W-4 ≤ 9, W-5 ≤ 14, L-7 ≤ 10, L-8 ≤ 2, FD-1 ≤ 2, FD-3 ≤ 2, L-12 ≤ 8, L-13 ≤ 1; у admin — FD-1 ≤ 24, FD-3 ≤ 24; предел каждого — 60 в минуту (`research.md`, R-17). Владелец — `accessOwner`, получатель — admin общей семьи.
+- e2e F14: 0 × E-1, E-10, B-1, G-1, L-14, W-6; у `accessOwner` — W-4 ≤ 9, W-5 ≤ 14, L-7 ≤ 10, L-8 ≤ 2, FD-1 ≤ 2, FD-3 ≤ 2, L-12 ≤ 8, L-13 ≤ 1, L-5 ≤ 8; у admin — FD-1 ≤ 24, FD-3 ≤ 24; предел каждого — 60 в минуту (`research.md`, R-17). Владелец — `accessOwner`, получатель — admin общей семьи.
 - `feed.spec.ts` идёт в проекте Playwright `feed`. Запуск одного файла тянет `setup`, `access` и `children`: 1 × E-1 и 5 × E-10, не больше двух запусков в час на одном `pnpm dev` (R-17).
 
 ## Ручной сценарий
