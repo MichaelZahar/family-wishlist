@@ -552,6 +552,7 @@ body {
   flex-basis: 10rem;
 }
 
+.access-block button[aria-disabled='true'],
 .wish-reservation button[aria-disabled='true'] {
   opacity: 0.6;
 }

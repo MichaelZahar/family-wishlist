@@ -707,15 +707,20 @@ describe('WishlistAccess: отзыв доступа', () => {
   }
 
   // Состояние доступа меняется L-13: перезапрос L-11 видит получателей без отозванного.
-  // `refuse` — отказ L-13 вместо отзыва.
-  function renderRevokeBlock(recipientIds: string[], refuse?: () => Response | undefined) {
+  // `refuse` — отказ L-13 вместо отзыва, `gate` — L-13 отвечает после него.
+  function renderRevokeBlock(
+    recipientIds: string[],
+    refuse?: () => Response | undefined,
+    gate?: Promise<undefined>,
+  ) {
     const recipients = [...recipientIds];
     const access = (): WishlistAccessData =>
       wishlistAccessSchema.parse({
         recipients: recipients.map((profileId) => ({ profileId, displayName: nameOf(profileId) })),
         link: { active: false },
       });
-    const unshare = (profileId: string) => () => {
+    const unshare = (profileId: string) => async () => {
+      await gate;
       const refusal = refuse?.();
       if (refusal) return refusal;
       const index = recipients.indexOf(profileId);
@@ -859,6 +864,58 @@ describe('WishlistAccess: отзыв доступа', () => {
       expect(screen.queryByText(text(language, 'errors.rateLimited'))).toBeNull();
     },
   );
+
+  // Находка e2e F9 (e2e/history.spec.ts, US1.7): строка исчезает уже после ответа L-13 и перезапроса
+  // L-11. `disabled` на время запроса снимает фокус в браузере, но не в jsdom — проверяется атрибут.
+  it.each([
+    ['последний получатель', [BORIS], 'Борис'],
+    ['один из двух', [BORIS, VERA], 'Вера'],
+  ])(
+    'F9 US1.7, N-UX-02: отзыв доступа с клавиатуры (%s) — на время запроса фокус на кнопке, повтор не уходит; затем фокус на «Кому открыт»',
+    async (_case, recipients, name) => {
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      const { fetchMock } = renderRevokeBlock(recipients, undefined, promise);
+      await screen.findByText(name);
+      const button = revokeButtonOf(name);
+      button.focus();
+
+      fireEvent.click(button);
+
+      await waitFor(() => {
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+      });
+      expect(button.disabled).toBe(false);
+      expect(document.activeElement).toBe(button);
+      fireEvent.click(button);
+      resolve(undefined);
+
+      await waitFor(() => {
+        expect(button.isConnected).toBe(false);
+      });
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', { name: text('ru', 'wishlists.access.recipients') }),
+      );
+      expect(writeRequests(fetchMock)).toHaveLength(1);
+    },
+  );
+
+  it('F9 US1.7, N-UX-02: фокус, который пользователь увёл с кнопки до ответа L-13, не перехватывается', async () => {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    renderRevokeBlock([BORIS, VERA], undefined, promise);
+    await screen.findByText('Вера');
+    const button = revokeButtonOf('Вера');
+    const other = revokeButtonOf('Борис');
+
+    fireEvent.click(button);
+    other.focus();
+    resolve(undefined);
+
+    await waitFor(() => {
+      expect(button.isConnected).toBe(false);
+    });
+    await settle();
+    expect(document.activeElement).toBe(other);
+  });
 });
 
 // F8 T045 · User Story 5 (сценарий 5), блок «Доступ» на вишлисте выбранного ребёнка

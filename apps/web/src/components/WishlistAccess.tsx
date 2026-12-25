@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useFamilyMembers } from '../api/family';
@@ -13,6 +13,7 @@ import { useMe } from '../auth/use-me';
 import { useSelectedProfile } from '../profiles/selected-profile';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFocusLossOnRemoval } from './focus-loss';
 import { SecretLinkPanel } from './SecretLinkPanel';
 
 type LinkConfirm = 'reissue' | 'revoke';
@@ -199,13 +200,13 @@ export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessP
   const { t } = useTranslation();
   const headingId = useId();
   const choiceIdPrefix = useId();
-  const recipientIdPrefix = useId();
   const me = useMe();
   const access = useWishlistAccess(wishlistId);
   const members = useFamilyMembers();
   const share = useShareWishlist(wishlistId);
   const unshare = useUnshareWishlist(wishlistId);
   const recipientsHeading = useRef<HTMLHeadingElement>(null);
+  const focusLost = useRef(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<ErrorMessageKey | null>(null);
   const [linkError, setLinkError] = useState<ErrorMessageKey | null>(null);
@@ -249,10 +250,15 @@ export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessP
     }
   }
 
-  // После отзыва строка получателя и её кнопка исчезают: фокус — на заголовок «Кому открыт»,
-  // начало списка, где только что была кнопка. Кнопка осталась (ошибка без исчезновения строки) —
-  // фокус не трогается.
-  async function handleRevoke(profileId: string, button: HTMLButtonElement) {
+  // Фокус исчез вместе со строкой получателя — на заголовок «Кому открыт», начало списка.
+  // Без зависимостей: строки исчезают только при рендере этого компонента, позже ответа L-13.
+  useLayoutEffect(() => {
+    if (!focusLost.current) return;
+    focusLost.current = false;
+    recipientsHeading.current?.focus();
+  });
+
+  async function handleRevoke(profileId: string) {
     if (inFlight.current) return;
     inFlight.current = true;
     setError(null);
@@ -262,7 +268,6 @@ export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessP
       setError(errorMessageKey(cause));
     } finally {
       inFlight.current = false;
-      if (!button.isConnected) recipientsHeading.current?.focus();
     }
   }
 
@@ -285,24 +290,17 @@ export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessP
       )}
       {recipients.length > 0 && (
         <ul className="item-list">
-          {recipients.map((recipient) => {
-            const nameId = `${recipientIdPrefix}-${recipient.profileId}`;
-            return (
-              <li key={recipient.profileId} className="item-row">
-                <bdi id={nameId}>{recipient.displayName}</bdi>
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-describedby={nameId}
-                  onClick={(event) => {
-                    void handleRevoke(recipient.profileId, event.currentTarget);
-                  }}
-                >
-                  {t('wishlists.access.revoke')}
-                </button>
-              </li>
-            );
-          })}
+          {recipients.map((recipient) => (
+            <RecipientRow
+              key={recipient.profileId}
+              displayName={recipient.displayName}
+              busy={busy}
+              focusLost={focusLost}
+              onRevoke={() => {
+                void handleRevoke(recipient.profileId);
+              }}
+            />
+          ))}
         </ul>
       )}
       {!archived && (
@@ -379,5 +377,38 @@ export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessP
         </p>
       )}
     </section>
+  );
+}
+
+interface RecipientRowProps {
+  displayName: string;
+  busy: boolean;
+  focusLost: RefObject<boolean>;
+  onRevoke: () => void;
+}
+
+function RecipientRow({ displayName, busy, focusLost, onRevoke }: RecipientRowProps) {
+  const { t } = useTranslation();
+  const nameId = useId();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useFocusLossOnRemoval(rowRef, focusLost);
+
+  return (
+    <li ref={rowRef} className="item-row">
+      <bdi id={nameId}>{displayName}</bdi>
+      {/* `aria-disabled`, не `disabled`: отключённая кнопка теряет фокус. Safari не переводит
+          фокус на кнопку при нажатии мышью. */}
+      <button
+        type="button"
+        aria-disabled={busy}
+        aria-describedby={nameId}
+        onClick={(event) => {
+          event.currentTarget.focus();
+          onRevoke();
+        }}
+      >
+        {t('wishlists.access.revoke')}
+      </button>
+    </li>
   );
 }
