@@ -42,11 +42,13 @@ import type { FeedRecipient } from './purge.js';
 // получателей, доступы, строки ленты; перед каждой — `budget.beforeLock()`, после последней —
 // `budget.restore()` (S-7, N-5). `family_id` — в каждом условии (C5).
 
-// Пределы операции; не заданы — LOCK_BUDGET_MS и RECORD_MAX_AGE_MS. Необязательная зависимость
-// buildApp: значения меньше обычных задают только тесты (R-3).
+// Пределы операции; не заданы — LOCK_BUDGET_MS, RECORD_MAX_AGE_MS и CHANGE_QUEUE_WAIT_MS.
+// Необязательная зависимость buildApp: значения меньше обычных задают только тесты (R-3).
 export type FeedLimits = {
   lockBudgetMs?: number | undefined;
   recordMaxAgeMs?: number | undefined;
+  // Срок ожидания в очереди изменений (R-20); читает buildApp.
+  queueWaitMs?: number | undefined;
 };
 
 type RecordContext = {

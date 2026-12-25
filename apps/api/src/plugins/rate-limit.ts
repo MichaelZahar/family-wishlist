@@ -43,10 +43,11 @@ const EMAIL_LENGTH_MAX = 254;
 // адреса вытеснял чужой счётчик раньше конца окна (R-7, S-15).
 const SIGN_IN_STORE_SIZE = 100_000;
 // Записей в хранилище счётчиков выпуска ссылки на вишлист (L-14), скрытия напоминания (RM-2,
-// specs/008-event-reminders/research.md, R-8), изменений желаний и чтения ленты (W-4, W-5, L-7, L-8,
-// FD-1; specs/009-updates-feed/research.md, R-13); у каждого роута хранилище своё. Запросы без сессии
-// считаются по адресу клиента, IPv6 — по /64: поток адресов вытеснял бы `user:` счётчик участника
-// при умолчании плагина 5000 (specs/006-wishlist-access/research.md, R-13, N-1; как S-15 F1).
+// specs/008-event-reminders/research.md, R-8), изменений желаний, доступа к вишлисту и ленты (W-4, W-5,
+// L-7, L-8, L-12, L-13, FD-1, FD-3; specs/009-updates-feed/research.md, R-13); у каждого роута хранилище
+// своё. Запросы без сессии считаются по адресу клиента, IPv6 — по /64: поток адресов вытеснял бы
+// `user:` счётчик участника при умолчании плагина 5000 (specs/006-wishlist-access/research.md, R-13,
+// N-1; как S-15 F1).
 const USER_STORE_SIZE = 100_000;
 
 // SHA-256 (hex) от email после trim и приведения к нижнему регистру. Это ключ счётчика, не
@@ -92,8 +93,8 @@ export function limitReminderHideByUser(max: number, timeWindow: TimeWindow): Ra
   return limitByUserWithLargeStore(max, timeWindow);
 }
 
-// То же для W-4, W-5, L-7, L-8 и FD-1 (specs/009-updates-feed/research.md, R-13; FR-044): 60 в
-// минуту у каждого роута. Хранилище плагин создаёт на роут: счётчики роутов раздельны.
+// То же для W-4, W-5, L-7, L-8, L-12, L-13, FD-1 и FD-3 (specs/009-updates-feed/research.md, R-13;
+// FR-044): 60 в минуту у каждого роута. Хранилище плагин создаёт на роут: счётчики роутов раздельны.
 // Ключ — пользователь: выбранный профиль F8 счётчик не меняет.
 export function limitFeedRouteByUser(): RateLimitOptions {
   return limitByUserWithLargeStore(60, '1 minute');

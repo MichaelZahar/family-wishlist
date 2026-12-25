@@ -19,6 +19,7 @@ import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitFeedRouteByUser } from '../../plugins/rate-limit.js';
+import type { ChangeQueue } from '../feed/change-queue.js';
 import type { FeedMaintenance } from '../feed/maintenance.js';
 import type { FeedLimits } from '../feed/record.js';
 import { decodeCursor } from '../wishes/cursor.js';
@@ -29,7 +30,8 @@ import { createWishlistRepository, type WishlistInputValues } from './repository
 // Вишлисты: specs/003-wishlists/contracts/api.md, L-1…L-10. Порядок в обработчике:
 // requireActor → assertCan → resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) →
 // формат параметра пути (isUuid, иначе 404) → репозиторий (C12, C19, R-2). Область — только
-// profileScope выбранного профиля; фильтров доступа в обработчике нет.
+// profileScope выбранного профиля; фильтров доступа в обработчике нет. L-7 и L-8 после assertCan ждут
+// очереди изменений пользователя, остальные шаги — внутри неё (F14 FR-045, R-20).
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
 const wishlistWishParamsSchema = z.object({ wishlistId: z.string(), wishId: z.string() });
 const wishParamsSchema = z.object({ wishId: z.string() });
@@ -58,9 +60,10 @@ function wishlistValues(body: z.output<typeof wishlistInputSchema>): WishlistInp
 
 export const wishlistRoutes: FastifyPluginCallbackZod<{
   db: Db;
+  changeQueue: ChangeQueue;
   feedLimits?: FeedLimits | undefined;
   feedMaintenance?: FeedMaintenance | undefined;
-}> = (app, { db, feedLimits, feedMaintenance }, done) => {
+}> = (app, { db, changeQueue, feedLimits, feedMaintenance }, done) => {
   // Очистка ленты (F14 R-11) — после COMMIT каждой L-7 и L-8: срок всегда, предел — для получателей, которым
   // добавлены строки (список может быть пуст). Ответ её не ждёт.
   const wishlists = createWishlistRepository(db, feedLimits);
@@ -224,13 +227,15 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.edit');
 
-      const scope = profileScope(
-        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
-      );
-      const { wishlistId } = request.params;
-      if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
+      const recipients = await changeQueue.run(actor.userId, async () => {
+        const scope = profileScope(
+          await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+        );
+        const { wishlistId } = request.params;
+        if (!isUuid(wishlistId)) throw new AppError('NOT_FOUND');
 
-      const recipients = await wishlists.addWishes(scope, wishlistId, request.body.wishIds);
+        return wishlists.addWishes(scope, wishlistId, request.body.wishIds);
+      });
       if (!recipients) throw new AppError('NOT_FOUND');
       feedMaintenance?.run(recipients);
 
@@ -250,13 +255,15 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
       const actor = requireActor(request);
       assertCan(actor, 'wishlist.edit');
 
-      const scope = profileScope(
-        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
-      );
-      const { wishlistId, wishId } = request.params;
-      if (!isUuid(wishlistId) || !isUuid(wishId)) throw new AppError('NOT_FOUND');
+      const recipients = await changeQueue.run(actor.userId, async () => {
+        const scope = profileScope(
+          await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+        );
+        const { wishlistId, wishId } = request.params;
+        if (!isUuid(wishlistId) || !isUuid(wishId)) throw new AppError('NOT_FOUND');
 
-      const recipients = await wishlists.removeWish(scope, wishlistId, wishId);
+        return wishlists.removeWish(scope, wishlistId, wishId);
+      });
       if (!recipients) throw new AppError('NOT_FOUND');
       feedMaintenance?.run(recipients);
 

@@ -19,12 +19,15 @@ import {
 } from '../../test/factories.js';
 import {
   addWishes,
+  closeTo,
   deleteWish,
   excludeWish,
   expectStatus,
   type FeedRequestOptions,
   feedRows,
   longAgo,
+  markViewed,
+  openTo,
   requestFeed,
   updateWish,
 } from '../../test/feed-requests.js';
@@ -32,8 +35,9 @@ import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 import { listRoutes, routeKey } from '../../test/routes.js';
 
-// F14 T048 · лимит 60 запросов в минуту на пользователя у W-4, W-5, L-7, L-8, FD-1. Источник:
-// specs/009-updates-feed/tasks.md T048; spec.md US2 (сценарий 14), FR-044; contracts/api.md, «Общие
+// F14 T048, T103-7 · лимит 60 запросов в минуту на пользователя у W-4, W-5, L-7, L-8, FD-1 (T048) и
+// L-12, L-13, FD-3 (T103-7: решение пользователя 2026-12-25, RK-5, RK-7). Источник:
+// specs/009-updates-feed/tasks.md T048, T103-7; spec.md US2 (сценарий 14), FR-044; contracts/api.md, «Общие
 // правила», «Порядок отказов»; research.md R-13; docs/nfr.md, N-SEC-07. Минута — часы процесса
 // (`vi`), без ожидания. `401` → `403 FORBIDDEN` → `404` проверяют `forbidden.test.ts` роутов.
 // Данные вымышленные (C14).
@@ -56,6 +60,8 @@ const IP = '203.0.113.160';
 const OTHER_IP = '203.0.113.161';
 const FOREIGN_ORIGIN = 'https://evil.example.com';
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
+// Отметка раньше любой другой: повтор FD-3 её не меняет.
+const OLD_AS_OF = '2026-01-01T00:00:00.000Z';
 
 // Профиль с вишлистом, открытым получателю, и желаниями: у каждого изменения — своё.
 type Pool = {
@@ -65,6 +71,12 @@ type Pool = {
   toDelete: TestWish;
   toExclude: TestWish;
   toAdd: TestWish;
+  // Вишлист без желаний: L-12 и L-13 не меняют получателей записей о желаниях.
+  accessList: TestWishlist;
+  // Доступ к `accessList` есть у `keptId` и `toCloseId`, у `toOpenId` — нет.
+  keptId: string;
+  toCloseId: string;
+  toOpenId: string;
 };
 
 type Limited = {
@@ -75,14 +87,16 @@ type Limited = {
   // Запрос, который расходует лимит и ничего не меняет, и его статус.
   spend: (pool: Pool, options?: FeedRequestOptions) => Promise<TestResponse>;
   spendStatus: number;
-  // Запрос с `400` по телу или query; у W-5 и L-8 их нет.
+  // Новых строк `feed_entry` после `change`.
+  rows: number;
+  // Запрос с `400` по телу или query; у W-5, L-8 и L-13 их нет.
   invalid?: (pool: Pool, options?: FeedRequestOptions) => Promise<TestResponse>;
-  // Запрос с неверным параметром пути; у FD-1 параметров нет.
+  // Запрос с неверным параметром пути; у FD-1 и FD-3 параметров нет.
   badPath?: (pool: Pool, options?: FeedRequestOptions) => Promise<TestResponse>;
 };
 
 describe(
-  'F14 T048: 60 запросов в минуту на пользователя (US2.14, FR-044, N-SEC-07)',
+  'F14 T048, T103-7: 60 запросов в минуту на пользователя (US2.14, FR-044, N-SEC-07)',
   { timeout: 30_000 },
   () => {
     let ctx: TestApp;
@@ -104,6 +118,7 @@ describe(
         key: 'PUT /api/wishes/:wishId',
         change: (p, o) => updateWish(ctx, p.cookie, p.toUpdate, { price: '20' }, o),
         status: 200,
+        rows: 1,
         spend: (p, o) => updateWish(ctx, p.cookie, p.toUpdate, {}, o),
         spendStatus: 200,
         invalid: (p, o) => updateWish(ctx, p.cookie, p.toUpdate, { title: '' }, o),
@@ -113,6 +128,7 @@ describe(
         key: 'DELETE /api/wishes/:wishId',
         change: (p, o) => deleteWish(ctx, p.cookie, p.toDelete.id, o),
         status: 204,
+        rows: 1,
         spend: (p, o) => deleteWish(ctx, p.cookie, UNKNOWN_ID, o),
         spendStatus: 404,
         badPath: (p, o) => deleteWish(ctx, p.cookie, 'not-a-uuid', o),
@@ -121,6 +137,7 @@ describe(
         key: 'POST /api/wishlists/:wishlistId/wishes',
         change: (p, o) => addWishes(ctx, p.cookie, p.list.id, [p.toAdd.id], o),
         status: 204,
+        rows: 1,
         // Желание уже в вишлисте.
         spend: (p, o) => addWishes(ctx, p.cookie, p.list.id, [p.toUpdate.id], o),
         spendStatus: 204,
@@ -131,6 +148,7 @@ describe(
         key: 'DELETE /api/wishlists/:wishlistId/wishes/:wishId',
         change: (p, o) => excludeWish(ctx, p.cookie, p.list.id, p.toExclude.id, o),
         status: 204,
+        rows: 1,
         spend: (p, o) => excludeWish(ctx, p.cookie, p.list.id, UNKNOWN_ID, o),
         spendStatus: 404,
         badPath: (p, o) => excludeWish(ctx, p.cookie, p.list.id, 'not-a-uuid', o),
@@ -139,29 +157,66 @@ describe(
         key: 'GET /api/feed',
         change: (p, o) => requestFeed(ctx, p.cookie, undefined, o),
         status: 200,
+        rows: 0,
         spend: (p, o) => requestFeed(ctx, p.cookie, undefined, o),
         spendStatus: 200,
         invalid: (p, o) => requestFeed(ctx, p.cookie, 'x', o),
       },
+      'L-12': {
+        key: 'POST /api/wishlists/:wishlistId/shares',
+        change: (p, o) => openTo(ctx, p.cookie, p.accessList.id, [p.toOpenId], o),
+        status: 204,
+        rows: 0,
+        // Доступ уже открыт.
+        spend: (p, o) => openTo(ctx, p.cookie, p.accessList.id, [p.keptId], o),
+        spendStatus: 204,
+        invalid: (p, o) => openTo(ctx, p.cookie, p.accessList.id, [], o),
+        badPath: (p, o) => openTo(ctx, p.cookie, 'not-a-uuid', [p.toOpenId], o),
+      },
+      'L-13': {
+        key: 'DELETE /api/wishlists/:wishlistId/shares/:profileId',
+        change: (p, o) => closeTo(ctx, p.cookie, p.accessList.id, p.toCloseId, o),
+        status: 204,
+        rows: 0,
+        spend: (p, o) => closeTo(ctx, p.cookie, p.accessList.id, UNKNOWN_ID, o),
+        spendStatus: 404,
+        badPath: (p, o) => closeTo(ctx, p.cookie, p.accessList.id, 'not-a-uuid', o),
+      },
+      'FD-3': {
+        key: 'PUT /api/feed/viewed',
+        change: (p, o) => markViewed(ctx, p.cookie, { asOf: new Date().toISOString() }, o),
+        status: 204,
+        rows: 0,
+        spend: (p, o) => markViewed(ctx, p.cookie, { asOf: OLD_AS_OF }, o),
+        spendStatus: 204,
+        invalid: (p, o) => markViewed(ctx, p.cookie, { asOf: 'x' }, o),
+      },
     };
     const NAMES = Object.keys(LIMITED);
     const WRITES = NAMES.filter((name) => name !== 'FD-1');
+    // FD-3, как и FD-1, `X-Profile-Id` не читает (FR-016).
+    const AS_CHILD = WRITES.filter((name) => name !== 'FD-3');
     const WITH_INPUT = NAMES.filter((name) => LIMITED[name]!.invalid);
     const WITH_PATH = NAMES.filter((name) => LIMITED[name]!.badPath);
 
     async function pool(
       family: TestFamily,
       profileId: string,
-      recipientId: string,
+      recipients: Pick<Pool, 'keptId' | 'toCloseId' | 'toOpenId'>,
       cookie: string,
     ): Promise<Pool> {
       const list = await createWishlist(ctx, { family, profileId });
-      await shareWishlist(ctx, {
-        family,
-        wishlistId: list.id,
-        profileId: recipientId,
-        createdAt: longAgo(),
-      });
+      const accessList = await createWishlist(ctx, { family, profileId });
+      const open = (wishlistId: string, recipientId: string) =>
+        shareWishlist(ctx, {
+          family,
+          wishlistId,
+          profileId: recipientId,
+          createdAt: longAgo(),
+        });
+      await open(list.id, recipients.keptId);
+      await open(accessList.id, recipients.keptId);
+      await open(accessList.id, recipients.toCloseId);
       const wish = () => createWish(ctx, { family, profileId, price: '10.00', currency: 'RUB' });
       const wishes = {
         toUpdate: await wish(),
@@ -173,17 +228,21 @@ describe(
         await addToWishlist(ctx, { wishlistId: list.id, wishId: id, familyId: family.id });
       }
 
-      return { cookie, list, ...wishes };
+      return { cookie, list, accessList, ...recipients, ...wishes };
     }
 
-    // А — управляющий ребёнка, Б — второй участник; вишлисты всех троих открыты получателю.
+    // А — управляющий ребёнка, Б — второй участник; вишлисты всех троих открыты получателям.
     async function setup() {
       const { family, admin: recipient } = await createFamily(ctx);
       const owner = await addMember(ctx, family);
       const other = await addMember(ctx, family);
       const child = await createChildProfile(ctx, family, owner);
       const cookie = await sessionCookie(ctx, owner);
-      const to = recipient.profileId;
+      const to = {
+        keptId: recipient.profileId,
+        toCloseId: (await addMember(ctx, family)).profileId,
+        toOpenId: (await addMember(ctx, family)).profileId,
+      };
 
       return {
         own: await pool(family, owner.profileId, to, cookie),
@@ -216,7 +275,7 @@ describe(
     }
 
     it.each(NAMES)(
-      'F14 T048 US2.14, FR-044, N-SEC-07: %s — 60 запросов не 429; 61-й → 429 с Retry-After, в том числе с другого адреса, данные и лента прежние; у другого пользователя успех; через минуту успех',
+      'F14 T048, T103-7 US2.14, FR-044, N-SEC-07: %s — 60 запросов не 429; 61-й → 429 с Retry-After, в том числе с другого адреса, данные, доступы, лента и отметка прежние; у другого пользователя успех; через минуту успех',
       async (name) => {
         const s = await setup();
         const route = LIMITED[name]!;
@@ -232,14 +291,12 @@ describe(
         vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + MINUTE_MS });
         const rows = (await feedRows(ctx)).length;
         await expectStatus(route.change(s.own, { ip: IP }), route.status);
-        expect((await feedRows(ctx)).length - rows, 'новых строк ленты').toBe(
-          name === 'FD-1' ? 0 : 1,
-        );
+        expect((await feedRows(ctx)).length - rows, 'новых строк ленты').toBe(route.rows);
       },
     );
 
     it.each(NAMES)(
-      'F14 T048 R-13, FR-044: счётчики роутов раздельны — лимит %s исчерпан, остальные четыре роута проходят',
+      'F14 T048, T103-7 R-13, FR-044: счётчики роутов раздельны — лимит %s исчерпан, остальные роуты проходят',
       async (name) => {
         const { own } = await setup();
         await spendTimes(LIMIT, LIMITED[name]!, own);
@@ -252,8 +309,8 @@ describe(
       },
     );
 
-    it.each(WRITES)(
-      'F14 T048 FR-044, R-13: %s — действия от имени ребёнка входят в счёт управляющего: 30 своих и 30 от имени ребёнка, 61-й → 429 в обоих профилях',
+    it.each(AS_CHILD)(
+      'F14 T048, T103-7 FR-044, R-13: %s — действия от имени ребёнка входят в счёт управляющего: 30 своих и 30 от имени ребёнка, 61-й → 429 в обоих профилях',
       async (name) => {
         const s = await setup();
         const route = LIMITED[name]!;
@@ -270,11 +327,15 @@ describe(
     );
 
     it.each(WRITES)(
-      'F14 T048 contracts «Порядок отказов»: %s при исчерпанном лимите — чужой Origin и без Origin → 403 ORIGIN_NOT_ALLOWED, раньше 400 и 429',
+      'F14 T048, T103-7 contracts «Порядок отказов»: %s — чужой Origin и без Origin → 403 ORIGIN_NOT_ALLOWED: лимит не расходует, при исчерпанном лимите — раньше 400 и 429',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
+        for (const origin of [FOREIGN_ORIGIN, null]) {
+          expectEnvelope(await route.change(own, { origin }), 403, 'ORIGIN_NOT_ALLOWED');
+        }
         await spendTimes(LIMIT, route, own);
+        expectRateLimited(await route.change(own));
 
         for (const origin of [FOREIGN_ORIGIN, null]) {
           expectEnvelope(
@@ -287,7 +348,7 @@ describe(
     );
 
     it.each(WITH_PATH)(
-      'F14 T048 contracts «Порядок отказов»: %s — до лимита неверный путь → 404; при исчерпанном лимите → 429, как и чужой X-Profile-Id',
+      'F14 T048, T103-7 contracts «Порядок отказов»: %s — до лимита неверный путь → 404; при исчерпанном лимите → 429, как и чужой X-Profile-Id',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
@@ -301,7 +362,7 @@ describe(
     );
 
     it.each(WITH_INPUT)(
-      'F14 T048 R-13, contracts «Порядок отказов»: %s — 400 лимит не расходует: после пяти 400 проходят 60 запросов, 61-й → 429; неверный ввод и тогда → 400',
+      'F14 T048, T103-7 R-13, contracts «Порядок отказов»: %s — 400 лимит не расходует: после пяти 400 проходят 60 запросов, 61-й → 429; неверный ввод и тогда → 400',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
@@ -316,7 +377,7 @@ describe(
     );
 
     it.each(NAMES)(
-      'F14 T048 contracts «Порядок отказов»: %s без сессии — 60 запросов с одного адреса → 401, 61-й → 429, раньше 401; с другого адреса → 401',
+      'F14 T048, T103-7 contracts «Порядок отказов»: %s без сессии — 60 запросов с одного адреса → 401, 61-й → 429, раньше 401; с другого адреса → 401',
       async (name) => {
         const { own } = await setup();
         const route = LIMITED[name]!;
@@ -354,7 +415,7 @@ describe(
       },
     );
 
-    it('F14 T048 R-13, N-SEC-07: у пяти роутов — max 60 и хранилище ≥ 100 000; у L-12 и прочих роутов ленты (FD-2, FD-3) лимита нет', async () => {
+    it('F14 T048, T103-7 R-13, N-SEC-07: у восьми роутов — max 60 и хранилище ≥ 100 000; у FD-2 и новых роутов ленты лимита нет', async () => {
       const routes = (await listRoutes(ctx.app)).filter(({ method }) => method !== 'HEAD');
       const limitOf = (config: unknown) =>
         (config as { rateLimit?: { max?: unknown; cache?: unknown } } | undefined)?.rateLimit;
@@ -364,9 +425,12 @@ describe(
         return route!;
       };
 
-      // FD-2 и FD-3 появятся в T064 и попадут под проверку сами.
-      const free = routes.filter(({ url }) => url.startsWith('/api/feed/'));
-      for (const route of [find('POST /api/wishlists/:wishlistId/shares'), ...free]) {
+      const limited = new Set(Object.values(LIMITED).map(({ key }) => key));
+      const free = routes.filter(
+        (route) => route.url.startsWith('/api/feed/') && !limited.has(routeKey(route)),
+      );
+      expect(free.map(routeKey)).toContain('GET /api/feed/count');
+      for (const route of free) {
         expect(limitOf(route.config), routeKey(route)).toBeUndefined();
         expect(route.preHandler, routeKey(route)).toBeUndefined();
       }

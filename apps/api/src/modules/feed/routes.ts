@@ -16,7 +16,7 @@ import type { FeedMaintenance } from './maintenance.js';
 import { createFeedRepository } from './repository.js';
 
 // Лента обновлений: specs/009-updates-feed/contracts/api.md, FD-1…FD-3. Порядок (R-13, C19):
-// Origin (плагин) → схема query или тела → лимит (только FD-1, preHandler, FR-044) → requireActor →
+// Origin (плагин) → схема query или тела → лимит (FD-1 и FD-3, preHandler, FR-044) → requireActor →
 // assertCan → recipientOf → поиск в области. `X-Profile-Id` не читается: лента — всегда вошедшего
 // взрослого (FR-016).
 
@@ -79,7 +79,10 @@ export const feedRoutes: FastifyPluginCallbackZod<{
   // одновременно (E-12) — 401: участия в семье уже нет (R-13). Ответ без тела.
   app.put(
     '/api/feed/viewed',
-    { schema: { body: feedViewedInputSchema } },
+    {
+      schema: { body: feedViewedInputSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'feed.view');

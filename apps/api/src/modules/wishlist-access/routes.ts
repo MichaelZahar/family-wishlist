@@ -14,13 +14,13 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
-import { limitShareLinkByUser } from '../../plugins/rate-limit.js';
+import { limitFeedRouteByUser, limitShareLinkByUser } from '../../plugins/rate-limit.js';
 import type { FeedLimits } from '../feed/record.js';
 import { generateToken, hashToken } from '../invitations/token.js';
 import { createWishlistAccessRepository } from './repository.js';
 
 // Доступ к вишлисту: specs/006-wishlist-access/contracts/api.md, L-11…L-15. Порядок (R-3, C19):
-// Origin (плагин) → схема тела → лимит (только L-14, preHandler) → requireActor → assertCan →
+// Origin (плагин) → схема тела → лимит (L-12…L-14, preHandler) → requireActor → assertCan →
 // resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) → формат параметров пути (isUuid,
 // иначе 404) → репозиторий. Область — только profileScope выбранного профиля: получатель, член семьи без
 // доступа и admin без владения вишлист не находят — 404 (✅ Q-64, AC-8). Фильтров доступа
@@ -60,10 +60,14 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
   );
 
   // L-12. Тело проверяет схема роута до обработчика: невалидное — 400 и без сессии (R-3).
+  // Лимит L-12 и L-13 — 60 в минуту на пользователя у каждого роута (F14 FR-044).
   // Недопустимый получатель — 404, ни один доступ не создан (FR-005, R-8). Ответ 204 без тела.
   app.post(
     '/api/wishlists/:wishlistId/shares',
-    { schema: { params: wishlistParamsSchema, body: shareWishlistInputSchema } },
+    {
+      schema: { params: wishlistParamsSchema, body: shareWishlistInputSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlistShare.edit');
@@ -86,7 +90,10 @@ export const wishlistAccessRoutes: FastifyPluginCallbackZod<{
   // Подтверждения нет (Clarifications). Ответ 204 без тела.
   app.delete(
     '/api/wishlists/:wishlistId/shares/:profileId',
-    { schema: { params: shareParamsSchema } },
+    {
+      schema: { params: shareParamsSchema },
+      config: { rateLimit: limitFeedRouteByUser() },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'wishlistShare.edit');

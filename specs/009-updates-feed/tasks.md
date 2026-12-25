@@ -352,22 +352,22 @@ e2e у истории нет: сроки и 120 записей проверяю�
 
 RK-5…RK-8, SC-009. Порядок — по номерам; T103-7…T103-13 выполняются до T104. T099 и T100 после них повторяет T105.
 
-- [ ] T103-7 Дополнить тест `apps/api/src/modules/feed/limit.test.ts` (FR-044, US2.14, R-13, RK-5, RK-7): · `test-engineer`
+- [x] T103-7 Дополнить тест `apps/api/src/modules/feed/limit.test.ts` (FR-044, US2.14, R-13, RK-5, RK-7): · `test-engineer`
   - L-12, L-13 и FD-3: 61-й запрос — `429` с `Retry-After`, доступы, лента и отметка прежние; через минуту — успех; у другого пользователя — успех; счётчик каждого роута свой; ребёнок и управляющий у L-12 и L-13 — один счётчик
   - порядок отказов — `contracts/api.md`: `403 ORIGIN_NOT_ALLOWED` и `400` лимит не расходуют, `404` расходует
   - утверждение T048 «у L-12 и FD-3 лимита нет» заменяется: `max` 60, хранилище ≥ 100 000; для FD-2 остаётся. Это новое требование, а не ослабление (C11)
   - комментарий «Расход лимитов» в `e2e/feed.spec.ts`: у FD-3, L-12 и L-13 лимит есть, числа — R-17. Сценарии не меняются
   - Тест падает
-- [ ] T103-8 Поставить `limitFeedRouteByUser()` L-12 и L-13 в `apps/api/src/modules/wishlist-access/routes.ts` и FD-3 в `apps/api/src/modules/feed/routes.ts`; обновить комментарии о лимитах там же и в `apps/api/src/plugins/rate-limit.ts` (FR-044, R-13). Тест T103-7 зелёный; тесты F5, F8 и F15 с L-12 и L-13 зелёные без правок · `backend-dev`
-- [ ] T103-9 Написать тесты очереди (FR-045, US2.15, R-20, SR-2): · `test-engineer`
+- [x] T103-8 Поставить `limitFeedRouteByUser()` L-12 и L-13 в `apps/api/src/modules/wishlist-access/routes.ts` и FD-3 в `apps/api/src/modules/feed/routes.ts`; обновить комментарии о лимитах там же и в `apps/api/src/plugins/rate-limit.ts` (FR-044, R-13). Тест T103-7 зелёный; тесты F5, F8 и F15 с L-12 и L-13 зелёные без правок · `backend-dev`
+- [x] T103-9 Написать тесты очереди (FR-045, US2.15, R-20, SR-2): · `test-engineer`
   - `apps/api/src/modules/feed/change-queue.test.ts`, без БД: не больше двух задач пользователя; FIFO; другой пользователь не ждёт; ошибка задачи освобождает место; истечение срока отклоняет только своего ожидающего, его задача не вызвана; `close()` отклоняет ожидающих и новые вызовы, начатые завершаются; после окончания записей и таймеров нет; значения по умолчанию — 2 и 10 с
   - `apps/api/src/modules/feed/change-queue-routes.test.ts`, через роуты: две операции из W-4, W-5, L-7, L-8 стоят на блокировке, третья того же пользователя не начинает транзакцию и не берёт соединения пула; ребёнок и управляющий — одна очередь; изменение другого пользователя, L-12, L-13 и FD-3 того же — вне очереди
   - истечение (`feedLimits.queueWaitMs`) — `500`, данные и лента прежние, повтор — успех; ожидание в очереди дольше `lockBudgetMs` — успех: бюджет R-3 начинается после очереди
   - `401` и `403` — без ожидания; текст ошибки в журнале — без данных пользователя (C14)
   - остановка: сервер слушает порт, `app.close()` при ожидающем изменении — ответ `500` до хука `onClose`, начатое изменение сохранено
   - Тесты падают
-- [ ] T103-10 Создать `apps/api/src/modules/feed/change-queue.ts` (`createChangeQueue`, `CHANGES_PER_USER`, `CHANGE_QUEUE_WAIT_MS`); создать очередь и хук `preClose` в `apps/api/src/app.ts`; обернуть W-4, W-5 в `apps/api/src/modules/wishes/routes.ts` и L-7, L-8 в `apps/api/src/modules/wishlists/routes.ts` сразу после `assertCan`, вместе с `resolveSelectedProfile`; `queueWaitMs` — в `FeedLimits` (`apps/api/src/modules/feed/record.ts`) (FR-045, R-20). Тесты T103-9 зелёные, весь проект `api` зелёный · `backend-dev`
-- [ ] T103-11 Изменить `apps/api/src/performance.test.ts` (SC-009, N-PERF-01, R-10): · `test-engineer`
+- [x] T103-10 Создать `apps/api/src/modules/feed/change-queue.ts` (`createChangeQueue`, `CHANGES_PER_USER`, `CHANGE_QUEUE_WAIT_MS`); создать очередь и хук `preClose` в `apps/api/src/app.ts`; обернуть W-4, W-5 в `apps/api/src/modules/wishes/routes.ts` и L-7, L-8 в `apps/api/src/modules/wishlists/routes.ts` сразу после `assertCan`, вместе с `resolveSelectedProfile`; `queueWaitMs` — в `FeedLimits` (`apps/api/src/modules/feed/record.ts`) (FR-045, R-20). Тесты T103-9 зелёные, весь проект `api` зелёный · `backend-dev`
+- [x] T103-11 Изменить `apps/api/src/performance.test.ts` (SC-009, N-PERF-01, R-10): · `test-engineer`
   - предельный объём — W-4 (новая запись, дополнение, при идущей очистке), W-5, L-7 по 1 450 строк: порог p95 3 с; названия тестов — с новым порогом. Основание — решение пользователя 2026-12-25 (C11)
   - обычный объём, новый блок: 10 семей × 30 профилей, 50 владельцев по 500 желаний; желание в 2 вишлистах × 29 получателей, история — одна запись; 50 одновременных W-4 (новая запись и дополнение), W-5, L-7 с 2 желаниями — по 58 строк, p95 ≤ 500 мс
   - FD-1, FD-2, FD-3, L-8, L-12 и L-8 с историей — пороги прежние
