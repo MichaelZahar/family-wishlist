@@ -28,21 +28,22 @@ function errorOf(action: () => unknown): Error {
 }
 
 describe('F9 T033 R-15 S-9: окружение', () => {
-  it.each([LOCAL_URL, 'postgres://u:p@localhost:5432/db', 'postgresql://u:p@localhost/db'])(
-    'локальная БД принимается: %s',
-    (url) => {
-      expect(assertAllowedEnvironment({ DATABASE_URL: url })).toBe(url);
-      expect(assertAllowedEnvironment({ DATABASE_URL: url, NODE_ENV: 'development' })).toBe(url);
-    },
-  );
+  it.each([
+    LOCAL_URL,
+    'postgres://u:p@localhost:5432/wishlist_e2e',
+    'postgresql://u:p@localhost/wishlist_011_history',
+  ])('локальная БД принимается: %s', (url) => {
+    expect(assertAllowedEnvironment({ DATABASE_URL: url })).toBe(url);
+    expect(assertAllowedEnvironment({ DATABASE_URL: url, NODE_ENV: 'development' })).toBe(url);
+  });
 
   it.each([
-    ['удалённый хост', `postgres://u:${PASSWORD}@db.example.test:5432/db`],
-    ['localhost — только начало имени', `postgres://u:${PASSWORD}@localhost.example.test/db`],
-    ['127.0.0.1 — только начало имени', `postgres://u:${PASSWORD}@127.0.0.1.example.test/db`],
-    ['частная сеть', `postgres://u:${PASSWORD}@10.0.0.5:5432/db`],
+    ['удалённый хост', `postgres://u:${PASSWORD}@db.example.test:5432/wishlist`],
+    ['localhost — только начало имени', `postgres://u:${PASSWORD}@localhost.example.test/wishlist`],
+    ['127.0.0.1 — только начало имени', `postgres://u:${PASSWORD}@127.0.0.1.example.test/wishlist`],
+    ['частная сеть', `postgres://u:${PASSWORD}@10.0.0.5:5432/wishlist`],
     // `pg` берёт хост из параметра `host`, а не из адреса.
-    ['хост в параметре', `postgres://u:${PASSWORD}@localhost/db?host=db.example.test`],
+    ['хост в параметре', `postgres://u:${PASSWORD}@localhost/wishlist?host=db.example.test`],
     ['не URL', `u:${PASSWORD} db.example.test`],
     ['пустая строка', ''],
     ['не задан', undefined],
@@ -65,6 +66,23 @@ describe('F9 T033 R-15 S-9: окружение', () => {
     expect(error).toBeInstanceOf(AgeWishlistError);
     expect(error.message).toContain(name);
   });
+
+  // T038-6 (ревью волны 9): на `127.0.0.1` может слушать и туннель к чужой БД. БД проекта — `wishlist`,
+  // у worktree — `wishlist_<ветка>` (ADR-006).
+  it.each(['db', 'wishlists', 'wishlist-prod', 'postgres', 'my_wishlist', 'Wishlist', ''])(
+    'имя локальной БД «%s» — не wishlist и не wishlist_*: отказ без пароля в сообщении',
+    (name) => {
+      const error = errorOf(() =>
+        assertAllowedEnvironment({
+          DATABASE_URL: `postgres://wishlist:${PASSWORD}@127.0.0.1:5432/${name}`,
+        }),
+      );
+
+      expect(error).toBeInstanceOf(AgeWishlistError);
+      expect(error.message).toContain('DATABASE_URL');
+      expect(error.message).not.toContain(PASSWORD);
+    },
+  );
 });
 
 describe('F9 T033 R-15: аргументы', () => {
@@ -144,12 +162,12 @@ function run(args: string[], env: Record<string, string>): Promise<RunResult> {
 
 describe('F9 T033 R-15 S-9: запуск скрипта', () => {
   // Порт 1 закрыт: если проверка пропущена, скрипт до данных не дойдёт, а в выводе не будет причины.
-  const closedUrl = `postgres://u:${PASSWORD}@127.0.0.1:1/db`;
+  const closedUrl = `postgres://u:${PASSWORD}@127.0.0.1:1/wishlist`;
 
   it.each([
     [
       'чужой хост',
-      { DATABASE_URL: `postgres://u:${PASSWORD}@db.example.test/db` },
+      { DATABASE_URL: `postgres://u:${PASSWORD}@db.example.test/wishlist` },
       '1',
       'DATABASE_URL',
     ],
@@ -161,6 +179,12 @@ describe('F9 T033 R-15 S-9: запуск скрипта', () => {
       'RAILWAY_ENVIRONMENT_ID',
     ],
     ['нецелое число дней', { DATABASE_URL: closedUrl }, '1.5', 'дней'],
+    [
+      'чужое имя БД',
+      { DATABASE_URL: `postgres://u:${PASSWORD}@127.0.0.1:1/postgres` },
+      '1',
+      'DATABASE_URL',
+    ],
   ])(
     '%s — код 1 и причина в выводе, без пароля',
     async (_name, env, days, reason) => {

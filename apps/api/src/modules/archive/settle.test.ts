@@ -19,6 +19,7 @@ import {
   setTime,
   statusOf,
   visit,
+  visitWith,
 } from '../../test/archive.js';
 import {
   addMember,
@@ -36,6 +37,7 @@ import {
 } from '../../test/factories.js';
 import { get } from '../../test/family-requests.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import { withQueries } from '../../test/owner-privacy.js';
 
 // F9 T017, переход вишлистов в архив. Источник: specs/011-gift-history/tasks.md T017; spec.md US1.1…
 // US1.3, FR-001, FR-004, FR-005, FR-007, FR-009, FR-010, FR-013; AC-1, AC-2; SC-001; research.md
@@ -492,5 +494,50 @@ describe('F9 T017: переход вишлистов в архив (R-4)', () =>
     expect((await get(ctx, '/api/events', cookie)).statusCode).toBe(200);
 
     expect(await dbSnapshot(ctx.db)).toEqual(before);
+  });
+
+  it('F9 T017 FR-005, N-PRV-01, AC-7: две семьи — с бронью, доступами и ссылкой и без них: день архива, строка вишлиста и тексты запросов накануне и в день архива одинаковы', async () => {
+    const play = async (busy: boolean) => {
+      const { by, admin, giver } = await people();
+      const wish = await createWish(ctx, { ...by, title: 'Наушники' });
+      if (busy) await createReservation(ctx, { wish, reserver: giver });
+      const { list } = await createDatedList(ctx, {
+        ...by,
+        title: 'Подарки',
+        wishes: [wish],
+        recipients: busy ? [giver, admin] : [],
+        link: busy,
+      });
+      const seen = [];
+      for (const time of [dayEnd(DAY_BEFORE), dayStart(ARCHIVE_DAY)]) {
+        setTime(time);
+        const cookie = await sessionCookie(ctx, admin);
+        const { result, queries } = await withQueries(() => visitWith(ctx, cookie));
+        expect(result.statusCode, result.body).toBe(200);
+        const row = await listRow(ctx, list.id);
+        seen.push({
+          queries,
+          row: {
+            ...row,
+            id: null,
+            familyId: null,
+            ownerProfileId: null,
+            eventId: row?.eventId === null ? null : 'событие',
+            createdAt: null,
+          },
+        });
+      }
+
+      return { seen, gift: await giftState(ctx, wish.id) };
+    };
+
+    const busy = await play(true);
+    const plain = await play(false);
+
+    expect(busy.seen).toEqual(plain.seen);
+    // Контроль: переход был только в день архива; бронь переведена.
+    expect(busy.seen.map(({ row }) => row.status)).toEqual(['active', 'archived']);
+    expect(busy.seen[1]!.queries.some((text) => /^update "reservation"/i.test(text))).toBe(true);
+    expect([busy.gift, plain.gift]).toEqual(['gifted', 'none']);
   });
 });

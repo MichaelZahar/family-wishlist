@@ -1,6 +1,6 @@
 import type { FeedEntry } from '@family-wishlist/shared';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, afterEach, vi } from 'vitest';
 
 import { shareLink } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
@@ -16,6 +16,9 @@ import {
   sessionCookie,
   shareWishlist,
   type TestWish,
+  createFeedEntry,
+  createReservation,
+  setFeedMark,
 } from '../../test/factories.js';
 import {
   addWishes,
@@ -27,6 +30,7 @@ import {
   requestCount,
   requestFeed,
   updateWish,
+  databaseNow,
 } from '../../test/feed-requests.js';
 import {
   cancelGuestReservation,
@@ -41,6 +45,18 @@ import {
   reservationRows,
   reserve,
 } from '../../test/reservation-requests.js';
+import {
+  ARCHIVE_DAY,
+  createDatedList,
+  dayStart,
+  giftState,
+  LONG_AGO,
+  rowBytes,
+  setDay,
+  SHARED_ARCHIVE_URL,
+  statusOf,
+} from '../../test/archive.js';
+import { send } from '../../test/family-requests.js';
 
 // F14 T046 · что лента раскрывает. Источник: specs/009-updates-feed/tasks.md T046; spec.md US2
 // (сценарии 9 и 13), FR-008, FR-016…FR-018, FR-020, SC-005; contracts/api.md, «Общие правила», «Типы»;
@@ -438,4 +454,137 @@ describe('F6 T095: лента не зависит от броней (FR-015, D-1
       }
     },
   );
+});
+
+// F9 T048. Источник: specs/011-gift-history/tasks.md T048; spec.md US6.1, US6.2, FR-038, FR-039;
+// research.md R-12; AC-10, D-10, D-29, SC-007. День теста сдвинут подменой `Date`, лента живёт по часам
+// БД: время записей и доступа берётся до сдвига.
+describe('F9 T048: архив и «Не подарил(а)» новостей не создают (US6, FR-038, FR-039)', () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+  });
+
+  beforeEach(async () => {
+    await resetDb(ctx.db);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  // Накануне архива: в ленте Бориса и Веры — «изменено» о желании, подаренном Борисом; у Бориса есть
+  // отметка просмотра.
+  async function setup() {
+    const { family } = await createFamily(ctx);
+    const owner = await addMember(ctx, family, { displayName: 'Анна' });
+    const giver = await addMember(ctx, family, { displayName: 'Борис' });
+    const other = await addMember(ctx, family, { displayName: 'Вера' });
+    const wish = await createWish(ctx, { family, profileId: owner.profileId, title: 'Атлас' });
+    const { list } = await createDatedList(ctx, {
+      family,
+      profileId: owner.profileId,
+      wishes: [wish],
+      recipients: [giver, other],
+      openedAt: longAgo(),
+    });
+    const changedAt = new Date((await databaseNow(ctx)).getTime() - 60_000);
+    for (const { profileId } of [giver, other]) {
+      await createFeedEntry(ctx, {
+        family,
+        wishlistId: list.id,
+        wishId: wish.id,
+        profileId,
+        createdAt: changedAt,
+      });
+    }
+    await setFeedMark(ctx, {
+      family,
+      profileId: giver.profileId,
+      viewedAt: new Date(changedAt.getTime() - 60_000),
+    });
+    const row = await createReservation(ctx, {
+      wish,
+      reserver: giver,
+      createdAt: dayStart(LONG_AGO),
+    });
+    setDay(ARCHIVE_DAY);
+
+    return {
+      wish,
+      list,
+      row,
+      ownerCookie: await sessionCookie(ctx, owner),
+      giverCookie: await sessionCookie(ctx, giver),
+      otherCookie: await sessionCookie(ctx, other),
+    };
+  }
+
+  const bytes = async () => [await rowBytes(ctx, 'feed_entry'), await rowBytes(ctx, 'feed_mark')];
+
+  // Чтения архива: ответ 200, с архивным вишлистом.
+  async function read(cookie: string, urls: string[], listId?: string): Promise<void> {
+    for (const url of urls) {
+      const response = await send(ctx, 'GET', url, undefined, { cookie });
+      expect(response.statusCode, `${url}: ${response.body}`).toBe(200);
+      if (listId !== undefined) expect(response.body, url).toContain(listId);
+    }
+  }
+
+  it('F9 T048 US6.1, US6.2, AC-10, FR-038, FR-039, D-10, SC-007: переход, чтение L-17, SH-2, SH-3 и «Не подарил(а)» — строки ленты и отметки побайтно прежние, число новых у получателей прежнее', async () => {
+    const s = await setup();
+    const before = await bytes();
+    expect(before[0]).toHaveLength(2);
+
+    await read(s.ownerCookie, ['/api/wishlists/archive'], s.list.id);
+    expect(await statusOf(ctx, s.list.id)).toBe('archived');
+    expect(await giftState(ctx, s.wish.id)).toBe('gifted');
+    expect(await bytes(), 'после перехода').toEqual(before);
+
+    const url = `/api/shared-wishlists/${s.list.id}`;
+    await read(s.giverCookie, [url, `${url}/reservations`]);
+    expect(await bytes(), 'после чтения').toEqual(before);
+
+    expectNoContent(await cancelReservation(ctx, s.row.id, { cookie: s.giverCookie }));
+    expect(await giftState(ctx, s.wish.id)).toBe('none');
+    expect(await bytes(), 'после снятия').toEqual(before);
+    for (const cookie of [s.giverCookie, s.otherCookie]) {
+      expect((await requestCount(ctx, cookie)).json<unknown>()).toEqual({ count: 1 });
+    }
+  });
+
+  it('F9 T048 AC-10, FR-038, FR-039: чтение архива «Открытые мне» (SH-4) — строки ленты и отметки побайтно прежние', async () => {
+    const s = await setup();
+    const before = await bytes();
+
+    await read(s.giverCookie, [SHARED_ARCHIVE_URL], s.list.id);
+
+    expect(await bytes()).toEqual(before);
+  });
+
+  it('F9 T048 US6.2, FR-038, D-29: прежняя запись остаётся, ссылка ведёт на архивный вишлист: SH-2 → 200, archived: true', async () => {
+    const s = await setup();
+    await read(s.ownerCookie, ['/api/events']);
+
+    const feed = await requestFeed(ctx, s.otherCookie);
+    const [entry, ...rest] = feed.json<{ entries: FeedEntry[] }>().entries;
+    expect(rest).toEqual([]);
+    expect(entry?.wishlists.map(({ id }) => id)).toEqual([s.list.id]);
+
+    const page = await send(
+      ctx,
+      'GET',
+      `/api/shared-wishlists/${entry!.wishlists[0]!.id}`,
+      undefined,
+      { cookie: s.otherCookie },
+    );
+    expect(page.statusCode).toBe(200);
+    expect(page.json<{ wishlist: { archived: boolean } }>().wishlist.archived).toBe(true);
+  });
 });

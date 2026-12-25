@@ -23,6 +23,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { PoolPage } from './pages/PoolPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SharedArchivePage } from './pages/SharedArchivePage';
 import { SharedListPage } from './pages/SharedListPage';
 import { SharedWishlistPage } from './pages/SharedWishlistPage';
 import { WishCreatePage } from './pages/WishCreatePage';
@@ -78,6 +79,7 @@ export function AppRoutes() {
           <Route path="/invitations" element={<InvitationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/shared" element={<SharedListPage />} />
+          <Route path="/shared/archive" element={<SharedArchivePage />} />
           <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
           <Route path="/feed" element={<FeedPage />} />
           {/* F6 (R-12): дарящий — всегда вошедший взрослый, поэтому вне `/profiles`. */}

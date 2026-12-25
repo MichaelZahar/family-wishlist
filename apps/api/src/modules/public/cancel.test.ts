@@ -8,6 +8,7 @@ import {
   createTwoFamilies,
   resetDb,
   sessionCookie,
+  createWish,
 } from '../../test/factories.js';
 import { nextIp, removeMember, send } from '../../test/family-requests.js';
 import {
@@ -39,6 +40,8 @@ import {
 } from '../../test/reservation-requests.js';
 import { withSettingsProbe } from '../../test/settings-probe.js';
 import { pauseTransaction, type TxGate } from '../../test/tx-gate.js';
+import { createArchivedList } from '../../test/archive.js';
+import { reservation } from '../../db/schema/index.js';
 
 // F6 T075, G-5 `DELETE /api/public/reservation`. Источник: specs/010-reservations/tasks.md T075; spec.md
 // US2.7, US3.10, US6 (сценарии 1–3), Edge Cases, FR-008, FR-028, FR-031, FR-032, FR-034, FR-037, FR-050,
@@ -423,4 +426,45 @@ describe('F6 T075 G-5: гость отменяет бронь по её токе
       ]);
     });
   });
+
+  // F9 T040. Источник: specs/011-gift-history/tasks.md T040; spec.md US5.2, FR-031, FR-033, FR-035;
+  // contracts/api.md G-5; AC-6, D-43, SC-006. Ссылка вишлиста отозвана архивом (I-4).
+  it.each(['gifted', 'active'] as const)(
+    'F9 T040 US5.2, AC-6, FR-031, FR-033, FR-035, D-43, SC-006: бронь %s в архиве → G-5 204, строки, имени и хеша нет; G-4 и повтор → 404; у владельца отметки нет; бронь другого гостя прежняя',
+    async (status) => {
+      const s = await setup();
+      const by = { family: s.family, profileId: s.owner.profileId };
+      const [wish, other] = [await createWish(ctx, by), await createWish(ctx, by)];
+      const { link } = await createArchivedList(ctx, { ...by, wishes: [wish, other] });
+      await ctx.db.delete(reservation);
+      const guest = await createGuestReservation(ctx, {
+        wish,
+        link,
+        guestName: GUEST_NAME,
+        status,
+      });
+      const kept = await createGuestReservation(ctx, {
+        wish: other,
+        link,
+        guestName: 'Дядя Лёша',
+        status,
+      });
+      const gifted = async () => {
+        const response = await send(ctx, 'GET', `/api/wishes/${wish.id}`, undefined, {
+          cookie: s.ownerCookie,
+        });
+        return response.json<{ gifted: boolean }>().gifted;
+      };
+      expect(await gifted()).toBe(status === 'gifted');
+
+      expectNoContent(await cancel(guest.token));
+
+      expect(await reservationRows(ctx)).toEqual([kept.reservation]);
+      await expectErased(guest.token);
+      expectRefusal(await getGuestReservation(ctx, { token: guest.token }), 404, 'NOT_FOUND');
+      expectRefusal(await cancel(guest.token), 404, 'NOT_FOUND');
+      expect(await gifted()).toBe(false);
+      expect((await getGuestReservation(ctx, { token: kept.token })).statusCode).toBe(200);
+    },
+  );
 });

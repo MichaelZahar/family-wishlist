@@ -3,7 +3,8 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/lock-limits.js';
 import { event, organization, profile, wishlist } from '../../db/schema/index.js';
-import { lockBudget } from '../feed/lock-budget.js';
+import { reportOnce } from '../../plugins/errors.js';
+import { type LockBudget, lockBudget } from '../feed/lock-budget.js';
 import { giftOnArchive, lockReservationMarkExclusive } from '../reservations/repository.js';
 import { revokeActiveLinks } from '../wishlist-access/repository.js';
 import { archiveDay, archivedOccurrence } from './day.js';
@@ -30,7 +31,13 @@ export function createArchive(db: Db): Archive {
       const current = running.get(key);
       if (current) return current;
 
-      const started = settleFamily(db, familyId, today).finally(() => running.delete(key));
+      const started = settleFamily(db, familyId, today)
+        .catch((error: unknown) => {
+          // Ошибку получат все ждущие запросы: в журнал и Sentry она уходит один раз (T038-5).
+          reportOnce(error);
+          throw error;
+        })
+        .finally(() => running.delete(key));
       running.set(key, started);
 
       return started;
@@ -53,7 +60,7 @@ async function settleFamily(db: Db, familyId: string, today: string): Promise<bo
 
 // R-4. Все выборки — после блокировок: второй ожидающий переход просроченных не находит.
 async function archiveFamily(tx: Tx, familyId: string): Promise<void> {
-  // Шаги 1–3: семья → метка броней → владельцы, предел ожидания один.
+  // Шаги 1–4: семья → метка броней → владельцы → их вишлисты, предел ожидания один.
   const budget = lockBudget(tx);
   await budget.beforeLock();
   await tx
@@ -65,12 +72,11 @@ async function archiveFamily(tx: Tx, familyId: string): Promise<void> {
   await lockReservationMarkExclusive(tx, familyId);
   await budget.beforeLock();
   const owners = await lockOwners(tx, familyId);
-  await budget.restore();
   if (owners.length === 0) return;
 
+  const lists = await recalculate(tx, budget, familyId, owners);
   // Ожидание могло перейти через полночь UTC−12 (R-6).
   const today = currentDay();
-  const lists = await recalculate(tx, familyId, owners);
 
   // Шаг 5: по дням, а не разом — вишлист с более поздним днём на день D ещё удерживает бронь (FR-012).
   const due = lists.filter(({ archiveOn }) => archiveOn <= today);
@@ -118,12 +124,15 @@ type DatedList = {
 
 // Шаг 4 (S-1, S-6): день архива всех активных вишлистов владельцев — по текущему событию и `count_from`.
 // Прежний процесс в окне деплоя меняет событие, не трогая `archive_on`. Событие вне области владельца —
-// вишлист без события.
+// вишлист без события. Строки вишлистов блокируются по id под тем же пределом: изменения ниже их не ждут
+// (T038-1).
 async function recalculate(
   tx: Tx,
+  budget: LockBudget,
   familyId: string,
   owners: readonly string[],
 ): Promise<DatedList[]> {
+  await budget.beforeLock();
   const rows = await tx
     .select({
       id: wishlist.id,
@@ -147,7 +156,10 @@ async function recalculate(
         eq(wishlist.status, 'active'),
         inArray(wishlist.ownerProfileId, [...owners]),
       ),
-    );
+    )
+    .orderBy(asc(wishlist.id))
+    .for('no key update', { of: wishlist });
+  await budget.restore();
 
   const lists: DatedList[] = [];
   const detached: string[] = [];

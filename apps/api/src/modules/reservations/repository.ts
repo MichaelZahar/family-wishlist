@@ -541,11 +541,13 @@ function selectViews(db: Db, visible: SQL | undefined) {
     );
 }
 
-// RS-2 (R-7, R-11; FR-039): брони профиля актора, новые первыми, ≤ 50. Видимость желания на состав
+// RS-2 — активные, RS-4 — подаренные (R-7, R-11; FR-039; F9 FR-036): брони профиля актора в состоянии
+// `status`, новые первыми, ≤ 50. Архивный вишлист открывает желание (F9 FR-037). Видимость желания на состав
 // списка не влияет. На одну строку больше страницы — признак следующей. Курсор — формат W-1 F2.
 async function listOwn(
   db: Db,
   scope: ReserverScope,
+  status: 'active' | 'gifted',
   after: WishCursor | undefined,
 ): Promise<MyReservationsResponse> {
   const rows = await selectViews(db, visibleToReserver(db, scope))
@@ -553,6 +555,7 @@ async function listOwn(
       and(
         eq(reservation.familyId, scope.familyId),
         eq(reservation.reserverProfileId, scope.profileId),
+        eq(reservation.status, status),
         after &&
           or(
             lt(reservation.createdAt, after.createdAt),
@@ -615,7 +618,8 @@ async function findForGuest(db: Db, guest: ReservationGuest): Promise<Reservatio
 
 // Чужая гостевая бронь, которую вправе снять актор (R-7, FR-035): желание живое и видимое —
 // в вишлисте ребёнка под его управлением, у admin также в открытом ему вишлисте. Бронь участника
-// условие не проходит (FR-036).
+// условие не проходит (FR-036). Гостевая — по хешу токена, а не по пустому дарящему: обезличенную
+// подаренную не снимает никто (F9 FR-035, D-47).
 function foreignGuestReservation(db: Executor, scope: CancelScope) {
   const managed = managedBy(db, scope.familyId, scope.profileId);
   const access = scope.guestInShared
@@ -623,7 +627,7 @@ function foreignGuestReservation(db: Executor, scope: CancelScope) {
     : managed;
 
   return and(
-    isNull(reservation.reserverProfileId),
+    isNotNull(reservation.guestTokenHash),
     exists(
       db
         .select({ id: wish.id })
@@ -661,7 +665,8 @@ async function deleteReservation(
   });
 }
 
-// RS-3 (FR-007, FR-035, FR-036): своя бронь в любом состоянии желания (FR-043) или чужая гостевая.
+// RS-3 (FR-007, FR-035, FR-036): своя бронь в любом состоянии желания (FR-043) или чужая гостевая; активная
+// и подаренная — одинаково (F9 FR-032, FR-034).
 function cancel(db: Db, scope: CancelScope, reservationId: string): Promise<boolean> {
   return deleteReservation(db, scope.familyId, reservationId, (tx) =>
     or(eq(reservation.reserverProfileId, scope.profileId), foreignGuestReservation(tx, scope)),
@@ -772,6 +777,22 @@ export async function giftOnArchive(
     );
 }
 
+// E-12 (F9 R-9; FR-041, D-42): подаренные брони удаляемого профиля остаются без дарящего — отметка у
+// владельца сохраняется. Активные стирает каскад `profile`. Вызывается под `lockFamily`, до `DELETE "user"`;
+// запрос один и тот же при любых бронях (FR-042).
+export async function anonymizeGifted(tx: Tx, familyId: string, profileId: string): Promise<void> {
+  await tx
+    .update(reservation)
+    .set({ reserverProfileId: null })
+    .where(
+      and(
+        eq(reservation.familyId, familyId),
+        eq(reservation.reserverProfileId, profileId),
+        eq(reservation.status, 'gifted'),
+      ),
+    );
+}
+
 export interface ReservationRepository {
   listTaken(scope: RecipientScope, wishlistId: string): Promise<UnnamedReservation[] | null>;
   listNamed(scope: NamedReservationsScope, wishlistId: string): Promise<NamedReservation[] | null>;
@@ -782,6 +803,7 @@ export interface ReservationRepository {
   reserve(scope: ReserverScope, wishId: string): Promise<ReserveResult>;
   cancel(scope: CancelScope, reservationId: string): Promise<boolean>;
   listOwn(scope: ReserverScope, after?: WishCursor): Promise<MyReservationsResponse>;
+  listOwnGifted(scope: ReserverScope, after?: WishCursor): Promise<MyReservationsResponse>;
   listTakenForGuest(scope: GuestWishlistScope): Promise<string[] | null>;
   reserveAsGuest(
     scope: GuestWishlistScope,
@@ -799,7 +821,8 @@ export function createReservationRepository(db: Db): ReservationRepository {
     listNamedOfChild: (scope, wishlistId) => listNamedOfChild(db, scope, wishlistId),
     reserve: (scope, wishId) => reserve(db, scope, wishId),
     cancel: (scope, reservationId) => cancel(db, scope, reservationId),
-    listOwn: (scope, after) => listOwn(db, scope, after),
+    listOwn: (scope, after) => listOwn(db, scope, 'active', after),
+    listOwnGifted: (scope, after) => listOwn(db, scope, 'gifted', after),
     listTakenForGuest: (scope) => listTakenForGuest(db, scope),
     reserveAsGuest: (scope, input) => reserveAsGuest(db, scope, input),
     findForGuest: (guest) => findForGuest(db, guest),

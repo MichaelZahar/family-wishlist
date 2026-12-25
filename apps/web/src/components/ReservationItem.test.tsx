@@ -211,3 +211,34 @@ describe('F9 T030 ReservationItem: history.ownerNotice', () => {
     },
   );
 });
+
+// F9 T045 · подаренная бронь участника, RS-4 (specs/011-gift-history/spec.md US5.6, FR-036, FR-037;
+// research.md, R-11). Гость пометки «недоступно» не видит — `GuestReservationPage.test.tsx`,
+// `GuestWishlistPage.test.tsx`.
+describe('F9 T045 ReservationItem: подаренная бронь участника', () => {
+  it.each(
+    LANGUAGES.flatMap((language) => [
+      [language, 'available', []] as const,
+      [language, 'unavailable', ['unavailable']] as const,
+      [language, 'deleted', ['deleted']] as const,
+    ]),
+  )(
+    'F9 T045 US5.6, FR-037 (%s): %s — название, владелец, дата брони, пометка F6 %j; предупреждения и картинки нет',
+    async (language, status, marks) => {
+      await i18n.changeLanguage(language);
+      renderItem(
+        status === 'available'
+          ? availableView({ gifted: true })
+          : { ...closedView(status, 'Чайник'), gifted: true },
+      );
+
+      expect(screen.getByText('Чайник')).toBeDefined();
+      expect(shownText()).toContain(ownerText(language));
+      expect(shownText()).toContain(reservedText(language));
+      expect(shownMarks(language)).toEqual(marks);
+      expect(shownText()).not.toContain(text(language, 'history.ownerNotice'));
+      expect(item().querySelector('img')).toBeNull();
+      expect(screen.queryAllByRole('button')).toEqual([]);
+    },
+  );
+});

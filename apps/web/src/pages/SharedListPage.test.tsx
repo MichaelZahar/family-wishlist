@@ -572,3 +572,48 @@ describe('SharedListPage F6 T063: «Мои брони»', () => {
     expect(reservationsLink().getAttribute('href')).toBe('/reservations');
   });
 });
+
+// F9 T044 · ссылка «Архив» (specs/011-gift-history/spec.md US4.1, FR-026; contracts/api.md, «Страницы
+// web»; research.md, «Сверка с `main`»: вне списка, порядок прежних элементов тот же). Реализует T046.
+describe('SharedListPage F9 T044: «Архив»', () => {
+  function renderShared(list: FetchHandler) {
+    return renderWithProviders(<TestRoutes />, {
+      route: '/shared',
+      handlers: { [`GET ${LIST_PATH}`]: list, [REMINDERS_ROUTE]: remindersHandler() },
+    });
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T044 US4.1, FR-026: одна ссылка на /shared/archive вне заголовка и списка; первая ссылка строки — название (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderShared(() => jsonResponse(200, LIST));
+      await screen.findByRole('link', { name: 'На Новый год' });
+
+      const link = screen.getByRole('link', { name: text(language, 'history.archive.link') });
+      expect(link.getAttribute('href')).toBe('/shared/archive');
+      expect(link.closest('h1, li')).toBeNull();
+      expect(
+        screen
+          .getAllByRole('listitem')
+          .map((item) => within(item).getAllByRole('link')[0]?.textContent.trim()),
+      ).toEqual(LIST.wishlists.map(({ title }) => title));
+      // Архив страница сама не читает (R-14).
+      expect(requestsTo(fetchMock, 'GET', `${LIST_PATH}/archive`)).toEqual([]);
+    },
+  );
+
+  it.each<[string, FetchHandler]>([
+    ['загрузка', () => new Promise<Response>(() => {})],
+    ['вишлистов нет', () => jsonResponse(200, EMPTY)],
+    ['ошибка', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])('F9 T044 FR-026: список — %s: ссылка «Архив» есть', async (_title, list) => {
+    await i18n.changeLanguage('ru');
+    renderShared(list);
+    await settle();
+
+    expect(
+      screen.getByRole('link', { name: text('ru', 'history.archive.link') }).getAttribute('href'),
+    ).toBe('/shared/archive');
+  });
+});

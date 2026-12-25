@@ -94,6 +94,19 @@ export function getMyReservations(
   return request(ctx, 'GET', `/api/reservations${query}`, undefined, rest);
 }
 
+export const GIFTED_RESERVATIONS_URL = '/api/reservations/gifted';
+
+// RS-4 `GET /api/reservations/gifted` (F9).
+export function getGiftedReservations(
+  ctx: TestApp,
+  options: ReservationRequestOptions & { cursor?: string } = {},
+): Promise<TestResponse> {
+  const { cursor, ...rest } = options;
+  const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+
+  return request(ctx, 'GET', `${GIFTED_RESERVATIONS_URL}${query}`, undefined, rest);
+}
+
 export function sharedReservationsUrl(wishlistId: string): string {
   return `/api/shared-wishlists/${wishlistId}/reservations`;
 }

@@ -17,6 +17,7 @@ import {
 } from '../../test/factories.js';
 import { expectEnvelope } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
+import { SHARED_ARCHIVE_URL } from '../../test/archive.js';
 
 // F5 T024, C19, R-22 (SH-1, SH-2). Источник: specs/006-wishlist-access/tasks.md T024;
 // contracts/api.md, «Общие правила» («403 FORBIDDEN — отказ assertCan … проверяется тестом с
@@ -200,5 +201,42 @@ describe('F5 T024 C19, R-22: SH-1, SH-2 — отказ assertCan → 403 FORBIDD
         });
       },
     );
+  });
+
+  // F9 T041. Источник: specs/011-gift-history/tasks.md T041; contracts/api.md SH-4, «Порядок отказов».
+  describe('SH-4 GET /api/shared-wishlists/archive', () => {
+    async function setupArchive() {
+      const fixture = await setupFixture(ctx);
+      await ctx.db.$client.query(
+        `UPDATE wishlist SET status = 'archived', archive_on = '2026-03-22',
+                archived_event_title = 'Именины', archived_event_date = '2026-03-15'`,
+      );
+
+      return fixture;
+    }
+
+    it('F9 T041 FR-044 контроль: с настоящим assertCan → 200, открытый актору архивный вишлист; действие wishlist.view', async () => {
+      const fixture = await setupArchive();
+
+      const response = await send({ method: 'GET', url: SHARED_ARCHIVE_URL }, fixture.cookie);
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.body).toContain(fixture.shared.id);
+      expect(assertCan).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'member' }),
+        'wishlist.view',
+      );
+    });
+
+    it('F9 T041 C19, FR-044: assertCan отказывает → 403 FORBIDDEN, данных нет, БД без изменений; испорченный курсор → 400 до assertCan', async () => {
+      const fixture = await setupArchive();
+      denyAll();
+      const url = `${SHARED_ARCHIVE_URL}?cursor=%25`;
+      const invalid = await send({ method: 'GET', url }, fixture.cookie);
+      expectEnvelope(invalid, 400, 'VALIDATION_ERROR');
+      expect(assertCan).not.toHaveBeenCalled();
+
+      await expectForbidden(fixture, { method: 'GET', url: SHARED_ARCHIVE_URL });
+    });
   });
 });

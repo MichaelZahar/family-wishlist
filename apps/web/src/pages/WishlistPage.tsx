@@ -64,8 +64,8 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusLost = useRef(false);
 
-  // Фокус исчез вместе со строкой желания или «Повторить» — на `h1` («Итог действия и фокус»).
-  // Без зависимостей: они исчезают только при рендере страницы.
+  // Фокус исчез вместе со строкой желания, её последним действием или «Повторить» — на `h1`
+  // («Итог действия и фокус»). Без зависимостей: они исчезают только при рендере страницы.
   useLayoutEffect(() => {
     if (!focusLost.current) return;
     focusLost.current = false;
@@ -196,11 +196,15 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
             <WishlistWishRow
               key={wish.id}
               wish={wish}
+              // L-6 и L-16 сообщают об одном: «Подарено» показывается один раз (F9).
+              giftedMark={wish.gifted && !states?.get(wish.id)?.gifted}
               reservation={
                 states && (
                   <WishReservation
                     wish={wish}
                     reservation={states.get(wish.id)}
+                    archived={archived}
+                    focusLost={focusLost}
                     onAnnounce={setAnnouncement}
                   />
                 )
@@ -259,6 +263,7 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
 
 interface WishlistWishRowProps {
   wish: WishlistWishesResponse['wishes'][number];
+  giftedMark: boolean;
   // Состояние и действие брони; `WishImage` при их смене не перемонтируется (FR-016).
   reservation: ReactNode;
   focusLost: RefObject<boolean> | undefined;
@@ -269,6 +274,7 @@ interface WishlistWishRowProps {
 
 function WishlistWishRow({
   wish,
+  giftedMark,
   reservation,
   focusLost,
   removeDisabled,
@@ -303,7 +309,7 @@ function WishlistWishRow({
             <WishUrl url={wish.url} />
           </p>
         )}
-        {wish.gifted && <GiftedMark />}
+        {giftedMark && <GiftedMark />}
         {reservation}
       </div>
       {onRemove && (

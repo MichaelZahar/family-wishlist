@@ -32,6 +32,7 @@ import {
   reservationsOf,
   sharedReservationsUrl,
 } from '../../test/reservation-requests.js';
+import { createArchivedList } from '../../test/archive.js';
 
 // F6 T067, SH-3 для admin — имена дарящих. Источник: specs/010-reservations/tasks.md T067; spec.md US5
 // (сценарии 1–3, 8), FR-012, FR-017, FR-019…FR-021, SC-004, AC-3, AC-4; contracts/api.md SH-3, «Типы»,
@@ -402,6 +403,72 @@ describe('F6 T067 SH-3: admin видит имя дарящего', () => {
 
       await setRole('admin');
       expect(reservationsOf(await read())).toEqual(asAdmin);
+    });
+  });
+
+  // F9 T039. Источник: specs/011-gift-history/tasks.md T039; spec.md US4.4, FR-017, FR-031, FR-041,
+  // SC-005; contracts/api.md SH-3, «Типы»; AC-8, D-47.
+  describe('F9 T039: имена в архиве (FR-017, SC-005)', () => {
+    it('F9 T039 US4.4, FR-017, FR-031, FR-041, SC-005, AC-8: admin с доступом — имя участника без id, имя гостя с id, обезличенная taken без id, своя mine, активная с gifted: false; получателю имён нет; admin без доступа → 404', async () => {
+      const s = await setup();
+      const by = { family: s.family, profileId: s.users.owner.profileId };
+      const wish = () => createWish(ctx, by);
+      const wishes = [
+        await wish(),
+        await wish(),
+        await wish(),
+        await wish(),
+        await wish(),
+      ] as const;
+      const [byMember, guests, nameless, mine, active] = wishes;
+      const { list, link } = await createArchivedList(ctx, {
+        ...by,
+        wishes,
+        recipients: [s.users.admin, s.users.giver, s.users.recipient],
+      });
+      const status = 'gifted' as const;
+      const { giver, admin } = s.users;
+      const member = await createReservation(ctx, {
+        wish: byMember,
+        reserver: giver,
+        createdAt: RESERVED_AT,
+        status,
+      });
+      const { reservation: guest } = await createGuestReservation(ctx, {
+        wish: guests,
+        link,
+        guestName: GUEST_NAME,
+        status,
+      });
+      const anonymous = await createReservation(ctx, { wish: nameless, reserver: null, status });
+      const own = await createReservation(ctx, { wish: mine, reserver: admin, status });
+      await createReservation(ctx, { wish: active, reserver: giver });
+
+      const response = await getSharedReservations(ctx, list.id, { cookie: s.cookies.admin });
+      expect(reservationsOf(response)).toEqual(
+        byWishId([
+          { ...named(byMember), gifted: true },
+          {
+            wishId: guests.id,
+            state: 'takenByGuest',
+            reserverName: GUEST_NAME,
+            reservationId: guest.id,
+            gifted: true,
+          },
+          { wishId: nameless.id, state: 'taken', gifted: true },
+          { wishId: mine.id, state: 'mine', reservationId: own.id, gifted: true },
+          named(active),
+        ]),
+      );
+      for (const hidden of [member.id, anonymous.id, giver.profileId, '2026-03-04']) {
+        expect(response.body).not.toContain(hidden);
+      }
+
+      const plain = await getSharedReservations(ctx, list.id, { cookie: s.cookies.recipient });
+      expect(reservationsOf(plain)).toHaveLength(5);
+      for (const name of ['Борис', GUEST_NAME, 'Галина']) expect(plain.body).not.toContain(name);
+      const refused = await getSharedReservations(ctx, list.id, { cookie: s.cookies.coAdmin });
+      expect(refused.statusCode).toBe(404);
     });
   });
 });

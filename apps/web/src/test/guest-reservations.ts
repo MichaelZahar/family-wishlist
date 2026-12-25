@@ -94,6 +94,11 @@ export function closedView(
   });
 }
 
+// G-4 подаренной брони: всегда `unavailable`, у удалённого желания тоже (F9 R-11, S-3).
+export function giftedGuestView(title = 'Чайник на момент брони'): ReservationView {
+  return { ...closedView('unavailable', title), gifted: true };
+}
+
 export function viewResponse(view: ReservationView = availableView()): Response {
   return jsonResponse(200, view);
 }

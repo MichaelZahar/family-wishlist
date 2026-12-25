@@ -24,6 +24,7 @@ import {
   expectRefusal,
   sharedReservationsUrl,
   wishlistReservationsUrl,
+  GIFTED_RESERVATIONS_URL,
 } from '../../test/reservation-requests.js';
 
 // F6 T026, T062 (RS-2), T069 (L-16), C19: SH-3, RS-1…RS-3 — отказ `assertCan` → 403 FORBIDDEN до формата параметра, поиска и
@@ -352,6 +353,53 @@ describe('F6 T026 C19: SH-3, RS-1, RS-3 — отказ assertCan → 403 FORBIDD
         // Выбранный профиль ищется после assertCan: ни один запрос не читает управляющего.
         expect(queries.filter((text) => text.includes('"managed_by_profile_id"'))).toEqual([]);
       }
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+  });
+
+  // F9 T041. Источник: specs/011-gift-history/tasks.md T041; contracts/api.md RS-4, «Порядок отказов».
+  describe('F9 T041 RS-4 GET /api/reservations/gifted', () => {
+    const list = (cookie: string, query = '') =>
+      send({ method: 'GET', url: `${GIFTED_RESERVATIONS_URL}${query}` }, cookie);
+
+    async function setupGifted() {
+      const fixture = await setup();
+      await ctx.db.$client.query(`UPDATE reservation SET status = 'gifted'`);
+
+      return fixture;
+    }
+
+    it('F9 T041 FR-044 контроль: с настоящим assertCan → 200 со своей подаренной; действие reservation.viewOwn; запросы репозитория видны', async () => {
+      const fixture = await setupGifted();
+
+      const { response, repository } = await list(fixture.cookie);
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.body).toContain(fixture.ids.own.reservationId);
+      expect(assertCan).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'member' }),
+        'reservation.viewOwn',
+      );
+      expect(repository.length).toBeGreaterThan(0);
+    });
+
+    it('F9 T041 C19, FR-044, «Порядок отказов»: assertCan отказывает → 403 FORBIDDEN без запросов репозитория, БД без изменений; испорченный курсор → 400 до assertCan', async () => {
+      const fixture = await setupGifted();
+      const before = await dbSnapshot(ctx.db);
+      denyAll();
+
+      expectEnvelope((await list(fixture.cookie, '?cursor=%25')).response, 400, 'VALIDATION_ERROR');
+      expect(assertCan).not.toHaveBeenCalled();
+
+      const { response, repository } = await list(fixture.cookie);
+
+      expectRefusal(response, 403, 'FORBIDDEN');
+      expect(assertCan).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'member' }),
+        'reservation.viewOwn',
+      );
+      expect(queries.length).toBeGreaterThan(0);
+      expect(repository).toEqual([]);
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     });
   });

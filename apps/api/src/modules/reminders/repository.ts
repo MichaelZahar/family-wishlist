@@ -18,7 +18,8 @@ import {
 
 // Основание напоминания — условия SH-1 F5 (R-6, D-27): вишлист с событием его владельца открыт
 // профилю актора; все строки — одной семьи (C5). Единственное место условий для RM-1 и RM-2;
-// `eventId` сужает выборку до одного события (RM-2).
+// `eventId` сужает выборку до одного события (RM-2). Архивный вишлист — не основание, даже если `event_id`
+// остался после отката (F9 FR-040, R-13).
 function selectGrounds(db: Db | Tx, scope: RecipientScope, eventId?: string) {
   return db
     .select({
@@ -54,6 +55,7 @@ function selectGrounds(db: Db | Tx, scope: RecipientScope, eventId?: string) {
         eq(event.familyId, scope.familyId),
         eventId === undefined ? undefined : eq(event.id, eventId),
         ne(wishlist.ownerProfileId, scope.profileId),
+        eq(wishlist.status, 'active'),
       ),
     );
 }

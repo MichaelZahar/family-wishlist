@@ -325,4 +325,29 @@ describe('F6 T044 G-2: занятые желания вишлиста ссылк
       },
     );
   });
+
+  // F9 T039. Источник: specs/011-gift-history/tasks.md T039; spec.md US4.6, FR-018; contracts/api.md G-2;
+  // R-RES-14. Архивный вишлист ссылки — `modules/archive/reserve.test.ts` (T022).
+  it('F9 T039 US4.6, FR-018, R-RES-14: подаренные участником, гостем и обезличенная — в wishIds; ответ побайтно тот же, что у занятых', async () => {
+    const s = await setup();
+    const nameless = await addListedWish(ctx, s);
+    const reserver = s.recipient;
+    const row = await createReservation(ctx, { wish: nameless, reserver });
+    const taken = await getReservedWishes(ctx, { token: s.link.token });
+    expect(reservedWishIds(taken)).toEqual(sorted([s.byMember, s.byGuest, nameless]));
+
+    await ctx.db.$client.query(`UPDATE reservation SET status = 'gifted'`);
+    await ctx.db.$client.query('UPDATE reservation SET reserver_profile_id = NULL WHERE id = $1', [
+      row.id,
+    ]);
+    const gifted = await getReservedWishes(ctx, { token: s.link.token });
+
+    // Порядок контрактом не определён: тело сравнивается как состав.
+    expect(reservedWishIds(gifted)).toEqual(reservedWishIds(taken));
+    const shape = (response: typeof taken) => ({
+      ...stableResponse(response),
+      body: response.body.length,
+    });
+    expect(shape(gifted)).toEqual(shape(taken));
+  });
 });

@@ -13,6 +13,8 @@ import {
   availableView,
   bearerOf,
   closedView,
+  giftedGuestView,
+  GUEST_CANCEL_ROUTE,
   GUEST_RESERVATION_PATH,
   GUEST_RESERVATION_ROUTE,
   GUEST_RESERVE_PATH,
@@ -51,6 +53,7 @@ import {
   createGuestReservation,
   fetchGuestReservation,
   fetchReservedWishes,
+  useCancelAsGuest,
   useGuestReservation,
   useReserveAsGuest,
   useReservedWishes,
@@ -728,4 +731,47 @@ describe('F6 T050 api/public: кэш и порядок отправки', () => 
     expect(queryClient.getQueryData(['guest-reservations', 'own', WISH_ID])).toBeUndefined();
     expect(sent(fetchMock)).toEqual([GUEST_RESERVE_ROUTE]);
   });
+
+  // F9 T045 (specs/011-gift-history/contracts/api.md, «Типы», G-4, G-5; spec.md FR-033, FR-037).
+  it('F9 T045 FR-033, FR-037: G-4 подаренной — gifted: true, запись подтверждена; ответ без gifted — отказ разбора', async () => {
+    const own = record({ confirmed: false });
+    seedRecords({ [WISH_ID]: own });
+    const { result } = renderGuestHook(() => useGuestReservation(WISH_ID, OWN_TOKEN, true), {
+      [GUEST_RESERVATION_ROUTE]: () => viewResponse(giftedGuestView()),
+    });
+    await waitFor(() => {
+      expect(result.current.data).toEqual(giftedGuestView());
+    });
+    expect(storedRecords()).toEqual({ [WISH_ID]: { ...own, confirmed: true } });
+
+    const withoutGifted: Record<string, unknown> = { ...giftedGuestView() };
+    delete withoutGifted.gifted;
+    stubFetch({ handlers: { [GUEST_RESERVATION_ROUTE]: () => jsonResponse(200, withoutGifted) } });
+    await expect(fetchGuestReservation(OWN_TOKEN)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it.each<[string, () => Response, string]>([
+    ['204', noContentResponse, 'cancelled'],
+    ['404', () => errorResponse(404, 'NOT_FOUND'), 'gone'],
+  ])(
+    'F9 T045 FR-033, D-43, R-14 F6: G-5 подаренной %s — запись удалена, токена в кэше нет, G-4 не повторяется',
+    async (_title, answer, expected) => {
+      seedRecords({ [WISH_ID]: record() });
+      const { result, queryClient, fetchMock } = renderGuestHook(() => useCancelAsGuest(), {
+        [GUEST_CANCEL_ROUTE]: answer,
+      });
+
+      let outcome = '';
+      await act(async () => {
+        outcome = await result.current.cancel(OWN_TOKEN);
+      });
+      await settle();
+
+      expect(outcome).toBe(expected);
+      expect(storedRecords()).toEqual({});
+      expect(sent(fetchMock)).toEqual([GUEST_CANCEL_ROUTE]);
+      expect(bearerOf(allRequests(fetchMock)[0])).toBe(`Bearer ${OWN_TOKEN}`);
+      expect(cacheDump(queryClient)).not.toContain(OWN_TOKEN);
+    },
+  );
 });

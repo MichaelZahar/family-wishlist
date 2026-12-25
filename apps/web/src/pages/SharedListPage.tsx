@@ -3,9 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import { mergeSharedWishlists, useSharedWishlists } from '../api/shared';
-import { OwnerName } from '../components/OwnerName';
 import { RemindersBlock } from '../components/RemindersBlock';
-import { SharedEventLine } from '../components/SharedWishlistView';
+import { SharedWishlistItems } from '../components/SharedWishlistItems';
 import { errorMessageKey } from '../i18n/error-message';
 
 // User Story 1, SH-1 `GET /api/shared-wishlists` — «Открытые мне»
@@ -36,21 +35,7 @@ export function SharedListPage() {
         </p>
       )}
       {query.status === 'success' && wishlists.length === 0 && <p>{t('shared.list.empty')}</p>}
-      {wishlists.length > 0 && (
-        <ul className="item-list">
-          {wishlists.map((wishlist) => (
-            <li key={wishlist.id} className="item-row">
-              <div className="wish-info">
-                <Link to={`/shared/${encodeURIComponent(wishlist.id)}`} className="wish-title">
-                  <bdi>{wishlist.title}</bdi>
-                </Link>
-                <OwnerName name={wishlist.ownerDisplayName} />
-                {wishlist.event && <SharedEventLine event={wishlist.event} />}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      {wishlists.length > 0 && <SharedWishlistItems wishlists={wishlists} />}
       {query.hasNextPage && (
         <p className="form-footer">
           <button
@@ -65,6 +50,10 @@ export function SharedListPage() {
           </button>
         </p>
       )}
+      {/* F9: архив получателя (FR-026). */}
+      <p className="form-footer">
+        <Link to="/shared/archive">{t('history.archive.link')}</Link>
+      </p>
     </main>
   );
 }

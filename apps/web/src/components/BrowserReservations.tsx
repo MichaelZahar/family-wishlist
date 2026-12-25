@@ -21,7 +21,8 @@ interface BrowserReservationsProps {
 
 // «Мои брони в этом браузере» на `/s` (specs/010-reservations/research.md, R-12, S-2; FR-030).
 // Записи читаются, и G-4 отправляется только после раскрытия: до него блок одинаков при записях и
-// без них. «Отменить» работает и без активной ссылки вишлиста (FR-032).
+// без них. «Отменить» работает и без активной ссылки вишлиста (FR-032), «Не подарил(а)»
+// подаренной — тоже (F9, FR-033).
 export function BrowserReservations(props: BrowserReservationsProps) {
   const { t } = useTranslation();
   const warningId = useId();
@@ -137,12 +138,14 @@ function BrowserReservationRow({
         reservation={reservation}
         locale={locale}
         titleId={titleId}
+        guest
         actions={
           <>
             <PersonalReservationLink token={token} titleId={titleId} />
             <CancelGuestReservation
               token={token}
               title={reservation.title}
+              gifted={reservation.gifted}
               onCancelled={onCancelled}
               onAnnounce={onAnnounce}
             />

@@ -50,6 +50,7 @@ import {
   LONG_AGO,
   setDay,
   statusOf,
+  createArchivedList,
 } from './test/archive.js';
 import {
   addMember,
@@ -3447,6 +3448,107 @@ describe('F6 T026 SH-3, RS-1, RS-3: в логах нет имён, назван�
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // F9 T041. Источник: specs/011-gift-history/tasks.md T041; spec.md FR-046; contracts/api.md SH-4,
+  // RS-4, SH-3, RS-3, G-4, G-5.
+  it('F9 T041 FR-046, N-PRV-03, C14: SH-4, RS-4 (200, 400, 401), SH-3 с именами, G-4, снятие «подарено» RS-3 и G-5 — в логах и console нет имён, названий, снимка события, токенов, email, cookie', async () => {
+    const eventTitle = 'leak-f9-snapshot-title';
+    const { family, admin } = await createFamily(ctx, {
+      familyName: RESERVATION_FAMILY_NAME,
+      admin: { email: RESERVATION_EMAILS.owner, displayName: RESERVATION_NAMES.owner },
+    });
+    const giver = await addMember(ctx, family, {
+      email: RESERVATION_EMAILS.giver,
+      displayName: RESERVATION_NAMES.giver,
+    });
+    const owner = await addMember(ctx, family);
+    const by = { family, profileId: owner.profileId };
+    const title = RESERVATION_WISH_TITLE;
+    const [byMember, byGuest] = [
+      await createWish(ctx, { ...by, title }),
+      await createWish(ctx, { ...by, title }),
+    ];
+    const { list, link } = await createArchivedList(ctx, {
+      ...by,
+      title: RESERVATION_WISHLIST_TITLE,
+      eventTitle,
+      wishes: [byMember, byGuest],
+      recipients: [giver, admin],
+    });
+    const status = 'gifted' as const;
+    const row = await createReservation(ctx, { wish: byMember, reserver: giver, status });
+    const guest = await createGuestReservation(ctx, {
+      wish: byGuest,
+      link,
+      guestName: RESERVATION_GUEST_NAME,
+      status,
+    });
+    const cookie = await sessionCookie(ctx, giver);
+    const adminCookie = await sessionCookie(ctx, admin);
+    let count = 0;
+    const step = async (
+      method: 'GET' | 'DELETE',
+      url: string,
+      options: { cookie?: string; token?: string },
+      expected: number,
+    ) => {
+      count += 1;
+      const response = await ctx.app.inject({
+        method,
+        url,
+        headers: {
+          origin: ctx.config.appUrl,
+          ...(options.cookie ? { cookie: options.cookie } : {}),
+          ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+        },
+        remoteAddress: nextIp(),
+      });
+      expect(response.statusCode, `${method} ${url}: ${response.body}`).toBe(expected);
+      return response.body;
+    };
+
+    const badCursor = `?cursor=${encodeURIComponent('leak-f9-cursor!')}`;
+    for (const url of ['/api/shared-wishlists/archive', '/api/reservations/gifted']) {
+      const shown = await step('GET', url, { cookie }, 200);
+      // Контроль: названия и снимок в ответе есть.
+      expect(shown).toContain(url.endsWith('gifted') ? RESERVATION_WISH_TITLE : eventTitle);
+      await step('GET', `${url}${badCursor}`, { cookie }, 400);
+      await step('GET', url, {}, 401);
+    }
+    const named = await step(
+      'GET',
+      `/api/shared-wishlists/${list.id}/reservations`,
+      { cookie: adminCookie },
+      200,
+    );
+    expect(named).toContain(RESERVATION_NAMES.giver);
+    expect(named).toContain(RESERVATION_GUEST_NAME);
+    const guestUrl = '/api/public/reservation';
+    expect(await step('GET', guestUrl, { token: guest.token }, 200)).toContain(title);
+    await step('DELETE', guestUrl, { token: guest.token }, 204);
+    await step('DELETE', guestUrl, { token: guest.token }, 404);
+    const url = `/api/reservations/${row.id}`;
+    await step('DELETE', url, { cookie: adminCookie }, 404);
+    await step('DELETE', url, { cookie }, 204);
+
+    expect(loggedLines().filter(({ msg }) => msg === 'request completed')).toHaveLength(count);
+    const sessionRows = await ctx.db.select({ token: session.token }).from(session);
+    expectNoSecrets({
+      тело: [byMember.id, byGuest.id],
+      email: [RESERVATION_EMAILS.owner, RESERVATION_EMAILS.giver],
+      имя: [RESERVATION_NAMES.owner, RESERVATION_NAMES.giver, RESERVATION_FAMILY_NAME],
+      'имя гостя': [RESERVATION_GUEST_NAME],
+      'название события': [eventTitle],
+      'название желания': [RESERVATION_WISH_TITLE],
+      'название вишлиста': [RESERVATION_WISHLIST_TITLE],
+      'токены и хеши': [guest.token, link.token].flatMap((value) => [
+        value,
+        invitationTokenHash(value),
+      ]),
+      'cookie сессии': [cookie, adminCookie].flatMap(cookieForms),
+      'токен сессии из БД': sessionRows.map((item) => item.token),
+    });
   });
 
   it('F6 T062 RS-2, N-PRV-03, FR-031, C14: 200 (две страницы, «недоступно», «удалено»), 400, 401 — в логах и console нет имён, названий, email, cookie', async () => {

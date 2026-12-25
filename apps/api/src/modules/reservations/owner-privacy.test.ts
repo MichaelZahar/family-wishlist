@@ -45,6 +45,7 @@ import {
   reserve,
   wishlistReservationsOf,
   wishlistReservationsUrl,
+  GIFTED_RESERVATIONS_URL,
 } from '../../test/reservation-requests.js';
 import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../../test/routes.js';
 
@@ -57,7 +58,7 @@ import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../..
 // броней на его желания нет. T069 — L-16: владельцу — 404, управляющему — имена. T075 — G-5.
 // FD-1…FD-3 F14 — после merge F14 (R-15, R-17).
 // F9 T024 (specs/011-gift-history/tasks.md; FR-022, AC-7): L-17 — в сравнении; тот же сценарий за
-// 4 дня до архива, вместе с запросами к БД. После архива — `modules/archive/privacy.test.ts`.
+// 4 дня до архива, вместе с запросами к БД. T041: SH-4 — в сравнении, RS-4 — свой случай. После архива — `modules/archive/privacy.test.ts`.
 
 // Роуты, ответы которых сравниваются. Новый роут приложения ДОЛЖЕН получить строку здесь и шаг в
 // `steps` либо причину в `EXCLUDED_ROUTES`: иначе падает тест перечня.
@@ -96,6 +97,7 @@ const COMPARED_ROUTES = {
   'CH-5': 'DELETE /api/family/children/:profileId',
   'SH-1': 'GET /api/shared-wishlists',
   'SH-2': 'GET /api/shared-wishlists/:wishlistId',
+  'SH-4': 'GET /api/shared-wishlists/archive',
   'G-1': 'GET /api/public/wishlist',
   'E-4': 'GET /api/family/members',
   'E-12': 'DELETE /api/family/members/:profileId',
@@ -121,6 +123,9 @@ const EXCLUDED_ROUTES: Readonly<Record<string, string>> = {
   'DELETE /api/reservations/:reservationId': OWN_REFUSALS,
   // RS-2.
   'GET /api/reservations': 'брони актора, не брони его желаний; сравнивает случай T062 ниже',
+  // RS-4 F9.
+  'GET /api/reservations/gifted':
+    'брони актора, не брони его желаний, как RS-2; сравнивает случай F9 T041 ниже',
   // L-16.
   'GET /api/wishlists/:wishlistId/reservations':
     'владельцу — 404, управляющему — занятые желания ребёнка; сравнивает случай T069 ниже',
@@ -365,6 +370,20 @@ describe('F6 T034: тайна брони в ответах владельцу и
       wishlistId: giverList.id,
       profileId: actor.profileId,
     });
+    // F9: архивный вишлист дарящего, открытый актору, — SH-4 не пуст.
+    const giverPast = await createWishlist(ctx, {
+      family,
+      profileId: giver.profileId,
+      title: 'Для дачи',
+      createdAt: at(1),
+      archived: { eventTitle: 'Новоселье', eventDate: '2026-02-17' },
+    });
+    await shareWishlist(ctx, {
+      family,
+      wishlistId: giverPast.id,
+      profileId: actor.profileId,
+      createdAt: at(8),
+    });
 
     return {
       role,
@@ -401,6 +420,7 @@ describe('F6 T034: тайна брони в ответах владельцу и
         [giverEvent.id]: 'событие дарящего',
         [giverList.id]: 'вишлист дарящего',
         [giverWish.id]: 'желание дарящего',
+        [giverPast.id]: 'архивный вишлист дарящего',
       },
     };
   }
@@ -453,6 +473,8 @@ describe('F6 T034: тайна брони в ответах владельцу и
       // Свой вишлист и вишлист ребёнка актору не открыты.
       { code: 'SH-2', label: `${label}, свой`, status: 404, params: list },
       { code: 'SH-2', label, status: 200, params: { wishlistId: w.giverList.id } },
+      // F9: архив «Открытые мне» — вишлист дарящего.
+      { code: 'SH-4', label, status: 200 },
       { code: 'RM-1', label, status: 200, query: `?today=${TODAY}` },
       // Лента актора: ему открыт вишлист дарящего (F14). О своих желаниях записей нет ни с бронью, ни без.
       { code: 'FD-1', label, status: 200 },
@@ -882,6 +904,64 @@ describe('F6 T034: тайна брони в ответах владельцу и
         expect(await reservationRows(ctx)).toHaveLength(2);
         expect(idsOf(await list(await sessionCookie(ctx, world.giver)))).toEqual(
           reserver === 'member' ? [byGiver.id] : [],
+        );
+      },
+    );
+  });
+
+  describe('F9 T041 RS-4: «Подаренные» владельца (FR-022, FR-036, C13)', () => {
+    it.each(CASES)(
+      'F9 T041 FR-022, FR-036, C13, N-PRV-01: %s, подарил %s — RS-4 и RS-2 актора содержат только его брони чужих желаний; ответы побайтно те же, что до брони его желания; у дарящего-участника подаренная видна',
+      async (_who, _by, viewpoint, reserver) => {
+        const world = await createWorld(viewpoint);
+        const own = await createReservation(ctx, {
+          wish: world.giverWish,
+          reserver: world.actor,
+          status: 'gifted',
+        });
+        const read = (url: string, cookie: string) =>
+          ownerSend(ctx, {
+            method: 'GET',
+            url,
+            cookie,
+            profileId: cookie === world.cookie ? world.selected : undefined,
+          });
+        const idsOf = (response: TestResponse) => {
+          expect(response.statusCode, response.body).toBe(200);
+          return response
+            .json<{ reservations: { id: string }[] }>()
+            .reservations.map(({ id }) => id);
+        };
+        const lists = async () => [
+          await read(GIFTED_RESERVATIONS_URL, world.cookie),
+          await read('/api/reservations', world.cookie),
+        ];
+        const before = await lists();
+        expect(before.map(idsOf)).toEqual([[own.id], []]);
+
+        const status = 'gifted' as const;
+        const row =
+          reserver === 'member'
+            ? await createReservation(ctx, { wish: world.first, reserver: world.giver, status })
+            : (
+                await createGuestReservation(ctx, {
+                  wish: world.first,
+                  link: world.link,
+                  guestName: GUEST_NAME,
+                  status,
+                })
+              ).reservation;
+
+        const after = await lists();
+        expect(after.map(({ body }) => body)).toEqual(before.map(({ body }) => body));
+        expect(after.map((response) => comparable(response, {}))).toEqual(
+          before.map((response) => comparable(response, {})),
+        );
+        // Контроль: бронь есть и названа в списке дарящего; гостевой нет ни у кого.
+        expect(await reservationRows(ctx)).toHaveLength(2);
+        const giverCookie = await sessionCookie(ctx, world.giver);
+        expect(idsOf(await read(GIFTED_RESERVATIONS_URL, giverCookie))).toEqual(
+          reserver === 'member' ? [row.id] : [],
         );
       },
     );

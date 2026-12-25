@@ -40,6 +40,10 @@ export function cancelRoute(reservationId: string): string {
   return `DELETE ${cancelPath(reservationId)}`;
 }
 
+// RS-4 — «Подаренные» (F9). Нужна каждому тесту, где рендерится `MyReservationsPage`.
+export const GIFTED_PATH = `${RESERVE_PATH}/gifted`;
+export const GIFTED_ROUTE = `GET ${GIFTED_PATH}`;
+
 // Успех RS-1 и RS-3 — `204` без тела.
 export function noContentResponse(): Response {
   return new Response(null, { status: 204 });
@@ -69,6 +73,11 @@ export function takenByGuest(
   reservationId = GUEST_RESERVATION_ID,
 ): SharedReservation {
   return { wishId, state: 'takenByGuest', reserverName, reservationId, gifted: false };
+}
+
+// Та же бронь после архива вишлиста (F9 FR-017).
+export function gifted(reservation: SharedReservation): SharedReservation {
+  return { ...reservation, gifted: true };
 }
 
 // Фикстура проходит схему контракта: иначе тест проверял бы ошибку разбора.

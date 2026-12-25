@@ -38,7 +38,9 @@ import {
   reservationRows,
   reservationsFor,
   reserve,
+  getGiftedReservations,
 } from '../../test/reservation-requests.js';
+import { createArchivedList } from '../../test/archive.js';
 
 // F6 T061, RS-2 `GET /api/reservations` — «Мои брони». Источник: specs/010-reservations/tasks.md T061;
 // spec.md US4 (сценарии 1–7, 9), US2.7, FR-011, FR-038…FR-044, FR-049, SC-008, AC-1, AC-6…AC-8, AC-18;
@@ -585,5 +587,233 @@ describe('F6 T061 RS-2: «Мои брони»', () => {
         expect(await mine(s.cookies.giver)).toHaveLength(1);
       },
     );
+  });
+
+  // F9 T040. Источник: specs/011-gift-history/tasks.md T040; spec.md US5.1, US5.4, FR-036, FR-037,
+  // FR-044; contracts/api.md RS-2, RS-4, `ReservationView`; research.md R-9, R-11; D-09, D-41; AC-6.
+  describe('F9 T040: RS-2 — активные, RS-4 — подаренные (FR-036, FR-037)', () => {
+    const GIFTED_AT = new Date('2026-02-01T10:00:00.000Z');
+
+    // К `setup` — архивный вишлист Анны: Борис подарил `gift`, Вера — `another`, один дарящий удалён.
+    async function setupGifts() {
+      const s = await setup();
+      const by = { family: s.family, profileId: s.owner.profileId };
+      const gift = await createWish(ctx, { ...by, ...FIELDS, title: 'Плед' });
+      const another = await createWish(ctx, by);
+      const nameless = await createWish(ctx, by);
+      const { list: archive } = await createArchivedList(ctx, {
+        ...by,
+        wishes: [gift, another, nameless],
+        recipients: [s.giver, s.second],
+      });
+      const status = 'gifted' as const;
+      const row = await createReservation(ctx, {
+        wish: gift,
+        reserver: s.giver,
+        createdAt: GIFTED_AT,
+        status,
+      });
+      const bySecond = await createReservation(ctx, { wish: another, reserver: s.second, status });
+      const anonymous = await createReservation(ctx, { wish: nameless, reserver: null, status });
+
+      return { ...s, archive, gift, active: s.row, row, bySecond, anonymous };
+    }
+
+    async function gifted(cookie: string): Promise<MyReservation[]> {
+      const page = pageOf(await getGiftedReservations(ctx, { cookie }));
+      expect(page.nextCursor).toBeNull();
+
+      return page.reservations;
+    }
+
+    const shown = (row: TestReservation, fields: Partial<Fields> = {}) => ({
+      ...available(row, { ...FIELDS, title: 'Плед', ...fields }),
+      gifted: true,
+    });
+    const hidden = (status: 'unavailable' | 'deleted', row: TestReservation) => ({
+      ...closed(status, row),
+      title: 'Плед',
+      gifted: true,
+    });
+
+    it('F9 T040 US5.4, AC-6, FR-036, FR-037: RS-2 — только активная, RS-4 — только подаренная: ровно поля контракта, gifted true, changed false; no-store; wishId нет; БД прежняя', async () => {
+      const s = await setupGifts();
+      const before = await dbSnapshot(ctx.db);
+
+      expect(await mine(s.cookies.giver)).toEqual([available(s.active, FIELDS)]);
+      const response = await getGiftedReservations(ctx, { cookie: s.cookies.giver });
+      expect(pageOf(response)).toEqual({ reservations: [shown(s.row)], nextCursor: null });
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body).not.toContain(s.gift.id);
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+    });
+
+    it('F9 T040 FR-036: подаренных нет → пустой список; только подаренные → пустой RS-2', async () => {
+      const s = await setupGifts();
+
+      expect(await gifted(s.cookies.admin)).toEqual([]);
+      expect(await mine(s.cookies.second)).toEqual([]);
+      expect((await gifted(s.cookies.second)).map(({ id }) => id)).toEqual([s.bySecond.id]);
+    });
+
+    it('F9 T040 FR-036, FR-044, D-01, N-SEC-02: у каждого — только свои; обезличенной, гостевой и другой семьи нет ни у кого, у владельца и admin пусто', async () => {
+      const s = await setupGifts();
+      const link = await createShareLink(ctx, { family: s.family, wishlistId: s.list.id });
+      await createGuestReservation(ctx, {
+        wish: await addListedWish(ctx, s),
+        link,
+        guestName: 'Борис',
+        status: 'gifted',
+      });
+      const foreign = await createFamily(ctx);
+      const foreignMember = await addMember(ctx, foreign.family);
+      const foreignRow = await createReservation(ctx, {
+        wish: await createWish(ctx, {
+          family: foreign.family,
+          profileId: foreign.admin.profileId,
+        }),
+        reserver: foreignMember,
+        status: 'gifted',
+      });
+      const ids = async (cookie: string) => (await gifted(cookie)).map(({ id }) => id);
+
+      expect(await ids(s.cookies.giver)).toEqual([s.row.id]);
+      expect(await ids(s.cookies.second)).toEqual([s.bySecond.id]);
+      expect(await ids(s.cookies.owner)).toEqual([]);
+      expect(await ids(s.cookies.admin)).toEqual([]);
+      expect(await ids(await sessionCookie(ctx, foreignMember))).toEqual([foreignRow.id]);
+    });
+
+    it('F9 T040 FR-037, R-11: W-4 после перехода → текущие данные, changed: false', async () => {
+      const s = await setupGifts();
+
+      await byOwner(s, 'PUT', `/api/wishes/${s.gift.id}`, 200, { ...FIELDS, ...EDITED });
+
+      expect(await gifted(s.cookies.giver)).toEqual([shown(s.row, EDITED)]);
+    });
+
+    it('F9 T040 FR-037, D-09, N-SEC-06: L-13 архивного и правка → unavailable с названием на момент брони, новых данных нет; W-5 → deleted', async () => {
+      const s = await setupGifts();
+      await byOwner(s, 'DELETE', `/api/wishlists/${s.archive.id}/shares/${s.giver.profileId}`, 204);
+      await byOwner(s, 'PUT', `/api/wishes/${s.gift.id}`, 200, { ...FIELDS, ...EDITED });
+
+      const response = await getGiftedReservations(ctx, { cookie: s.cookies.giver });
+      expect(pageOf(response).reservations).toEqual([hidden('unavailable', s.row)]);
+      for (const value of [...Object.values(EDITED), FIELDS.price, FIELDS.url, FIELDS.store]) {
+        expect(response.body.includes(value), value).toBe(false);
+      }
+
+      await byOwner(s, 'DELETE', `/api/wishes/${s.gift.id}`, 204);
+      expect(await gifted(s.cookies.giver)).toEqual([hidden('deleted', s.row)]);
+    });
+
+    it('F9 T040 FR-037, D-41: L-5 архивного вишлиста → unavailable, отметка остаётся', async () => {
+      const s = await setupGifts();
+
+      await byOwner(s, 'DELETE', `/api/wishlists/${s.archive.id}`, 204);
+
+      expect(await gifted(s.cookies.giver)).toEqual([hidden('unavailable', s.row)]);
+    });
+
+    it('F9 T040 US5.1, FR-032, FR-036: «Не подарил(а)» → брони нет ни в RS-4, ни в RS-2', async () => {
+      const s = await setupGifts();
+
+      expectNoContent(await cancelReservation(ctx, s.row.id, { cookie: s.cookies.giver }));
+
+      expect(await gifted(s.cookies.giver)).toEqual([]);
+      expect((await mine(s.cookies.giver)).map(({ id }) => id)).toEqual([s.active.id]);
+    });
+
+    it('F9 T040 ✅ Q-68: X-Profile-Id ребёнка, чужой и не UUID — ответ RS-4 тот же, что без заголовка', async () => {
+      const s = await setupGifts();
+      const child = await createChildProfile(ctx, s.family, s.giver);
+      const plain = await getGiftedReservations(ctx, { cookie: s.cookies.giver });
+      expect(pageOf(plain).reservations).toHaveLength(1);
+
+      for (const profileId of [child.profileId, s.second.profileId, 'not-a-uuid']) {
+        const response = await getGiftedReservations(ctx, { cookie: s.cookies.giver, profileId });
+        expect([response.statusCode, response.body], profileId).toEqual([200, plain.body]);
+      }
+    });
+
+    it('F9 T040 FR-044, «Порядок отказов»: без сессии → 401; неверный курсор → 400 с полем cursor, без сессии — тот же ответ; с сессией → 200', async () => {
+      const s = await setupGifts();
+
+      expectRefusal(await getGiftedReservations(ctx), 401, 'UNAUTHENTICATED');
+      for (const cursor of [
+        '',
+        '%%%',
+        'abc',
+        b64('2026-01-01T00:00:00.000Z|x'),
+        b64(`вчера|${VALID_ID}`),
+        b64(`+275760-09-13T00:00:00.000Z|${VALID_ID}`),
+        'a'.repeat(129),
+      ]) {
+        const response = await getGiftedReservations(ctx, { cookie: s.cookies.giver, cursor });
+        expectEnvelope(response, 400, 'VALIDATION_ERROR');
+        expect(response.json<ErrorEnvelope>().error.fields?.map(({ path }) => path)).toEqual([
+          'cursor',
+        ]);
+        expect((await getGiftedReservations(ctx, { cursor })).body).toBe(response.body);
+      }
+      expect(await gifted(s.cookies.giver)).toHaveLength(1);
+    });
+
+    // `count` подаренных Верой: время растёт с номером или одно у всех; между ними — активные.
+    async function giveMany(s: Setup, count: number, sameTime: boolean) {
+      const by = { family: s.family, profileId: s.owner.profileId };
+      const rows: TestReservation[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const createdAt = new Date(Date.UTC(2001, 0, 1, 0, 0, sameTime ? 30 : index));
+        rows.push(
+          await createReservation(ctx, {
+            wish: await createWish(ctx, by),
+            reserver: s.second,
+            createdAt,
+            status: 'gifted',
+          }),
+        );
+      }
+      await createReservation(ctx, {
+        wish: await createWish(ctx, by),
+        reserver: s.second,
+        createdAt: new Date(Date.UTC(2001, 0, 1, 0, 0, 30)),
+      });
+
+      return rows
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1))
+        .map(({ id }) => id);
+    }
+
+    const idsOf = (page: MyReservationsResponse) => page.reservations.map(({ id }) => id);
+
+    it.each([
+      ['разное время', false],
+      ['одно время у всех', true],
+    ] as const)(
+      'F9 T040 FR-036, N-PERF-04: 51 подаренная, %s → страницы 50 и 1, reservedAt и id по убыванию; активной среди них нет; курсор другого участника открывает только свои',
+      async (_title, sameTime) => {
+        const s = await setup();
+        const order = await giveMany(s, MY_RESERVATIONS_PAGE_SIZE + 1, sameTime);
+        const cookie = s.cookies.second;
+
+        const first = pageOf(await getGiftedReservations(ctx, { cookie }));
+        expect(first.reservations).toHaveLength(MY_RESERVATIONS_PAGE_SIZE);
+        const cursor = first.nextCursor!;
+        const next = pageOf(await getGiftedReservations(ctx, { cookie, cursor }));
+        expect(next.nextCursor).toBeNull();
+        expect([...idsOf(first), ...idsOf(next)]).toEqual(order);
+
+        const foreign = await getGiftedReservations(ctx, { cookie: s.cookies.giver, cursor });
+        expect(pageOf(foreign)).toEqual({ reservations: [], nextCursor: null });
+      },
+    );
+
+    it('F9 T040 FR-036: ровно 50 подаренных → одна страница, nextCursor null', async () => {
+      const s = await setup();
+      const order = await giveMany(s, MY_RESERVATIONS_PAGE_SIZE, false);
+
+      expect((await gifted(s.cookies.second)).map(({ id }) => id)).toEqual(order);
+    });
   });
 });

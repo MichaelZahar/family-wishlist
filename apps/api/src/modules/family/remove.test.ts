@@ -39,6 +39,7 @@ import {
   shareWishlist,
   type TestFamily,
   type TestUser,
+  createReservation,
 } from '../../test/factories.js';
 import {
   acceptInvitation,
@@ -54,9 +55,22 @@ import {
   resetPassword,
   roleOf,
   signIn,
+  send,
 } from '../../test/family-requests.js';
 import { expectEnvelope, setCookies, type TestResponse } from '../../test/http.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
+import { createArchivedList } from '../../test/archive.js';
+import {
+  cancelReservation,
+  expectNoContent,
+  expectRefusal,
+  getGiftedReservations,
+  getWishlistReservations,
+  reservationRows,
+  reservationsFor,
+  reserve,
+  wishlistReservationsOf,
+} from '../../test/reservation-requests.js';
 
 // T017 · E-12 `DELETE /api/family/members/:profileId`. Источник: specs/005-admin-panel/spec.md
 // US1 (сценарии 1…9), FR-009…FR-017, FR-033, FR-037, FR-038, FR-042, Edge Cases;
@@ -793,6 +807,156 @@ describe('T017 E-12 DELETE /api/family/members/:profileId', () => {
       expectRemoved(response);
       expect(response.headers['cache-control']).toBe('no-store');
     });
+  });
+
+  // F9 T049. Источник: specs/011-gift-history/tasks.md T049; spec.md US7.1…US7.3, US5.5, FR-034, FR-035,
+  // FR-041, FR-043; research.md R-9; AC-11, D-42, D-47, N-PRV-06, SC-008.
+  describe('F9 T049: брони удалённого дарящего и владельца (US7, FR-041, FR-043)', () => {
+    // Борис подарил `gift` владельца и `childGift` ребёнка, `booked` забронировал. Архивные вишлисты
+    // открыты Борису, Вере и admin; `gift` и `booked` — ещё и в активном вишлисте, открытом Вере.
+    async function setupGifts() {
+      const { family, admin } = await createFamily(ctx);
+      const owner = await addMember(ctx, family, { displayName: 'Анна' });
+      const giver = await addMember(ctx, family, { displayName: 'Борис Дарящий' });
+      const other = await addMember(ctx, family, { displayName: 'Вера' });
+      const child = await createChildProfile(ctx, family, other, 'Маша');
+      const wishOf = (profileId: string) => createWish(ctx, { family, profileId });
+      const gift = await wishOf(owner.profileId);
+      const booked = await wishOf(owner.profileId);
+      const childGift = await wishOf(child.profileId);
+      const recipients = [giver, admin];
+      const { list: archive } = await createArchivedList(ctx, {
+        family,
+        profileId: owner.profileId,
+        wishes: [gift, booked],
+        recipients,
+      });
+      const { list: childArchive } = await createArchivedList(ctx, {
+        family,
+        profileId: child.profileId,
+        wishes: [childGift],
+        recipients,
+      });
+      const active = await createWishlist(ctx, { family, profileId: owner.profileId });
+      for (const { id } of [gift, booked]) {
+        await addToWishlist(ctx, { wishlistId: active.id, wishId: id, familyId: family.id });
+      }
+      await shareWishlist(ctx, { family, wishlistId: active.id, profileId: other.profileId });
+      const status = 'gifted' as const;
+      const rows = {
+        gift: await createReservation(ctx, { wish: gift, reserver: giver, status }),
+        childGift: await createReservation(ctx, { wish: childGift, reserver: giver, status }),
+        booked: await createReservation(ctx, { wish: booked, reserver: giver }),
+      };
+
+      return {
+        owner,
+        giver,
+        child,
+        wishes: { gift, booked, childGift },
+        archive,
+        childArchive,
+        rows,
+        cookies: {
+          admin: await sessionCookie(ctx, admin),
+          owner: await sessionCookie(ctx, owner),
+          giver: await sessionCookie(ctx, giver),
+          other: await sessionCookie(ctx, other),
+        },
+      };
+    }
+
+    async function giftedIds(cookie: string): Promise<string[]> {
+      const response = await getGiftedReservations(ctx, { cookie });
+      expect(response.statusCode, response.body).toBe(200);
+      return response
+        .json<{ reservations: { id: string }[] }>()
+        .reservations.map(({ id }) => id)
+        .sort();
+    }
+
+    it('F9 T049 US7.1, US7.2, AC-11, FR-041, D-42, D-47, N-PRV-06, SC-008: удалён дарящий — активная стёрта, желание свободно; подаренные остаются без профиля, id и имени в БД нет; владельцу gifted: true, admin и управляющему — taken без имени и id', async () => {
+      const s = await setupGifts();
+
+      const removed = await removeMember(ctx, s.giver.profileId, { cookie: s.cookies.admin });
+      expect(removed.statusCode, removed.body).toBe(204);
+
+      const nameless = { reserverProfileId: null, status: 'gifted' };
+      const left = await reservationRows(ctx);
+      expect(left).toHaveLength(2);
+      expect(left).toEqual(
+        expect.arrayContaining([
+          { ...s.rows.gift, ...nameless },
+          { ...s.rows.childGift, ...nameless },
+        ]),
+      );
+      const stored = JSON.stringify(await dbSnapshot(ctx.db));
+      expect(stored.includes(s.giver.profileId), 'id профиля в БД').toBe(false);
+      expect(stored.includes(s.giver.displayName), 'имя в БД').toBe(false);
+
+      const seen = await get(ctx, `/api/wishes/${s.wishes.gift.id}`, s.cookies.owner);
+      expect(seen.json<{ gifted: boolean }>().gifted).toBe(true);
+      expect(await reservationsFor(ctx, s.archive.id, s.cookies.admin)).toEqual([
+        { wishId: s.wishes.gift.id, state: 'taken', gifted: true },
+      ]);
+      const ofChild = await getWishlistReservations(ctx, s.childArchive.id, {
+        cookie: s.cookies.other,
+        profileId: s.child.profileId,
+      });
+      expect(wishlistReservationsOf(ofChild)).toEqual([
+        { wishId: s.wishes.childGift.id, state: 'taken', gifted: true },
+      ]);
+
+      const reserveAs = (wishId: string) => reserve(ctx, wishId, { cookie: s.cookies.other });
+      expectRefusal(await reserveAs(s.wishes.gift.id), 409, 'WISH_ALREADY_RESERVED');
+      expectNoContent(await reserveAs(s.wishes.booked.id));
+    });
+
+    it('F9 T049 US5.5, FR-034, FR-035, D-47: обезличенную после E-12 не снимают ни admin, ни управляющий, ни владелец → 404, строки прежние', async () => {
+      const s = await setupGifts();
+      await removeMember(ctx, s.giver.profileId, { cookie: s.cookies.admin });
+      const before = await reservationRows(ctx);
+      expect(before).toHaveLength(2);
+
+      for (const { id } of [s.rows.gift, s.rows.childGift]) {
+        for (const options of [
+          { cookie: s.cookies.admin },
+          { cookie: s.cookies.other },
+          { cookie: s.cookies.other, profileId: s.child.profileId },
+          { cookie: s.cookies.owner },
+        ]) {
+          expectRefusal(await cancelReservation(ctx, id, options), 404, 'NOT_FOUND');
+        }
+      }
+      expect(await reservationRows(ctx)).toEqual(before);
+    });
+
+    it.each([
+      ['владелец, E-12', 'owner', (s) => `/api/family/members/${s.owner.profileId}`],
+      ['ребёнок, CH-5', 'child', (s) => `/api/family/children/${s.child.profileId}`],
+    ] as const satisfies readonly (readonly [
+      string,
+      'owner' | 'child',
+      (s: Awaited<ReturnType<typeof setupGifts>>) => string,
+    ])[])(
+      'F9 T049 US7.3, AC-11, FR-043, SC-008: удалён %s — подаренных и активных на его желания нет, в «Подаренных» дарящего их нет; прочие прежние',
+      async (_title, who, urlOf) => {
+        const s = await setupGifts();
+        const { gift, booked, childGift } = s.rows;
+        const response = await send(ctx, 'DELETE', urlOf(s), undefined, {
+          cookie: s.cookies.admin,
+        });
+        expect(response.statusCode, response.body).toBe(204);
+
+        const left = who === 'owner' ? [childGift] : [gift, booked];
+        const rows = await reservationRows(ctx);
+        expect(rows).toHaveLength(left.length);
+        expect(rows).toEqual(expect.arrayContaining(left));
+        expect(await giftedIds(s.cookies.giver)).toEqual([
+          who === 'owner' ? childGift.id : gift.id,
+        ]);
+      },
+    );
   });
 });
 

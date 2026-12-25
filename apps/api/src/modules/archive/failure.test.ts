@@ -433,5 +433,73 @@ describe('F9 T019: сбой перехода (R-3, S-1, S-5)', () => {
       },
       TIMEOUT,
     );
+
+    // T038-1 (ревью волны 9): предел ожидания действует на всю транзакцию, а не до блокировки владельцев.
+    it(
+      'F9 T038 R-4, S-5: чужое соединение держит строку вишлиста → переход кончается 500 за предел ожидания, данные прежние; строка отпущена — следующий запрос → 200, вишлист в архиве',
+      async () => {
+        const s = await setup();
+        const { list, wishes } = await s.overdue();
+        await race.hold('SELECT id FROM wishlist WHERE id = $1 FOR UPDATE', [list.id]);
+
+        // Предел — 5 с; запас — на медленную машину.
+        const pending = race.start(visitWith(ctx, s.cookie));
+        const response = await Promise.race([
+          pending,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 9_000)),
+        ]);
+        expect(response, 'ответа нет дольше предела ожидания').not.toBeNull();
+        expectEnvelope(response!, 500, 'INTERNAL_ERROR');
+        expect(await statusOf(ctx, list.id)).toBe('active');
+        expect((await linksOf(ctx, list.id))[0]?.revokedAt).toBeNull();
+        expect(await giftState(ctx, wishes[0].id)).toBe('active');
+
+        await race.releaseHolder();
+        expect((await visitWith(ctx, s.cookie)).statusCode).toBe(200);
+        expect(await statusOf(ctx, list.id)).toBe('archived');
+        expect(await giftState(ctx, wishes[0].id)).toBe('gifted');
+      },
+      TIMEOUT,
+    );
+
+    // T038-5 (ревью волны 9): один сбой — одно сообщение, сколько бы запросов его ни ждало.
+    it(
+      'F9 T038 FR-046, S-5: общий сбой перехода ждут 7 запросов — каждый отвечает, в журнале и Sentry одно сообщение; новая попытка — ещё одно',
+      async () => {
+        const s = await setup();
+        const { list } = await s.overdue();
+        const gate = race.pause('first-query', /pg_advisory_xact_lock\(/);
+        const first = race.start(visitWith(ctx, s.cookie));
+        const reached = await Promise.race([
+          gate.paused.then(() => 'paused'),
+          first.then(({ statusCode }) => `завершился: ${statusCode}`),
+        ]);
+        expect(reached).toBe('paused');
+        const queued = Array.from({ length: 5 }, () => race.start(visitWith(ctx, s.cookie)));
+        // E-2 отвечает и при сбое (S-1).
+        const me = race.start(sendAs(s, { method: 'GET', url: '/api/me' }));
+        let settled = 0;
+        for (const request of [...queued, me]) void request.finally(() => (settled += 1));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(settled, 'все запросы ждут один переход').toBe(0);
+
+        await failArchive();
+        race.resume();
+
+        const responses = await Promise.all([first, ...queued, me]);
+        expect(responses.map(({ statusCode }) => statusCode)).toEqual([
+          ...Array<number>(6).fill(500),
+          200,
+        ]);
+        expect(reported).toHaveLength(1);
+        expect(loggedErrors()).toHaveLength(1);
+        expect(await statusOf(ctx, list.id)).toBe('active');
+
+        expect((await visitWith(ctx, s.cookie)).statusCode).toBe(500);
+        expect(reported).toHaveLength(2);
+        expect(loggedErrors()).toHaveLength(2);
+      },
+      TIMEOUT,
+    );
   });
 });

@@ -24,7 +24,13 @@ import {
   renderWithProviders,
   type FetchHandlers,
 } from '../test/render';
-import { cancelRoute, noContentResponse, RESERVE_PATH } from '../test/reservations';
+import {
+  cancelRoute,
+  GIFTED_PATH,
+  GIFTED_ROUTE,
+  noContentResponse,
+  RESERVE_PATH,
+} from '../test/reservations';
 import { MyReservationsPage } from './MyReservationsPage';
 
 // F6 T063 · «Мои брони», `/reservations`, RS-2 и RS-3 (specs/010-reservations/spec.md US4.1–US4.4,
@@ -51,11 +57,15 @@ function list(reservations: MyReservation[], nextCursor: string | null = null): 
 
 type Answer = Response | Promise<Response>;
 
-// `answers` — ответы RS-2 по порядку.
+// `answers` — ответы RS-2 по порядку. RS-4 — «Подаренные» (F9): пусто, если тест не задал своё.
 function renderPage(answers: (() => Answer)[], handlers: FetchHandlers = {}) {
   const result = renderWithProviders(<MyReservationsPage />, {
     route: '/reservations',
-    handlers: { [LIST_ROUTE]: respondInOrder(...answers), ...handlers },
+    handlers: {
+      [LIST_ROUTE]: respondInOrder(...answers),
+      [GIFTED_ROUTE]: () => list([]),
+      ...handlers,
+    },
   });
   return { ...result, listRequests: () => requestsTo(result.fetchMock, 'GET', RESERVE_PATH) };
 }
@@ -342,5 +352,282 @@ describe('F6 T063 MyReservationsPage', () => {
       expect(document.activeElement).toBe(other);
       expect(status()).toBe(text('ru', 'reservations.cancelled'));
     });
+  });
+});
+
+// F9 T045 · раздел «Подаренные», RS-4, и «Не подарил(а)», RS-3 (specs/011-gift-history/spec.md US5.1,
+// US5.2, US5.6, FR-032, FR-036, FR-037, FR-047; contracts/api.md, RS-4, «Страницы web», «Ключи i18n»;
+// research.md, R-14, «Сверка с `main`»). Раздел — `h2` под активными бронями; его «Показать ещё» —
+// ниже заголовка. Реализует T047. Данные вымышленные (C14).
+describe('F9 T045 MyReservationsPage: «Подаренные»', () => {
+  const given = (reservation: MyReservation): MyReservation => ({ ...reservation, gifted: true });
+  const TOY: MyReservation = { ...availableView({ title: 'Кубики', gifted: true }), id: id(11) };
+  const GONE: MyReservation = given({ ...closedView('deleted', 'Самокат'), id: id(12) });
+  const CLOSED: MyReservation = given({ ...closedView('unavailable', 'Зонт'), id: id(13) });
+  const ALL = [KETTLE, LAMP, TOY, GONE, CLOSED];
+  const ACTIVE_CURSOR = 'rs2-cursor-9';
+  const GIFTED_CURSOR = 'rs4-cursor-1';
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function sectionHeading(language: Language = 'ru'): HTMLElement {
+    return screen.getByRole('heading', { level: 2, name: text(language, 'history.my.title') });
+  }
+
+  // Элементы роли до и после заголовка раздела.
+  function split(role: 'listitem' | 'button', language: Language = 'ru') {
+    const boundary = sectionHeading(language);
+    const all = screen.queryAllByRole(role);
+    const below = all.filter(
+      (element) => boundary.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    return { above: all.filter((element) => !below.includes(element)), below };
+  }
+
+  function titlesIn(elements: HTMLElement[]): string[] {
+    return elements.map(
+      (element) => ALL.find(({ title }) => within(element).queryByText(title))?.title ?? '',
+    );
+  }
+
+  function names(elements: HTMLElement[]): string[] {
+    return elements.map((element) => element.getAttribute('aria-label') ?? element.textContent);
+  }
+
+  function notGiftedLabel(title: string, language: Language = 'ru'): string {
+    return text(language, 'history.notGifted.label').replace('{{title}}', title);
+  }
+
+  async function openNotGifted(title: string, language: Language = 'ru'): Promise<HTMLElement> {
+    const button = await screen.findByRole('button', { name: notGiftedLabel(title, language) });
+    button.focus();
+    fireEvent.click(button);
+    return findDialog(text(language, 'history.notGifted.title'));
+  }
+
+  function submitNotGifted(dialog: HTMLElement, language: Language = 'ru'): void {
+    const submit = within(dialog).getByRole('button', {
+      name: text(language, 'history.notGifted.submit'),
+    });
+    submit.focus();
+    fireEvent.click(submit);
+  }
+
+  it.each(LANGUAGES)(
+    'F9 T045 US5.1, US5.6, FR-036, FR-037: активные — над h2, подаренные — под ним, порядок ответа; название, владелец, дата, пометки «удалено» и «недоступно», «Не подарил(а): {название}»; картинок нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock, listRequests } = renderPage([() => list([KETTLE])], {
+        [GIFTED_ROUTE]: () => list([TOY, GONE, CLOSED]),
+      });
+      await screen.findByText('Кубики');
+
+      const items = split('listitem', language);
+      expect(titlesIn(items.above)).toEqual(['Чайник']);
+      expect(titlesIn(items.below)).toEqual(['Кубики', 'Самокат', 'Зонт']);
+
+      for (const element of items.below) {
+        const shown = visibleText(element.textContent);
+        expect(shown).toContain(text(language, 'shared.owner').replace('{{name}}', 'Галина'));
+        expect(shown).toContain(
+          text(language, 'reservations.reservedAt').replace(
+            '{{date}}',
+            dateTimeText(language, TOY.reservedAt),
+          ),
+        );
+        // Владелец отметку уже видит: предупреждения FR-021 нет.
+        expect(shown).not.toContain(text(language, 'history.ownerNotice'));
+      }
+      const marks = items.below.map((element) =>
+        ['changed', 'unavailable', 'deleted'].filter((mark) =>
+          within(element).queryByText(text(language, `reservations.mark.${mark}`)),
+        ),
+      );
+      expect(marks).toEqual([[], ['deleted'], ['unavailable']]);
+
+      const buttons = split('button', language);
+      expect(names(buttons.above)).toEqual([cancelLabel('Чайник', language)]);
+      expect(names(buttons.below)).toEqual(
+        ['Кубики', 'Самокат', 'Зонт'].map((title) => notGiftedLabel(title, language)),
+      );
+      expect(buttons.below[0]?.textContent).toBe(text(language, 'history.notGifted.action'));
+      expect(document.querySelector('img')).toBeNull();
+      expect(status()).toBe('');
+
+      const requests = requestsTo(fetchMock, 'GET', GIFTED_PATH);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.url.search).toBe('');
+      // FR-036: независимо от выбранного профиля.
+      expect(profileHeaderOf(requests[0])).toBeNull();
+      expect(listRequests()).toHaveLength(1);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it.each(LANGUAGES)(
+    'F9 T045 FR-036, Edge Cases: подаренных нет — h2 и history.my.empty, списков и кнопок нет; активные пусты отдельно (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderPage([() => list([])]);
+
+      expect(await screen.findByText(text(language, 'history.my.empty'))).toBeDefined();
+      expect(await screen.findByText(text(language, 'reservations.my.empty'))).toBeDefined();
+      expect(sectionHeading(language)).toBeDefined();
+      expect(screen.queryAllByRole('listitem')).toEqual([]);
+      expect(screen.queryAllByRole('button')).toEqual([]);
+    },
+  );
+
+  it.each(LANGUAGES)(
+    'F9 T045 FR-036: «Показать ещё» раздела — один RS-4 со своим cursor, RS-2 не повторяется; повтор брони показан один раз (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const next = deferredResponse();
+      const { fetchMock, listRequests } = renderPage([() => list([KETTLE], ACTIVE_CURSOR)], {
+        [GIFTED_ROUTE]: (_init, url) =>
+          url?.searchParams.get('cursor') === GIFTED_CURSOR
+            ? next.promise
+            : list([TOY, GONE], GIFTED_CURSOR),
+      });
+      await screen.findByText('Кубики');
+      const loadMore = () =>
+        split('button', language).below.filter(
+          ({ textContent }) => textContent === text(language, 'reservations.my.loadMore'),
+        );
+      const [more, ...rest] = loadMore();
+      if (!more) throw new Error('В разделе нет «Показать ещё»');
+      expect(rest).toEqual([]);
+
+      fireEvent.click(more);
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'GET', GIFTED_PATH)).toHaveLength(2);
+      });
+      await settle();
+      fireEvent.click(more);
+      next.resolve(list([GONE, CLOSED]));
+
+      await screen.findByText('Зонт');
+      expect(titlesIn(split('listitem', language).below)).toEqual(['Кубики', 'Самокат', 'Зонт']);
+      expect(
+        requestsTo(fetchMock, 'GET', GIFTED_PATH).map(({ url }) => url.searchParams.get('cursor')),
+      ).toEqual([null, GIFTED_CURSOR]);
+      expect(loadMore()).toEqual([]);
+      // Активные листаются отдельно.
+      expect(listRequests()).toHaveLength(1);
+      expect(names(split('button', language).above)).toContain(
+        text(language, 'reservations.my.loadMore'),
+      );
+    },
+  );
+
+  it('F9 T045 «Сверка с main»: RS-4 без ответа — активные показаны, role="status" один и пустой к концу загрузки активных, «подаренных нет» не сказано', async () => {
+    const pending = deferredResponse();
+    renderPage([() => list([KETTLE])], { [GIFTED_ROUTE]: () => pending.promise });
+    await screen.findByText('Чайник');
+    await settle();
+
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.queryByText(text('ru', 'history.my.empty'))).toBeNull();
+
+    pending.resolve(list([TOY]));
+    await screen.findByText('Кубики');
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(status()).toBe('');
+  });
+
+  it('F9 T045 FR-036: ошибка одного списка другой не скрывает и пустотой не названа', async () => {
+    const failed = () => errorResponse(500, 'INTERNAL_ERROR');
+    const { unmount } = renderPage([() => list([KETTLE])], { [GIFTED_ROUTE]: failed });
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(screen.getByText('Чайник')).toBeDefined();
+    expect(screen.queryByText(text('ru', 'history.my.empty'))).toBeNull();
+    unmount();
+
+    renderPage([failed], { [GIFTED_ROUTE]: () => list([TOY]) });
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(await screen.findByText('Кубики')).toBeDefined();
+    expect(screen.queryByText(text('ru', 'reservations.my.empty'))).toBeNull();
+  });
+
+  it.each(LANGUAGES)(
+    'F9 T045 AC-6, US5.2, FR-032, FR-047: «Не подарил(а)» — диалог history.notGifted.*, один RS-3; брони нет, history.notGifted.done в role="status", фокус на h1 (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderPage([() => list([KETTLE]), () => list([KETTLE])], {
+        [GIFTED_ROUTE]: respondInOrder(
+          () => list([TOY]),
+          () => list([]),
+        ),
+        [cancelRoute(TOY.id)]: noContentResponse,
+      });
+
+      const dialog = await openNotGifted('Кубики', language);
+      expect(within(dialog).getByRole('heading').textContent).toBe(
+        text(language, 'history.notGifted.title'),
+      );
+      expect(within(dialog).getByText('Кубики').tagName).toBe('BDI');
+      expect(within(dialog).getByText(text(language, 'history.notGifted.text'))).toBeDefined();
+      expect(within(dialog).queryByText(text(language, 'reservations.confirm.text'))).toBeNull();
+      expect(names(within(dialog).getAllByRole('button'))).toEqual([
+        text(language, 'history.notGifted.back'),
+        text(language, 'history.notGifted.submit'),
+      ]);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      submitNotGifted(dialog, language);
+
+      await expectFocusOn(heading);
+      expect(queryDialog()).toBeNull();
+      expect(await screen.findByText(text(language, 'history.my.empty'))).toBeDefined();
+      expect(titlesIn(split('listitem', language).above)).toEqual(['Чайник']);
+      expect(split('listitem', language).below).toEqual([]);
+      expect(status()).toBe(text(language, 'history.notGifted.done'));
+      expect(writeRequests(fetchMock)).toEqual([cancelRoute(TOY.id)]);
+      expect(requestsTo(fetchMock, 'GET', GIFTED_PATH)).toHaveLength(2);
+    },
+  );
+
+  it('F9 T045 Edge Cases: повтор из второй вкладки, 404 — список перечитан, без ошибки и без history.notGifted.done, фокус на h1', async () => {
+    renderPage([() => list([]), () => list([])], {
+      [GIFTED_ROUTE]: respondInOrder(
+        () => list([TOY, GONE]),
+        () => list([GONE]),
+      ),
+      [cancelRoute(TOY.id)]: () => errorResponse(404, 'NOT_FOUND'),
+    });
+
+    submitNotGifted(await openNotGifted('Кубики'));
+
+    await expectFocusOn(heading);
+    expect(titlesIn(split('listitem').below)).toEqual(['Самокат']);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(status()).toBe('');
+  });
+
+  it('F9 T045 N-UX-02: 500 — сообщение, бронь остаётся, итога нет', async () => {
+    renderPage([() => list([]), () => list([])], {
+      [GIFTED_ROUTE]: () => list([TOY]),
+      [cancelRoute(TOY.id)]: () => errorResponse(500, 'INTERNAL_ERROR'),
+    });
+
+    submitNotGifted(await openNotGifted('Кубики'));
+
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(titlesIn(split('listitem').below)).toEqual(['Кубики']);
+    expect(status()).toBe('');
+  });
+
+  it('F9 T045 FR-032: «Не снимать» — запроса нет, бронь остаётся, фокус на «Не подарил(а)»', async () => {
+    const { fetchMock } = renderPage([() => list([])], { [GIFTED_ROUTE]: () => list([TOY]) });
+    const dialog = await openNotGifted('Кубики');
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', 'history.notGifted.back') }),
+    );
+
+    await expectFocusOn(() => screen.getByRole('button', { name: notGiftedLabel('Кубики') }));
+    expect(queryDialog()).toBeNull();
+    expect(writeRequests(fetchMock)).toEqual([]);
   });
 });

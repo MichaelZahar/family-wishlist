@@ -45,6 +45,7 @@ function WishlistLinkBlock({ wishlistId, active, onError }: WishlistLinkBlockPro
   const inFlight = useRef(false);
   const issueButton = useRef<HTMLButtonElement>(null);
   const reissueButton = useRef<HTMLButtonElement>(null);
+  const revoked = useRef(false);
   const { reset: resetIssue } = issue;
   const busy = issue.isPending || revoke.isPending;
 
@@ -71,6 +72,7 @@ function WishlistLinkBlock({ wishlistId, active, onError }: WishlistLinkBlockPro
     onError(null);
     try {
       await revoke.mutateAsync();
+      revoked.current = true;
       setUrl(null);
     } catch (cause) {
       onError(errorMessageKey(cause));
@@ -79,6 +81,16 @@ function WishlistLinkBlock({ wishlistId, active, onError }: WishlistLinkBlockPro
       setConfirm(null);
     }
   }
+
+  // «Новая ссылка» и «Отозвать ссылку» исчезают после перечитывания L-11, «Выпустить ссылку»
+  // доступна после завершения мутации — порядок не определён. Фокус переводится, когда диалог закрыт
+  // и кнопка доступна, если пользователь не увёл его сам. Без зависимостей: `revoked` — не состояние.
+  useLayoutEffect(() => {
+    const button = issueButton.current;
+    if (!revoked.current || confirm !== null || busy || !button) return;
+    revoked.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) button.focus();
+  });
 
   return (
     <>
@@ -168,8 +180,6 @@ function WishlistLinkBlock({ wishlistId, active, onError }: WishlistLinkBlockPro
           confirmLabel={t('wishlists.access.link.revokeConfirm')}
           cancelLabel={t('wishlists.access.link.revokeCancel')}
           busy={busy}
-          // После отзыва «Новая ссылка» и «Отозвать ссылку» исчезают: фокус — на «Выпустить ссылку».
-          restoreFocusTo={issueButton}
           onConfirm={() => {
             void handleRevoke();
           }}

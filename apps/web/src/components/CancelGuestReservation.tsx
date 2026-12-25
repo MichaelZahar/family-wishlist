@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useCancelAsGuest } from '../api/public';
 import type { CancelReservationResult } from '../api/reservations';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
+import { cancelReservationKeys } from './cancel-reservation-keys';
 import { CancelReservationDialog } from './CancelReservationDialog';
 
 interface CancelGuestReservationProps {
@@ -11,6 +12,8 @@ interface CancelGuestReservationProps {
   token: string;
   // Название желания.
   title: string;
+  // Подаренная бронь — «Не подарил(а)» (F9, FR-033).
+  gifted: boolean;
   // `204` или `404`: брони нет, состояние перечитано. Родитель убирает бронь с экрана.
   onCancelled: (result: CancelReservationResult) => void;
   onAnnounce: (message: string) => void;
@@ -22,11 +25,13 @@ interface CancelGuestReservationProps {
 export function CancelGuestReservation({
   token,
   title,
+  gifted,
   onCancelled,
   onAnnounce,
 }: CancelGuestReservationProps) {
   const { t } = useTranslation();
   const { cancel, isPending } = useCancelAsGuest();
+  const keys = cancelReservationKeys(gifted);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<ErrorMessageKey | null>(null);
   // Второе нажатие раньше перерисовки: `isPending` ещё прежний.
@@ -42,7 +47,7 @@ export function CancelGuestReservation({
     try {
       const result = await cancel(token);
       onCancelled(result);
-      if (result === 'cancelled') onAnnounce(t('reservations.cancelled'));
+      if (result === 'cancelled') onAnnounce(t(keys.done));
     } catch (reason) {
       setError(errorMessageKey(reason));
     } finally {
@@ -56,18 +61,19 @@ export function CancelGuestReservation({
           фокус на кнопку при нажатии мышью. */}
       <button
         type="button"
-        aria-label={t('reservations.cancelLabel', { title })}
+        aria-label={t(keys.label, { title })}
         aria-disabled={isPending}
         onClick={(event) => {
           event.currentTarget.focus();
           if (!busy.current) setConfirming(true);
         }}
       >
-        {t('reservations.cancel')}
+        {t(keys.action)}
       </button>
       {confirming && (
         <CancelReservationDialog
           title={title}
+          gifted={gifted}
           onConfirm={() => {
             void handleCancel();
           }}

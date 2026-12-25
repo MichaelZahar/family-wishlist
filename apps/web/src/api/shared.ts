@@ -1,14 +1,18 @@
 import {
-  sharedWishlistPageSchema,
+  recipientWishlistPageSchema,
   sharedWishlistsResponseSchema,
-  type SharedWishlistPage,
+  type RecipientWishlistPage,
   type SharedWishlistsResponse,
   type SharedWishlistSummary,
 } from '@family-wishlist/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
 
 import { apiFetch } from './client';
-import { sharedWishlistQueryKey, sharedWishlistsQueryKey } from './query-keys';
+import {
+  sharedArchiveQueryKey,
+  sharedWishlistQueryKey,
+  sharedWishlistsQueryKey,
+} from './query-keys';
 
 // Вишлисты, открытые актору (specs/006-wishlist-access/contracts/api.md, SH-1, SH-2;
 // research.md, R-17).
@@ -23,12 +27,18 @@ async function fetchSharedWishlists(cursor: string | undefined): Promise<SharedW
   );
 }
 
+async function fetchSharedArchive(cursor: string | undefined): Promise<SharedWishlistsResponse> {
+  return sharedWishlistsResponseSchema.parse(
+    await apiFetch<unknown>(withCursor('/api/shared-wishlists/archive', cursor)),
+  );
+}
+
 // `wishlistId` уходит как есть: формат проверяет API, ответ — `404`.
 async function fetchSharedWishlist(
   wishlistId: string,
   cursor: string | undefined,
-): Promise<SharedWishlistPage> {
-  return sharedWishlistPageSchema.parse(
+): Promise<RecipientWishlistPage> {
+  return recipientWishlistPageSchema.parse(
     await apiFetch<unknown>(
       withCursor(`/api/shared-wishlists/${encodeURIComponent(wishlistId)}`, cursor),
     ),
@@ -49,6 +59,16 @@ export function useSharedWishlists() {
   return useInfiniteQuery({
     queryKey: sharedWishlistsQueryKey,
     queryFn: ({ pageParam }) => fetchSharedWishlists(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+}
+
+// SH-4: архив открытых вишлистов (F9, specs/011-gift-history/contracts/api.md; FR-026).
+export function useSharedArchive() {
+  return useInfiniteQuery({
+    queryKey: sharedArchiveQueryKey,
+    queryFn: ({ pageParam }) => fetchSharedArchive(pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });

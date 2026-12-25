@@ -18,7 +18,13 @@ import {
   makeUpdatedEntry,
 } from './test/feed';
 import { allRequests, deferredResponse, requestsTo, text } from './test/page';
-import { ARCHIVE_PATH, ARCHIVE_ROUTE, archiveResponse } from './test/archive';
+import {
+  ARCHIVE_PATH,
+  ARCHIVE_ROUTE,
+  archiveResponse,
+  SHARED_ARCHIVE_PATH,
+  SHARED_ARCHIVE_ROUTE,
+} from './test/archive';
 import { LocationProbe } from './test/location';
 import {
   CHILD,
@@ -59,6 +65,7 @@ import {
   viewResponse,
 } from './test/guest-reservations';
 import {
+  GIFTED_ROUTE,
   reservationsHandler,
   reservationsResponse,
   sharedReservationsRoute,
@@ -991,7 +998,7 @@ describe('F6 T016 App: сессию сменила соседняя вкладк
 
   function sharedPage(title: string, ownerDisplayName: string, wishTitle: string): Response {
     return jsonResponse(200, {
-      wishlist: { title, ownerDisplayName, event: null },
+      wishlist: { title, ownerDisplayName, event: null, archived: false },
       wishes: [
         {
           id: WISH_ID,
@@ -1129,6 +1136,8 @@ describe('F6 T063 маршрут /reservations', () => {
   const LIST_PATH = '/api/reservations';
   const handlers = {
     [`GET ${LIST_PATH}`]: () => jsonResponse(200, { reservations: [], nextCursor: null }),
+    // F9 RS-4: «Подаренные» той же страницы.
+    [GIFTED_ROUTE]: () => jsonResponse(200, { reservations: [], nextCursor: null }),
   };
 
   beforeEach(async () => {
@@ -1391,4 +1400,31 @@ describe('F9 T029 маршруты /wishlists/archive', () => {
       ).toEqual([]);
     },
   );
+});
+
+// F9 T044 · маршрут архива получателя (specs/011-gift-history/contracts/api.md, «Страницы web»; spec.md
+// FR-026, FR-045). С сессией — `pages/SharedArchivePage.test.tsx`. Реализует T046.
+describe('F9 T044 маршрут /shared/archive', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F9 T044 FR-026: с сессией — архив, не вишлист с id «archive»; без сессии — /login без запросов SH-', async () => {
+    const handlers = {
+      [CHILDREN_ROUTE]: childrenHandler(),
+      [SHARED_ARCHIVE_ROUTE]: () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+    };
+    const shared = (fetchMock: Parameters<typeof allRequests>[0]) =>
+      allRequests(fetchMock)
+        .map(({ url }) => url.pathname)
+        .filter((path) => path.startsWith('/api/shared-wishlists'));
+    const opened = renderRoutes({ route: '/shared/archive', me: MANAGER, handlers });
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'history.archive.title') });
+    expect(shared(opened.fetchMock)).toEqual([SHARED_ARCHIVE_PATH]);
+    opened.unmount();
+
+    const { fetchMock } = renderRoutes({ route: '/shared/archive', me: null, handlers });
+    await expectPage('login.title');
+    expect(shared(fetchMock)).toEqual([]);
+  });
 });

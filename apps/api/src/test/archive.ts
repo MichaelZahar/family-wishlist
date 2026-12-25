@@ -18,7 +18,7 @@ import {
   type TestWish,
   type TestWishlist,
 } from './factories.js';
-import { send } from './family-requests.js';
+import { send, type SendOptions } from './family-requests.js';
 import type { TestResponse } from './http.js';
 
 // Тесты перехода вишлиста в архив F9 (specs/011-gift-history/research.md, R-1, R-4, R-7, R-15). День
@@ -123,6 +123,76 @@ export async function createDatedList(
     : null;
 
   return { list, event, link };
+}
+
+// Вишлист, уже ушедший в архив: переход не нужен. Наступление — `eventDate`, день архива — через 7
+// дней. `eventId` — событие осталось у строки: так её мог оставить прежний код после отката (R-13).
+// Ссылка — отозванная, как после перехода (I-4). Время доступа задано (P-49).
+export async function createArchivedList(
+  ctx: TestApp,
+  opts: {
+    family: TestFamily;
+    profileId: string;
+    title?: string;
+    eventTitle?: string;
+    eventDate?: string;
+    eventId?: string;
+    wishes?: readonly TestWish[];
+    recipients?: readonly Pick<TestUser, 'profileId'>[];
+    openedAt?: Date;
+  },
+): Promise<{ list: TestWishlist; link: TestShareLink }> {
+  const { family, profileId, eventTitle = 'Именины', eventDate = '2026-03-15' } = opts;
+  const openedAt = opts.openedAt ?? dayStart('2026-01-01');
+  const list = await createWishlist(ctx, {
+    family,
+    profileId,
+    archived: { eventTitle, eventDate },
+    ...(opts.title === undefined ? {} : { title: opts.title }),
+    ...(opts.eventId === undefined ? {} : { eventId: opts.eventId }),
+  });
+  for (const wish of opts.wishes ?? []) {
+    await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+  }
+  for (const recipient of opts.recipients ?? []) {
+    await shareWishlist(ctx, {
+      family,
+      wishlistId: list.id,
+      profileId: recipient.profileId,
+      createdAt: openedAt,
+    });
+  }
+  const link = await createShareLink(ctx, {
+    family,
+    wishlistId: list.id,
+    createdAt: openedAt,
+    revokedAt: new Date(openedAt.getTime() + HOUR_MS),
+  });
+
+  return { list, link };
+}
+
+export const SHARED_ARCHIVE_URL = '/api/shared-wishlists/archive';
+
+// SH-4 `GET /api/shared-wishlists/archive`.
+export function getSharedArchive(
+  ctx: TestApp,
+  { cursor, ...options }: SendOptions & { cursor?: string } = {},
+): Promise<TestResponse> {
+  const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+  return send(ctx, 'GET', `${SHARED_ARCHIVE_URL}${query}`, undefined, { origin: null, ...options });
+}
+
+// Строки таблицы текстом Postgres: сравнение побайтно, вместе со временем.
+export async function rowBytes(
+  ctx: TestApp,
+  table: 'feed_entry' | 'feed_mark' | 'reservation',
+): Promise<string[]> {
+  const { rows } = await ctx.db.$client.query<{ row: string }>(
+    `SELECT t::text AS row FROM ${table} AS t ORDER BY 1`,
+  );
+
+  return rows.map(({ row }) => row);
 }
 
 // EV-1 с cookie: роут вишлистов и броней не читает, переход выполняет только хук (R-3).

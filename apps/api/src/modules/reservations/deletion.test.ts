@@ -36,7 +36,7 @@ import {
 
 // F6 T083, брони при удалении участника (E-12) и детского профиля (CH-5). Источник:
 // specs/010-reservations/tasks.md T083; spec.md US7 (сценарии 1–4), FR-045…FR-047, SC-007, SC-011, AC-13,
-// AC-14; F7 FR-037; data-model.md, I-1; D-20, D-24, D-42; N-PRV-02, N-PRV-06. Реализация уже есть —
+// AC-14; F7 FR-037; F9 T049 (specs/011-gift-history/tasks.md; FR-041, FR-042; R-9); data-model.md, I-1; D-20, D-24, D-42; N-PRV-02, N-PRV-06. Реализация уже есть —
 // каскад составных FK `reservation`: падение подтверждает временная поломка, T085. Гонки — `race.test.ts`.
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -265,11 +265,18 @@ describe('F6 T083: брони при удалении профилей, E-12 и 
       name: string;
       status: number;
       code?: string;
+      // Запросы к `reservation`. F9 R-9: успешный E-12 обезличивает подаренные — при любых бронях.
+      reservationWrites?: RegExp[];
       run: (w: World) => Promise<TestResponse>;
     };
 
     const CASES: readonly Case[] = [
-      { name: 'E-12 участника', status: 204, run: (w) => removeTarget(w) },
+      {
+        name: 'E-12 участника',
+        status: 204,
+        reservationWrites: [/^update "reservation" set "reserver_profile_id" = .*"family_id"/i],
+        run: (w) => removeTarget(w),
+      },
       { name: 'CH-5 ребёнка', status: 204, run: (w) => removeChild(w) },
       {
         name: 'E-12 последнего admin',
@@ -322,8 +329,8 @@ describe('F6 T083: брони при удалении профилей, E-12 и 
     ];
 
     it.each(CASES)(
-      'F6 T083 US7.2, AC-13, FR-047, F7 FR-037, N-PRV-02: $name → $status — код, тело, заголовки и запросы к БД те же с бронями и без, reservation не читается; отказ брони не меняет',
-      async ({ status, code, run }) => {
+      'F6 T083 US7.2, AC-13, FR-047, F7 FR-037, N-PRV-02; F9 T049 US7.2, FR-042, AC-11: $name → $status — код, тело, заголовки и запросы к БД те же без броней, с активными и с подаренными; reservation не читается, успешный E-12 меняет её одним запросом до удаления; отказ брони не меняет',
+      async ({ status, code, run, reservationWrites = [] }) => {
         const attempt = async (
           w: World,
         ): Promise<{ response: ComparableResponse; queries: string[] }> => {
@@ -336,17 +343,28 @@ describe('F6 T083: брони при удалении профилей, E-12 и 
         };
 
         const free = await attempt(await createWorld());
-        const world = await createWorld();
-        await reserveAll(world);
-        const before = await reservationBytes(ctx);
-        expect(before).toHaveLength(8);
-        const reserved = await attempt(world);
+        for (const state of ['active', 'gifted'] as const) {
+          const world = await createWorld();
+          await reserveAll(world);
+          await ctx.db.$client.query('UPDATE reservation SET status = $1', [state]);
+          const before = await reservationBytes(ctx);
+          expect(before).toHaveLength(8);
+          const reserved = await attempt(world);
 
-        expect(reserved).toEqual(free);
-        expect(reserved.queries.filter((text) => /\breservation\b/.test(text))).toEqual([]);
-        const after = await reservationBytes(ctx);
-        if (code === undefined) expect(after.length).toBeLessThan(before.length);
-        else expect(after).toEqual(before);
+          expect(reserved, state).toEqual(free);
+          const after = await reservationBytes(ctx);
+          if (code === undefined) expect(after.length, state).toBeLessThan(before.length);
+          else expect(after, state).toEqual(before);
+        }
+
+        const touching = free.queries.filter((text) => /\breservation\b/.test(text));
+        expect(touching).toEqual(
+          reservationWrites.map((match) => expect.stringMatching(match) as string),
+        );
+        if (touching.length > 0) {
+          const removal = free.queries.findIndex((text) => /^delete from "user"/i.test(text));
+          expect(free.queries.indexOf(touching[0]!)).toBeLessThan(removal);
+        }
       },
     );
   });

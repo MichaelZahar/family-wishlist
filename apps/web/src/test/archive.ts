@@ -14,6 +14,10 @@ import { jsonResponse } from './render';
 export const ARCHIVE_PATH = '/api/wishlists/archive';
 export const ARCHIVE_ROUTE = `GET ${ARCHIVE_PATH}`;
 
+// SH-4 — архив получателя.
+export const SHARED_ARCHIVE_PATH = '/api/shared-wishlists/archive';
+export const SHARED_ARCHIVE_ROUTE = `GET ${SHARED_ARCHIVE_PATH}`;
+
 export const ARCHIVE_EVENT = { eventTitle: 'Юбилей', eventDate: '2027-03-15' };
 
 // Архивный вишлист: события и дня архива нет, есть снимок события (FR-009).

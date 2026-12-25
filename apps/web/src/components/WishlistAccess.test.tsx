@@ -624,6 +624,53 @@ describe('WishlistAccess: ссылка для гостя', () => {
     expect(linkField()).toBeNull();
   });
 
+  // F9 T044: дефект F5, исправляет T046. «Отозвать ссылку» исчезает только после перезапроса L-11.
+  it.each([
+    ['L-11 отвечает сразу', false],
+    ['L-11 отвечает с задержкой', true],
+  ])(
+    'F9 T044 FR-021 F5, N-UX-02: после подтверждения отзыва ссылки фокус — на «Выпустить ссылку», не на body (%s)',
+    async (_title, slow) => {
+      const refreshed = Promise.withResolvers<undefined>();
+      let active = true;
+      renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} />, {
+        me: ME,
+        handlers: {
+          [`GET ${ACCESS_PATH}`]: async () => {
+            if (slow && !active) await refreshed.promise;
+            return jsonResponse(
+              200,
+              wishlistAccessSchema.parse({ recipients: [], link: { active } }),
+            );
+          },
+          'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+          [`DELETE ${LINK_PATH}`]: () => {
+            active = false;
+            return new Response(null, { status: 204 });
+          },
+        },
+      });
+      const opener = await findButton(link('revoke'));
+      opener.focus();
+      fireEvent.click(opener);
+      const submit = within(await findDialog(link('revokeConfirmTitle'))).getByRole('button', {
+        name: link('revokeConfirm'),
+      });
+      submit.focus();
+      fireEvent.click(submit);
+      await settle();
+      refreshed.resolve(undefined);
+
+      const issue = await findButton(link('issue'));
+      await waitFor(() => {
+        expect(queryDialog()).toBeNull();
+        expect(document.activeElement).toBe(issue);
+      });
+      await settle();
+      expect(document.activeElement).toBe(issue);
+    },
+  );
+
   it.each(['ru', 'en'] as const)(
     'F5 T046 ✅ S-8, R-13: 429 L-14 — errors.rateLimited в блоке «Доступ», панели ссылки нет, «Ссылка активна» не меняется (%s)',
     async (language) => {

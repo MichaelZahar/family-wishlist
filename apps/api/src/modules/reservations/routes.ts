@@ -25,13 +25,14 @@ import { AppError } from '../../plugins/errors.js';
 import { decodeCursor } from '../wishes/cursor.js';
 import { createReservationRepository } from './repository.js';
 
-// Брони: specs/010-reservations/contracts/api.md, SH-3, L-16, RS-1…RS-3. Порядок (C19): Origin (плагин) →
+// Брони: specs/010-reservations/contracts/api.md, SH-3, L-16, RS-1…RS-3;
+// RS-4 — specs/011-gift-history/contracts/api.md. Порядок (C19): Origin (плагин) →
 // схема тела или query → requireActor → assertCan → область authz → формат параметра пути (isUuid, иначе 404) →
 // репозиторий. X-Profile-Id читает только L-16: дарящий — вошедший взрослый (FR-002, ✅ Q-68).
 const wishlistParamsSchema = z.object({ wishlistId: z.string() });
 const reservationParamsSchema = z.object({ reservationId: z.string() });
 
-// RS-2. Курсор — формат W-1 F2 (R-11); проверяет схема query до обработчика: невалидный — 400 и без
+// RS-2, RS-4. Курсор — формат W-1 F2 (R-11); проверяет схема query до обработчика: невалидный — 400 и без
 // сессии. Ошибка длины — единственная: invalid_format к ней не добавляется. Значение курсора в issue
 // не попадает.
 const MY_CURSOR_MAX = 128;
@@ -123,7 +124,7 @@ export const reservationRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { d
     },
   );
 
-  // RS-2. «Мои брони» (FR-038…FR-044): только брони актора, в любом состоянии желания.
+  // RS-2. «Мои брони» (FR-038…FR-044): только активные брони актора, в любом состоянии желания.
   app.get(
     '/api/reservations',
     {
@@ -141,6 +142,27 @@ export const reservationRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { d
       const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
 
       return reservations.listOwn(reserverOf(actor), after);
+    },
+  );
+
+  // RS-4. «Подаренные» (F9 FR-036, FR-037): порядок, страницы и отказы — как у RS-2.
+  app.get(
+    '/api/reservations/gifted',
+    {
+      schema: {
+        querystring: myReservationsCursorSchema,
+        response: { 200: myReservationsResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'reservation.viewOwn');
+
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const { cursor } = request.query;
+      const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
+
+      return reservations.listOwnGifted(reserverOf(actor), after);
     },
   );
 

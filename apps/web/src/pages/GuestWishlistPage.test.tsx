@@ -18,6 +18,7 @@ import {
   closedView,
   dateTimeText,
   expectNotInAttributes,
+  giftedGuestView,
   GUEST_CANCEL_ROUTE,
   GUEST_RESERVATION_PATH,
   GUEST_RESERVATION_ROUTE,
@@ -2653,6 +2654,74 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
         await expectFocusOn(() =>
           within(row('Чайник')).getByRole('button', { name: reserveLabel('Чайник') }),
         );
+      });
+    });
+
+    // F9 T045 · подаренная бронь в блоке: ссылка вишлиста отозвана архивом (specs/011-gift-history/
+    // spec.md US5.3, FR-033, FR-037; contracts/api.md, «Страницы web»). Реализует T047.
+    describe('F9 T045 подаренная в «Мои брони в этом браузере»', () => {
+      const GIVEN = 'Чайник на момент брони';
+      const notGiftedLabel = () => t('history.notGifted.label').replace('{{title}}', GIVEN);
+
+      async function renderGifted(cancel: FetchHandler) {
+        seedRecords({ [KETTLE]: record() });
+        const result = renderGuest(`/s#${TOKEN}`, {
+          g1: () => errorResponse(404, 'NOT_FOUND'),
+          handlers: {
+            [GUEST_RESERVATION_ROUTE]: () => viewResponse(giftedGuestView(GIVEN)),
+            [GUEST_CANCEL_ROUTE]: cancel,
+          },
+        });
+        await findInvalidPage(i18n.language as Language);
+        fireEvent.click(blockToggle());
+        const item = await within(block()).findByRole('listitem');
+        return { ...result, item };
+      }
+
+      async function confirmNotGifted(item: HTMLElement): Promise<void> {
+        const button = within(item).getByRole('button', { name: notGiftedLabel() });
+        button.focus();
+        fireEvent.click(button);
+        const dialog = await findDialog(t('history.notGifted.title'));
+        expect(within(dialog).getByText(t('history.notGifted.text'))).toBeDefined();
+        fireEvent.click(
+          within(dialog).getByRole('button', { name: t('history.notGifted.submit') }),
+        );
+      }
+
+      it.each(['ru', 'en'] as const)(
+        'F9 T045 US5.3, FR-033, FR-037, FR-047: «Вы подарили» без «недоступно» и предупреждения; «Не подарил(а)» — один G-5, history.notGifted.done, фокус на кнопке раскрытия, запись удалена (%s)',
+        async (language) => {
+          stubBrowserLanguages(language === 'ru' ? ['ru-RU'] : ['en-US']);
+          await i18n.changeLanguage(language);
+          const { fetchMock, item } = await renderGifted(noContentResponse);
+
+          expect(within(item).getByText(GIVEN)).toBeDefined();
+          expect(within(item).getAllByText(t('history.giftedByYou'))).toHaveLength(1);
+          expect(within(item).queryByText(t('reservations.mark.unavailable'))).toBeNull();
+          expect(within(item).queryByText(t('history.ownerNotice'))).toBeNull();
+          expect(item.querySelector('a[target="_blank"], img')).toBeNull();
+          expectButtons(item, [t('reservations.guest.showLink'), notGiftedLabel()]);
+
+          await confirmNotGifted(item);
+
+          await expectFocusOn(blockToggle);
+          expect(within(block()).queryByRole('listitem')).toBeNull();
+          expect(pageStatus()).toBe(t('history.notGifted.done'));
+          expect(storedRecords()).toEqual({});
+          expect(cancels(fetchMock).map(bearerOf)).toEqual([`Bearer ${OWN_TOKEN}`]);
+        },
+      );
+
+      it('F9 T045 Edge Cases: 404 G-5 — брони нет, без ошибки и без history.notGifted.done; фокус на кнопке раскрытия', async () => {
+        const { item } = await renderGifted(() => errorResponse(404, 'NOT_FOUND'));
+
+        await confirmNotGifted(item);
+
+        await expectFocusOn(blockToggle);
+        expect(within(block()).queryByRole('listitem')).toBeNull();
+        expect(pageStatus()).toBe('');
+        expect(screen.queryByRole('alert')).toBeNull();
       });
     });
 

@@ -95,7 +95,7 @@ const rowColumns = {
 };
 
 export type LockedShares = {
-  // Вишлисты области, которые существуют после ожидания.
+  // Активные вишлисты области, которые существуют после ожидания.
   wishlistIds: string[];
   shares: FeedShare[];
 };
@@ -118,7 +118,8 @@ export async function wishlistIdsWith(
 // Удаление (L-5, L-13, E-12) ждёт на строке, которую удаляет первой, а не посреди каскада; строк,
 // удалённых за время ожидания, в результате нет. Профили нужны отдельно от доступов: E-12
 // получателя удаляет его доступы в произвольном порядке, и при двух вишлистах с желанием встречное
-// ожидание возникло бы на самих доступах.
+// ожидание возникло бы на самих доступах. Архивных вишлистов в результате нет: лента их не касается (F9
+// FR-039). Строку владельца держит вызывающий — `status` до COMMIT не изменится.
 export async function lockShares(
   { tx, budget, scope }: Pick<RecordContext, 'tx' | 'budget' | 'scope'>,
   wishlistIds: readonly string[],
@@ -134,6 +135,7 @@ export async function lockShares(
         eq(wishlist.familyId, scope.familyId),
         eq(wishlist.ownerProfileId, ownerProfileIdOf(scope)),
         inArray(wishlist.id, [...wishlistIds]),
+        eq(wishlist.status, 'active'),
       ),
     )
     .orderBy(asc(wishlist.id))
@@ -256,6 +258,17 @@ function openEntriesOf(
   );
 }
 
+// Строки записей, все вишлисты которых — в `activeIds`. Запись со строкой архивного вишлиста правка не
+// дополняет: прежняя запись получила бы новое поле и время (F9 FR-039, R-12).
+function withoutArchived(rows: readonly FeedRow[], activeIds: readonly string[]): FeedRow[] {
+  const active = new Set(activeIds);
+  const archived = new Set(
+    rows.filter(({ wishlistId }) => !active.has(wishlistId)).map(({ entryId }) => entryId),
+  );
+
+  return rows.filter(({ entryId }) => !archived.has(entryId));
+}
+
 // Начало окна 24 часов по часам БД, до миллисекунды вниз — как время записи.
 const WINDOW_START = sql`date_trunc('milliseconds', statement_timestamp()) - ${sql.raw(
   `interval '${String(MERGE_WINDOW_MS)} milliseconds'`,
@@ -297,7 +310,7 @@ export async function recordUpdated(
   const merged = mergeUpdated({
     shares,
     wishId,
-    rows,
+    rows: withoutArchived(rows, locked.wishlistIds),
     changedFields,
     now,
     newEntryId: randomUUID,

@@ -235,6 +235,8 @@ function useGuestMutation<TInput, TResult>(mutationFn: (input: TInput) => Promis
 interface GuestReserveInput {
   wishId: string;
   guestName: string;
+  // Бронь этого браузера уже есть: ответ G-4. Она могла стать подаренной (F9).
+  onExisting?: ((view: ReservationView) => void) | undefined;
 }
 
 // Порядок отправки R-12. Подтверждённая запись — сначала G-4: у вкладки с устаревшим экраном новый
@@ -243,12 +245,13 @@ interface GuestReserveInput {
 async function reserveAsGuest(
   queryClient: QueryClient,
   linkToken: string,
-  { wishId, guestName }: GuestReserveInput,
+  { wishId, guestName, onExisting }: GuestReserveInput,
 ): Promise<void> {
   let record = readGuestReservation(wishId);
   while (record?.confirmed) {
     try {
-      await checkGuestReservation(wishId, record.token);
+      const view = await checkGuestReservation(wishId, record.token);
+      onExisting?.(view);
       return;
     } catch (error) {
       if (!isNotFoundError(error)) throw error;

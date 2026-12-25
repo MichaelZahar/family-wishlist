@@ -20,6 +20,7 @@ import { useSelectedProfile } from '../profiles/selected-profile';
 import { apiFetch, isAlreadyReservedError, isNotFoundError } from './client';
 import { useProfileApi, type ProfileRequest } from './profile-api';
 import {
+  giftedReservationsQueryKey,
   reservationsQueryKey,
   sharedReservationsQueryKey,
   sharedWishlistsQueryKey,
@@ -67,16 +68,30 @@ export function useWishlistReservations(wishlistId: string) {
   });
 }
 
-async function fetchMyReservations(cursor: string | undefined): Promise<MyReservationsResponse> {
+async function fetchMyReservations(
+  path: string,
+  cursor: string | undefined,
+): Promise<MyReservationsResponse> {
   const query = cursor === undefined ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
-  return myReservationsResponseSchema.parse(await apiFetch<unknown>(`/api/reservations${query}`));
+  return myReservationsResponseSchema.parse(await apiFetch<unknown>(`${path}${query}`));
 }
 
 // RS-2: «Мои брони» по `nextCursor`. `gcTime: 0` — как у SH-3.
 export function useMyReservations() {
   return useInfiniteQuery({
     queryKey: reservationsQueryKey,
-    queryFn: ({ pageParam }) => fetchMyReservations(pageParam),
+    queryFn: ({ pageParam }) => fetchMyReservations('/api/reservations', pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    gcTime: 0,
+  });
+}
+
+// RS-4: «Подаренные» (F9, specs/011-gift-history/contracts/api.md; FR-036). `gcTime: 0` — как у RS-2.
+export function useGiftedReservations() {
+  return useInfiniteQuery({
+    queryKey: giftedReservationsQueryKey,
+    queryFn: ({ pageParam }) => fetchMyReservations('/api/reservations/gifted', pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     gcTime: 0,

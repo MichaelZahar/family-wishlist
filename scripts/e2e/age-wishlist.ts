@@ -8,6 +8,8 @@ import { addDays } from '../../apps/api/src/modules/events/occurrence.js';
 const DAY_MS = 86_400_000;
 const MAX_DAYS = 3650;
 const LOCAL_HOSTS = ['127.0.0.1', 'localhost'];
+// БД проекта и worktree (ADR-006): на локальном порту может быть туннель к чужой БД.
+const DB_PATH_RE = /^\/wishlist(_[a-z0-9_]+)?$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class AgeWishlistError extends Error {}
@@ -29,12 +31,13 @@ export function assertAllowedEnvironment(env: NodeJS.ProcessEnv): string {
     url !== null &&
     ['postgres:', 'postgresql:'].includes(url.protocol) &&
     LOCAL_HOSTS.includes(url.hostname) &&
+    DB_PATH_RE.test(url.pathname) &&
     // `pg` предпочитает параметр `host` хосту адреса.
     !url.searchParams.has('host');
 
   if (!local) {
     throw new AgeWishlistError(
-      `DATABASE_URL: ожидается postgres:// с хостом ${LOCAL_HOSTS.join(' или ')}`,
+      `DATABASE_URL: ожидается postgres:// с хостом ${LOCAL_HOSTS.join(' или ')} и БД wishlist или wishlist_*`,
     );
   }
 

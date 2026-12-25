@@ -94,6 +94,24 @@ function guestAccess(db: Db, scope: GuestWishlistScope): Access {
   };
 }
 
+type ArchivedEventColumns = {
+  archivedEventTitle: string | null;
+  archivedEventDate: string | null;
+};
+
+// Событие архивного вишлиста — только снимок D-44: разовое, с датой наступления (F9 R-11). Живое событие
+// не показывается, даже если `event_id` остался после отката (F9 R-13).
+export function archivedEvent(
+  row: ArchivedEventColumns,
+): NonNullable<SharedWishlistPage['wishlist']['event']> {
+  // Исключает CHECK wishlist_archived_check.
+  if (row.archivedEventTitle === null || row.archivedEventDate === null) {
+    throw new Error('shared-wishlists: архивный вишлист без снимка события');
+  }
+
+  return { title: row.archivedEventTitle, date: row.archivedEventDate, yearly: false };
+}
+
 // Заголовок: название, текущее имя владельца (FR-032), событие вишлиста владельца той же семьи
 // без id, type, createdAt (✅ Q-59, D-13); archived — только для SH-2 (F9 FR-018, FR-026). Нет доступа —
 // null.
@@ -107,6 +125,8 @@ async function readHeader(
       ownerDisplayName: profile.displayName,
       event: { title: event.title, date: event.date, yearly: event.yearly },
       status: wishlist.status,
+      archivedEventTitle: wishlist.archivedEventTitle,
+      archivedEventDate: wishlist.archivedEventDate,
     })
     .from(wishlist)
     .innerJoin(
@@ -125,9 +145,10 @@ async function readHeader(
     .limit(1);
 
   if (!row) return null;
-  const { status, ...header } = row;
+  const { title, ownerDisplayName } = row;
+  const archived = row.status === 'archived';
 
-  return { ...header, archived: status === 'archived' };
+  return { title, ownerDisplayName, event: archived ? archivedEvent(row) : row.event, archived };
 }
 
 // Валюту в БД ограничивает CHECK, список — sharedWishSchema при сериализации ответа.

@@ -1,6 +1,7 @@
 import {
   wishlistSchema,
   wishlistWishesResponseSchema,
+  type SharedReservation,
   type Wishlist,
   type WishlistWishesResponse,
 } from '@family-wishlist/shared';
@@ -60,6 +61,7 @@ import {
 import { refocusWindow, settle } from '../test/reminders';
 import {
   cancelRoute,
+  gifted,
   GUEST_RESERVATION_ID,
   mine,
   noContentResponse,
@@ -68,6 +70,7 @@ import {
   RESERVE_ROUTE,
   reservationsHandler,
   reservationsResponse,
+  taken,
   takenByGuest,
   takenByMember,
   wishlistReservationsPath,
@@ -1830,4 +1833,184 @@ describe('F9 T030 WishlistPage: «Подарено»', () => {
       ).toEqual([text(language, 'wishlists.delete.confirmText')]);
     },
   );
+});
+
+// F9 T044 · вишлист ребёнка у управляющего: L-16 с `gifted`, архив (specs/011-gift-history/spec.md
+// US4.5, FR-016, FR-017, FR-030, FR-034; contracts/api.md, L-6, L-16, «Страницы web»). «Подарено» дают и
+// L-6, и L-16 — на экране оно одно. Реализуют T046 и T047. Данные вымышленные (C14).
+describe('F9 T044 WishlistPage: подаренное в вишлисте ребёнка', () => {
+  const [HEADPHONES, TEA] = ['Наушники', 'Что-нибудь к чаю'];
+  const NAME = '\u202EБорис-образец';
+  const L16_ROUTE = wishlistReservationsRoute(WISHLIST_ID);
+  const ARCHIVED = archivedWishlist(WISHLIST_ID);
+  // Подарены «Наушники»; «Что-нибудь к чаю» свободно.
+  const GIFTED: WishlistWishesResponse = {
+    ...WISHES,
+    wishes: WISHES.wishes.map((wish) => ({ ...wish, gifted: wish.id === CONCRETE_ID })),
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function t(key: string): string {
+    return text(i18n.language as 'ru' | 'en', key);
+  }
+
+  async function renderChild(wishlist: Wishlist, l16: FetchHandler, handlers: FetchHandlers = {}) {
+    const result = renderWithProviders(
+      <Routes>
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
+        </Route>
+      </Routes>,
+      {
+        route: `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`,
+        me: MANAGER,
+        handlers: {
+          [CHILDREN_ROUTE]: childrenHandler(CHILD),
+          [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, wishlist),
+          [`GET ${WISHES_PATH}`]: () => jsonResponse(200, GIFTED),
+          [`GET /api/wishlists/${WISHLIST_ID}/access`]: () =>
+            jsonResponse(200, { recipients: [], link: { active: false } }),
+          'GET /api/family/members': () => jsonResponse(200, { members: [] }),
+          [L16_ROUTE]: l16,
+          ...handlers,
+        },
+      },
+    );
+    await screen.findByRole('link', { name: HEADPHONES });
+    await settle();
+    return result;
+  }
+
+  function buttonNames(title: string): string[] {
+    return within(itemOf(title))
+      .queryAllByRole('button')
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent)
+      .sort();
+  }
+
+  // Сколько раз в строке сказано «Подарено», с именем или без.
+  function giftedCount(title: string): number {
+    // Предупреждение у свободного желания тоже содержит это слово.
+    const shown = visibleText(itemOf(title).textContent).replace(t('history.ownerNotice'), '');
+    return shown.split(t('history.gifted')).length - 1;
+  }
+
+  const label = (key: string, title: string) => t(key).replace('{{title}}', title);
+
+  // [состояние, ключи и имя текста строки, раз «Подарено», есть ли «Не подарил(а)»]
+  const STATES: [string, SharedReservation, string[], number, boolean][] = [
+    ['mine', mine(CONCRETE_ID), ['history.giftedByYou'], 0, true],
+    ['taken, обезличенная', taken(CONCRETE_ID), ['history.gifted'], 1, false],
+    ['takenByMember', takenByMember(CONCRETE_ID, NAME), ['history.giftedBy', NAME], 1, false],
+    [
+      'takenByGuest',
+      takenByGuest(CONCRETE_ID, NAME),
+      ['history.giftedBy', NAME, 'reservations.guestLabel'],
+      1,
+      true,
+    ],
+  ];
+
+  it.each(
+    STATES.flatMap((state) => [
+      ['ru', 'архивный', ...state, ARCHIVED] as const,
+      ['en', 'активный', ...state, WISHLIST] as const,
+    ]),
+  )(
+    'F9 T044 US4.5, FR-016, FR-017, FR-034 (%s, %s): %s — «Подарено» не дублируется; «Не подарил(а)» только при reservationId',
+    async (language, _kind, _state, reservation, parts, times, removable, wishlist) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = await renderChild(wishlist, reservationsHandler(gifted(reservation)));
+      const archived = wishlist.archive !== null;
+      const expected = parts.map((part) => (part === NAME ? part : t(part))).join(' ');
+
+      const shown = visibleText(itemOf(HEADPHONES).textContent).replace(/\s+/g, ' ');
+      expect(shown).toContain(expected);
+      expect(giftedCount(HEADPHONES)).toBe(times);
+      for (const key of ['reservations.taken', 'reservations.mine']) {
+        expect(shown, key).not.toContain(t(key));
+      }
+      expect(giftedCount(TEA)).toBe(0);
+      if (parts.includes(NAME)) {
+        expectBidiIsolated(NAME, itemOf(HEADPHONES));
+        expectNotInAttributes(NAME);
+      }
+
+      const remove = archived ? [] : [t('wishlists.view.removeWish')];
+      expect(buttonNames(HEADPHONES)).toEqual(
+        [...(removable ? [label('history.notGifted.label', HEADPHONES)] : []), ...remove].sort(),
+      );
+      // Свободное: в архиве бронировать нельзя (FR-030).
+      expect(buttonNames(TEA)).toEqual(
+        [...(archived ? [] : [label('reservations.reserveLabel', TEA)]), ...remove].sort(),
+      );
+      expect(screen.queryAllByText(t('history.ownerNotice'))).toHaveLength(archived ? 0 : 1);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it.each<[string, FetchHandler]>([
+    ['без ответа', () => new Promise<Response>(() => {})],
+    ['500', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])('F9 T044 FR-016: L-16 %s — «Подарено» из L-6 показано один раз', async (_title, l16) => {
+    await renderChild(ARCHIVED, l16);
+
+    expect(giftedCount(HEADPHONES)).toBe(1);
+    expect(giftedCount(TEA)).toBe(0);
+    expect(buttonNames(HEADPHONES)).toEqual([]);
+  });
+
+  it('F9 T044 FR-031: активная бронь в архиве — «Вы забронировали» и отмена; «Подарено» нет', async () => {
+    await renderChild(ARCHIVED, reservationsHandler(mine(ABSTRACT_ID)));
+
+    expect(within(itemOf(TEA)).getByText(t('reservations.mine'))).toBeDefined();
+    expect(giftedCount(TEA)).toBe(0);
+    expect(buttonNames(TEA)).toEqual([label('reservations.cancelLabel', TEA)]);
+  });
+
+  it('F9 T045 US5.4, FR-034: архив, «Не подарил(а)» гостя — один RS-3 без X-Profile-Id, L-6 и L-16 перечитаны, отметки и действий нет, итог в role="status", фокус на h1', async () => {
+    const { fetchMock } = await renderChild(
+      ARCHIVED,
+      respondInOrder(
+        () => reservationsResponse(gifted(takenByGuest(CONCRETE_ID, NAME))),
+        () => reservationsResponse(),
+      ),
+      {
+        [`GET ${WISHES_PATH}`]: respondInOrder(
+          () => jsonResponse(200, GIFTED),
+          () => jsonResponse(200, WISHES),
+        ),
+        [cancelRoute(GUEST_RESERVATION_ID)]: noContentResponse,
+      },
+    );
+    const action = within(itemOf(HEADPHONES)).getByRole('button', {
+      name: label('history.notGifted.label', HEADPHONES),
+    });
+    action.focus();
+    fireEvent.click(action);
+    const dialog = await findDialog(t('history.notGifted.title'));
+    fireEvent.click(within(dialog).getByRole('button', { name: t('history.notGifted.submit') }));
+
+    await waitFor(() => {
+      expect(buttonNames(HEADPHONES)).toEqual([]);
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+    });
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+    expect(giftedCount(HEADPHONES)).toBe(0);
+    expect(document.body.textContent).not.toContain(NAME);
+    expect(
+      screen
+        .getAllByRole('status')
+        .filter((element) => !element.closest('li') && !element.closest('section'))
+        .map((element) => element.textContent),
+    ).toEqual([t('history.notGifted.done')]);
+    expect(writeRequests(fetchMock)).toEqual([cancelRoute(GUEST_RESERVATION_ID)]);
+    expect(
+      profileHeaderOf(allRequests(fetchMock).find(({ method }) => method === 'DELETE')),
+    ).toBeNull();
+  });
 });

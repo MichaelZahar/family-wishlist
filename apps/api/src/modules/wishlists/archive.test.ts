@@ -32,6 +32,7 @@ import { deleteWish, updateWish } from '../../test/feed-requests.js';
 import { expectEnvelope, type TestResponse } from '../../test/http.js';
 import { dbSnapshot } from '../../test/isolation.js';
 import { encodeCursor } from '../wishes/cursor.js';
+import { withQueries } from '../../test/owner-privacy.js';
 
 // F9 T021, чтение архива владельцем и управляющим. Источник: specs/011-gift-history/tasks.md T021;
 // spec.md FR-009, FR-026, FR-027, FR-044, SC-009, US3.6; contracts/api.md L-17, L-1, L-3, L-6, L-9…
@@ -337,6 +338,26 @@ describe('F9 T021: архив вишлистов владельца', () => {
         before.filter((title) => title !== 'Второе').map((t) => (t === 'Первое' ? 'Новое' : t)),
       );
     });
+  });
+
+  // Ревью безопасности: условие по семье не видно по ответу — профиль владельца его уже задаёт (C5).
+  it('F9 T021 FR-044, N-SEC-02, C5, D-01: запрос L-17 к wishlist содержит условие family_id, с курсором тоже', async () => {
+    const { by, cookie } = await actor();
+    const list = await archivedList(by);
+    const cursor = encodeCursor({
+      createdAt: new Date('2027-01-01T00:00:00.000Z'),
+      id: UNKNOWN_ID,
+    });
+
+    for (const value of [undefined, cursor]) {
+      const { result, queries } = await withQueries(() => readArchive(cookie, value));
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.body).toContain(list.id);
+      const reads = queries.filter((text) => text.includes('"archived_event_title"'));
+      expect(reads).toHaveLength(1);
+      const where = reads[0]!.slice(reads[0]!.lastIndexOf(' where '));
+      expect(where).toMatch(/"wishlist"\."family_id" = \$\d+|(?<![."])"family_id" = \$\d+/);
+    }
   });
 });
 

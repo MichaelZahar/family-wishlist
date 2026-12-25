@@ -209,6 +209,15 @@ function typeOf(value: unknown): string {
   return value instanceof Error ? value.name : typeof value;
 }
 
+// Общие ошибки: одну получают несколько запросов. Значение — отправлена ли она.
+const sharedErrors = new WeakMap<object, boolean>();
+
+// Ошибку, которую получат несколько запросов, `reportUnhandled` записывает и отправляет один раз — с
+// первым из них (specs/011-gift-history/tasks.md, T038-5). Прочие ошибки — каждый раз.
+export function reportOnce(error: unknown): void {
+  if (error instanceof Error && !sharedErrors.has(error)) sharedErrors.set(error, false);
+}
+
 // Запись необработанной ошибки в журнал и отправка (N-OBS-02): ответ 5xx и сбой перехода в архив на
 // роуте, который отвечает без него (specs/011-gift-history/research.md, R-3).
 export function reportUnhandled(
@@ -216,6 +225,11 @@ export function reportUnhandled(
   log: FastifyBaseLogger,
   reportError: ReportError | undefined,
 ): void {
+  if (error instanceof Error && sharedErrors.has(error)) {
+    if (sharedErrors.get(error)) return;
+    sharedErrors.set(error, true);
+  }
+
   log.error({ err: describeForLog(error) }, 'необработанная ошибка');
   report(error, log, reportError);
 }
