@@ -1470,6 +1470,67 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
       expect(screen.queryByText(t('errors.generic'))).toBeNull();
     });
 
+    // G-3 создал бронь, но ответ потерян: G-4 знает токен из тела запроса.
+    function lostResponse(status: 500 | 429) {
+      let created = '';
+      return {
+        [GUEST_RESERVE_ROUTE]: ((init) => {
+          created = (JSON.parse(init?.body as string) as { reservationToken: string })
+            .reservationToken;
+          return status === 500
+            ? errorResponse(500, 'INTERNAL_ERROR')
+            : errorResponse(429, 'RATE_LIMITED');
+        }) satisfies FetchHandler,
+        [GUEST_RESERVATION_ROUTE]: ((init) =>
+          created !== '' && new Headers(init?.headers).get('Authorization') === `Bearer ${created}`
+            ? viewResponse()
+            : errorResponse(404, 'NOT_FOUND')) satisfies FetchHandler,
+        [RESERVED_ROUTE]: () => reservedResponse(KETTLE),
+      };
+    }
+
+    it('F6 T100 R-1, FR-029: ответ G-3 потерян, бронь создана — «Вы забронировали» и отмена, не «Занято»', async () => {
+      const { fetchMock } = await renderTwo({ handlers: lostResponse(500) });
+      await submitReservation('Чайник');
+
+      await waitFor(() => {
+        expect(rowState('Чайник')).toEqual(['reservations.mine']);
+      });
+      showTaken();
+      await settle(50);
+      expect(rowState('Чайник')).toEqual(['reservations.mine']);
+      expect(
+        within(row('Чайник')).getByRole('button', { name: cancelLabel('Чайник') }),
+      ).toBeDefined();
+      expect(counts(fetchMock).g3).toBe(1);
+    });
+
+    it('F6 T100 R-1, FR-029: вошедший, исход G-3 неизвестен — после «Показать занятые» своя бронь, не «Занято»', async () => {
+      await renderTwo({ me: makeMe(), handlers: lostResponse(429) });
+      await submitReservation('Чайник');
+      await waitFor(() => {
+        expect(within(row('Чайник')).getByRole('alert')).toBeDefined();
+      });
+      expect(rowState('Чайник')).toEqual([]);
+
+      showTaken();
+      await waitFor(() => {
+        expect(rowState('Чайник')).toEqual(['reservations.mine']);
+      });
+    });
+
+    it('F6 T100 R-1, FR-030: блок броней раскрыт, исход G-3 неизвестен — созданная бронь в блоке', async () => {
+      await renderTwo({ handlers: lostResponse(500) });
+      fireEvent.click(blockToggle());
+      await within(block()).findByText(t('reservations.guest.browserListEmpty'));
+
+      await submitReservation('Чайник');
+
+      await waitFor(() => {
+        expect(within(block()).getByRole('button', { name: cancelLabel('Чайник') })).toBeDefined();
+      });
+    });
+
     it('F6 T052 US3.7, ✅ Q-100: 409 до «Показать занятые» — «Желание уже занято.» в строке, фокус на «Забронировать»; G-2 нет, запись удалена', async () => {
       const { fetchMock } = await renderTwo({
         handlers: { [GUEST_RESERVE_ROUTE]: () => errorResponse(409, 'WISH_ALREADY_RESERVED') },

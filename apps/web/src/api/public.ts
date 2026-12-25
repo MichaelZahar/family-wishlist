@@ -23,11 +23,12 @@ import {
   forgetGuestReservation,
   forgetGuestReservationByToken,
   forgetMissingGuestReservation,
+  listGuestReservations,
   readGuestReservation,
   startGuestReservation,
   type GuestReservationRecord,
 } from '../guest/reservation-store';
-import { ApiError, isAbortError, isNotFoundError } from './client';
+import { ApiError, isAbortError, isAlreadyReservedError, isNotFoundError } from './client';
 import {
   guestReservationLinkQueryKey,
   guestReservationQueryKey,
@@ -200,12 +201,18 @@ export function useGuestReservations(
   });
 }
 
+// Личная ссылка желания не знает: запись этого браузера ищется по токену (R-12).
+async function checkGuestReservationLink(token: string): Promise<ReservationView> {
+  const record = listGuestReservations().find((item) => item.token === token);
+  return record ? checkGuestReservation(record.wishId, token) : fetchGuestReservation(token);
+}
+
 // G-4 личной ссылки `/s/reservation`.
 export function useGuestReservationLink(reservationToken: string, enabled: boolean) {
   return useQuery({
     ...guestQueryDefaults,
     queryKey: guestReservationLinkQueryKey,
-    queryFn: () => fetchGuestReservation(reservationToken),
+    queryFn: () => checkGuestReservationLink(reservationToken),
     enabled,
   });
 }
@@ -258,7 +265,7 @@ async function reserveAsGuest(
     await createGuestReservation(linkToken, { wishId, guestName, reservationToken: token });
   } catch (error) {
     // Прочие отказы запись не удаляют: бронь могла быть создана.
-    if (error instanceof ApiError && error.code === 'WISH_ALREADY_RESERVED') {
+    if (isAlreadyReservedError(error)) {
       forgetGuestReservation(wishId, token);
       dropCachedView();
     }

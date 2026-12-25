@@ -1,8 +1,8 @@
 import type { SharedReservation, SharedWish } from '@family-wishlist/shared';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { isNotFoundError } from '../api/client';
+import { isAlreadyReservedError, isNotFoundError } from '../api/client';
 import { useCancelReservation, useReserveWish } from '../api/reservations';
 import { errorMessageKey } from '../i18n/error-message';
 import { useAnnounceWhenGone } from './announce-when-gone';
@@ -44,6 +44,15 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
     focusLost.current = false;
     (actionRef.current ?? stateRef.current)?.focus();
   });
+
+  // Занявшая желание бронь снята и состояние перечитано: «уже занято» больше не верно.
+  const wasReserved = useRef(false);
+  const { error: reserveError, reset: resetReserve } = reserve;
+  useEffect(() => {
+    const released = wasReserved.current && !reservation;
+    wasReserved.current = reservation !== undefined;
+    if (released && isAlreadyReservedError(reserveError)) resetReserve();
+  }, [reservation, reserveError, resetReserve]);
 
   const announceWhenGone = useAnnounceWhenGone(onAnnounce);
 

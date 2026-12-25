@@ -16,7 +16,10 @@ import {
   GUEST_RESERVATION_ROUTE,
   guestReservationHandler,
   OWN_TOKEN,
+  record,
   SECOND_OWN_TOKEN,
+  seedRecords,
+  storedRecords,
   TOKEN_FORMAT,
   viewResponse,
 } from '../test/guest-reservations';
@@ -59,6 +62,8 @@ import { noContentResponse } from '../test/reservations';
 const LANGUAGES = ['ru', 'en'] as const;
 const LINK_KEY = ['guest-reservations', 'link'];
 const TITLE = 'Чайник';
+const KETTLE = '00000000-0000-4000-8000-000000000e01';
+const BLANKET = '00000000-0000-4000-8000-000000000e02';
 
 const navigateInApp = createRef<NavigateFunction>();
 
@@ -278,6 +283,33 @@ describe('F6 T076 GuestReservationPage /s/reservation', () => {
           `${method} ${url.pathname}`,
         ).toBeNull();
       }
+    });
+  });
+
+  describe('F6 T100 R-3, R-12: запись этого браузера', () => {
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+    afterEach(() => {
+      window.localStorage.clear();
+    });
+
+    it('404 G-4 — запись с этим токеном удалена, другая цела', async () => {
+      seedRecords({ [KETTLE]: record(), [BLANKET]: record({ token: SECOND_OWN_TOKEN }) });
+      renderPage({ [GUEST_RESERVATION_ROUTE]: () => errorResponse(404, 'NOT_FOUND') });
+
+      await expectNotFound();
+      expect(Object.keys(storedRecords())).toEqual([BLANKET]);
+    });
+
+    it('200 G-4 — неподтверждённая запись подтверждена', async () => {
+      seedRecords({ [KETTLE]: record({ confirmed: false }) });
+      renderPage();
+
+      await screen.findByText(TITLE);
+      await waitFor(() => {
+        expect(storedRecords()[KETTLE]?.confirmed).toBe(true);
+      });
     });
   });
 

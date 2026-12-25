@@ -88,3 +88,8 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
 export function isNotFoundError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'NOT_FOUND';
 }
+
+// F6: желание уже занято (RS-1, G-3).
+export function isAlreadyReservedError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'WISH_ALREADY_RESERVED';
+}

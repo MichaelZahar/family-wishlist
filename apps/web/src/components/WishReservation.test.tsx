@@ -279,6 +279,22 @@ describe('F6 T028 WishReservation', () => {
       },
     );
 
+    it('F6 T100 R-2: 409, затем бронь снята и состояние перечитано — «уже занято» убрано', async () => {
+      renderRow([FREE, TAKEN, FREE], {
+        [RESERVE_ROUTE]: () => errorResponse(409, 'WISH_ALREADY_RESERVED'),
+      });
+      await reserve();
+      await findAlert(text('ru', 'errors.wishAlreadyReserved'));
+      await settle();
+
+      refocusWindow();
+
+      expect(await findRowButton('reserveLabel')).toBeDefined();
+      await waitFor(() => {
+        expect(screen.queryByText(text('ru', 'errors.wishAlreadyReserved'))).toBeNull();
+      });
+    });
+
     it('F6 T028 FR-052: 409, действия больше нет — фокус на тексте состояния', async () => {
       renderRow([FREE, TAKEN], {
         [RESERVE_ROUTE]: () => errorResponse(409, 'WISH_ALREADY_RESERVED'),

@@ -17,7 +17,7 @@ import {
 } from '@tanstack/react-query';
 
 import { useSelectedProfile } from '../profiles/selected-profile';
-import { ApiError, apiFetch, isNotFoundError } from './client';
+import { apiFetch, isAlreadyReservedError, isNotFoundError } from './client';
 import { useProfileApi, type ProfileRequest } from './profile-api';
 import {
   reservationsQueryKey,
@@ -119,9 +119,7 @@ export function useReserveWish() {
     },
     onSuccess: () => refreshReservations(queryClient, profileId),
     onError: async (error) => {
-      const outdated =
-        isNotFoundError(error) ||
-        (error instanceof ApiError && error.code === 'WISH_ALREADY_RESERVED');
+      const outdated = isNotFoundError(error) || isAlreadyReservedError(error);
       if (outdated) await refreshReservations(queryClient, profileId);
     },
   });

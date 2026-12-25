@@ -2,7 +2,7 @@ import type { SharedWish } from '@family-wishlist/shared';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ApiError, isNotFoundError } from '../api/client';
+import { isAlreadyReservedError, isNotFoundError } from '../api/client';
 import { useGuestReservation, useReserveAsGuest } from '../api/public';
 import { readGuestReservation } from '../guest/reservation-store';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
@@ -56,24 +56,25 @@ export function GuestWishReservation({
   const { reserve } = useReserveAsGuest(linkToken);
   // Бронь, созданная на этой открытой странице: итог действия до ухода со страницы.
   const [created, setCreated] = useState<{ token: string | undefined; open: boolean } | null>(null);
-  // После отправки состояние — итог действия, G-4 строки не нужен.
+  // После отправки состояние — итог действия, G-4 строки не нужен. Исход неизвестен (сеть, `5xx`,
+  // `429`) — запись читается заново: бронь могла быть создана (R-3).
   const [attempted, setAttempted] = useState(false);
   const [error, setError] = useState<ErrorMessageKey | 'reservations.wishUnavailable' | null>(null);
 
   const stored = useMemo(
-    () => (ownAllowed ? readGuestReservation(wish.id) : undefined),
-    [ownAllowed, wish.id],
+    () => (ownAllowed && !attempted ? readGuestReservation(wish.id) : undefined),
+    [ownAllowed, attempted, wish.id],
   );
   // Отменённая бронь: G-4 не повторяется.
   const isCancelled = (token: string | undefined) =>
     token !== undefined && cancelledTokens.has(token);
   const record = isCancelled(stored?.token) ? undefined : stored;
-  const own = useGuestReservation(wish.id, record?.token ?? '', record !== undefined && !attempted);
+  const own = useGuestReservation(wish.id, record?.token ?? '', record !== undefined);
   // Ответ G-4 в кэше мог появиться от блока броней: отметку решает `ownAllowed` (S-2).
   const mine =
     created && !isCancelled(created.token)
       ? created
-      : record && own.data && !attempted
+      : record && own.data
         ? { token: record.token, open: false }
         : null;
   const mineToken = mine?.token;
@@ -100,19 +101,22 @@ export function GuestWishReservation({
     try {
       await reserve({ wishId: wish.id, guestName });
     } catch (reason) {
-      if (reason instanceof ApiError && reason.code === 'WISH_ALREADY_RESERVED') {
+      if (isAlreadyReservedError(reason)) {
         onRecordsChanged();
         await onTaken();
         setError(errorMessageKey(reason));
         return;
       }
       if (isNotFoundError(reason)) {
+        onRecordsChanged();
         await onUnavailable();
         setError('reservations.wishUnavailable');
         // Сообщение показывает строка; исчезла и она — страница.
         announceWhenGone(t('reservations.wishUnavailable'));
         return;
       }
+      setAttempted(false);
+      onRecordsChanged();
       throw reason;
     }
     const token = readGuestReservation(wish.id)?.token;
