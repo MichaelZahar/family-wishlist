@@ -22,7 +22,7 @@ import {
   type TestContext,
   type TestWish,
 } from '../../test/factories.js';
-import { nextIp, send } from '../../test/family-requests.js';
+import { nextIp, removeMember, send } from '../../test/family-requests.js';
 import {
   addListedWish,
   badAuthorizations,
@@ -713,6 +713,83 @@ describe('F6 T045 G-3: бронь гостя', () => {
         expectRefusal(response, 404, 'NOT_FOUND');
         expectGuestHeaders(response);
         expect(await reservationRows(ctx)).toEqual(rows);
+      },
+      TEST_TIMEOUT,
+    );
+  });
+
+  describe('удаление владельца желания (Edge Cases, D-42, РК-12)', () => {
+    async function deletionSetup(name: 'E-12' | 'CH-5') {
+      const f = await createGuestFixture(ctx, 0);
+      const cookie = await sessionCookie(ctx, f.admin);
+      const ownerId =
+        name === 'CH-5'
+          ? (await createChildProfile(ctx, f.family, f.recipient)).profileId
+          : f.owner.profileId;
+      const list = await createWishlist(ctx, { family: f.family, profileId: ownerId });
+      const wish = await addListedWish(ctx, { family: f.family, list });
+      const link = await createShareLink(ctx, { family: f.family, wishlistId: list.id });
+
+      return {
+        book: () => guestReserve(ctx, { wishId: wish.id }, link),
+        remove: () =>
+          name === 'CH-5'
+            ? send(ctx, 'DELETE', `/api/family/children/${ownerId}`, undefined, { cookie })
+            : removeMember(ctx, ownerId, { cookie }),
+      };
+    }
+
+    it.each(['E-12', 'CH-5'] as const)(
+      'F6 T101 Edge Cases, R-4, D-42: %s владельца ждёт незавершённую бронь гостя; обе — 204, строк 0',
+      async (name) => {
+        const s = await deletionSetup(name);
+        gate = pauseTransaction(ctx.db, { at: 'commit', match: RESERVATION_INSERT });
+
+        const booking = s.book();
+        let deletion: Promise<TestResponse> | undefined;
+        try {
+          await expectPaused(gate, booking);
+          deletion = s.remove();
+          await waitUntilBlockedBy(ctx, await gate.client);
+          gate.release();
+
+          expectNoContent(await booking);
+          const deleted = await deletion;
+          expect(deleted.statusCode, deleted.body).toBe(204);
+          expect(await reservationRows(ctx)).toEqual([]);
+        } finally {
+          gate.release();
+          await Promise.allSettled([booking, deletion]);
+        }
+      },
+      TEST_TIMEOUT,
+    );
+
+    it.each([
+      ['E-12', /^delete from "user"/i],
+      ['CH-5', /^delete from "profile"/i],
+    ] as const)(
+      'F6 T101 Edge Cases, R-4: %s владельца не завершено → бронь гостя ждёт, затем 404, не 500; строк нет',
+      async (name, match) => {
+        const s = await deletionSetup(name);
+        gate = pauseTransaction(ctx.db, { at: 'commit', match });
+
+        const deletion = s.remove();
+        let booking: Promise<TestResponse> | undefined;
+        try {
+          await expectPaused(gate, deletion);
+          booking = s.book();
+          await waitUntilBlockedBy(ctx, await gate.client);
+          gate.release();
+
+          const deleted = await deletion;
+          expect(deleted.statusCode, deleted.body).toBe(204);
+          expectRefusal(await booking, 404, 'NOT_FOUND');
+          expect(await reservationRows(ctx)).toEqual([]);
+        } finally {
+          gate.release();
+          await Promise.allSettled([deletion, booking]);
+        }
       },
       TEST_TIMEOUT,
     );

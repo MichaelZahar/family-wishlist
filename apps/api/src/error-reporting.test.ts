@@ -12,6 +12,7 @@ import { createReservation, resetDb } from './test/factories.js';
 import {
   addListedWish,
   createGuestFixture,
+  cancelGuestReservation,
   getGuestReservation,
   getReservedWishes,
   guestReserve,
@@ -286,6 +287,7 @@ describe('F6 T048 G-2, G-3, G-4: в событиях сбора ошибок н�
         getReservedWishes(ctx, link),
         book(vacant.id, lateToken),
         getGuestReservation(ctx, { token }),
+        cancelGuestReservation(ctx, { token }),
       ]) {
         expectEnvelope(await pending, 500, 'INTERNAL_ERROR');
       }
@@ -295,9 +297,9 @@ describe('F6 T048 G-2, G-3, G-4: в событиях сбора ошибок н�
       expectEnvelope(await book(vacant.id, lateToken), 500, 'INTERNAL_ERROR');
     });
 
-    expect(reported).toHaveLength(5);
+    expect(reported).toHaveLength(6);
     const captured = await events();
-    expect(captured).toHaveLength(5);
+    expect(captured).toHaveLength(6);
     // Контроль: исходные ошибки содержат имя гостя и хеши — чистит их именно сбор событий.
     const raw = inspect(reported, { depth: 8, maxStringLength: null, maxArrayLength: null });
     for (const value of [GUEST_NAME, sha256Hex(token), sha256Hex(f.link.token)]) {
