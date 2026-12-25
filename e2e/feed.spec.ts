@@ -1,6 +1,27 @@
-import type { Locator, Page } from '@playwright/test';
+import { AxeBuilder } from '@axe-core/playwright';
+import type { Locator, Page, Route } from '@playwright/test';
 
-import { expect, expectLoginPage, LANGUAGE, t, test, uniqueSuffix } from './support/app.ts';
+import {
+  childProfilesResponseSchema,
+  feedCountResponseSchema,
+  feedResponseSchema,
+  remindersResponseSchema,
+  WISH_FIELDS,
+  type FeedEntry,
+  type FeedResponse,
+} from '../packages/shared/src/index.js';
+import {
+  expect,
+  expectLoginPage,
+  expectNoHorizontalScroll,
+  LANGUAGE,
+  routeProfileLanguage,
+  t,
+  test,
+  uniqueSuffix,
+} from './support/app.ts';
+import { profileSwitcher } from './support/children.ts';
+import { translate, type Language } from './support/i18n.ts';
 import {
   readSharedFamily,
   SHARED_ACCESS_OWNER_STATE,
@@ -35,20 +56,28 @@ import {
 // прогон; FD-1 и FD-3 — admin + `accessOwner`. В `pnpm dev` `StrictMode` может удвоить FD-1:
 // предел — вдвое больше.
 //
-// | Сценарий | W-4 | W-5 | L-7 | L-8 | FD-1  | FD-3  |
-// | -------- | --- | --- | --- | --- | ----- | ----- |
-// | US1      | 1   | 3   | 2   | 1   | 1 + 0 | 1 + 0 |
-// | US2      | 2   | 1   | 1   | 0   | 2 + 1 | 2 + 1 |
-// | US3      | 2   | 1   | 1   | 0   | 3 + 0 | 3 + 0 |
-// | US4      | 0   | 0   | 0   | 0   | 1 + 0 | 1 + 0 |
-// | US5      | 1   | 4   | 3   | 0   | 1 + 0 | 1 + 0 |
-// | Итого    | 6   | 9   | 7   | 1   | 8 + 1 | 8 + 1 |
+// | Сценарий | W-4 | W-5 | L-7 | L-8 | FD-1   | FD-3   |
+// | -------- | --- | --- | --- | --- | ------ | ------ |
+// | US1      | 1   | 3   | 2   | 1   | 1 + 0  | 1 + 0  |
+// | US2      | 2   | 1   | 1   | 0   | 2 + 1  | 2 + 1  |
+// | US3      | 2   | 1   | 1   | 0   | 3 + 0  | 3 + 0  |
+// | US4      | 0   | 0   | 0   | 0   | 1 + 0  | 1 + 0  |
+// | US5      | 1   | 4   | 3   | 0   | 1 + 0  | 1 + 0  |
+// | T092     | 1   | 3   | 2   | 1   | 2 + 0  | 2 + 0  |
+// | T093     | 2   | 2   | 1   | 0   | 2 + 0  | 2 + 0  |
+// | Итого    | 9   | 14  | 10  | 2   | 12 + 1 | 12 + 1 |
 //
-// Без лимита также FD-2 — 27 (US1 — 3, US2 — 7, US3 — 9, US4 — 4, US5 — 4) и L-12 — 6 (US5 — 2,
-// остальные — по одному).
+// Без лимита также FD-2 — 33 (US1 — 3, US2 — 7, US3 — 9, US4 — 4, US5 — 4, T092 — 5, T093 — 1) и
+// L-12 — 8 (US5 — 2, остальные — по одному). Подмены до API не доходят: следующая страница FD-1
+// (T092), FD-2 с числом 120 (T092, T093) и RM-1 (T093).
 
-function navigation(page: Page): Locator {
-  return page.getByRole('navigation', { name: t('nav.label') });
+const WCAG_21_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+// Предел названий желания и вишлиста, предел отображаемого имени.
+const TITLE_MAX = 200;
+const NAME_MAX = 80;
+
+function navigation(page: Page, language: Language = LANGUAGE): Locator {
+  return page.getByRole('navigation', { name: translate(language, 'nav.label') });
 }
 
 // Пункт «Обновления»; со счётчиком (US3) его имя длиннее: «Обновления, …».
@@ -64,22 +93,30 @@ function feedList(page: Page): Locator {
 
 // Лента загружена: список или пустое состояние. Без этого проверка «записи нет» прошла бы
 // до ответа FD-1 или на странице с ошибкой.
-async function expectFeedLoaded(page: Page) {
+async function expectFeedLoaded(page: Page, language: Language = LANGUAGE) {
   await expect(page).toHaveURL('/feed');
   const main = page.getByRole('main');
-  await expect(main.getByRole('heading', { level: 1, name: t('feed.title') })).toBeVisible();
-  await expect(feedList(page).or(main.getByText(t('feed.empty'), { exact: true }))).toBeVisible();
+  await expect(
+    main.getByRole('heading', { level: 1, name: translate(language, 'feed.title') }),
+  ).toBeVisible();
+  await expect(
+    feedList(page).or(main.getByText(translate(language, 'feed.empty'), { exact: true })),
+  ).toBeVisible();
 }
 
-async function openFeed(page: Page) {
+async function openFeed(page: Page, language: Language = LANGUAGE) {
   await page.goto('/feed');
-  await expectFeedLoaded(page);
+  await expectFeedLoaded(page, language);
 }
 
 // Текст с формой числа: суффикс ключа — по `Intl.PluralRules`, как у i18next.
-function countText(key: 'feed.newCount' | 'feed.added', count: number): string {
-  const suffix = new Intl.PluralRules(LANGUAGE).select(count);
-  return t(`${key}_${suffix}`).replace('{{count}}', String(count));
+function countText(
+  key: 'feed.newCount' | 'feed.added' | 'reminders.count',
+  count: number,
+  language: Language = LANGUAGE,
+): string {
+  const suffix = new Intl.PluralRules(language).select(count);
+  return translate(language, `${key}_${suffix}`).replace('{{count}}', String(count));
 }
 
 // Доступное имя пункта «Обновления» при `count` новых записях (R-15); 0 — без счётчика.
@@ -220,6 +257,173 @@ function ownerData(page: Page) {
       }
     },
   };
+}
+
+// --- T092, T093: доступность и 360 px ---
+
+// Ответ FD-1 изменяет `change`: запрос первой страницы доходит до API, следующих — нет. Ответ
+// проверяет схема контракта: подмена, которая с ним разошлась, роняет сценарий.
+async function routeFeed(
+  page: Page,
+  change: (first: FeedResponse) => FeedResponse,
+  nextPage?: FeedResponse,
+) {
+  await page.route(
+    (url) => url.pathname === '/api/feed',
+    async (route: Route) => {
+      if (new URL(route.request().url()).searchParams.has('cursor')) {
+        if (!nextPage) throw new Error('следующая страница FD-1 не ожидается');
+        await route.fulfill({ json: feedResponseSchema.parse(nextPage) });
+        return;
+      }
+      const response = await route.fetch();
+      expect(response.status(), 'ответ FD-1 `GET /api/feed`').toBe(200);
+      const first = feedResponseSchema.parse(await response.json());
+      await route.fulfill({ response, json: feedResponseSchema.parse(change(first)) });
+    },
+  );
+}
+
+const FEED_COUNT_URL = '**/api/feed/count';
+
+// Ответ FD-2 целиком — подмена, до API запрос не доходит.
+async function routeFeedCount(page: Page, count: number) {
+  await page.route(FEED_COUNT_URL, async (route) => {
+    await route.fulfill({ json: feedCountResponseSchema.parse({ count }) });
+  });
+}
+
+// Записи только для вёрстки и разметки: в БД их нет, ссылки не открываются.
+const fakeId = (number: number) => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
+
+const fakeWishlists = (titles: readonly string[], firstId: number) =>
+  titles.map((title, index) => ({ id: fakeId(firstId + index), title }));
+
+function fakeEntries(input: {
+  ownerDisplayName: string;
+  batchTitles: string[];
+  batchWishlist: string;
+  updatedTitle: string;
+  updatedWishlists: string[];
+  removedTitle: string;
+  removedWishlists: string[];
+}): FeedEntry[] {
+  const base = { time: new Date().toISOString(), ownerDisplayName: input.ownerDisplayName };
+  return [
+    {
+      ...base,
+      id: fakeId(1),
+      type: 'wish_added',
+      wishCount: 12,
+      wishTitles: input.batchTitles,
+      wishlists: fakeWishlists([input.batchWishlist], 11),
+    },
+    {
+      ...base,
+      id: fakeId(2),
+      type: 'wish_updated',
+      wishTitle: input.updatedTitle,
+      changedFields: [...WISH_FIELDS],
+      wishlists: fakeWishlists(input.updatedWishlists, 21),
+    },
+    {
+      ...base,
+      id: fakeId(3),
+      type: 'wish_removed',
+      wishTitle: input.removedTitle,
+      wishlists: fakeWishlists(input.removedWishlists, 31),
+    },
+  ];
+}
+
+const longWord = (prefix: string) =>
+  `${prefix}${'длинноеназваниебезпробелов'.repeat(8)}`.slice(0, TITLE_MAX);
+const hebrewTitle = (prefix: string) =>
+  `${prefix} ${'רשימת משאלות ארוכה '.repeat(12)}`.slice(0, TITLE_MAX - 1).padEnd(TITLE_MAX, 'ת');
+
+// SC-011: 0 нарушений любого уровня. В отчёт — правило, уровень и селекторы узлов.
+async function expectNoViolations(page: Page, selector: string, state: string) {
+  const { violations } = await new AxeBuilder({ page })
+    .include(selector)
+    .withTags(WCAG_21_AA)
+    .analyze();
+  expect(
+    violations.map(({ id, impact, nodes }) => ({
+      rule: id,
+      impact,
+      targets: nodes.map((node) => node.target.join(' ')),
+    })),
+    `нарушения WCAG 2.1 AA: ${state}`,
+  ).toEqual([]);
+}
+
+// `Tab` с текущего места, пока фокус не окажется на `target`.
+async function tabTo(page: Page, target: Locator, name: string) {
+  let reached = false;
+  for (let step = 0; step < 40 && !reached; step += 1) {
+    await page.keyboard.press('Tab');
+    reached = await target.evaluate((element) => {
+      const scope = globalThis as unknown as { document: { activeElement: unknown } };
+      return scope.document.activeElement === element;
+    });
+  }
+  expect(reached, `${name}: достижимо \`Tab\``).toBe(true);
+}
+
+// N-UX-01, P-18: в шапке и записях ленты элементы не выходят за край окна, не обрезаны и не
+// пересекаются; короткие подписи — в одну строку. Отсутствия прокрутки страницы недостаточно:
+// обрезанный или перекрытый текст её не даёт. Возвращает найденные нарушения.
+async function layoutProblems(page: Page): Promise<string[]> {
+  return page.evaluate<string[]>(`(() => {
+    const problems = [];
+    const width = document.documentElement.clientWidth;
+    const name = (element) => element.tagName.toLowerCase() + ' «' + element.textContent.trim().slice(0, 24) + '»';
+    const shown = (element) => !element.closest('.visually-hidden, .nav-count-separator, option');
+    const check = (group, blocks) => {
+      for (const element of group.querySelectorAll('*')) {
+        if (!shown(element)) continue;
+        for (const rect of element.getClientRects()) {
+          if (rect.left < -0.5 || rect.right > width + 0.5) problems.push('за краем окна: ' + name(element));
+        }
+        if (getComputedStyle(element).display !== 'inline' && element.scrollWidth > element.clientWidth + 1) {
+          problems.push('содержимое шире элемента: ' + name(element));
+        }
+      }
+      const boxes = blocks.map((element) => [element, element.getBoundingClientRect()]);
+      boxes.forEach(([first, a], index) => {
+        for (const [second, b] of boxes.slice(index + 1)) {
+          if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+            problems.push('пересекаются: ' + name(first) + ' и ' + name(second));
+          }
+        }
+      });
+    };
+    const header = document.querySelector('header');
+    const headerBlocks = [...header.querySelectorAll('nav a, nav button, .profile-switcher label, .profile-switcher select')];
+    check(header, headerBlocks);
+    const rows = [...document.querySelectorAll('main > ul > li')];
+    for (const row of rows) check(row, [...row.querySelectorAll('p, a, li')]);
+
+    const oneLine = [
+      ...header.querySelectorAll('nav a, nav button, .profile-switcher label'),
+      ...document.querySelectorAll('main > ul > li .feed-new, main button'),
+    ];
+    for (const element of oneLine) {
+      const tops = [];
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        if (!shown(walker.currentNode.parentElement)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(walker.currentNode);
+        for (const rect of range.getClientRects()) {
+          if (rect.width > 0) tops.push((rect.top + rect.bottom) / 2);
+        }
+      }
+      if (tops.length === 0) problems.push('нет текста: ' + element.outerHTML.slice(0, 60));
+      else if (Math.max(...tops) - Math.min(...tops) > 8) problems.push('не в одну строку: ' + name(element));
+    }
+    return problems;
+  })()`);
 }
 
 test.describe.serial('F14: лента обновлений', () => {
@@ -539,6 +743,248 @@ test.describe.serial('F14: лента обновлений', () => {
         await expect(adminPage).toHaveURL(`/shared/${first.id}`);
         await expect(adminPage.getByRole('heading', { level: 1, name: first.title })).toBeVisible();
       });
+    } finally {
+      await data.remove();
+    }
+  });
+
+  // T092.
+  test('F14 T092 (SC-011, N-UX-02): «Обновления» пустые, с записью каждого вида и со следующей страницей — 0 нарушений WCAG 2.1 AA; ссылки и «Показать ещё» работают с клавиатуры', async ({
+    page,
+    openContext,
+  }) => {
+    const data = ownerData(page);
+    const adminPage = await (await openContext({ storageState: SHARED_ADMIN_STATE })).newPage();
+    const run = uniqueSuffix();
+
+    try {
+      await test.step('пустая лента: 0 нарушений', async () => {
+        await openFeed(adminPage);
+        await expect(adminPage.getByText(t('feed.empty'), { exact: true })).toBeVisible();
+        await expectFeedCount(adminPage, 0);
+        await expectNoViolations(adminPage, 'html', 'пустая лента');
+      });
+
+      const input: WishRequest = { title: `F14 a11y цена ${run}`, price: '1111', currency: 'RUB' };
+      const updated = await data.createWish(input);
+      const removed = await data.createWish({ title: `F14 a11y исключено ${run}` });
+      const added = await data.createWish({ title: `F14 a11y добавлено ${run}` });
+      const wishlist = await data.createWishlist(`F14 вишлист a11y ${run}`);
+      await addWishesViaApi(page, wishlist.id, [updated.id, removed.id]);
+      await shareWishlistViaApi(page, wishlist.id, [adminId]);
+      await addWishesViaApi(page, wishlist.id, [added.id]);
+      await updateWishViaApi(page, updated.id, { ...input, price: '2222' });
+      await removeWishViaApi(page, wishlist.id, removed.id);
+
+      await test.step('счётчик в навигации: 0 нарушений', async () => {
+        expect(await openPoolAndReadCount(adminPage)).toBe(4);
+        // Контраст axe не проверяет у текста из одного символа и у `aria-hidden`, а число такое
+        // (R-15). Поэтому «99+» — подменой FD-2, атрибут на время проверки снят; цвета прежние.
+        await routeFeedCount(adminPage, 120);
+        await adminPage.goto('/wishes');
+        await expectFeedCount(adminPage, 120);
+        const visibleCount = feedLink(adminPage).getByText('99+', { exact: true });
+        await expect(visibleCount).toHaveAttribute('aria-hidden', 'true');
+        await visibleCount.evaluate((element) => {
+          (element as unknown as { removeAttribute(name: string): void }).removeAttribute(
+            'aria-hidden',
+          );
+        });
+        await expectNoViolations(adminPage, 'header', 'счётчик «Обновления»');
+        await adminPage.unroute(FEED_COUNT_URL);
+      });
+
+      // Вторая страница — подмена (R-17): пакет и записи с несколькими вишлистами.
+      const updatedWishlists = ['F14 первый', 'F14 второй', 'F14 третий'];
+      await routeFeed(adminPage, (first) => ({ ...first, nextCursor: 'e2e-next' }), {
+        entries: fakeEntries({
+          ownerDisplayName: 'Галина',
+          batchTitles: ['Атлас мира', 'Гамак', 'Глобус'],
+          batchWishlist: 'F14 пакет',
+          updatedTitle: 'Настольная игра',
+          updatedWishlists,
+          removedTitle: 'Палатка',
+          removedWishlists: ['F14 четвёртый'],
+        }),
+        nextCursor: null,
+        asOf: null,
+        viewedAt: null,
+      });
+
+      const rows = feedList(adminPage).locator('> li');
+
+      await test.step('записи каждого вида: 0 нарушений', async () => {
+        await clickFeed(adminPage);
+        await expect(rows).toHaveCount(4);
+        for (const [index, text] of [
+          entryText('feed.removed', removed.title),
+          entryText('feed.updated', updated.title, ['price']),
+          entryText('feed.addedOne', added.title),
+          t('feed.opened'),
+        ].entries()) {
+          await expect(entryLine(rows.nth(index))).toHaveText(text);
+        }
+        await expect(newMark(rows)).toHaveCount(4);
+        // Счётчик исчезает после FD-3: до этого шапка меняется во время проверки.
+        await expectFeedCount(adminPage, 0);
+        await expectNoViolations(adminPage, 'html', 'записи каждого вида');
+      });
+
+      await test.step('`Tab` проходит ссылку каждой записи и «Показать ещё»; `Enter` загружает следующую страницу', async () => {
+        for (const row of await rows.all()) {
+          await tabTo(adminPage, row.getByRole('link'), 'ссылка записи');
+        }
+        const loadMore = adminPage.getByRole('button', { name: t('feed.loadMore'), exact: true });
+        await tabTo(adminPage, loadMore, '«Показать ещё»');
+        await adminPage.keyboard.press('Enter');
+        await expect(rows).toHaveCount(7);
+        await expect(loadMore).toHaveCount(0);
+      });
+
+      await test.step('пакет и несколько вишлистов: 0 нарушений; `Tab` проходит каждую ссылку', async () => {
+        await expectNoViolations(adminPage, 'html', 'пакет и несколько вишлистов');
+        await rows.nth(3).getByRole('link').focus();
+        for (const title of ['F14 пакет', ...updatedWishlists, 'F14 четвёртый']) {
+          await tabTo(
+            adminPage,
+            rows.getByRole('link', { name: title, exact: true }),
+            `ссылка «${title}»`,
+          );
+        }
+      });
+
+      await test.step('`Enter` на ссылке записи открывает вишлист', async () => {
+        await rows.nth(0).getByRole('link').focus();
+        await adminPage.keyboard.press('Enter');
+        await expect(adminPage).toHaveURL(`/shared/${wishlist.id}`);
+        await expect(
+          adminPage.getByRole('heading', { level: 1, name: wishlist.title }),
+        ).toBeVisible();
+      });
+    } finally {
+      await data.remove();
+    }
+  });
+
+  // T093. Язык — подмена E-2 (`routeProfileLanguage`). Переключатель F8, счётчик F15, «99+» и
+  // записи с предельными названиями — подмены CH-1, RM-1, FD-2 и FD-1 (R-17): проверяется вёрстка.
+  test('F14 T093 (US1.8, SC-010, N-UX-01, P-18): «Обновления» при 360 px на ru и en — названия из 200 символов и на иврите, пакет, несколько вишлистов, оба счётчика и переключатель профиля без прокрутки, обрезки и пересечений; подписи в одну строку', async ({
+    page,
+    openContext,
+  }) => {
+    const { admin } = readSharedFamily();
+    const data = ownerData(page);
+    const adminPage = await (
+      await openContext({
+        storageState: SHARED_ADMIN_STATE,
+        viewport: { width: 360, height: 740 },
+      })
+    ).newPage();
+    const run = uniqueSuffix();
+
+    await adminPage.route('**/api/family/children', async (route) => {
+      const response = await route.fetch();
+      const { children } = childProfilesResponseSchema.parse(await response.json());
+      const child = {
+        id: fakeId(41),
+        displayName: 'Ж'.repeat(NAME_MAX),
+        manager: { profileId: adminId, displayName: admin.displayName },
+      };
+      const json = childProfilesResponseSchema.parse({ children: [...children, child] });
+      await route.fulfill({ response, json });
+    });
+    await adminPage.route(
+      (url) => url.pathname === '/api/reminders',
+      async (route) => {
+        const today = new URL(route.request().url()).searchParams.get('today');
+        const reminder = {
+          eventId: fakeId(42),
+          eventTitle: 'F14 событие',
+          yearly: false,
+          occurrenceDate: today,
+          daysLeft: 0,
+          ownerDisplayName: 'Галина',
+          wishlists: fakeWishlists(['F14 напоминание'], 43),
+        };
+        await route.fulfill({ json: remindersResponseSchema.parse({ reminders: [reminder] }) });
+      },
+    );
+    await routeFeedCount(adminPage, 120);
+    const batchTitles = [longWord('Первое'), 'W'.repeat(TITLE_MAX), hebrewTitle('3')];
+    const updatedWishlists = ['Книги', longWord('Длинный'), 'Дача', 'На Новый год'];
+    for (const title of [...batchTitles, longWord('Длинный')]) {
+      expect(title).toHaveLength(TITLE_MAX);
+    }
+    await routeFeed(adminPage, (first) => ({
+      ...first,
+      viewedAt: null,
+      nextCursor: 'e2e-next',
+      entries: [
+        ...first.entries,
+        ...fakeEntries({
+          ownerDisplayName: 'Б'.repeat(NAME_MAX),
+          batchTitles,
+          batchWishlist: longWord('Пакет'),
+          updatedTitle: longWord('Желание'),
+          updatedWishlists,
+          removedTitle: hebrewTitle('4'),
+          removedWishlists: [hebrewTitle('5'), longWord('Исчезло')],
+        }),
+      ],
+    }));
+
+    try {
+      const wishes: { id: string; input: WishRequest }[] = [];
+      for (const title of [longWord(`F14${run}`), hebrewTitle(run)]) {
+        const input: WishRequest = { title, price: '1111', currency: 'RUB' };
+        wishes.push({ id: (await data.createWish(input)).id, input });
+      }
+      const wishlist = await data.createWishlist(longWord(`F14вишлист${run}`));
+      await addWishesViaApi(
+        page,
+        wishlist.id,
+        wishes.map(({ id }) => id),
+      );
+      await shareWishlistViaApi(page, wishlist.id, [adminId]);
+      for (const { id, input } of wishes) {
+        await updateWishViaApi(page, id, { ...input, price: '2222' });
+      }
+
+      for (const language of ['ru', 'en'] as const) {
+        await test.step(language, async () => {
+          await routeProfileLanguage(adminPage, language);
+          await openFeed(adminPage, language);
+          await expect(adminPage.locator('html')).toHaveAttribute('lang', language);
+
+          // Всё, что проверяет вёрстка, на странице: иначе проверка прошла бы впустую.
+          const rows = feedList(adminPage).locator('> li');
+          await expect(rows).toHaveCount(6);
+          for (const { input } of wishes) {
+            await expect(rows.filter({ hasText: input.title })).toHaveCount(1);
+          }
+          await expect(
+            rows.getByText(translate(language, 'feed.new'), { exact: true }),
+          ).toHaveCount(6);
+          await expect(
+            rows.getByText(countText('feed.added', 12, language), { exact: true }),
+          ).toHaveCount(1);
+          await expect(
+            adminPage.getByRole('button', { name: translate(language, 'feed.loadMore') }),
+          ).toBeVisible();
+          for (const name of [
+            `${translate(language, 'nav.shared')}, ${countText('reminders.count', 1, language)}`,
+            `${translate(language, 'nav.feed')}, ${countText('feed.newCount', 120, language)}`,
+          ]) {
+            await expect(
+              navigation(adminPage, language).getByRole('link', { name, exact: true }),
+            ).toBeVisible();
+          }
+          await expect(profileSwitcher(adminPage, language)).toBeVisible();
+
+          await expectNoHorizontalScroll(adminPage);
+          expect(await layoutProblems(adminPage), 'нарушения вёрстки при 360 px').toEqual([]);
+        });
+      }
     } finally {
       await data.remove();
     }
