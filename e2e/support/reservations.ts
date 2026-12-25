@@ -1,16 +1,32 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 
-import { t } from './app.ts';
+import { LANGUAGE } from './app.ts';
+import { translate, type Language } from './i18n.ts';
 
 // Брони F6 (specs/010-reservations/contracts/api.md, SH-3, RS-1, RS-3).
 
 // Доступные имена кнопок строки: «Забронировать: {название}», «Отменить бронь: {название}».
-export function reserveLabel(title: string): string {
-  return t('reservations.reserveLabel').replace('{{title}}', title);
+export function reserveLabel(title: string, language: Language = LANGUAGE): string {
+  return translate(language, 'reservations.reserveLabel').replace('{{title}}', title);
 }
 
-export function cancelLabel(title: string): string {
-  return t('reservations.cancelLabel').replace('{{title}}', title);
+export function cancelLabel(title: string, language: Language = LANGUAGE): string {
+  return translate(language, 'reservations.cancelLabel').replace('{{title}}', title);
+}
+
+// RS-1 `POST /api/reservations`: бронь участника как подготовка; страница открыта на адресе
+// приложения. Бронь через UI проверяют US1 и US4.
+export async function reserveViaApi(page: Page, wishId: string) {
+  const status = await page.evaluate(async (id) => {
+    const response = await fetch('/api/reservations', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wishId: id }),
+    });
+    return response.status;
+  }, wishId);
+  expect(status, 'ответ RS-1 `POST /api/reservations`').toBe(204);
 }
 
 // Очистка в конце сценария: SH-3 → RS-3 своих броней вишлиста. Вызывается до удаления вишлиста:

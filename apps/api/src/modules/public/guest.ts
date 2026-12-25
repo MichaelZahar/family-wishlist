@@ -6,7 +6,7 @@ import { shareLink } from '../../db/schema/index.js';
 import { hashToken } from '../invitations/token.js';
 import { bearerTokenOf } from './bearer-token.js';
 
-// Субъект «гость» из заголовка `Authorization` G-1 (specs/006-wishlist-access/research.md, R-2,
+// Субъект «гость» из заголовка `Authorization` G-1…G-3 (specs/006-wishlist-access/research.md, R-2,
 // R-4, S-5, A1; ADR-009). Единственный конструктор брендированного `Guest` вне тестов: установление
 // субъекта, как чтение сессии в `registerSession`, а не поиск ресурса (C19, R-3).
 //

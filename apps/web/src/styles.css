@@ -541,6 +541,16 @@ body {
   white-space: nowrap;
 }
 
+/* Вишлист ребёнка: сведения не уже кнопки брони, «Исключить» при 360 px — на следующей строке
+   (P-18, SC-013). */
+.wish-row:has(.wish-reservation) {
+  flex-wrap: wrap;
+}
+
+.wish-row:has(.wish-reservation) .wish-info {
+  flex-basis: 10rem;
+}
+
 .wish-reservation button[aria-disabled='true'] {
   opacity: 0.6;
 }

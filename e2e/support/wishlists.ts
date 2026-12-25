@@ -150,24 +150,26 @@ export async function familyProfileIdViaApi(page: Page, displayName: string): Pr
 // F5, L-12 `POST /api/wishlists/:wishlistId/shares` из контекста страницы: запрос несёт cookie
 // сессии и `Origin` приложения — без `Origin` L-12 отвечает `403` (FR-041). Страница открыта на
 // адресе приложения. Лимита частоты у L-12 нет (R-20); `profileIds` — 1…50 профилей семьи.
+// `options.profileId` — вишлист детского профиля актора (`X-Profile-Id`, F8).
 export async function shareWishlistViaApi(
   page: Page,
   wishlistId: string,
   profileIds: readonly string[],
+  options: ProfileScopeOptions = {},
 ) {
   const result = await page.evaluate(
-    async ({ id, ids }) => {
+    async ({ id, ids, scope }) => {
       const response = await fetch(`/api/wishlists/${encodeURIComponent(id)}/shares`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...scope },
         body: JSON.stringify({ profileIds: ids }),
       });
       // Тело отказа — конверт ошибки с кодами полей; данных сессии в нём нет.
       const body = response.status === 204 ? null : await response.text();
       return { status: response.status, body };
     },
-    { id: wishlistId, ids: [...profileIds] },
+    { id: wishlistId, ids: [...profileIds], scope: profileHeaders(options) },
   );
   expect(result, 'ответ L-12 `POST /api/wishlists/:wishlistId/shares`').toEqual({
     status: 204,
@@ -182,6 +184,15 @@ export async function revokeShareViaApi(page: Page, wishlistId: string, profileI
     `/api/wishlists/${encodeURIComponent(wishlistId)}/shares/${encodeURIComponent(profileId)}`,
   );
   expect(status, 'ответ L-13 `DELETE /api/wishlists/:wishlistId/shares/:profileId`').toBe(204);
+}
+
+// L-15: отзыв ссылки для гостей.
+export async function revokeShareLinkViaApi(page: Page, wishlistId: string) {
+  const status = await page.evaluate(
+    async (path) => (await fetch(path, { method: 'DELETE', credentials: 'include' })).status,
+    `/api/wishlists/${encodeURIComponent(wishlistId)}/link`,
+  );
+  expect(status, 'ответ L-15 `DELETE /api/wishlists/:wishlistId/link`').toBe(204);
 }
 
 export async function openWishlists(page: Page) {
