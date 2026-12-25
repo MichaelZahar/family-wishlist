@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Approved
+**Status**: Implemented
 
 **Input**: User description: "docs/briefs/F6-reservations.md"
 
