@@ -406,10 +406,10 @@ RK-5…RK-8, SC-009, QR-1. Порядок — по номерам; T103-7…T103
 
 ### Гейты и выпуск
 
-- [ ] T104 Выполнить `/verify-spec` по `specs/009-updates-feed/spec.md` (гейт 2): каждый FR и SC подтверждён тестом · оркестратор
+- [x] T104 Выполнить `/verify-spec` по `specs/009-updates-feed/spec.md` (гейт 2): каждый FR и SC подтверждён тестом · оркестратор
 - [ ] T105 Повторить C1 и C1a в корне репозитория после правок ревью, если код менялся после T099 и T100 · оркестратор
 - [x] T106 До выпуска получить от владельца по Railway (R-19, пункты 14 и 15): `SHOW track_activities` — `on`; размер тома PostgreSQL и занятое место — свободно больше 2,9 ГБ либо человек принял меньшее с наблюдением. `architect` записывает размер тома в `docs/adr.md`, ADR-002 (C22) · оркестратор
-- [ ] T107 Записать F14 в `docs/process-log.md`; Status `Implemented` в `specs/009-updates-feed/spec.md`; передать F6 проверку AC-11 и US2.13 с бронью; отдельными задачами вне F14 — общая проверка курсора (L-5) и обработчик `pool.on('error')` в `apps/api/src/db/client.ts` · `architect`
+- [x] T107 Записать F14 в `docs/process-log.md`; Status `Implemented` в `specs/009-updates-feed/spec.md`; передать F6 проверку AC-11 и US2.13 с бронью; отдельными задачами вне F14 — общая проверка курсора (L-5) и обработчик `pool.on('error')` в `apps/api/src/db/client.ts` · `architect`
 - [ ] T108 Подготовить PR по `.claude/skills/release/SKILL.md`: `git fetch origin main` непосредственно перед push (P-29); RK-5…RK-10 решены 2026-12-25; в описании — ADR-010, RK-1…RK-4, RK-8, RK-9 (L-4, L-14, L-15 вне очереди), RK-10 (W-4 задерживают E-12), остаток RK-6, остаток N-3 и том 500 МБ (P-5). Push и PR — только с согласия человека; merge — после зелёного CI · оркестратор
 
 ---

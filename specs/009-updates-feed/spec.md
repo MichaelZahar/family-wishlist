@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Approved
+**Status**: Implemented
 
 **Input**: User description: "docs/briefs/F14-updates-feed.md"
 

@@ -108,7 +108,7 @@
 | Тариф | Hobby, лимит расходов задан |
 
 - ⚠️ Настройки вне репозитория: при пересоздании сервиса их ДОЛЖНО восстановить по этой таблице и таблице переменных ниже. Изменение настройки в интерфейсе — в том же PR правка этого раздела.
-- CI: `pnpm audit --audit-level high` после установки (N-SEC-15); `docker build .` в том же job; `timeout-minutes: 20`.
+- CI: `pnpm audit --audit-level high` после установки (N-SEC-15); `docker build .` в том же job; `timeout-minutes: 30`.
 - Sentry (N-OBS-02): два проекта — API (`@sentry/node`) и web (`@sentry/react`). Без DSN выключен: локально, в тестах, в CI.
 
 | Sentry | API | Web |
