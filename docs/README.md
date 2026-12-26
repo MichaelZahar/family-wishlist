@@ -6,7 +6,8 @@
 | [domain-model.md](domain-model.md) | Сущности, связи, инварианты D-…, жизненный цикл | Готово |
 | [permissions.md](permissions.md) | Матрица прав по субъектам и действиям | Готово |
 | [nfr.md](nfr.md) | Безопасность, приватность, производительность, бэкапы, i18n | Готово |
-| [adr.md](adr.md) | ADR-001…012, 014, 015 | Приняты; ADR-013 — бэкапы, PR #30 |
+| [backups.md](backups.md) | Бэкапы продовой базы: настройка, восстановление, проверки | Код готов, сервис на проде не настроен |
+| [adr.md](adr.md) | ADR-001…015 | Приняты |
 | [plan.md](plan.md) | Фазы, development flow, роли агентов, порядок фич | Снимок 2026-12-25 |
 | [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 2.0.1 |
 | [briefs/F1-auth-family.md](briefs/F1-auth-family.md) | Brief F1: auth и семья, R-AUTH-…, AC-1…10 | Утверждён |
