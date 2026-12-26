@@ -83,6 +83,7 @@ import {
   updateWish,
 } from './test/feed-requests.js';
 import type { TestResponse } from './test/http.js';
+import { withQueries } from './test/owner-privacy.js';
 
 // T074. Источник: specs/001-auth-family/tasks.md T074; spec.md SC-010 — вход, регистрация
 // и принятие приглашения отвечают за ≤ 1 с для 95% попыток при 50 одновременных пользователях;
@@ -4868,6 +4869,600 @@ describe('F6 T090 время ответа броней SH-3, L-16, RS-1…RS-3, 
 
       await measure('G-3 бронь гостя', GUEST_WRITE_ROUNDS, reserveAsGuest, 204, WRITE_P95_LIMIT_MS);
       expect(await reservationCount()).toBe(before + GUEST_WRITE_ROUNDS * CONCURRENT);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// F9 T055, T056. Источник: specs/011-gift-history/tasks.md T055, T056; research.md R-3, R-17, S-5; spec.md
+// SC-010, FR-004; docs/nfr.md N-PERF-01, N-PERF-04; P-35, P-44, P-47. Только эта часть:
+// `RUN_PERF=1 pnpm vitest run --project api performance -t F9`.
+// Даты — прошлые относительно любого прогона, у «первого запроса после выпуска» событие ежегодное:
+// часы не подменяются. Профили — фабриками, прочее — пачками INSERT, затем `ANALYZE`. В выводе — load
+// average: на занятой машине числа недействительны (P-35).
+const ARCHIVE_COUNT_FROM = '2026-01-01';
+const ARCHIVE_EVENT_DATE = '2026-03-15';
+const ARCHIVE_OPENED_AT = new Date('2026-01-01T12:00:00.000Z');
+const ARCHIVE_PROFILES = 30;
+// Фиктивный пароль только для тестов (C14).
+const ARCHIVE_PASSWORD = 'perf-archive-password-0001';
+
+function reportArchive(title: string, value: object, loadBefore: number, note: string): void {
+  console.info(
+    `F9 ${title}: ${JSON.stringify(value)} мс (${note}); ` +
+      `load average ${loadBefore.toFixed(1)} → ${loadNow().toFixed(1)}`,
+  );
+}
+
+async function archiveUsers(ctx: TestApp): Promise<{ family: TestFamily; users: TestUser[] }> {
+  const { family, admin } = await createFamily(ctx, { admin: { password: ARCHIVE_PASSWORD } });
+  const users = [admin];
+  for (let seat = 1; seat < ARCHIVE_PROFILES; seat += 1) {
+    users.push(await addMember(ctx, family, { password: ARCHIVE_PASSWORD }));
+  }
+
+  return { family, users };
+}
+
+// Дата через `days` дней после `from`.
+function shiftDay(from: string, days: number): string {
+  return new Date(Date.parse(`${from}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+// 2 семьи × 30 взрослых. У каждого 500 желаний, 120 архивных вишлистов по 50 желаний, открытых
+// остальным 29, и 500 подаренных броней других участников: у читателя SH-4 — 3 480 вишлистов.
+const HISTORY_READ_FAMILIES = 2;
+const HISTORY_READ_LISTS = 120;
+const HISTORY_READ_ITEMS = 50;
+const HISTORY_READ_ROUNDS = 20;
+const HISTORY_CANCEL_ROUNDS = 20;
+
+describe('F9 T055 время ответа архива L-17, SH-4, «Подаренных» RS-4 и «Не подарил(а)» RS-3 (R-17, SC-010; N-PERF-01, N-PERF-04)', () => {
+  let ctx: TestApp;
+  const readers: { cookie: string; giftedIds: string[] }[] = [];
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.db);
+
+    const wishRows: (typeof wish.$inferInsert)[] = [];
+    const listRows: (typeof wishlist.$inferInsert)[] = [];
+    const itemRows: (typeof wishlistItem.$inferInsert)[] = [];
+    const shareRows: (typeof wishlistShare.$inferInsert)[] = [];
+    const reservationRows: (typeof reservation.$inferInsert)[] = [];
+    const gifted = new Map<string, string[]>();
+
+    for (let index = 0; index < HISTORY_READ_FAMILIES; index += 1) {
+      const { family, users } = await archiveUsers(ctx);
+      for (const [seat, owner] of users.entries()) {
+        const others = users.filter((user) => user !== owner);
+        const wishIds = Array.from({ length: WISHES_PER_PROFILE }, () => randomUUID());
+        wishIds.forEach((id, item) => {
+          const row = wishRow(family, owner.profileId, item);
+          const giver = others[(item + seat) % others.length]!.profileId;
+          const reservationId = randomUUID();
+          wishRows.push({ id, ...row });
+          reservationRows.push({
+            id: reservationId,
+            familyId: family.id,
+            wishId: id,
+            reserverProfileId: giver,
+            wishTitle: row.title,
+            wishFingerprint: wishFingerprint(row),
+            createdAt: new Date(ARCHIVE_OPENED_AT.getTime() + (item * 60 + seat) * 60_000),
+            status: 'gifted',
+          });
+          gifted.set(giver, [...(gifted.get(giver) ?? []), reservationId]);
+        });
+        for (let list = 0; list < HISTORY_READ_LISTS; list += 1) {
+          const id = randomUUID();
+          // По три вишлиста на день: страницы режет и равный день архива.
+          const eventDate = shiftDay(ARCHIVE_EVENT_DATE, -Math.floor(list / 3));
+          listRows.push({
+            id,
+            familyId: family.id,
+            ownerProfileId: owner.profileId,
+            title: `Perf archived wishlist ${list}`,
+            status: 'archived',
+            countFrom: shiftDay(eventDate, -30),
+            archiveOn: shiftDay(eventDate, 7),
+            archivedEventTitle: 'Perf event',
+            archivedEventDate: eventDate,
+          });
+          for (let item = 0; item < HISTORY_READ_ITEMS; item += 1) {
+            itemRows.push({
+              wishlistId: id,
+              wishId: wishIds[(list * HISTORY_READ_ITEMS + item) % WISHES_PER_PROFILE]!,
+              familyId: family.id,
+              position: item + 1,
+              addedOn: ARCHIVE_COUNT_FROM,
+            });
+          }
+          for (const { profileId } of others) {
+            shareRows.push({
+              wishlistId: id,
+              recipientProfileId: profileId,
+              familyId: family.id,
+              createdAt: ARCHIVE_OPENED_AT,
+            });
+          }
+        }
+      }
+      for (const user of users.slice(0, CONCURRENT / HISTORY_READ_FAMILIES)) {
+        readers.push({
+          cookie: await sessionCookie(ctx, user),
+          giftedIds: gifted.get(user.profileId) ?? [],
+        });
+      }
+    }
+
+    await insertInBatches(wishRows, (batch) => ctx.db.insert(wish).values(batch));
+    await insertInBatches(listRows, (batch) => ctx.db.insert(wishlist).values(batch));
+    await insertInBatches(itemRows, (batch) => ctx.db.insert(wishlistItem).values(batch));
+    await insertInBatches(shareRows, (batch) => ctx.db.insert(wishlistShare).values(batch));
+    await insertInBatches(reservationRows, (batch) => ctx.db.insert(reservation).values(batch));
+    await ctx.db.execute(
+      sql`ANALYZE profile, wish, wishlist, wishlist_item, wishlist_share, reservation`,
+    );
+    expect(readers).toHaveLength(CONCURRENT);
+    console.info(
+      `F9 T055 заполнение: ${wishRows.length} желаний, ${listRows.length} архивных вишлистов, ` +
+        `${itemRows.length} строк состава, ${shareRows.length} доступов, ${reservationRows.length} «подарено»`,
+    );
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  const get = (url: string, cookie: string) => send(ctx, 'GET', url, undefined, { cookie });
+
+  // Пачка 0 — прогрев вне замера.
+  async function measure(
+    title: string,
+    rounds: number,
+    request: (reader: number, round: number) => Promise<TestResponse>,
+    status: number,
+    limit: number,
+  ): Promise<TestResponse[]> {
+    const samples: Sample[] = [];
+    const responses: TestResponse[] = [];
+    const loadBefore = loadNow();
+    for (let round = 0; round <= rounds; round += 1) {
+      const results = await Promise.all(
+        readers.map((_, reader) =>
+          timed(async () => {
+            const response = await request(reader, round);
+            if (round > 0) responses.push(response);
+
+            return response;
+          }),
+        ),
+      );
+      if (round > 0) samples.push(...results);
+    }
+    const result = summary(samples);
+    reportArchive(`T055 ${title}`, result, loadBefore, `порог p95 ${limit}`);
+    expect(new Set(samples.map((sample) => sample.status))).toEqual(new Set([status]));
+    expect(result.p95).toBeLessThanOrEqual(limit);
+
+    return responses;
+  }
+
+  it.each([
+    ['L-17 GET /api/wishlists/archive', '/api/wishlists/archive', 'wishlists', 50, 20],
+    [
+      'SH-4 GET /api/shared-wishlists/archive',
+      '/api/shared-wishlists/archive',
+      'wishlists',
+      50,
+      50,
+    ],
+    ['RS-4 GET /api/reservations/gifted', '/api/reservations/gifted', 'reservations', 50, 50],
+  ] as const)(
+    'F9 T055 SC-010, N-PERF-01, N-PERF-04: %s, первая и третья страницы, по 20 пачек из 50 одновременных запросов 50 пользователей — все 200, p95 ≤ 300 мс',
+    async (title, url, key, firstSize, thirdSize) => {
+      type Page = Record<typeof key, { id: string }[]> & { nextCursor: string | null };
+      const page = (response: TestResponse) => response.json<Page>();
+
+      const first = await measure(
+        `${title}, первая страница`,
+        HISTORY_READ_ROUNDS,
+        (reader) => get(url, readers[reader]!.cookie),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+      for (const response of first) expect(page(response)[key]).toHaveLength(firstSize);
+
+      const cursors = await Promise.all(
+        readers.map(async ({ cookie }) => {
+          let next = url as string;
+          for (let skipped = 0; skipped < 2; skipped += 1) {
+            const { nextCursor } = page(await get(next, cookie));
+            expect(nextCursor).not.toBeNull();
+            next = `${url}?cursor=${encodeURIComponent(nextCursor ?? '')}`;
+          }
+
+          return next;
+        }),
+      );
+      const third = await measure(
+        `${title}, третья страница`,
+        HISTORY_READ_ROUNDS,
+        (reader) => get(cursors[reader]!, readers[reader]!.cookie),
+        200,
+        READ_P95_LIMIT_MS,
+      );
+      for (const response of third) expect(page(response)[key]).toHaveLength(thirdSize);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F9 T055 SC-010, N-PERF-01: RS-3 DELETE /api/reservations/:reservationId подаренной брони, 20 пачек по 50 одновременных запросов 50 пользователей — все 204, брони удалены, p95 ≤ 500 мс',
+    async () => {
+      const left = async () =>
+        (await ctx.db.select({ value: count() }).from(reservation))[0]?.value ?? 0;
+      const before = await left();
+
+      await measure(
+        'RS-3 «Не подарил(а)»',
+        HISTORY_CANCEL_ROUNDS,
+        (reader, round) => {
+          const { cookie, giftedIds } = readers[reader]!;
+
+          return send(ctx, 'DELETE', `/api/reservations/${giftedIds[round]}`, undefined, {
+            cookie,
+          });
+        },
+        204,
+        WRITE_P95_LIMIT_MS,
+      );
+      expect(await left()).toBe(before - CONCURRENT * (1 + HISTORY_CANCEL_ROUNDS));
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// Переход R-17: у владельца 50 вишлистов, в каждом все 500 его желаний, 500 активных броней (каждая
+// пятая — гостевая), каждый вишлист открыт 29 участникам и по ссылке. Замер — первый запрос семьи,
+// EV-1; переход бывает один раз, поэтому у каждого замера своя семья.
+const TRANSITION_LISTS = WISHLIST_LIMIT;
+const TRANSITION_WARM_UP = 1;
+const TRANSITION_FAMILIES = 10;
+const TRANSITION_DAYS_FAMILIES = 5;
+const TRANSITION_LIMIT_MS = 500;
+// T056: 30 запросов семьи в момент перехода и 30 другой семьи, пять пачек.
+const ARRIVAL_ROUNDS = 5;
+// Первый запрос после выпуска: 30 профилей × 50 вишлистов, `archive_on` не рассчитан (R-2).
+const RELEASE_FAMILIES = 5;
+// То, что приложение запрашивает при открытии: читают вишлисты, доступы, брони и ленту.
+const ARRIVAL_ROUTES = [
+  '/api/wishlists',
+  '/api/shared-wishlists',
+  '/api/wishlists/archive',
+  '/api/reservations',
+  '/api/feed/count',
+];
+
+describe('F9 T055, T056 переход в архив: время первого запроса и пачка запросов семьи (R-3, R-17, S-5; FR-004)', () => {
+  type ArchiveFamily = { family: TestFamily; users: TestUser[]; cookies: string[] };
+  let ctx: TestApp;
+  const sameDay: ArchiveFamily[] = [];
+  const manyDays: ArchiveFamily[] = [];
+  const arrivals: ArchiveFamily[] = [];
+  const released: ArchiveFamily[] = [];
+  let settled: ArchiveFamily;
+
+  // `eventDates` — разовые события владельца по кругу его вишлистов.
+  async function dueFamily(eventDates: readonly string[]): Promise<ArchiveFamily> {
+    const { family, users } = await archiveUsers(ctx);
+    const [owner, ...recipients] = users as [TestUser, ...TestUser[]];
+    const by = { familyId: family.id, ownerProfileId: owner.profileId };
+    const events = eventDates.map((date, index) => ({
+      id: randomUUID(),
+      familyId: family.id,
+      profileId: owner.profileId,
+      type: 'custom',
+      title: `Perf event ${index}`,
+      date,
+      yearly: false,
+    }));
+    const wishes = Array.from({ length: WISHES_PER_PROFILE }, (_, index) => ({
+      id: randomUUID(),
+      ...wishRow(family, owner.profileId, index),
+    }));
+    const lists = Array.from({ length: TRANSITION_LISTS }, (_, index) => {
+      const { id: eventId, date } = events[index % events.length]!;
+
+      return {
+        id: randomUUID(),
+        ...by,
+        title: `Perf wishlist ${index}`,
+        eventId,
+        countFrom: ARCHIVE_COUNT_FROM,
+        archiveOn: shiftDay(date, 7),
+      };
+    });
+    const links = lists.map(({ id }) => ({
+      id: randomUUID(),
+      familyId: family.id,
+      wishlistId: id,
+      tokenHash: hashToken(generateToken()),
+      createdAt: ARCHIVE_OPENED_AT,
+    }));
+
+    await ctx.db.insert(event).values(events);
+    await ctx.db.insert(wish).values(wishes);
+    await ctx.db.insert(wishlist).values(lists);
+    await insertInBatches(
+      lists.flatMap((list) =>
+        wishes.map(({ id }, index) => ({
+          wishlistId: list.id,
+          wishId: id,
+          familyId: family.id,
+          position: index + 1,
+          addedOn: ARCHIVE_COUNT_FROM,
+        })),
+      ),
+      (batch) => ctx.db.insert(wishlistItem).values(batch),
+    );
+    await ctx.db.insert(wishlistShare).values(
+      lists.flatMap((list) =>
+        recipients.map(({ profileId }) => ({
+          wishlistId: list.id,
+          recipientProfileId: profileId,
+          familyId: family.id,
+          createdAt: ARCHIVE_OPENED_AT,
+        })),
+      ),
+    );
+    await ctx.db.insert(shareLink).values(links);
+    await ctx.db.insert(reservation).values(
+      wishes.map((row, index) => ({
+        familyId: family.id,
+        wishId: row.id,
+        ...(index % 5 === 0
+          ? {
+              guestName: `Perf guest ${index}`,
+              guestTokenHash: hashToken(generateToken()),
+              shareLinkId: links[index % links.length]!.id,
+            }
+          : { reserverProfileId: recipients[index % recipients.length]!.profileId }),
+        wishTitle: row.title,
+        wishFingerprint: wishFingerprint(row),
+        createdAt: ARCHIVE_OPENED_AT,
+      })),
+    );
+
+    return withCookies(family, users);
+  }
+
+  // 30 профилей × 50 вишлистов с 50 ежегодными событиями в разные дни: в семье до 365 разных дней архива.
+  async function releasedFamily(): Promise<ArchiveFamily> {
+    const { family, users } = await archiveUsers(ctx);
+    const events = users.flatMap(({ profileId }, seat) =>
+      Array.from({ length: EVENT_LIMIT }, (_, index) => ({
+        id: randomUUID(),
+        familyId: family.id,
+        profileId,
+        type: 'birthday',
+        title: `Perf event ${index}`,
+        date: shiftDay('1990-01-01', (seat * EVENT_LIMIT + index * 7) % 365),
+        yearly: true,
+      })),
+    );
+    await insertInBatches(events, (batch) => ctx.db.insert(event).values(batch));
+    await insertInBatches(
+      events.map(({ id, profileId }, index) => ({
+        familyId: family.id,
+        ownerProfileId: profileId,
+        title: `Perf wishlist ${index}`,
+        eventId: id,
+        archiveOn: null,
+      })),
+      (batch) => ctx.db.insert(wishlist).values(batch),
+    );
+
+    return withCookies(family, users);
+  }
+
+  async function withCookies(family: TestFamily, users: TestUser[]): Promise<ArchiveFamily> {
+    const cookies: string[] = [];
+    for (const user of users) cookies.push(await sessionCookie(ctx, user));
+
+    return { family, users, cookies };
+  }
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.db);
+
+    const oneDay = [ARCHIVE_EVENT_DATE];
+    const days = Array.from({ length: EVENT_LIMIT }, (_, index) =>
+      shiftDay(ARCHIVE_EVENT_DATE, index),
+    );
+    for (let index = 0; index < TRANSITION_WARM_UP + TRANSITION_FAMILIES; index += 1) {
+      sameDay.push(await dueFamily(oneDay));
+    }
+    for (let index = 0; index < TRANSITION_DAYS_FAMILIES; index += 1) {
+      manyDays.push(await dueFamily(days));
+    }
+    for (let index = 0; index < ARRIVAL_ROUNDS; index += 1) arrivals.push(await dueFamily(oneDay));
+    for (let index = 0; index < RELEASE_FAMILIES; index += 1) released.push(await releasedFamily());
+    await ctx.db.execute(
+      sql`ANALYZE profile, event, wish, wishlist, wishlist_item, wishlist_share, share_link, reservation`,
+    );
+
+    // Прогрев вне замера: переход одной семьи и роуты пачки; она же — «другая семья» T056.
+    settled = sameDay.shift()!;
+    expect((await visit(settled)).status).toBe(200);
+    for (const samples of await Promise.all([arrive(settled), arrive(settled)])) {
+      expect(samples.every(({ status }) => status === 200)).toBe(true);
+    }
+  }, SEED_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await resetDb(ctx.db);
+    await ctx.close();
+  });
+
+  const get = (cookie: string, url: string) =>
+    timed(() => send(ctx, 'GET', url, undefined, { cookie }));
+  const visit = ({ cookies }: ArchiveFamily) => get(cookies[1]!, '/api/events');
+  // По одному запросу от каждого из 30 участников.
+  const arrive = ({ cookies }: ArchiveFamily) =>
+    Promise.all(
+      cookies.map((cookie, index) => get(cookie, ARRIVAL_ROUTES[index % ARRIVAL_ROUTES.length]!)),
+    );
+
+  async function stateOf({ family }: ArchiveFamily) {
+    const lists = await ctx.db
+      .select({ status: wishlist.status, archiveOn: wishlist.archiveOn })
+      .from(wishlist)
+      .where(eq(wishlist.familyId, family.id));
+    const gifts = await ctx.db
+      .select({ status: reservation.status })
+      .from(reservation)
+      .where(eq(reservation.familyId, family.id));
+
+    return {
+      archived: lists.filter(({ status }) => status === 'archived').length,
+      undated: lists.filter(({ archiveOn }) => archiveOn === null).length,
+      gifted: gifts.filter(({ status }) => status === 'gifted').length,
+    };
+  }
+
+  const ARCHIVED = { archived: TRANSITION_LISTS, undated: 0, gifted: WISHES_PER_PROFILE };
+
+  // Первый запрос каждой семьи и следующий за ним.
+  async function firstVisits(families: ArchiveFamily[], title: string, note: string) {
+    const loadBefore = loadNow();
+    const first: Sample[] = [];
+    const next: Sample[] = [];
+    for (const family of families) {
+      first.push(await visit(family));
+      next.push(await visit(family));
+    }
+    reportArchive(`T055 ${title}`, summary(first), loadBefore, note);
+    reportArchive(`T055 ${title}, следующий запрос`, summary(next), loadBefore, 'без порога');
+    expect([...first, ...next].every(({ status }) => status === 200)).toBe(true);
+
+    return summary(first);
+  }
+
+  it(
+    'F9 T055 SC-010, R-17: первый запрос семьи в день архива — 50 вишлистов по 500 желаний, 500 броней — 200, всё в архиве и подарено, ≤ 500 мс',
+    async () => {
+      const result = await firstVisits(
+        sameDay,
+        'переход 50 вишлистов × 500 желаний, 500 броней, один день',
+        `порог ${TRANSITION_LIMIT_MS}`,
+      );
+
+      for (const family of sameDay) expect(await stateOf(family)).toEqual(ARCHIVED);
+      expect(result.p95).toBeLessThanOrEqual(TRANSITION_LIMIT_MS);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F9 T055 R-4, R-17: то же, но у вишлистов 50 разных дней архива: семья долго не заходила — всё в архиве и подарено; время — в вывод, без порога',
+    async () => {
+      await firstVisits(
+        manyDays,
+        'переход 50 вишлистов × 500 желаний, 500 броней, 50 дней',
+        'без порога',
+      );
+
+      for (const family of manyDays) expect(await stateOf(family)).toEqual(ARCHIVED);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F9 T055 R-2, R-17: первый запрос семьи после выпуска — 30 профилей × 50 вишлистов, дни архива не рассчитаны — 200, дни рассчитаны, в архиве ничего; ≤ 500 мс',
+    async () => {
+      const result = await firstVisits(
+        released,
+        'первый запрос после выпуска, 1 500 вишлистов',
+        `порог ${TRANSITION_LIMIT_MS}`,
+      );
+
+      for (const family of released) {
+        expect(await stateOf(family)).toEqual({ archived: 0, undated: 0, gifted: 0 });
+      }
+      expect(result.p95).toBeLessThanOrEqual(TRANSITION_LIMIT_MS);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'F9 T056 S-5, FR-004, P-44: 30 одновременных запросов семьи в момент перехода и сразу за ними 30 другой семьи, 5 пачек — все 200, переход один, после пачки пул свободен, p95 другой семьи ≤ 300 мс; занятые соединения во время перехода — в вывод',
+    async () => {
+      const pool = ctx.db.$client;
+      const loadBefore = loadNow();
+      const own: Sample[] = [];
+      const others: Sample[] = [];
+      const baseline: Sample[] = [];
+      const pools: object[] = [];
+
+      for (const family of arrivals) {
+        // Та же нагрузка без перехода: обе «семьи» — уже перешедшая.
+        baseline.push(...(await Promise.all([arrive(settled), arrive(settled)])).flat());
+
+        let maxWaiting = 0;
+        const watch = setInterval(() => {
+          maxWaiting = Math.max(maxWaiting, pool.waitingCount);
+        }, 1);
+        const running = { own: true };
+        const { result, queries } = await withQueries(async () => {
+          const first = arrive(family).finally(() => {
+            running.own = false;
+          });
+          const second = arrive(settled).then((samples) => {
+            // Другая семья ответила: сколько соединений держит семья с переходом.
+            pools.push({
+              'переход идёт': running.own,
+              занято: pool.totalCount - pool.idleCount,
+              'в очереди': pool.waitingCount,
+            });
+
+            return samples;
+          });
+
+          return Promise.all([first, second]);
+        });
+        clearInterval(watch);
+        own.push(...result[0]);
+        others.push(...result[1]);
+        pools.push({ 'очередь, максимум': maxWaiting });
+
+        expect(queries.filter((text) => /\bpg_advisory_xact_lock\(/.test(text))).toHaveLength(1);
+        expect(await stateOf(family)).toEqual(ARCHIVED);
+        expect({ waiting: pool.waitingCount, busy: pool.totalCount - pool.idleCount }).toEqual({
+          waiting: 0,
+          busy: 0,
+        });
+      }
+
+      reportArchive(
+        'T056 30 + 30 запросов без перехода',
+        summary(baseline),
+        loadBefore,
+        'сравнение',
+      );
+      reportArchive('T056 30 запросов семьи с переходом', summary(own), loadBefore, 'без порога');
+      reportArchive(
+        'T056 30 запросов другой семьи',
+        summary(others),
+        loadBefore,
+        `порог p95 ${READ_P95_LIMIT_MS}`,
+      );
+      console.info(`F9 T056 пул: ${JSON.stringify(pools)}`);
+      expect([...own, ...others].every(({ status }) => status === 200)).toBe(true);
+      expect(summary(others).p95).toBeLessThanOrEqual(READ_P95_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );

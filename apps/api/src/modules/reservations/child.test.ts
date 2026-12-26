@@ -565,7 +565,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
   // F9 T039. Источник: specs/011-gift-history/tasks.md T039; spec.md US4.5, FR-017, FR-031, FR-041,
   // SC-005; contracts/api.md L-16, «Типы»; AC-8, R-RES-09.
   describe('F9 T039: архивный вишлист ребёнка (US4.5, FR-017)', () => {
-    it('F9 T039 US4.5, AC-8, FR-017, FR-031, FR-041, SC-005: управляющий с профилем ребёнка — «подарено» с именами участника и гостя, обезличенная taken без id, своя mine, активная с gifted: false; без профиля и admin → 404', async () => {
+    it('F9 T039 US4.5, AC-8, FR-017, FR-031, FR-041, SC-005: управляющий с профилем ребёнка — «подарено» с именами участника и гостя, обезличенная taken без id, своя mine — подаренная и активная с gifted: false, активная участника с gifted: false; без профиля и admin → 404', async () => {
       const s = await setup();
       const by = { family: s.family, profileId: s.child.profileId };
       const wish = () => createWish(ctx, by);
@@ -575,8 +575,9 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
         await wish(),
         await wish(),
         await wish(),
+        await wish(),
       ] as const;
-      const [member, guests, nameless, own, active] = wishes;
+      const [member, guests, nameless, own, active, ownActive] = wishes;
       const { list, link } = await createArchivedList(ctx, {
         ...by,
         wishes,
@@ -593,6 +594,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
       const anonymous = await createReservation(ctx, { wish: nameless, reserver: null, status });
       const row = await createReservation(ctx, { wish: own, reserver: s.manager, status });
       await createReservation(ctx, { wish: active, reserver: s.recipient });
+      const activeRow = await createReservation(ctx, { wish: ownActive, reserver: s.manager });
 
       const response = await readChild(s, list.id);
 
@@ -609,6 +611,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
           { wishId: nameless.id, state: 'taken', gifted: true },
           { ...mine(own, row), gifted: true },
           byMember(active, s.recipient),
+          mine(ownActive, activeRow),
         ]),
       );
       expect(response.body).not.toContain(anonymous.id);
