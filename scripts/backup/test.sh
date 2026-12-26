@@ -60,7 +60,7 @@ docker network create "$RUN" >/dev/null
 docker volume create "$RUN-repo" >/dev/null
 docker run --rm --user root --volume "$RUN-repo:/repo" "$IMAGE" chown postgres /repo
 docker run --detach --name "$RUN-pg" --network "$RUN" --publish 127.0.0.1::5432 \
-  --env POSTGRES_PASSWORD=postgres postgres:17 >/dev/null
+  --env POSTGRES_PASSWORD=postgres postgres:18 >/dev/null
 # Заглушка Sentry: печатает статус каждого сигнала, адрес и тело сверяет.
 docker run --detach --name "$RUN-sentry" --network "$RUN" node:26-slim node -e "
   require('node:http').createServer((req, res) => {
