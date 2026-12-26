@@ -286,7 +286,11 @@ test.describe('US1: открыть вишлист участнику семьи'
             rows.nth(index).getByRole('button', { name: reserveName, exact: true }),
           ).toHaveCount(1);
         }
-        const links = main.getByRole('link');
+        // F11 (R-PWA-08): кроме ссылок желаний — одна, на «Открытые мне».
+        await expect(
+          main.getByRole('link', { name: t('shared.view.backToList'), exact: true }),
+        ).toHaveAttribute('href', '/shared');
+        const links = main.getByRole('link').and(recipientPage.locator(':not([href="/shared"])'));
         await expect(links).toHaveCount(wishInputs.length);
         for (const [index, input] of wishlistOrder.entries()) {
           await expect(links.nth(index)).toHaveAttribute('href', input.url ?? '');

@@ -1,7 +1,8 @@
 import { APP_INFO, type Me, type Member } from '@family-wishlist/shared';
 import { focusManager, onlineManager, type QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { Route, Routes } from 'react-router';
+import type { ReactNode } from 'react';
+import { Route, Routes, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppRoutes } from '../App';
@@ -901,7 +902,7 @@ describe('F15 T018 Layout: счётчик напоминаний', () => {
   async function expectCounter(name: string, count: number) {
     const link = await screen.findByRole('link', { name });
     expect(link.getAttribute('href')).toBe('/shared');
-    const hidden = [...link.querySelectorAll('[aria-hidden="true"]')];
+    const hidden = [...link.querySelectorAll('span[aria-hidden="true"]')];
     expect(hidden.map((element) => element.textContent.trim())).toEqual([String(count)]);
   }
 
@@ -1161,7 +1162,7 @@ describe('F14 T061 Layout: счётчик новых записей', () => {
   async function expectCounter(name: string, visible: string) {
     const link = await screen.findByRole('link', { name });
     expect(link.getAttribute('href')).toBe('/feed');
-    const hidden = [...link.querySelectorAll('[aria-hidden="true"]')];
+    const hidden = [...link.querySelectorAll('span[aria-hidden="true"]')];
     expect(hidden.map((element) => element.textContent.trim())).toEqual([visible]);
   }
 
@@ -1437,5 +1438,128 @@ describe('F6 T016 Layout: сигнал смены сессии', () => {
     fireEvent.click(button);
     expect(await screen.findByText(LOGIN)).toBeDefined();
     await expectOneSignal(tab);
+  });
+});
+
+// F11 T005 (specs/013-pwa/spec.md, US3). Что видно при какой ширине, решает CSS: `e2e/pwa.spec.ts`.
+describe('F11 T005 Layout: меню и текущий раздел', () => {
+  const menuButton = () => screen.getByRole('button', { name: text('ru', 'nav.menu') });
+
+  async function renderApp(route: string, extra?: ReactNode) {
+    const app = (
+      <>
+        <AppRoutes />
+        {extra}
+      </>
+    );
+    renderWithProviders(app, {
+      route,
+      me: ME,
+      handlers: {
+        [REMINDERS_ROUTE]: remindersHandler(),
+        [FEED_COUNT_ROUTE]: feedCountHandler(),
+        [CHILDREN_ROUTE]: childrenHandler(),
+      },
+    });
+    return screen.findByRole('navigation', { name: text('ru', 'nav.label') });
+  }
+
+  function expectMenu(open: boolean) {
+    const button = menuButton();
+    const menu = document.getElementById(button.getAttribute('aria-controls') ?? '');
+    expect(button.getAttribute('aria-expanded')).toBe(String(open));
+    expect(menu?.classList.contains('nav-menu-open')).toBe(open);
+    return menu as HTMLElement;
+  }
+
+  it('US3.2: «Меню» открывает и закрывает События, Приглашения, Настройки, Выйти', async () => {
+    await renderApp('/wishes');
+    const menu = expectMenu(false);
+    fireEvent.click(menuButton());
+    expectMenu(true);
+    expect(
+      within(menu)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['/events', '/invitations', '/settings']);
+    expect(within(menu).getByRole('button', { name: text('ru', 'nav.signOut') })).toBeDefined();
+    fireEvent.click(menuButton());
+    expectMenu(false);
+  });
+
+  it('US3.2: переход из меню закрывает его, фокус — на «Меню»', async () => {
+    await renderApp('/wishes');
+    fireEvent.click(menuButton());
+    const link = screen.getByRole('link', { name: text('ru', 'nav.events') });
+    link.focus();
+    fireEvent.click(link);
+    await waitFor(() => {
+      expectMenu(false);
+    });
+    expect(document.activeElement).toBe(menuButton());
+  });
+
+  it('US3.2: переход на вкладку внизу тоже закрывает меню', async () => {
+    await renderApp('/wishes');
+    fireEvent.click(menuButton());
+    fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.feed') }));
+    await waitFor(() => {
+      expectMenu(false);
+    });
+  });
+
+  it('US3.2: возврат по истории меню не открывает', async () => {
+    function Back() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => void navigate(-1)}>
+          назад
+        </button>
+      );
+    }
+    await renderApp('/wishes', <Back />);
+    fireEvent.click(menuButton());
+    fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.events') }));
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'events.list.title') });
+    fireEvent.click(screen.getByRole('button', { name: 'назад' }));
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.pool.title') });
+    expectMenu(false);
+  });
+
+  it('US3.1: переход открывает страницу с начала, а не с прежней прокрутки', async () => {
+    await renderApp('/wishes');
+    document.documentElement.scrollTop = 500;
+    fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.wishlists') }));
+    await waitFor(() => {
+      expect(document.documentElement.scrollTop).toBe(0);
+    });
+  });
+
+  it('US3.2: Esc закрывает меню, фокус — на «Меню»', async () => {
+    await renderApp('/wishes');
+    fireEvent.click(menuButton());
+    const link = screen.getByRole('link', { name: text('ru', 'nav.settings') });
+    link.focus();
+    fireEvent.keyDown(link, { key: 'Escape' });
+    expectMenu(false);
+    expect(document.activeElement).toBe(menuButton());
+  });
+
+  it.each([
+    ['/', '/'],
+    ['/wishes/new', '/wishes'],
+    ['/wishlists/archive', '/wishlists'],
+    ['/shared/archive', '/shared'],
+    ['/feed', '/feed'],
+    ['/events/new', '/events'],
+    [`/profiles/${CHILD.id}/wishlists`, `/profiles/${CHILD.id}/wishlists`],
+  ])('US3.4, R-PWA-07: %s — текущий раздел %s, один', async (route, href) => {
+    const nav = await renderApp(route);
+    await waitFor(() => {
+      const current = within(nav)
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('aria-current') === 'page');
+      expect(current.map((link) => link.getAttribute('href'))).toEqual([href]);
+    });
   });
 });
