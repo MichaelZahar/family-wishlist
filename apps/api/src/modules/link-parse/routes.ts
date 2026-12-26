@@ -3,8 +3,10 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 
 import { requireActor } from '../../auth/session.js';
 import { assertCan } from '../../authz/policy.js';
+import type { PageReader } from '../../outbound/page-reader.js';
 import type { ResolveHost } from '../../outbound/safe-fetch.js';
 import { limitByUser } from '../../plugins/rate-limit.js';
+import { createLinkAssist } from './assist.js';
 import { parseLink } from './parse.js';
 
 // W-6 · POST /api/wishes/parse (specs/004-link-parsing/contracts/api.md; research.md R-1…R-3).
@@ -21,13 +23,17 @@ const PARSE_WINDOW = '1 minute';
 export interface LinkParseRoutesOptions {
   allowLoopback: boolean;
   resolveHost: ResolveHost;
+  /** Чтение страницы через Claude (ADR-020); не задано — только обычный разбор. */
+  pageReader?: PageReader | undefined;
 }
 
 export const linkParseRoutes: FastifyPluginCallbackZod<LinkParseRoutesOptions> = (
   app,
-  { allowLoopback, resolveHost },
+  { allowLoopback, resolveHost, pageReader },
   done,
 ) => {
+  const service = pageReader && createLinkAssist(pageReader);
+
   app.post(
     '/api/wishes/parse',
     {
@@ -46,6 +52,7 @@ export const linkParseRoutes: FastifyPluginCallbackZod<LinkParseRoutesOptions> =
         acceptLanguage: request.headers['accept-language'],
         // R-20: запись `link_parse` с `reqId` запроса.
         log: request.log,
+        assist: service && { service, userId: actor.userId },
       });
 
       return result;

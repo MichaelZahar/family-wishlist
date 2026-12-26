@@ -9,6 +9,7 @@ import { createDb } from './db/client.js';
 import { createDigest, DIGEST_INTERVAL_MS } from './modules/emails/digest.js';
 import { createFeedMaintenance } from './modules/feed/maintenance.js';
 import { createMailer } from './outbound/mailer.js';
+import { createPageReader } from './outbound/page-reader.js';
 import { buildLoggerOptions, describeForLog } from './plugins/errors.js';
 import { registerShutdown } from './shutdown.js';
 
@@ -35,8 +36,12 @@ const feedMaintenance = createFeedMaintenance({
   },
 });
 const mailer = config.mail && createMailer(config.mail);
+const pageReader =
+  config.anthropicApiKey === undefined
+    ? undefined
+    : createPageReader({ apiKey: config.anthropicApiKey });
 const app = await buildApp(
-  { db, auth, config, reportError, feedMaintenance, mailer },
+  { db, auth, config, reportError, feedMaintenance, mailer, pageReader },
   { logger: buildLoggerOptions() },
 );
 authLogger.bind(app.log);

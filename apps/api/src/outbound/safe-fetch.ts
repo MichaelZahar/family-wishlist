@@ -47,6 +47,8 @@ export interface SafeFetchOptions {
    * `modules/link-parse/parse.ts`).
    */
   onTarget?: (url: URL) => void;
+  /** Имя перехода разрешено, все его адреса внешние (FR-051): вызов до соединения. */
+  onVerified?: () => void;
 }
 
 export type SafeFetchResult =
@@ -474,6 +476,7 @@ async function run(
 
     const verified = checkAddresses(current, addresses, policy);
     if (!verified.ok) return fail(verified.reason);
+    options.onVerified?.();
 
     const hop = await requestHop(current, addresses, options, signal);
     if (hop.kind === 'fail') return fail(hop.reason);

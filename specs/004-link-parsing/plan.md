@@ -31,7 +31,7 @@
 
 **Language/Version**: TypeScript 6.0 (ESM), Node.js 26
 
-**Primary Dependencies**: Fastify 5 + `fastify-type-provider-zod` 7, zod 4.6, `@fastify/rate-limit` 11, Drizzle ORM; React 19, TanStack Query 5, i18next. Новые: `htmlparser2` 12 (API подтверждено через Context7), `html-encoding-sniffer` 7 (сверен по npm и README) — `apps/api` (`research.md`, «Новые зависимости»). HTTP-клиент, DNS, диапазоны адресов, распаковка, кодировки — встроенные модули Node
+**Primary Dependencies**: Fastify 5 + `fastify-type-provider-zod` 7, zod 4.6, `@fastify/rate-limit` 11, Drizzle ORM; React 19, TanStack Query 5, i18next. Новые: `htmlparser2` 12 (API подтверждено через Context7), `html-encoding-sniffer` 7 (сверен по npm и README) — `apps/api` (`research.md`, «Новые зависимости»). Для US6 — `@anthropic-ai/sdk` 1.25 (ADR-020). HTTP-клиент, DNS, диапазоны адресов, распаковка, кодировки — встроенные модули Node
 
 **Storage**: PostgreSQL 17; таблица `wish` — три новых столбца, миграция `apps/api/drizzle/0004_mushy_havok.sql` (`data-model.md`)
 
@@ -41,7 +41,7 @@
 
 **Project Type**: web-application — монорепо `apps/api`, `apps/web`, `packages/shared`
 
-**Performance Goals**: W-6 ≤ 6 с, включая сбой (FR-037, SC-002); W-1, W-3 с новыми полями p95 ≤ 300 мс на 150 000 желаний (SC-010); LCP пула из 50 желаний с картинками ≤ 2,5 с на 4G (SC-009)
+**Performance Goals**: W-6 ≤ 6 с, включая сбой, с запасным разбором — ≤ 26 с (FR-037, SC-002); W-1, W-3 с новыми полями p95 ≤ 300 мс на 150 000 желаний (SC-010); LCP пула из 50 желаний с картинками ≤ 2,5 с на 4G (SC-009)
 
 **Constraints**: SSRF N-SEC-08…11 (FR-028…FR-036); права только в `authz` до любого исходящего запроса (C12, C19); полей брони нет (C13); полного адреса ссылки нет в журнале и Sentry (FR-044, C14); тесты без интернета; `Origin` на W-6 (N-SEC-13); от 360 px (N-UX-01); `ru` и `en` (C15); expand-миграция (N-BAK-03)
 

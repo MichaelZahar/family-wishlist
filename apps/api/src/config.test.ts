@@ -618,3 +618,12 @@ describe('F10 FR-013: отправка писем', () => {
     expect(errorMessage({ ...validEnv, RESEND_API_KEY, EMAIL_FROM: from })).toContain('EMAIL_FROM');
   });
 });
+
+describe('F3 T110 loadConfig: ключ Claude (FR-050)', () => {
+  it('задан — в конфигурации; пустой или не задан — выключен', () => {
+    const ANTHROPIC_API_KEY = 'sk-ant-fake';
+    expect(loadConfig({ ...validEnv, ANTHROPIC_API_KEY }).anthropicApiKey).toBe(ANTHROPIC_API_KEY);
+    expect(loadConfig({ ...validEnv, ANTHROPIC_API_KEY: '' }).anthropicApiKey).toBeUndefined();
+    expect(loadConfig(validEnv).anthropicApiKey).toBeUndefined();
+  });
+});
