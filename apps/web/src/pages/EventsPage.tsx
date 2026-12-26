@@ -51,7 +51,9 @@ export function EventsPage() {
       </h1>
       <ProfileLabel />
       <p className="form-footer">
-        <Link to={profilePath('/events/new')}>{t('events.list.create')}</Link>
+        <Link to={profilePath('/events/new')} className="button-primary">
+          {t('events.list.create')}
+        </Link>
       </p>
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {query.status === 'error' && (

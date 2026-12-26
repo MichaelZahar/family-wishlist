@@ -25,7 +25,9 @@ export function PoolPage() {
       <h1>{t('wishes.pool.title')}</h1>
       <ProfileLabel />
       <p className="form-footer">
-        <Link to={profilePath('/wishes/new')}>{t('wishes.pool.create')}</Link>
+        <Link to={profilePath('/wishes/new')} className="button-primary">
+          {t('wishes.pool.create')}
+        </Link>
       </p>
       {pool.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {pool.status === 'error' && (
