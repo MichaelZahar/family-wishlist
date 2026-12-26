@@ -1,6 +1,6 @@
 # Бэкапы продовой базы
 
-Статус: код готов, сервис на проде не настроен · 2026-12-26. Требования — N-BAK-01, N-BAK-02. Почему так — ADR-013. Код — `scripts/backup`.
+Статус: работает на проде · 2026-12-26. Требования — N-BAK-01, N-BAK-02. Почему так — ADR-013. Код — `scripts/backup`.
 
 ## 1. Устройство
 
@@ -38,7 +38,7 @@
 | Настройка | Значение |
 | --- | --- |
 | Cron Schedule | `30 1 * * *`; то же значение — `SCHEDULE` в `scripts/backup/backup.sh` |
-| Restart Policy | Never: повтор после сбоя — вручную, после разбора причины |
+| Restart Policy | Never; у сервиса с Cron Schedule Railway ставит сам. Повтор после сбоя — вручную, после разбора причины |
 | Wait for CI | Включён |
 | Watch Paths | `/scripts/backup/**` |
 | Custom Start Command, pre-deploy step, Healthcheck Path, домен | Пусто |
@@ -48,7 +48,7 @@
 Копия восстанавливается только в новую пустую базу: `restore.sh` отказывает, если в целевой базе есть таблицы. Прежняя база остаётся до проверки новой.
 
 1. Railway: остановить сервис приложения; у сервиса `backup` сразу очистить Cron Schedule.
-2. Новый PostgreSQL в том же проекте, версия 17, имя `Postgres-restore`.
+2. Новый PostgreSQL в том же проекте, версия 18, имя `Postgres-restore`.
 3. Выбрать копию. База потеряна — последняя проверенная, `SNAPSHOT` не нужен. Данные испорчены — копия до момента порчи: список выводит `restic snapshots` в Custom Start Command сервиса `backup`, номер — в `SNAPSHOT`.
 4. Сервис `backup`: `TARGET_DATABASE_URL` = `${{Postgres-restore.DATABASE_URL}}`, Custom Start Command — `/backup/restore.sh`, задеплоить.
 5. Последняя строка журнала — `backup — база восстановлена, таблиц: N`. Другой конец — к шагу 6 не переходить.
