@@ -91,7 +91,7 @@
 | B-1 | `POST /auth/sign-in/email`  | `{ email, password }`    | `200` + cookie сессии   | `400 INVALID_EMAIL`; `401 INVALID_EMAIL_OR_PASSWORD` — одинаково для неверного пароля и неизвестного email; `403`; `429` | FR-014, FR-018, FR-019, FR-033 |
 | B-2 | `POST /auth/sign-out`       | —                        | `200`, cookie очищена   | `403`                                                                                                                    | FR-016, FR-033                 |
 | B-3 | `GET /auth/get-session`     | —                        | `200` сессия или `null` | —                                                                                                                        | клиент Better Auth             |
-| B-4 | `POST /auth/reset-password` | `{ token, newPassword }` | `200 { status: true }`  | `400 INVALID_TOKEN`; `400 PASSWORD_TOO_SHORT`; `400 PASSWORD_TOO_LONG`; `403`                                            | FR-022, FR-025, FR-033         |
+| B-4 | `POST /auth/reset-password` | `{ token, newPassword }` | `200 { status: true }`  | `400 INVALID_TOKEN`; `400 PASSWORD_TOO_SHORT`; `400 PASSWORD_TOO_LONG`; `403`; `429`                                     | FR-022, FR-025, FR-033, FR-040 |
 
 Сопоставление с разрешённым списком:
 
@@ -111,7 +111,7 @@
 | ------------------------ | ----------------------------------------------------------------- | -------- |
 | `403 ORIGIN_NOT_ALLOWED` | `POST` без `Origin` или с `Origin` ≠ `APP_URL`                    | R-9      |
 | `404 NOT_FOUND`          | Путь или метод вне разрешённого списка                            | R-5      |
-| `429 RATE_LIMITED`       | Превышен лимит B-1; заголовок `Retry-After`                       | R-7      |
+| `429 RATE_LIMITED`       | Превышен лимит B-1 или B-4; заголовок `Retry-After`               | R-7      |
 | `400 VALIDATION_ERROR`   | Ошибка клиента от Fastify, пример — невалидный JSON; `fields: []` | R-16     |
 
 - Запрос, отклонённый слоем Fastify, до Better Auth не доходит.
@@ -123,6 +123,7 @@
 - B-1: Better Auth приводит `email` к нижнему регистру и не обрезает пробелы. `email` с пробелом по краям — `400 INVALID_EMAIL`.
 - B-1: FR-005 на API гарантируется только по регистру. Обрезку выполняет web до запроса («Страницы web»).
 - `INVALID_EMAIL` в перечисление «Коды ошибок» не входит; web показывает `errors.generic`.
+- B-4: 30 попыток в час на адрес; `429` ссылку не расходует (FR-040).
 - B-4 при успехе завершает все сессии аккаунта и гасит токен.
 - B-4, `INVALID_TOKEN` — один код для токена истёкшего, использованного, заменённого, несуществующего и не переданного.
 - B-4, `PASSWORD_TOO_SHORT` — `newPassword` короче 10 символов; `PASSWORD_TOO_LONG` — длиннее 128 (FR-004).
@@ -175,5 +176,7 @@
 - Вход, выход и сброс пароля идут через `authClient` (клиент Better Auth), не через `apiFetch`.
 - Web ДОЛЖЕН брать код ошибки `authClient` из `error.code`, при его отсутствии — из `error.error.code` (конверт слоя Fastify).
 - Действует на `/login`, `/reset-password#<token>` и действие выхода.
+- `/register`, `/invite`: `EMAIL_TAKEN` — ошибка поля email, фокус в нём; общей ошибки формы нет.
+- `/invitations`: панель со ссылкой созданного приглашения скрывается, когда оно отозвано или использовано.
 - Код → ключ i18n: таблицы «Коды ошибок» и «Код B-4»; неизвестный код — `errors.generic`.
 - `/login`: web ДОЛЖЕН привести `email` к типу `Email` (обрезка, нижний регистр) до запроса B-1.

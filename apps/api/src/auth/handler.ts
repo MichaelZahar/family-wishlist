@@ -13,6 +13,9 @@ const SIGN_IN_LIMIT = 5;
 const SIGN_IN_WINDOW = '1 minute';
 // Все попытки с одного адреса и все попытки по одному email (R-7, «Общие лимиты входа»).
 const SIGN_IN_TOTALS = { ipMax: 30, emailMax: 100, timeWindow: '1 hour' } as const;
+// Сброс пароля по ссылке, все попытки с одного адреса (R-7, FR-040).
+const RESET_LIMIT = 30;
+const RESET_WINDOW = '1 hour';
 // Предел тела роутов /api/auth/* (R-7, S-14): email и пароль — сотни байт. Превышение Fastify
 // отклоняет до разбора тела; ответ — `400 VALIDATION_ERROR` в конверте (plugins/errors.ts).
 const BODY_LIMIT_BYTES = 16 * 1024;
@@ -152,8 +155,12 @@ export function registerAuthHandler(app: FastifyInstance, { auth, google }: Auth
     { exposeHeadRoute: false, config },
     forward('/get-session', { query: true }),
   );
-  // B-4.
-  app.post(`${BASE_PATH}/reset-password`, { ...limited, config }, forward('/reset-password'));
+  // B-4. Лимит — по адресу клиента (R-7, FR-040).
+  app.post(
+    `${BASE_PATH}/reset-password`,
+    { ...limited, config: { ...config, rateLimit: limitByIp(RESET_LIMIT, RESET_WINDOW) } },
+    forward('/reset-password'),
+  );
 
   // B-5. Возврат из Google (specs/014-google-sign-in/contracts/api.md). Браузер открывает адрес сам,
   // поэтому любой отказ — переход на страницу web с кодом из короткого списка: код и описание из
