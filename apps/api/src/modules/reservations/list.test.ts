@@ -715,6 +715,43 @@ describe('F6 T061 RS-2: «Мои брони»', () => {
       expect(await gifted(s.cookies.giver)).toEqual([hidden('unavailable', s.row)]);
     });
 
+    it('F9 T040 Edge Cases, FR-037, R-RES-11: после архива CH-4 сменил управляющего → у прежнего подаренная бронь unavailable с названием на момент брони, у нового её нет', async () => {
+      const s = await setup();
+      const child = await createChildProfile(ctx, s.family, s.giver, 'Маша');
+      const by = { family: s.family, profileId: child.profileId };
+      const wish = await createWish(ctx, { ...by, ...FIELDS, title: 'Плед' });
+      await createArchivedList(ctx, { ...by, wishes: [wish] });
+      const row = await createReservation(ctx, {
+        wish,
+        reserver: s.giver,
+        createdAt: GIFTED_AT,
+        status: 'gifted',
+      });
+      expect(await gifted(s.cookies.giver)).toEqual([{ ...shown(row), ownerDisplayName: 'Маша' }]);
+
+      const changed = await send(
+        ctx,
+        'PUT',
+        `/api/family/children/${child.profileId}/manager`,
+        { managerProfileId: s.second.profileId },
+        { cookie: s.cookies.admin },
+      );
+      expect(changed.statusCode, changed.body).toBe(200);
+      const edited = await send(
+        ctx,
+        'PUT',
+        `/api/wishes/${wish.id}`,
+        { ...FIELDS, ...EDITED },
+        { cookie: s.cookies.second, profileId: child.profileId },
+      );
+      expect(edited.statusCode, edited.body).toBe(200);
+
+      expect(await gifted(s.cookies.giver)).toEqual([
+        { ...hidden('unavailable', row), ownerDisplayName: 'Маша' },
+      ]);
+      expect(await gifted(s.cookies.second)).toEqual([]);
+    });
+
     it('F9 T040 US5.1, FR-032, FR-036: «Не подарил(а)» → брони нет ни в RS-4, ни в RS-2', async () => {
       const s = await setupGifts();
 

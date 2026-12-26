@@ -1,3 +1,4 @@
+import type { ErrorEnvelope } from '@family-wishlist/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -555,6 +556,31 @@ describe('F9 T023: гонки с переходом в архив (R-5, R-6)', (
           countFrom: ARCHIVE_DAY,
           archiveOn: '2027-07-08',
         });
+      },
+      TIMEOUT,
+    );
+
+    it(
+      'F9 T023 R-6, «Порядок отказов»: EV-4 — вишлист события просрочен и дата недопустима → 400 с полем date раньше 409; БД без изменений',
+      async () => {
+        const s = await setup();
+        const before = await dbSnapshot(ctx.db);
+
+        const response = await afterMidnight(s, () =>
+          byManager(s, 'PUT', `/api/events/${s.event.id}`, {
+            type: 'custom',
+            title: 'Перенесён',
+            date: LONG_AGO,
+            yearly: false,
+          }),
+        );
+
+        expectEnvelope(response, 400, 'VALIDATION_ERROR');
+        expect(response.json<ErrorEnvelope>().error.fields?.map(({ path }) => path)).toEqual([
+          'date',
+        ]);
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
+        expect(await statusOf(ctx, s.list.id)).toBe('active');
       },
       TIMEOUT,
     );

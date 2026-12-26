@@ -123,6 +123,16 @@ describe('F9 T018: какие брони становятся «подарено
     expect(response.statusCode, response.body).toBeLessThan(300);
   }
 
+  // Дни от «сегодня» часов БД в UTC−12: L-12 пишет время доступа ими, а не подменённым `Date`.
+  async function databaseDays(): Promise<(days: number) => string> {
+    const { rows } = await ctx.db.$client.query<{ now: Date }>('SELECT now() AS now');
+
+    return (days) =>
+      new Date(rows[0]!.now.getTime() - 12 * 3_600_000 + days * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+  }
+
   describe('вишлист виден дарящему (FR-012, AC-1)', () => {
     it('F9 T018 US2.1, AC-1: получатель — накануне бронь активна, в день архива подарена; прочие поля брони прежние; желание без брони — без отметки', async () => {
       const s = await setup();
@@ -330,30 +340,51 @@ describe('F9 T018: какие брони становятся «подарено
       expect(await stateOn(ARCHIVE_DAY, s)).toBe('active');
     });
 
-    it('F9 T018 US2.2, D-45: «Новый год» удалён до архива «Дня рождения» — подарена в день «Дня рождения»; после — остаётся активной', async () => {
-      for (const [before, expected] of [
-        [true, 'gifted'],
-        [false, 'active'],
-      ] as const) {
-        await resetDb(ctx.db);
+    type Second = Setup & Awaited<ReturnType<typeof birthday>>;
+    const DROPS: readonly (readonly [string, (w: Second) => Promise<void>])[] = [
+      [
+        '«Новый год» удалён (L-5)',
+        (w) => ok(w.owner, (cookie) => deleteWishlist(ctx, cookie, w.list.id)),
+      ],
+      [
+        'событие «Нового года» удалено (EV-5)',
+        (w) =>
+          ok(w.owner, (cookie) =>
+            send(ctx, 'DELETE', `/api/events/${w.event!.id}`, undefined, { cookie }),
+          ),
+      ],
+      [
+        'желание исключено из «Нового года» (L-8)',
+        (w) => ok(w.owner, (cookie) => excludeWish(ctx, cookie, w.list.id, w.wish.id)),
+      ],
+    ];
+
+    it.each(
+      DROPS.flatMap(([title, drop]) => [
+        [title, 'до', 'gifted', drop] as const,
+        [title, 'после', 'active', drop] as const,
+      ]),
+    )(
+      'F9 T018 US2.2, D-45, Edge Cases: %s %s архива «Дня рождения» — %s и в день архива «Нового года»',
+      async (_title, when, expected, drop) => {
         const s = await setup();
         await birthday(s);
-        const { list } = await birthday(s, { title: 'Новый год', eventDate: NEW_YEAR });
+        const second = await birthday(s, { title: 'Новый год', eventDate: NEW_YEAR });
         await reserveBy(s.wish, s.giver);
-        const drop = () => ok(s.owner, (cookie) => deleteWishlist(ctx, cookie, list.id));
 
-        if (before) {
+        if (when === 'до') {
           setDay(DAY_BEFORE);
-          await drop();
+          await drop({ ...s, ...second });
+          expect(await giftState(ctx, s.wish.id)).toBe('active');
           expect(await stateOn(ARCHIVE_DAY, s)).toBe(expected);
         } else {
           expect(await stateOn(ARCHIVE_DAY, s)).toBe('active');
-          await drop();
+          await drop({ ...s, ...second });
         }
 
         expect(await stateOn(NEW_YEAR_ARCHIVE, s)).toBe(expected);
-      }
-    });
+      },
+    );
   });
 
   describe('что бронь не переводит (FR-014, D-45)', () => {
@@ -420,6 +451,31 @@ describe('F9 T018: какие брони становятся «подарено
 
       expect(await giftState(ctx, s.wish.id)).toBe('none');
     });
+  });
+
+  it('F9 T018 Edge Cases, FR-012, FR-015: «не переведённая» бронь — желание добавлено (L-7) в новый вишлист, он открыт дарящему (L-12) за 10 дней до архива: накануне активна, в день архива подарена', async () => {
+    const s = await setup();
+    const shift = await databaseDays();
+    const long = { countFrom: shift(-60), addedOn: shift(-60), openedAt: dayStart(shift(-60)) };
+    const old = await birthday(s, { ...long, eventDate: shift(-7), recipients: [s.other] });
+    await reserveBy(s.wish, s.giver);
+    expect(await stateOn(shift(0), s)).toBe('active');
+    expect(await statusOf(ctx, old.list.id)).toBe('archived');
+
+    const next = await birthday(s, {
+      title: 'Новый год',
+      eventDate: shift(3),
+      countFrom: shift(0),
+      wishes: [],
+      recipients: [],
+    });
+    await ok(s.owner, (cookie) => addWishes(ctx, cookie, next.list.id, [s.wish.id]));
+    await ok(s.owner, (cookie) => openTo(ctx, cookie, next.list.id, [s.giver.profileId]));
+
+    expect(await stateOn(shift(9), s)).toBe('active');
+    expect(await statusOf(ctx, next.list.id)).toBe('active');
+    expect(await stateOn(shift(10), s)).toBe('gifted');
+    expect(await statusOf(ctx, next.list.id)).toBe('archived');
   });
 
   describe('срок 7 дней (FR-015, ✅ Q-114)', () => {
@@ -524,11 +580,7 @@ describe('F9 T018: какие брони становятся «подарено
     ])(
       'F9 T018 FR-015, F5 R-8: доступ %s за 6 дней до архива → %s',
       async (_t, revoke, expected) => {
-        const { rows } = await ctx.db.$client.query<{ now: Date }>('SELECT now() AS now');
-        const shift = (days: number) =>
-          new Date(rows[0]!.now.getTime() - 12 * 3_600_000 + days * 86_400_000)
-            .toISOString()
-            .slice(0, 10);
+        const shift = await databaseDays();
         const { family, admin } = await createFamily(ctx);
         const owner = await addMember(ctx, family);
         const giver = await addMember(ctx, family);
