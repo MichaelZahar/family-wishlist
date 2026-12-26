@@ -102,6 +102,41 @@ describe('F3 T110 createPageReader', () => {
     });
   });
 
+  it.each([
+    ['145,00', '145.00'],
+    ['€145,00', '145.00'],
+    ['145,5 EUR', '145.5'],
+    ['1.299,00 €', '1299.00'],
+    ['1,299.00', '1299.00'],
+    ['1 299,00', '1299.00'],
+    ['145.00', '145.00'],
+    ['145', '145'],
+    // Неоднозначно или не цена: без изменений, отсеет санитизация.
+    ['1.299', '1.299'],
+    ['1,299', '1,299'],
+    ['1.299.00', '1.299.00'],
+    ['145,00 - 200,00', '145,00 - 200,00'],
+  ])('FR-053: цена «%s» → «%s»', async (price, expected) => {
+    const { reader } = readerWith(() =>
+      Promise.resolve(answer([PAGE_BLOCK, text({ ...ANSWER, price })])),
+    );
+
+    await expect(reader.read(ADDRESS)).resolves.toMatchObject({ price: expected });
+  });
+
+  it.each([
+    ['€', 'EUR'],
+    ['£', 'GBP'],
+    ['USD', 'USD'],
+    ['$', '$'],
+  ])('FR-053: валюта «%s» → «%s»', async (currency, expected) => {
+    const { reader } = readerWith(() =>
+      Promise.resolve(answer([PAGE_BLOCK, text({ ...ANSWER, currency })])),
+    );
+
+    await expect(reader.read(ADDRESS)).resolves.toMatchObject({ currency: expected });
+  });
+
   it('FR-037: сервис молчит — ошибка timeout через 20 с', async () => {
     vi.useFakeTimers();
     try {

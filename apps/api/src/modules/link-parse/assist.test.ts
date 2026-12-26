@@ -110,7 +110,13 @@ describe('F3 T110 запасной разбор', () => {
         outcome: 'success',
         host: 'www.shop.test',
         httpStatus: 403,
-        assist: { outcome: 'answered', fetched: true, inputTokens: 12_000, outputTokens: 90 },
+        assist: {
+          outcome: 'answered',
+          fetched: true,
+          price: true,
+          inputTokens: 12_000,
+          outputTokens: 90,
+        },
       },
     ]);
     expect(JSON.stringify(records)).not.toContain('/item/1');
