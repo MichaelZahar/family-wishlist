@@ -21,6 +21,8 @@ export type Config = {
   // Обход блокировки loopback для разбора ссылок: разрешён ровно `127.0.0.1` (F3, R-12).
   // Только локальные e2e; в production — ошибка конфигурации.
   linkParseAllowLoopback: boolean;
+  // Отправка писем (F10, ADR-014); `undefined` — выключена.
+  mail: { apiKey: string; from: string } | undefined;
 };
 
 export const CLIENT_IP_HEADERS = ['x-real-ip'] as const;
@@ -139,6 +141,12 @@ const envSchema = z.object({
       .default('false')
       .transform((value) => value === 'true'),
   ),
+  // Письма (specs/012-emails/spec.md, FR-013): ключ Resend и отправитель, обе или ни одной.
+  RESEND_API_KEY: optionalString(),
+  EMAIL_FROM: z.preprocess(
+    emptyToUndefined,
+    z.string().refine(isMailbox, { error: 'ожидается адрес или «Имя <адрес>»' }).optional(),
+  ),
   // Признак среды Railway (R-12, L-2): значение не читается и не выводится (C14).
   RAILWAY_ENVIRONMENT_ID: optionalString(),
 });
@@ -149,6 +157,12 @@ function isHttpDsn(value: string): boolean {
 
   const url = new URL(value);
   return (url.protocol === 'http:' || url.protocol === 'https:') && url.username !== '';
+}
+
+// `no-reply@example.com` или `Family Wishlist <no-reply@example.com>`.
+function isMailbox(value: string): boolean {
+  const address = /^[^<>\r\n]*<([^<>]+)>$/.exec(value)?.[1] ?? value;
+  return z.email().safeParse(address).success;
 }
 
 type ParsedEnv = z.infer<typeof envSchema>;
@@ -210,6 +224,12 @@ function linkParseLoopbackProblems(parsed: ParsedEnv, isProduction: boolean): st
   ];
 }
 
+function mailProblems(parsed: ParsedEnv): string[] {
+  if ((parsed.RESEND_API_KEY === undefined) === (parsed.EMAIL_FROM === undefined)) return [];
+
+  return ['RESEND_API_KEY, EMAIL_FROM: задана одна из двух; ожидаются обе или ни одной'];
+}
+
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const result = envSchema.safeParse(env);
 
@@ -227,6 +247,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     ...clientIpProblems(parsed),
     ...(isProduction ? productionProblems(parsed) : []),
     ...linkParseLoopbackProblems(parsed, isProduction),
+    ...mailProblems(parsed),
   ];
   if (problems.length > 0) throw configError(problems);
 
@@ -242,5 +263,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     sentryWebDsn: parsed.SENTRY_WEB_DSN,
     isProduction,
     linkParseAllowLoopback: parsed.LINK_PARSE_ALLOW_LOOPBACK,
+    mail:
+      parsed.RESEND_API_KEY !== undefined && parsed.EMAIL_FROM !== undefined
+        ? { apiKey: parsed.RESEND_API_KEY, from: parsed.EMAIL_FROM }
+        : undefined,
   };
 }

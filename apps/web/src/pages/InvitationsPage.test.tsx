@@ -805,6 +805,25 @@ describe('InvitationsPage', () => {
       expect((await findLink('ru')).value).toBe(CREATED.url);
     });
 
+    it('F10 T008, R-MAIL-10: «Отправить по почте» — mailto без адресата, с темой, текстом и ссылкой', async () => {
+      const { fetchMock } = renderInvitations();
+      await createInvitation();
+      const before = writeRequests(fetchMock).length;
+
+      const link = screen.getByRole<HTMLAnchorElement>('link', {
+        name: text('ru', 'invitations.mail.action'),
+      });
+      const url = new URL(link.href);
+
+      expect(url.protocol).toBe('mailto:');
+      expect(url.pathname).toBe('');
+      expect(url.searchParams.get('subject')).toBe(text('ru', 'invitations.mail.subject'));
+      // `#` ссылки закодирован: фрагмент не теряется.
+      expect(url.hash).toBe('');
+      expect(url.searchParams.get('body')).toContain(CREATED.url);
+      expect(writeRequests(fetchMock)).toHaveLength(before);
+    });
+
     it('T050: отказ буфера обмена не сообщает об успехе; ссылка остаётся для ручного копирования', async () => {
       const writeText = stubClipboard(() => Promise.reject(new Error('NotAllowedError')));
       renderInvitations();

@@ -30,6 +30,7 @@ import {
   renderWithProviders,
   type FetchHandler,
 } from '../test/render';
+import { EMAIL_SETTINGS_ROUTE, emailSettingsHandler } from '../test/emails';
 import { SettingsPage } from './SettingsPage';
 
 // T066 · User Story 5, E-3 `PATCH /api/me` (contracts/api.md; research.md, R-11).
@@ -79,6 +80,7 @@ function renderSettings(me: Me = meWithLanguage('ru'), update?: FetchHandler) {
     handlers: {
       'GET /api/me': () => jsonResponse(200, state.me),
       [UPDATE_ROUTE]: update ?? applyUpdate,
+      [EMAIL_SETTINGS_ROUTE]: emailSettingsHandler(),
     },
   });
   return { ...result, state, applyUpdate };

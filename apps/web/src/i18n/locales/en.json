@@ -37,7 +37,17 @@
     "email": "Email address",
     "password": "Password",
     "submit": "Sign in",
-    "registerLink": "No account yet? Create a family"
+    "registerLink": "No account yet? Create a family",
+    "forgotLink": "Forgot your password?"
+  },
+  "forgotPassword": {
+    "title": "Reset password",
+    "intro": "Enter your account email and we’ll send you a link to set a new password.",
+    "email": "Account email",
+    "submit": "Send link",
+    "sent": "If there is an account with this email, a message with a link will arrive within a few minutes. Check your spam folder too.",
+    "unavailable": "Emails can’t be sent right now. Ask your family admin for a password reset link.",
+    "loginLink": "Back to sign in"
   },
   "invite": {
     "title": "Family invitation",
@@ -53,6 +63,14 @@
     "submit": "Save password",
     "success": "Your password has been changed. Sign in with the new password.",
     "loginLink": "Go to sign in"
+  },
+  "emailConfirm": {
+    "title": "Confirm emails",
+    "text": "Press “Confirm” to receive event reminders and news from wishlists shared with you.",
+    "submit": "Confirm",
+    "success": "Emails are on. You can turn them off in settings.",
+    "invalid": "The link is invalid or has expired. Turn on emails in settings again.",
+    "homeLink": "Open the app"
   },
   "family": {
     "title": "Family",
@@ -158,6 +176,11 @@
       "revokedAt": "Revoked:",
       "deletedMember": "Deleted member",
       "loadMore": "Show more"
+    },
+    "mail": {
+      "action": "Send by email",
+      "subject": "Invitation to Family Wishlist",
+      "body": "Join our family on Family Wishlist. The link works for 7 days and can be used once:\n\n{{url}}"
     }
   },
   "settings": {
@@ -173,6 +196,17 @@
     "deleteAccount": {
       "title": "Account deletion",
       "text": "To delete your account, ask a family administrator. Your wishes, wishlists and events are deleted together with the account and cannot be restored."
+    },
+    "emails": {
+      "title": "Emails",
+      "text": "Event reminders and news from wishlists shared with you, in one email, at most once a day.",
+      "unavailable": "Email sending isn’t set up yet.",
+      "off": "Emails are off.",
+      "pending": "We sent a message to {{email}}. Open the link in it to turn on emails.",
+      "active": "Emails are on: {{email}}.",
+      "enable": "Turn on emails",
+      "resend": "Send the message again",
+      "disable": "Turn off emails"
     }
   },
   "wishes": {
@@ -511,7 +545,8 @@
       "too_small": "The value is too short.",
       "too_big": "The value is too long.",
       "invalid_format": "Invalid format."
-    }
+    },
+    "emailUnavailable": "Couldn’t send the email. Try again later."
   },
   "guest": {
     "openInApp": "Open in the app",

@@ -79,5 +79,7 @@ export const guestReservationQueryKey = (wishId: string) =>
   [...guestReservationsQueryKey, 'own', wishId] as const;
 // Бронь личной ссылки `/s/reservation`.
 export const guestReservationLinkQueryKey = [...guestReservationsQueryKey, 'link'] as const;
+// Согласие на письма (F10, EM-1).
+export const emailSettingsQueryKey = ['email-settings'] as const;
 // Детские профили семьи (F8 CH-1, specs/007-child-profiles/research.md, R-11).
 export const childProfilesQueryKey = ['family', 'children'] as const;

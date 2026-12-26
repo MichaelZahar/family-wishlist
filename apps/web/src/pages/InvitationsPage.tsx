@@ -116,6 +116,12 @@ function InvitationsManager() {
     }
   }
 
+  function invitationMailto(url: string): string {
+    const subject = encodeURIComponent(t('invitations.mail.subject'));
+    const body = encodeURIComponent(t('invitations.mail.body', { url }));
+    return `mailto:?subject=${subject}&body=${body}`;
+  }
+
   function openRevokeDialog(invitation: InvitationHistoryItem) {
     focusAfterDialog.current = null;
     setRevokeTarget(invitation);
@@ -172,7 +178,12 @@ function InvitationsManager() {
             setCreatedUrl(null);
             createButton.current?.focus();
           }}
-        />
+        >
+          {/* F10, R-MAIL-10: письмо отправляет почтовая программа admin, адрес система не получает. */}
+          <p>
+            <a href={invitationMailto(createdUrl)}>{t('invitations.mail.action')}</a>
+          </p>
+        </SecretLinkPanel>
       )}
       <h2>{t('invitations.history.title')}</h2>
       {history.status === 'pending' && <p role="status">{t('app.loading')}</p>}

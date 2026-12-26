@@ -15,7 +15,7 @@ type EmailSettings = {
 | EM-2 | `PUT /email-settings`          | `{ timeZone }` | `200 EmailSettings`: `pending`; у `active` меняет пояс, письма нет | `400`, `401`, `429`, `503` |
 | EM-3 | `DELETE /email-settings`       | —              | `204`, повтор — `204`                                              | `401`                      |
 | EM-4 | `POST /email-settings/confirm` | `{ token }`    | `204`; сессия не нужна                                             | `400 INVALID_TOKEN`, `429` |
-| E-14 | `POST /password-reset`         | `{ email }`    | `202` без тела, одинаковый для любого email                        | `400`, `429`, `503`        |
+| E-14 | `POST /password-reset`         | `{ email }`    | `204` без тела, одинаковый для любого email                        | `400`, `429`, `503`        |
 
 - EM-2: подписка сохраняется до отправки. Сервис отказал — `503`, состояние `pending`; повтор выпускает новую ссылку.
 - Лимиты — FR-004. Все роуты — `config.archive = 'optional'`.

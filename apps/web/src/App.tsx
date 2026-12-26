@@ -7,11 +7,13 @@ import { RequireAuth } from './auth/RequireAuth';
 import { useLanguageSync } from './auth/language-sync';
 import { RequireGuest } from './auth/RequireGuest';
 import { subscribeSessionChanged } from './auth/session-channel';
+import { EmailConfirmPage } from './pages/EmailConfirmPage';
 import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
 import { FamilyPage } from './pages/FamilyPage';
 import { FeedPage } from './pages/FeedPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { GuestReservationPage } from './pages/GuestReservationPage';
 import { GuestWishlistPage } from './pages/GuestWishlistPage';
 import { InvitationsPage } from './pages/InvitationsPage';
@@ -72,6 +74,7 @@ export function AppRoutes() {
       <Route element={<RequireGuest />}>
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       </Route>
       <Route element={<RequireAuth />}>
         <Route element={<SessionLayout />}>
@@ -98,6 +101,8 @@ export function AppRoutes() {
       <Route path="/s/reservation" caseSensitive element={<GuestReservationPage />} />
       <Route path="/invite" element={<InvitePage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      {/* F10 (R-12): подтверждение писем — и без входа. */}
+      <Route path="/email-confirm" element={<EmailConfirmPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -8,7 +8,7 @@ import { asc, eq } from 'drizzle-orm';
 
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import { member, profile } from '../db/schema/index.js';
+import { member, profile, verification } from '../db/schema/index.js';
 import { type AuthLogger, formatAuthLog } from './logger.js';
 import { getProfileInput } from './profile-context.js';
 
@@ -91,7 +91,11 @@ export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
       resetPasswordTokenExpiresIn: DAY_SECONDS,
       revokeSessionsOnPasswordReset: true,
       ...(passwordHasher ? { password: passwordHasher } : {}),
-      // Письмо не отправляется: ссылку участнику передаёт admin (R-6). Колбэк только отдаёт токен
+      // F10 R-11: после смены пароля остальные ссылки сброса аккаунта не действуют (R-MAIL-09).
+      onPasswordReset: async ({ user }) => {
+        await db.delete(verification).where(eq(verification.value, user.id));
+      },
+      // Письмо отсюда не отправляется: ссылку участнику передаёт admin (R-6) или письмо F10 (modules/emails). Колбэк только отдаёт токен
       // в контекст `captureResetToken`; вне контекста токен отбрасывается. В лог ничего не идёт.
       sendResetPassword: ({ token }) => {
         const capture = resetTokenStorage.getStore();

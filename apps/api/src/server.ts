@@ -6,7 +6,9 @@ import { createAuth } from './auth/auth.js';
 import { createDeferredAuthLogger } from './auth/logger.js';
 import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
+import { createDigest, DIGEST_INTERVAL_MS } from './modules/emails/digest.js';
 import { createFeedMaintenance } from './modules/feed/maintenance.js';
+import { createMailer } from './outbound/mailer.js';
 import { buildLoggerOptions, describeForLog } from './plugins/errors.js';
 import { registerShutdown } from './shutdown.js';
 
@@ -32,16 +34,23 @@ const feedMaintenance = createFeedMaintenance({
     },
   },
 });
+const mailer = config.mail && createMailer(config.mail);
 const app = await buildApp(
-  { db, auth, config, reportError, feedMaintenance },
+  { db, auth, config, reportError, feedMaintenance, mailer },
   { logger: buildLoggerOptions() },
 );
 authLogger.bind(app.log);
 
+// Письмо дня (F10, ADR-014): таймер в процессе API — сервис один (ADR-002).
+const digest =
+  mailer && createDigest({ db, mailer, appUrl: config.appUrl, log: app.log, reportError });
+const digestTimer = digest && setInterval(() => digest.run(), DIGEST_INTERVAL_MS);
+
 // Один хук: текущая пачка очистки ленты завершается до закрытия пула (F14 N-4).
 app.addHook('onClose', async () => {
+  clearInterval(digestTimer);
   try {
-    await feedMaintenance.stop();
+    await Promise.all([feedMaintenance.stop(), digest?.stop()]);
   } finally {
     await pool.end();
   }
@@ -59,6 +68,7 @@ try {
   app.log.info(`${APP_INFO.name} API запущен`);
   // Просроченное за время простоя (F14 N-4); запуск сервера очистку не ждёт.
   feedMaintenance.run();
+  digest?.run();
 } catch (error) {
   app.log.error(error);
   process.exit(1);

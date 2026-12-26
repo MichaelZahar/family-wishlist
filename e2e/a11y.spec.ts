@@ -122,6 +122,34 @@ test('N-UX-02: «/login» — без нарушений serious и critical', as
   await expectNoBlockingViolations(page);
 });
 
+// F10 T009: страницы писем. В e2e отправка не настроена (FR-012): ни одного письма не уходит.
+// Расход лимитов: 1 × E-14 (10 в час на IP).
+test('N-UX-02: «/forgot-password» и «/email-confirm» — без нарушений serious и critical', async ({
+  page,
+}) => {
+  await page.goto('/login');
+  await page.getByRole('link', { name: t('login.forgotLink') }).click();
+  await expect(page).toHaveURL('/forgot-password');
+  await expect(
+    page.getByRole('heading', { level: 1, name: t('forgotPassword.title') }),
+  ).toBeVisible();
+  await page.getByLabel(t('forgotPassword.email'), { exact: true }).fill('nobody@example.test');
+  await page.getByRole('button', { name: t('forgotPassword.submit') }).click();
+  await expect(page.getByRole('alert')).toHaveText(t('forgotPassword.unavailable'));
+  await expectNoBlockingViolations(page);
+
+  await page.goto('/email-confirm');
+  await expect(page.getByRole('alert')).toHaveText(t('emailConfirm.invalid'));
+  await expectNoBlockingViolations(page);
+
+  await page.goto(`/email-confirm#${UNKNOWN_TOKEN}`);
+  await page.reload();
+  await expect(page.getByRole('button', { name: t('emailConfirm.submit') })).toBeVisible();
+  await expectNoBlockingViolations(page);
+  await page.getByRole('button', { name: t('emailConfirm.submit') }).click();
+  await expect(page.getByRole('alert')).toHaveText(t('emailConfirm.invalid'));
+});
+
 test('N-UX-02: «/invite» с действующим токеном — без нарушений serious и critical', async ({
   page,
   openContext,
@@ -216,6 +244,8 @@ test.describe('admin общей семьи', () => {
   test('N-UX-02: «/settings» — без нарушений serious и critical', async ({ page }) => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { level: 1, name: t('settings.title') })).toBeVisible();
+    // F10 FR-012: отправка не настроена.
+    await expect(page.getByText(t('settings.emails.unavailable'))).toBeVisible();
     await expect(page.getByLabel(t('settings.language'), { exact: true })).toBeVisible();
     await expectNoBlockingViolations(page);
   });

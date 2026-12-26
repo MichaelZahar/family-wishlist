@@ -448,11 +448,13 @@ describe('T004 коды и конверт ошибки', () => {
     // F9: specs/011-gift-history/contracts/api.md, «Общие правила» (FR-020, FR-028).
     'WISHLIST_ARCHIVED',
     'WISH_GIFTED',
+    // F10: specs/012-emails/contracts/api.md.
+    'EMAIL_UNAVAILABLE',
   ];
 
-  it('F8 T004, F6 T004 FR-004, F9 T003 FR-020 FR-028: ERROR_CODES содержит ровно 21 код контракта — 19 после F6, WISHLIST_ARCHIVED и WISH_GIFTED, без повторов', () => {
-    expect(ERROR_CODES).toHaveLength(21);
-    expect(new Set(ERROR_CODES).size).toBe(21);
+  it('F8 T004, F6 T004 FR-004, F9 T003 FR-020 FR-028, F10: ERROR_CODES содержит ровно 22 кода контракта — 21 после F9 и EMAIL_UNAVAILABLE, без повторов', () => {
+    expect(ERROR_CODES).toHaveLength(22);
+    expect(new Set(ERROR_CODES).size).toBe(22);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 
