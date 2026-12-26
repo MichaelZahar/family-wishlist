@@ -37,6 +37,7 @@ import { WishlistEditPage } from './pages/WishlistEditPage';
 import { WishlistPage } from './pages/WishlistPage';
 import { WishlistsPage } from './pages/WishlistsPage';
 import { WishPage } from './pages/WishPage';
+import { OfflineNotice } from './pwa/OfflineNotice';
 import { ProfileRoute } from './profiles/ProfileRoute';
 
 // Страницы с сессией: язык интерфейса следует за профилем (FR-028). Гостю язык браузера
@@ -131,6 +132,7 @@ export function App() {
 
   return (
     <QueryClientProvider key={session.id} client={session.queryClient}>
+      <OfflineNotice />
       <BrowserRouter>
         <AppRoutes />
       </BrowserRouter>

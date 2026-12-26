@@ -40,6 +40,12 @@ export default defineConfig(
     languageOptions: { globals: globals.node },
   },
 
+  // F11: service worker и страница «Нет подключения» — без сборки, выполняются в браузере.
+  {
+    files: ['apps/web/public/**/*.js'],
+    languageOptions: { globals: { ...globals.browser, ...globals.serviceworker } },
+  },
+
   {
     files: ['apps/api/**/*.ts', 'scripts/**/*.ts', 'e2e/**/*.ts', '*.ts'],
     languageOptions: { globals: globals.node },

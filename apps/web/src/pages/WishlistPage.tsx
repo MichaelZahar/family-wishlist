@@ -239,7 +239,11 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
       {/* F5: блок «Доступ» — получатели и открытие участникам (specs/006-wishlist-access). */}
       <WishlistAccess wishlistId={wishlistId} archived={archived} />
       <p className="form-footer">
-        <Link to={profilePath('/wishlists')}>{t('wishlists.view.backToList')}</Link>
+        {archived ? (
+          <Link to={profilePath('/wishlists/archive')}>{t('wishlists.view.backToArchive')}</Link>
+        ) : (
+          <Link to={profilePath('/wishlists')}>{t('wishlists.view.backToList')}</Link>
+        )}
       </p>
       {confirming && (
         <ConfirmDialog

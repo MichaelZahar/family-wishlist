@@ -1260,6 +1260,18 @@ describe('SharedWishlistPage F9 T044: архив', () => {
     },
   );
 
+  it.each([
+    ['активный', () => ACTIVE_PAGE, 'shared.view.backToList', '/shared'],
+    ['архивный', () => ARCHIVED_PAGE, 'wishlists.view.backToArchive', '/shared/archive'],
+  ] as const)(
+    'F11 T006 US4.1, R-PWA-08: %s — ссылка на свой список',
+    async (_n, page, key, href) => {
+      renderShared(page, [[]]);
+      const back = await screen.findByRole('link', { name: text('ru', key) });
+      expect(back.getAttribute('href')).toBe(href);
+    },
+  );
+
   it('F9 T044 FR-030: архив, SH-3 упал — желания показаны, «Забронировать» нет и после «Повторить»', async () => {
     renderShared(() => ARCHIVED_PAGE, [], {
       [sharedReservationsRoute(WISHLIST_ID)]: respondInOrder(

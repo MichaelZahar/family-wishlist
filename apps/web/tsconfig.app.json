@@ -11,5 +11,6 @@
     "types": ["vite/client"]
   },
   "include": ["src"],
+  "exclude": ["src/pwa/public-files.test.ts"],
   "references": [{ "path": "../../packages/shared" }]
 }
