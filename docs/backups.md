@@ -68,7 +68,7 @@
 | Письма выключены у всех | Кому нужны — включают снова в настройках |
 | Брони и отмены после копии потеряны | Предупредить семью |
 
-**Восстановление вне Railway**, пока доступен его bucket. Нужны Docker, пустая база PostgreSQL 17, пароль и ключи из вкладки Credentials bucket. ⚠️ При потере аккаунта Railway копии теряются вместе с базой (ADR-013):
+**Восстановление вне Railway**, пока доступен его bucket. Нужны Docker, пустая база PostgreSQL 18, пароль и ключи из вкладки Credentials bucket. ⚠️ При потере аккаунта Railway копии теряются вместе с базой (ADR-013):
 
 1. `docker build -f scripts/backup/Dockerfile -t wishlist-backup .`
 2. Файл вне репозитория с `RESTIC_REPOSITORY`, `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `TARGET_DATABASE_URL`.
