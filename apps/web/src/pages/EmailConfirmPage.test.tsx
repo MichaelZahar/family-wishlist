@@ -35,6 +35,7 @@ describe('F10 T008 EmailConfirmPage', () => {
     fireEvent.click(button);
 
     expect((await screen.findByRole('status')).textContent).toContain('Письма включены');
+    expect(document.activeElement).toBe(screen.getByRole('status'));
     const requests = requestsTo(fetchMock, 'POST', PATH);
     expect(requests).toHaveLength(1);
     expect(jsonBody(requests[0])).toEqual({ token: TOKEN });

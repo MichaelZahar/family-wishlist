@@ -57,7 +57,15 @@ export function ForgotPasswordPage() {
     <main className="page">
       <h1>{t('forgotPassword.title')}</h1>
       {sent ? (
-        <p role="status" className="form-status">
+        // Форма исчезла вместе с кнопкой: фокус переходит на итог.
+        <p
+          ref={(node) => {
+            node?.focus();
+          }}
+          tabIndex={-1}
+          role="status"
+          className="form-status"
+        >
           {t('forgotPassword.sent')}
         </p>
       ) : (

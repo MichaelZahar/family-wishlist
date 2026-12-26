@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useEmailSettings, useSetEmails } from '../api/emails';
@@ -16,14 +16,26 @@ export function EmailSettingsBlock({ email }: { email: string }) {
   // Без настройки включить нельзя, а выключить прежнее согласие можно.
   const canEnable = settings.data?.available === true && status !== 'active';
 
+  // Нажатая кнопка исчезает вместе с прежним состоянием: фокус переходит на заголовок блока.
+  const title = useRef<HTMLHeadingElement>(null);
+  const acted = useRef(false);
+  useEffect(() => {
+    if (acted.current && document.activeElement === document.body) title.current?.focus();
+    acted.current = false;
+  }, [status]);
+
   // Кнопки не выключаются через `disabled` на время запроса: выключенная кнопка теряет фокус.
   function change(enabled: boolean) {
-    if (!setEmails.isPending) setEmails.mutate(enabled);
+    if (setEmails.isPending) return;
+    acted.current = true;
+    setEmails.mutate(enabled);
   }
 
   return (
     <section className="settings-section" aria-labelledby={titleId}>
-      <h2 id={titleId}>{t('settings.emails.title')}</h2>
+      <h2 id={titleId} ref={title} tabIndex={-1}>
+        {t('settings.emails.title')}
+      </h2>
       <p>{t('settings.emails.text')}</p>
       {settings.data?.available === false && <p>{t('settings.emails.unavailable')}</p>}
       <p role="status">

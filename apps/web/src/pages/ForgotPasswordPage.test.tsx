@@ -33,6 +33,7 @@ describe('F10 T008 ForgotPasswordPage', () => {
       email: 'anna@example.test',
     });
     expect(screen.queryByRole('button')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('status'));
   });
 
   it('не email — ошибка поля с фокусом, запроса нет', () => {

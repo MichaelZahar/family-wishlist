@@ -20,10 +20,17 @@ export function EmailConfirmPage() {
   );
   const [error, setError] = useState<ErrorMessageKey | null>(null);
   const inFlight = useRef(false);
+  const acted = useRef(false);
+
+  // Кнопка исчезает вместе с состоянием `ready`: фокус переходит на итог.
+  function focusOutcome(node: HTMLParagraphElement | null) {
+    if (acted.current) node?.focus();
+  }
 
   async function handleConfirm() {
     if (inFlight.current) return;
     inFlight.current = true;
+    acted.current = true;
     setError(null);
     try {
       await confirmEmails(token);
@@ -59,12 +66,12 @@ export function EmailConfirmPage() {
         </>
       )}
       {state === 'done' && (
-        <p role="status" className="form-status">
+        <p ref={focusOutcome} tabIndex={-1} role="status" className="form-status">
           {t('emailConfirm.success')}
         </p>
       )}
       {state === 'invalid' && (
-        <p role="alert" className="form-error">
+        <p ref={focusOutcome} tabIndex={-1} role="alert" className="form-error">
           {t('emailConfirm.invalid')}
         </p>
       )}

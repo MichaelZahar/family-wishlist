@@ -54,8 +54,12 @@ describe('F10 T008 EmailSettingsBlock', () => {
     });
     expect(buttons()).toEqual(['Отправить письмо ещё раз', 'Выключить письма']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Выключить письма' }));
+    const disable = screen.getByRole('button', { name: 'Выключить письма' });
+    disable.focus();
+    fireEvent.click(disable);
     await screen.findByText('Письма выключены.');
+    // Кнопка исчезла: фокус не потерян.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Письма' }));
     expect(buttons()).toEqual(['Включить письма']);
   });
 
