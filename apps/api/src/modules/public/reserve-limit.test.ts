@@ -298,12 +298,12 @@ describe('F6 T046 G-3: лимит 10 в час на ссылку и IP (FR-027, 
       // Кроме G-3, ограничители в обработчике создаёт вход: 30 и 100 в час (F1, FR-039).
       const all = () => created.options as RateLimitOptions[];
       const ours = () => all().filter(({ max }) => max === HOUR_LIMIT);
-      const total = all().length;
+      expect(all()).toHaveLength(3);
       expect(ours()).toHaveLength(1);
 
       await spend(s.link, IP, 3);
 
-      expect(all()).toHaveLength(total);
+      expect(all()).toHaveLength(3);
       expect(ours()).toHaveLength(1);
       const [limit] = ours();
       expect(limit).toMatchObject({ max: HOUR_LIMIT, cache: STORE_SIZE });

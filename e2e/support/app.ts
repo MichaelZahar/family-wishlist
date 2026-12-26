@@ -126,7 +126,7 @@ export async function signOut(page: Page) {
 const SIGN_IN_PATH = '/api/auth/sign-in/email';
 
 // Отправляет форму входа и возвращает статус ответа B-1. Лимит — 5 в минуту на пару
-// «адрес + email» (FR-019).
+// «адрес + email» (FR-019) и 30 в час на адрес (FR-039).
 export async function submitLogin(page: Page, email: string, password: string): Promise<number> {
   await page.getByLabel(t('login.email'), { exact: true }).fill(email);
   await page.getByLabel(t('login.password'), { exact: true }).fill(password);

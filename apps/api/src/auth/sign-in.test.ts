@@ -578,8 +578,12 @@ describe('T037 B-1 вход и B-2 выход', () => {
     }
 
     // По 4 попытки с адреса: лимит пары «адрес + email» не достигается.
-    async function exhaustEmail(email: string, variant = (value: string) => value) {
-      for (let index = 0; index < EMAIL_LIMIT; index += 1) {
+    async function exhaustEmail(
+      email: string,
+      variant = (value: string) => value,
+      times = EMAIL_LIMIT,
+    ) {
+      for (let index = 0; index < times; index += 1) {
         const response = await signInFrom(
           `198.51.100.${Math.floor(index / 4).toString()}`,
           index % 2 === 0 ? email : variant(email),
@@ -668,12 +672,30 @@ describe('T037 B-1 вход и B-2 выход', () => {
       expect((await signInFrom('203.0.113.20', admin.email, PASSWORD)).statusCode).toBe(200);
     });
 
+    it('FR-039: попытки, отклонённые по паре «адрес + email», не расходуют лимиты адреса и email', async () => {
+      const { a, b } = await createTwoFamilies(ctx);
+
+      for (let index = 0; index < LIMIT + EMAIL_LIMIT; index += 1) {
+        const { statusCode } = await signInFrom(IP, a.admin.email);
+
+        expect(statusCode).toBe(index < LIMIT ? 401 : 429);
+      }
+
+      expect((await signInFrom(IP, b.admin.email, b.admin.password)).statusCode).toBe(200);
+      expect((await signInFrom('203.0.113.20', a.admin.email, a.admin.password)).statusCode).toBe(
+        200,
+      );
+    });
+
     it('FR-039: действующая сессия работает, когда вход закрыт обоими лимитами', async () => {
       const { admin } = await createFamily(ctx, { admin: { password: PASSWORD } });
       const cookie = cookieOf(await signInFrom('203.0.113.20', admin.email, PASSWORD));
 
       await exhaustIp(() => IP);
       expectHourLimited(await signInFrom(IP, admin.email, PASSWORD));
+      // Одна попытка по этому email уже была: вход выше.
+      await exhaustEmail(admin.email, undefined, EMAIL_LIMIT - 1);
+      expectHourLimited(await signInFrom('203.0.113.30', admin.email, PASSWORD));
 
       expect((await getMe(cookie)).statusCode).toBe(200);
     });
