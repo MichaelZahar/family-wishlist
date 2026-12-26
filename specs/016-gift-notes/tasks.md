@@ -8,4 +8,4 @@
 - [x] T006 [US3] Web: блок «Ваши идеи»; тесты
 - [x] T007 e2e: сценарий, a11y, 360 px
 - [x] T008 Документы: PRD, доменная модель, матрица прав, `CLAUDE.md`
-- [ ] T009 Ревью `security-reviewer` и `reviewer`, `/verify-spec`, полная цепочка, `process-log.md`
+- [x] T009 Ревью `security-reviewer` и `reviewer`, `/verify-spec`, полная цепочка, `process-log.md`

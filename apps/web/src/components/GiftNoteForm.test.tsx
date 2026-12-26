@@ -138,6 +138,10 @@ describe('F16 форма идеи', () => {
     type(title(), 'Лыжи');
     click(save());
     expect(document.activeElement).toBe(field());
+    // Над полем: под ним ошибку закрыл бы список подсказок.
+    expect(screen.getByText('Укажите, кому подарить.').compareDocumentPosition(field())).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
@@ -272,6 +276,32 @@ describe('F16 форма идеи', () => {
     expect(descriptionOf(field())).toMatch(/^Можно указать не больше 20 получателей\./);
     expect(valueOf(field())).toBe('Лишний');
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('US2.3: ошибка в списке через запятую — добавленное имя в тексте не остаётся', () => {
+    setup();
+    const long = 'я'.repeat(81);
+    paste(field(), `Оля,${long},Пе`);
+    expect(chosen()).toEqual(['Оля']);
+    expect(valueOf(field())).toBe(`${long}, Пе`);
+  });
+
+  it('US2.8: подсказки пришли после выбора стрелкой — Enter выбирает то, что было активно', async () => {
+    let respond: ((response: Response) => void) | undefined;
+    setup({
+      handlers: {
+        'GET /api/gift-notes/recipients': () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve;
+          }),
+      },
+    });
+    type(field(), 'Ми');
+    press('ArrowDown');
+    respond?.(jsonResponse(200, SUGGESTIONS));
+    await screen.findByRole('option', { name: 'Миша в семье' });
+    press('Enter');
+    expect(chosen()).toEqual(['Ми']);
   });
 
   it('Edge Cases: отказ API на recipients — ошибка у поля; предел идей — ошибка формы', async () => {

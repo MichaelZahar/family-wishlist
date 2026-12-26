@@ -14,6 +14,9 @@ import {
 // Поле «Кому» (specs/016-gift-notes/spec.md, US2): combobox со списком подсказок по образцу ARIA APG,
 // выбранные — над полем. Фокус остаётся в поле, активная подсказка — `aria-activedescendant`.
 
+// «Добавить «…»» среди ключей подсказок.
+const TYPED_KEY = 'typed';
+
 interface RecipientPickerProps {
   recipients: GiftNoteRecipient[];
   // Невыбранный текст: форма добавляет его при отправке (US2, сценарий 5).
@@ -45,13 +48,16 @@ export function RecipientPicker({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
+  // Ключ, не номер: подсказки могут прийти позже.
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
   const options = filterSuggestions(suggestions, recipients, text);
   const typed = text.trim();
   // «Добавить «…»» — последним: на телефоне Enter есть не у каждой клавиатуры.
-  const count = options.length + (typed === '' ? 0 : 1);
+  const keys = [...options.map(recipientKey), ...(typed === '' ? [] : [TYPED_KEY])];
+  const count = keys.length;
+  const active = activeKey === null ? -1 : keys.indexOf(activeKey);
   const expanded = open && count > 0;
 
   function apply(result: AddResult) {
@@ -60,7 +66,7 @@ export function RecipientPicker({
     if (added.length > 0) {
       setAnnouncement(t('giftNotes.recipients.added', { name: added.join(', ') }));
     }
-    setActive(-1);
+    setActiveKey(null);
   }
 
   function choose(index: number) {
@@ -83,7 +89,7 @@ export function RecipientPicker({
 
   function handleChange(value: string) {
     setOpen(true);
-    setActive(-1);
+    setActiveKey(null);
     const comma = value.lastIndexOf(',');
     if (comma === -1) {
       onChange(recipients, value, null);
@@ -91,7 +97,7 @@ export function RecipientPicker({
     }
     const result = addTyped(recipients, value.slice(0, comma), suggestions);
     const tail = value.slice(comma + 1).trimStart();
-    apply(result.error ? { ...result, rest: value } : { ...result, rest: tail });
+    apply({ ...result, rest: result.error ? `${result.rest}, ${tail}` : tail });
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -104,8 +110,9 @@ export function RecipientPicker({
         if (count === 0) return;
         const down = event.key === 'ArrowDown';
         setOpen(true);
-        if (!expanded || active === -1) setActive(down ? 0 : count - 1);
-        else setActive((active + (down ? 1 : count - 1)) % count);
+        const start = down ? 0 : count - 1;
+        const next = (active + (down ? 1 : count - 1)) % count;
+        setActiveKey(keys[!expanded || active === -1 ? start : next] ?? null);
         return;
       }
       case 'Enter':
@@ -119,7 +126,7 @@ export function RecipientPicker({
         if (!expanded) return;
         event.preventDefault();
         setOpen(false);
-        setActive(-1);
+        setActiveKey(null);
         return;
       case 'Backspace': {
         const last = recipients.at(-1);
@@ -151,6 +158,12 @@ export function RecipientPicker({
           ))}
         </ul>
       )}
+      {/* Над полем: под ним ошибку закрыл бы список подсказок. */}
+      {error && (
+        <p id={errorId} role="alert" className="form-error">
+          {error}
+        </p>
+      )}
       <div className="recipient-combobox">
         <input
           ref={inputRef}
@@ -179,7 +192,7 @@ export function RecipientPicker({
           }}
           onBlur={() => {
             setOpen(false);
-            setActive(-1);
+            setActiveKey(null);
           }}
         />
         {expanded && (
@@ -193,11 +206,11 @@ export function RecipientPicker({
               event.preventDefault();
             }}
           >
-            {Array.from({ length: count }, (_, index) => {
+            {keys.map((key, index) => {
               const option = options[index];
               return (
                 <li
-                  key={option ? recipientKey(option) : 'typed'}
+                  key={key}
                   id={optionId(index)}
                   role="option"
                   aria-selected={index === active}
@@ -231,11 +244,6 @@ export function RecipientPicker({
       <p id={hintId} className="field-hint">
         {t('giftNotes.recipients.hint')}
       </p>
-      {error && (
-        <p id={errorId} role="alert" className="form-error">
-          {error}
-        </p>
-      )}
       <p role="status" className="visually-hidden">
         {announcement}
       </p>

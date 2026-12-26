@@ -26,6 +26,7 @@ export function GiftNotesPage() {
   const [actionError, setActionError] = useState<ErrorMessageKey | null>(null);
   // Удалённый элемент исчезает вместе с кнопкой: фокус — на заголовок.
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const namesRef = useRef<HTMLHeadingElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const notes = query.data?.notes;
 
@@ -45,7 +46,8 @@ export function GiftNotesPage() {
     setActionError(null);
     try {
       await forgetName.mutateAsync(nameId);
-      headingRef.current?.focus();
+      // Последнее имя убирает и блок имён.
+      (names.length > 1 ? namesRef : headingRef).current?.focus();
     } catch (error) {
       setActionError(errorMessageKey(error));
     }
@@ -121,7 +123,9 @@ export function GiftNotesPage() {
       )}
       {names.length > 0 && (
         <section className="settings-section" aria-labelledby="gift-note-names">
-          <h2 id="gift-note-names">{t('giftNotes.names.title')}</h2>
+          <h2 id="gift-note-names" ref={namesRef} tabIndex={-1}>
+            {t('giftNotes.names.title')}
+          </h2>
           <p className="field-hint">{t('giftNotes.names.hint')}</p>
           <ul className="item-list">
             {names.map(({ id, name }) => (

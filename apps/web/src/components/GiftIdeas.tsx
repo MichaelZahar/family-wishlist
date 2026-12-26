@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
@@ -13,6 +13,11 @@ export function GiftIdeas({ wishlistId }: { wishlistId: string }) {
   const { t } = useTranslation();
   const titleId = useId();
   const [showAll, setShowAll] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  // «Показать все» исчезает: фокус — на первую из открытых идей, один раз.
+  useEffect(() => {
+    if (showAll) listRef.current?.querySelector<HTMLElement>('li[tabindex]')?.focus();
+  }, [showAll]);
   const notes = useWishlistGiftNotes(wishlistId).data?.notes ?? [];
   if (notes.length === 0) return null;
   const visible = showAll ? notes : notes.slice(0, COLLAPSED_COUNT);
@@ -21,20 +26,9 @@ export function GiftIdeas({ wishlistId }: { wishlistId: string }) {
     <section className="gift-ideas" aria-labelledby={titleId}>
       <h2 id={titleId}>{t('giftNotes.ideas.title')}</h2>
       <p className="field-hint">{t('giftNotes.ideas.private')}</p>
-      <ul>
+      <ul ref={listRef}>
         {visible.map(({ id, title, description, url }, index) => (
-          <li
-            key={id}
-            // «Показать все» исчезает: фокус — на первую из открытых идей.
-            tabIndex={showAll && index === COLLAPSED_COUNT ? -1 : undefined}
-            ref={
-              showAll && index === COLLAPSED_COUNT
-                ? (element) => {
-                    element?.focus();
-                  }
-                : undefined
-            }
-          >
+          <li key={id} tabIndex={showAll && index === COLLAPSED_COUNT ? -1 : undefined}>
             <span className="wish-title">{title}</span>
             {description !== null && <p className="item-line wish-description">{description}</p>}
             {url !== null && (

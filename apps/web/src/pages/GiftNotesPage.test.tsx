@@ -1,8 +1,10 @@
 import type { GiftNote, GiftNoteInput } from '@family-wishlist/shared';
 import { screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { giftNoteListQueryKey } from '../api/query-keys';
 import { GiftIdeas } from '../components/GiftIdeas';
 import i18n from '../i18n';
 import {
@@ -129,7 +131,7 @@ describe('F16 страницы идей', () => {
   it('US1.5: изменение и удаление с подтверждением', async () => {
     setup('/gift-notes', [note(1), note(2)]);
     click((await screen.findAllByRole('link', { name: 'Изменить' }))[0] as HTMLElement);
-    const title = screen.getByRole('textbox', { name: 'Название' });
+    const title = await screen.findByRole('textbox', { name: 'Название' });
     clear(title);
     type(title, 'Санки');
     click(screen.getByRole('button', { name: 'Сохранить идею' }));
@@ -185,6 +187,67 @@ describe('F16 страницы идей', () => {
       '/gift-notes',
     );
   });
+
+  it('US2.7: «Забыть» одно из имён — фокус на заголовке имён', async () => {
+    const names = ['Оля', 'Петя'].map((name, index) => ({
+      id: `00000000-0000-4000-8000-0000000000b${index + 1}`,
+      name,
+    }));
+    let forgotten = false;
+    setup('/gift-notes', [], {
+      [RECIPIENTS]: () =>
+        jsonResponse(200, { members: [], names: forgotten ? names.slice(1) : names }),
+      [`DELETE /api/gift-notes/names/${names[0]?.id ?? ''}`]: () => {
+        forgotten = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+    click(await screen.findByRole('button', { name: 'Забыть имя Оля' }));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', { name: 'Запомненные имена' }),
+      );
+    });
+  });
+
+  it('S-1: поздний ответ GN-2 не попадает в список следующей сессии', async () => {
+    let respond: ((response: Response) => void) | undefined;
+    const { queryClient } = renderWithProviders(<GiftNoteCreatePage />, {
+      handlers: {
+        [RECIPIENTS]: () => jsonResponse(200, { members: [], names: [] }),
+        'POST /api/gift-notes': () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve;
+          }),
+      },
+    });
+    type(screen.getByRole('textbox', { name: 'Название' }), 'Лыжи');
+    type(screen.getByRole('combobox', { name: 'Кому' }), 'Оля');
+    click(screen.getByRole('button', { name: 'Сохранить идею' }));
+    await waitFor(() => {
+      expect(respond).toBeDefined();
+    });
+    queryClient.setQueryData(giftNoteListQueryKey, { notes: [] });
+    respond?.(jsonResponse(201, note(1)));
+    await waitFor(() => {
+      expect(queryClient.isMutating()).toBe(0);
+    });
+    expect(queryClient.getQueryData(giftNoteListQueryKey)).toEqual({ notes: [] });
+  });
+
+  it('US1.5: форма изменения ждёт свежий список, а не берёт идею из кэша', async () => {
+    const stale = note(1);
+    let answers = 0;
+    setup('/gift-notes', [stale], {
+      [NOTES]: () => {
+        answers += 1;
+        return jsonResponse(200, { notes: [answers === 1 ? stale : note(1, { title: 'Санки' })] });
+      },
+    });
+    click(await screen.findByRole('link', { name: 'Изменить' }));
+    const title = await screen.findByRole('textbox', { name: 'Название' });
+    expect((title as HTMLInputElement).value).toBe('Санки');
+  });
 });
 
 describe('F16 T006 блок «Ваши идеи»', () => {
@@ -207,6 +270,33 @@ describe('F16 T006 блок «Ваши идеи»', () => {
     expect(items).toHaveLength(5);
     expect(document.activeElement).toBe(items[3]);
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('US3.5, N-UX-02: повторный рендер страницы фокус не перехватывает', async () => {
+    function Parent() {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <GiftIdeas wishlistId={WISHLIST_ID} />
+          <button
+            type="button"
+            onClick={() => {
+              setCount(count + 1);
+            }}
+          >
+            Нажато {count}
+          </button>
+        </>
+      );
+    }
+    renderWithProviders(<Parent />, {
+      handlers: {
+        [IDEAS]: () => jsonResponse(200, { notes: [1, 2, 3, 4].map((index) => note(index)) }),
+      },
+    });
+    click(await screen.findByRole('button', { name: 'Показать все (4)' }));
+    click(screen.getByRole('button', { name: 'Нажато 0' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Нажато 1' }));
   });
 
   it.each([

@@ -58,7 +58,8 @@ export function useWishlistGiftNotes(wishlistId: string) {
   });
 }
 
-// GN-2 без `noteId`, GN-3 с ним. Ответ сразу попадает в список: форма изменения берёт идею из него.
+// GN-2 без `noteId`, GN-3 с ним. Ответ в кэш НЕ пишется: поздний ответ прежней сессии показал бы
+// чужую идею следующему пользователю (ревью S-1, как у броней F6 R-13).
 export function useSaveGiftNote(noteId?: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -68,17 +69,7 @@ export function useSaveGiftNote(noteId?: string) {
           ? await apiFetch<unknown>(NOTES_PATH, { method: 'POST', body })
           : await apiFetch<unknown>(notePath(noteId), { method: 'PUT', body }),
       ),
-    onSuccess: (saved) => {
-      queryClient.setQueryData<GiftNotesResponse>(
-        giftNoteListQueryKey,
-        (current) =>
-          current && {
-            notes:
-              noteId === undefined
-                ? [saved, ...current.notes]
-                : current.notes.map((note) => (note.id === noteId ? saved : note)),
-          },
-      );
+    onSuccess: () => {
       invalidateGiftNotes(queryClient);
     },
     // Получателя удалили из семьи: подсказки устарели.

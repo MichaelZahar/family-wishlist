@@ -205,7 +205,7 @@
 - e2e: новые контексты браузера открываются фикстурой `openContext` из `e2e/support/app.ts`; `browser.newContext()` наследует `storageState` файла.
 - Тестам API нужен запущенный Postgres (`pnpm db:up`); миграции к тестовой БД применяет `apps/api/src/test/global-setup.ts`.
 - Тестовая БД `wishlist_test` (`DATABASE_URL_TEST`) создаётся скриптом `docker/postgres/init/01-test-db.sql`.
-- e2e: на экране уже 640 px «События», «Приглашения», «Настройки» и «Выйти» — под кнопкой «Меню» (`nav.menu`); четыре раздела — в панели внизу (F11, R-PWA-06).
+- e2e: на экране уже 640 px «Идеи подарков» (F16), «События», «Приглашения», «Настройки» и «Выйти» — под кнопкой «Меню» (`nav.menu`); четыре раздела — в панели внизу (F11, R-PWA-06).
 - e2e: `pwa.spec.ts` регистрирует `/sw.js` сам: `pnpm dev` этого не делает (F11 R-10).
 - Pre-commit (husky + lint-staged): `eslint --fix` и `prettier --write` по staged-файлам.
 

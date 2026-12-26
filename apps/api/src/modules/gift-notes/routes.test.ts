@@ -198,12 +198,26 @@ describe('F16 идеи подарков', () => {
           title: `Идея ${index}`,
         })),
       );
-      const responses = await Promise.all(
-        ['А', 'Б', 'В'].map((title) => create({ title, recipients: [{ name: 'Оля' }] })),
-      );
-      expect(responses.map(({ statusCode }) => statusCode).sort()).toEqual([201, 409, 409]);
-      const refused = responses.find(({ statusCode }) => statusCode === 409);
-      if (refused) expectEnvelope(refused, 409, 'GIFT_NOTE_LIMIT_REACHED');
+      const holder = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
+      await holder.connect();
+      let refused: TestResponse;
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM profile WHERE id = $1 FOR NO KEY UPDATE', [
+          author.profileId,
+        ]);
+        await holder.query(
+          'INSERT INTO gift_note (family_id, author_profile_id, title) VALUES ($1, $2, $3)',
+          [family.id, author.profileId, 'Двухсотая'],
+        );
+        const pending = create({ title: 'Лишняя', recipients: [{ name: 'Оля' }] });
+        await waitUntilBlockedBy(ctx, holder);
+        await holder.query('COMMIT');
+        refused = await pending;
+      } finally {
+        await holder.end();
+      }
+      expectEnvelope(refused, 409, 'GIFT_NOTE_LIMIT_REACHED');
       const [total] = await ctx.db.select({ value: count() }).from(giftNote);
       expect(total?.value).toBe(GIFT_NOTE_LIMIT);
     });
@@ -282,6 +296,8 @@ describe('F16 идеи подарков', () => {
       const saved = await names();
       expect(saved).toHaveLength(GIFT_NOTE_NAMES_MAX);
       expect(saved[0]).toBe('Оля');
+      // GN-5 сам отдаёт не больше предела: удаление видно только в таблице.
+      expect(await ctx.db.select().from(giftNoteName)).toHaveLength(GIFT_NOTE_NAMES_MAX);
       expect(saved).not.toContain('Имя 0');
       expect(saved).toContain('Имя 1');
     });
@@ -335,10 +351,11 @@ describe('F16 идеи подарков', () => {
       }
     });
 
-    it('US4.3: неоткрытый, свой, несуществующий вишлист, не UUID → 404', async () => {
+    it('US4.3: неоткрытый, открытый другому, свой, несуществующий вишлист, не UUID → 404', async () => {
       const closed = await createWishlist(ctx, { family, profileId: target.profileId });
       const own = await createWishlist(ctx, { family, profileId: author.profileId });
-      for (const id of [closed.id, own.id, UNKNOWN_ID, 'abc']) {
+      const toAdmin = await openedList(target, admin);
+      for (const id of [closed.id, toAdmin.id, own.id, UNKNOWN_ID, 'abc']) {
         expectEnvelope(await forWishlist(id), 404, 'NOT_FOUND');
       }
     });
@@ -391,6 +408,76 @@ describe('F16 идеи подарков', () => {
         }
         expect(await dbSnapshot(ctx.db)).toEqual(before);
       }
+    });
+
+    it('FR-001, Q-150: X-Profile-Id своего ребёнка не действует — автор и ответы те же', async () => {
+      const child = await createChildProfile(ctx, family, author, 'Лиза');
+      const list = await openedList(target);
+      const asChild = { cookie, profileId: child.profileId };
+      const response = await send(
+        ctx,
+        'POST',
+        '/api/gift-notes',
+        { title: 'Лыжи', recipients: [{ profileId: target.profileId }] },
+        asChild,
+      );
+      expect(response.statusCode, response.body).toBe(201);
+      const rows = await ctx.db.select({ author: giftNote.authorProfileId }).from(giftNote);
+      expect(rows).toEqual([{ author: author.profileId }]);
+
+      for (const url of [
+        '/api/gift-notes',
+        '/api/gift-notes/recipients',
+        `/api/gift-notes/for-wishlist/${list.id}`,
+      ]) {
+        const selected = await send(ctx, 'GET', url, undefined, asChild);
+        expect(selected.statusCode, url).toBe(200);
+        expect(selected.json(), url).toEqual((await get(ctx, url, cookie)).json());
+      }
+    });
+
+    it('N-SEC-06: доступ отозван (L-13), управляющий сменился (CH-4) → GN-7 отвечает 404', async () => {
+      const opened = await openedList(target);
+      const child = await createChildProfile(ctx, family, author, 'Лиза');
+      const childList = await createWishlist(ctx, { family, profileId: child.profileId });
+      expect(await titlesFor(opened.id)).toEqual([]);
+      expect(await titlesFor(childList.id)).toEqual([]);
+
+      const revoked = await send(
+        ctx,
+        'DELETE',
+        `/api/wishlists/${opened.id}/shares/${author.profileId}`,
+        undefined,
+        { cookie: await sessionCookie(ctx, target) },
+      );
+      expect(revoked.statusCode, revoked.body).toBe(204);
+      const moved = await send(
+        ctx,
+        'PUT',
+        `/api/family/children/${child.profileId}/manager`,
+        { managerProfileId: target.profileId },
+        { cookie: await sessionCookie(ctx, admin) },
+      );
+      expect(moved.statusCode, moved.body).toBe(200);
+      for (const { id } of [opened, childList]) {
+        expectEnvelope(await forWishlist(id), 404, 'NOT_FOUND');
+      }
+    });
+
+    it('FR-006: идеи меняют только таблицы gift_note*: ни ленты, ни писем, ни напоминаний', async () => {
+      await openedList(target);
+      const others = async () =>
+        Object.fromEntries(
+          Object.entries(await dbSnapshot(ctx.db)).filter(([table]) => !/gift_?note/i.test(table)),
+        );
+      const before = await others();
+      expect(Object.keys(before).length).toBeGreaterThan(10);
+      const input = { title: 'Лыжи', recipients: [{ profileId: target.profileId }] };
+      const note = await created(input);
+      expect((await update(note.id, { ...input, title: 'Санки' })).statusCode).toBe(200);
+      expect(await others()).toEqual(before);
+      expect((await remove(note.id)).statusCode).toBe(204);
+      expect(await others()).toEqual(before);
     });
 
     it('N-SEC-02: идея, имя и вишлист другой семьи → 404; автору доступны', async () => {
