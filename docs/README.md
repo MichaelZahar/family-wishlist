@@ -19,7 +19,7 @@
 | [briefs/F7-admin-panel.md](briefs/F7-admin-panel.md) | Brief F7: админ-панель, R-FAM-01…06, AC-1…20 | Утверждён |
 | [briefs/F8-child-profiles.md](briefs/F8-child-profiles.md) | Brief F8: детские профили, R-CHD-01…07, AC-1…20 | Утверждён |
 | [briefs/F9-gift-history.md](briefs/F9-gift-history.md) | Brief F9: история подарков, R-HIS-01…11, AC-1…13 | Утверждён |
-| [briefs/F10-emails.md](briefs/F10-emails.md) | Brief F10: письма, R-MAIL-01…11, AC-1…10 | Утверждён; Q-115 (сервис) открыт |
+| [briefs/F10-emails.md](briefs/F10-emails.md) | Brief F10: письма, R-MAIL-01…11, AC-1…10 | Утверждён |
 | [briefs/F11-pwa.md](briefs/F11-pwa.md) | Brief F11: PWA и мобильная вёрстка, R-PWA-01…08, AC-1…9 | Утверждён |
 | [briefs/F13-google-sign-in.md](briefs/F13-google-sign-in.md) | Brief F13: вход через Google, R-GOO-01…07, AC-1…7 | Утверждён; Q-140 закрыт 2026-12-26 |
 | [briefs/F14-updates-feed.md](briefs/F14-updates-feed.md) | Brief F14: лента обновлений, R-FEED-01…10, AC-1…25 | Утверждён |
