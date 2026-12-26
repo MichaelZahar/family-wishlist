@@ -9,6 +9,7 @@ import {
   emailSubscription,
   event,
   member,
+  organization,
   profile,
   user,
 } from '../../db/schema/index.js';
@@ -91,6 +92,8 @@ export async function confirmSubscription(db: Db, token: string): Promise<boolea
 export type Subscriber = {
   scope: RecipientScope;
   email: string;
+  // F12 (R-9): название семьи, если у получателя их больше одной; иначе `null`.
+  familyName: string | null;
   language: Language;
   timeZone: string;
   updatesFrom: Date;
@@ -107,6 +110,9 @@ export async function listSubscribers(db: Db): Promise<Subscriber[]> {
       userId: user.id,
       role: member.role,
       email: user.email,
+      familyName: sql<string | null>`CASE WHEN (
+        SELECT count(*) FROM ${member} AS own WHERE own.user_id = ${user.id}
+      ) > 1 THEN ${organization.name} END`,
       language: profile.language,
       timeZone: emailSubscription.timeZone,
       updatesFrom: emailSubscription.updatesFrom,
@@ -125,6 +131,7 @@ export async function listSubscribers(db: Db): Promise<Subscriber[]> {
       member,
       and(eq(member.userId, user.id), eq(member.organizationId, emailSubscription.familyId)),
     )
+    .innerJoin(organization, eq(organization.id, emailSubscription.familyId))
     .where(isNull(emailSubscription.tokenHash))
     .orderBy(emailSubscription.recipientProfileId);
 

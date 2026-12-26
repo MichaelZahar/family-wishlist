@@ -21,6 +21,7 @@ import { createChangeQueue } from './modules/feed/change-queue.js';
 import type { FeedMaintenance } from './modules/feed/maintenance.js';
 import type { FeedLimits } from './modules/feed/record.js';
 import { feedRoutes } from './modules/feed/routes.js';
+import { familiesRoutes } from './modules/families/routes.js';
 import { familyRoutes } from './modules/family/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { invitationAdminRoutes } from './modules/invitations/admin-routes.js';
@@ -144,6 +145,7 @@ export async function buildApp(
   app.register(healthRoutes, { db });
   app.register(registrationRoutes, { db, auth });
   app.register(meRoutes, { db });
+  app.register(familiesRoutes, { db, auth });
   app.register(familyRoutes, { db });
   app.register(childProfileRoutes, { db });
   app.register(passwordResetRoutes, { db, auth, config });

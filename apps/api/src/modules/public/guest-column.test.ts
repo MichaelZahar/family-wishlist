@@ -161,6 +161,10 @@ function bodyCandidates(ids: Ids): unknown[] {
     FEED_VIEWED_BODY,
     // F10 EM-2 `{ timeZone }`: расширение обхода, не ослабление.
     { timeZone: 'UTC' },
+    // F12 FM-2, FM-3, FM-4: расширение обхода, не ослабление.
+    { name: 'Гостевая семья', displayName: 'Гостевое имя' },
+    { familyId: ids.profileId },
+    { token: 'A'.repeat(43), displayName: 'Гостевое имя' },
   ];
 }
 

@@ -1,11 +1,20 @@
 import { type Member, type Role } from '@family-wishlist/shared';
-import { and, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull, ne, notExists, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import type { Action, Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { applyLockLimits, restoreStatementTimeout } from '../../db/lock-limits.js';
-import { familyInvitation, member, profile, user, verification } from '../../db/schema/index.js';
+import {
+  familyInvitation,
+  member,
+  profile,
+  session,
+  user,
+  verification,
+} from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
+import { hasOtherFamily, lockAccount } from '../families/repository.js';
 import { anonymizeGifted } from '../reservations/repository.js';
 import { lockFamily, reloadActor, type Tx } from './lock-limits.js';
 
@@ -105,15 +114,27 @@ async function lockTargetProfile(tx: Tx, familyId: string, profileId: string): P
 }
 
 // Ссылки сброса пароля всех участников семьи (FR-042, S-1): автор ссылки не хранится (F1 R-6),
-// строка `verification` — `value` = `user.id` текстом (R-2, NV-12).
+// строка `verification` — `value` = `user.id` текстом (R-2, NV-12). Участнику и другой семьи admin
+// ссылку выпустить не мог (F12, R-FAM-12): его ссылки — из писем и остаются.
 async function deleteFamilyResetLinks(tx: Tx, familyId: string): Promise<void> {
+  const other = alias(member, 'other_member');
   await tx.delete(verification).where(
     inArray(
       verification.value,
       tx
         .select({ userId: sql<string>`${member.userId}::text` })
         .from(member)
-        .where(eq(member.organizationId, familyId)),
+        .where(
+          and(
+            eq(member.organizationId, familyId),
+            notExists(
+              tx
+                .select({ id: other.id })
+                .from(other)
+                .where(and(eq(other.userId, member.userId), ne(other.organizationId, familyId))),
+            ),
+          ),
+        ),
     ),
   );
 }
@@ -177,11 +198,7 @@ export async function removeMember(db: Db, actor: Actor, profileId: string): Pro
     // Порядок отказов: `LAST_ADMIN` → `MANAGES_CHILD_PROFILE` (FR-026).
     await assertManagesNoChild(tx, actor.familyId, target);
 
-    if (target.role === ADMIN) {
-      await deleteFamilyResetLinks(tx, actor.familyId);
-    } else {
-      await tx.delete(verification).where(eq(verification.value, target.userId));
-    }
+    if (target.role === ADMIN) await deleteFamilyResetLinks(tx, actor.familyId);
 
     // До удаления: каскад обнулит `created_by_profile_id` (FR-017; пересмотр ✅ Q-51).
     await tx
@@ -201,6 +218,26 @@ export async function removeMember(db: Db, actor: Actor, profileId: string): Pro
     // До удаления: каскад `profile` стёр бы и подаренные (F9 FR-041).
     await anonymizeGifted(tx, actor.familyId, target.profileId);
 
-    await tx.delete(user).where(eq(user.id, target.userId));
+    // F12 (R-FAM-11): есть другая семья — стираются только данные этой. Каскад идёт от профиля в
+    // обоих случаях. Аккаунт под блокировкой: одновременное вступление или удаление из другой семьи
+    // ответа не меняет.
+    await lockAccount(tx, target.userId);
+    if (!(await hasOtherFamily(tx, target.userId, actor.familyId))) {
+      await tx.delete(verification).where(eq(verification.value, target.userId));
+      await tx.delete(user).where(eq(user.id, target.userId));
+      return;
+    }
+
+    await tx
+      .delete(profile)
+      .where(and(eq(profile.id, target.profileId), eq(profile.familyId, actor.familyId)));
+    await tx
+      .delete(member)
+      .where(and(eq(member.id, target.memberId), eq(member.organizationId, actor.familyId)));
+    await tx
+      .delete(session)
+      .where(
+        and(eq(session.userId, target.userId), eq(session.activeOrganizationId, actor.familyId)),
+      );
   });
 }

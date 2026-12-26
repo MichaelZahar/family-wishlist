@@ -30,6 +30,9 @@ const KEY_BY_CODE = {
   WISH_GIFTED: 'errors.wishGifted',
   // F10: specs/012-emails/contracts/api.md.
   EMAIL_UNAVAILABLE: 'errors.emailUnavailable',
+  // F12: specs/015-multiple-families/contracts/api.md.
+  FAMILY_LIMIT_REACHED: 'errors.familyLimitReached',
+  MEMBER_IN_OTHER_FAMILY: 'errors.memberInOtherFamily',
 } as const satisfies Record<ErrorCode, string>;
 
 // contracts/api.md, «Код B-4»: коды Better Auth, которых нет в `ERROR_CODES`.

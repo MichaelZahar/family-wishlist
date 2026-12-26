@@ -52,6 +52,7 @@ export default defineConfig({
         /feed\.spec\.ts/,
         /reservations\.spec\.ts/,
         /history\.spec\.ts/,
+        /families\.spec\.ts/,
       ],
     },
     {
@@ -85,6 +86,14 @@ export default defineConfig({
       testMatch: /history\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['reservations'],
+    },
+    // F12: `emptyPoolMember` остаётся во второй семье, поэтому проект — последний. Запуск одного
+    // файла тянет весь прогон.
+    {
+      name: 'families',
+      testMatch: /families\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['chromium', 'history'],
     },
   ],
   webServer: {

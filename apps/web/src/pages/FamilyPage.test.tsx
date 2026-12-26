@@ -1563,12 +1563,12 @@ describe('F6 T084 FamilyPage: удаление участника не сооб�
   });
 
   // Тексты F7 без упоминания броней — литералы: ключ нельзя дополнить незаметно.
-  it('F6 T084 FR-047, FR-037 F7: family.remove.confirmText в ru и en — прежний', () => {
+  it('F6 T084 FR-047, FR-037 F7: family.remove.confirmText в ru и en — без упоминания броней (текст — F12, R-FAM-11)', () => {
     expect(text('ru', 'family.remove.confirmText')).toBe(
-      'Будут удалены аккаунт, желания, вишлисты и события участника. Восстановить их нельзя.',
+      'Будут удалены желания, вишлисты и события участника в этой семье. Если других семей у него нет, удалится и аккаунт. Восстановить их нельзя.',
     );
     expect(text('en', 'family.remove.confirmText')).toBe(
-      'The member’s account, wishes, wishlists and events will be deleted. This cannot be undone.',
+      'The member’s wishes, wishlists and events in this family will be deleted. If they have no other family, their account will be deleted too. This cannot be undone.',
     );
   });
 });

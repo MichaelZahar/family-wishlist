@@ -35,6 +35,8 @@ const KEY_BY_CODE: Record<ErrorCode, string> = {
   WISHLIST_ARCHIVED: 'errors.wishlistArchived',
   WISH_GIFTED: 'errors.wishGifted',
   EMAIL_UNAVAILABLE: 'errors.emailUnavailable',
+  FAMILY_LIMIT_REACHED: 'errors.familyLimitReached',
+  MEMBER_IN_OTHER_FAMILY: 'errors.memberInOtherFamily',
 };
 
 const FIELD_CODES_WITH_OWN_KEY = ['too_small', 'too_big', 'invalid_format'] as const;

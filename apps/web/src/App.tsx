@@ -11,6 +11,7 @@ import { EmailConfirmPage } from './pages/EmailConfirmPage';
 import { EventCreatePage } from './pages/EventCreatePage';
 import { EventEditPage } from './pages/EventEditPage';
 import { EventsPage } from './pages/EventsPage';
+import { FamilyCreatePage } from './pages/FamilyCreatePage';
 import { FamilyPage } from './pages/FamilyPage';
 import { FeedPage } from './pages/FeedPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
@@ -80,6 +81,7 @@ export function AppRoutes() {
       <Route element={<RequireAuth />}>
         <Route element={<SessionLayout />}>
           <Route path="/" element={<FamilyPage />} />
+          <Route path="/families/new" element={<FamilyCreatePage />} />
           <Route path="/invitations" element={<InvitationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/shared" element={<SharedListPage />} />

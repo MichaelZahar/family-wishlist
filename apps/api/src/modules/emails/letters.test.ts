@@ -60,6 +60,19 @@ describe('F10 T006 тексты писем', () => {
     expect(letter.text).toContain(`${APP}/feed`);
   });
 
+  it('F12 R-9: письмо одной из семей называет её, ссылки открывают эту семью', () => {
+    const family = { id: '00000000-0000-4000-8000-000000000009', name: 'Дача & сад' };
+    const content = { reminders: [REMINDER], updates: [entry({ type: 'wishlist_opened' })] };
+    const { text, html } = digestLetter('ru', APP, { ...content, family });
+
+    expect(text).toContain('Семья: «Дача & сад»');
+    expect(html).toContain('Семья: «Дача &amp; сад»');
+    expect(text.match(/https:\S+/g)!.map((url) => new URL(url).search)).toEqual(
+      Array<string>(4).fill(`?family=${family.id}`),
+    );
+    expect(digestLetter('ru', APP, content).text).not.toMatch(/Семья|\?family=/);
+  });
+
   it('FR-007: не больше 20 записей ленты', () => {
     const updates = Array.from({ length: UPDATES_MAX + 5 }, (_, index) =>
       entry({ type: 'wish_removed', wishTitle: `Желание-${index + 1}.` }),

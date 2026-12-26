@@ -48,6 +48,9 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   ['WISH_GIFTED', 409],
   // F10: specs/012-emails/contracts/api.md.
   ['EMAIL_UNAVAILABLE', 503],
+  // F12: specs/015-multiple-families/contracts/api.md.
+  ['FAMILY_LIMIT_REACHED', 409],
+  ['MEMBER_IN_OTHER_FAMILY', 409],
 ];
 
 // Значения только для тестов (C14).

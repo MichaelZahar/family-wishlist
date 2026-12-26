@@ -13,6 +13,7 @@ import {
   feedEntry,
   feedMark,
   hiddenReminder,
+  member,
   profile,
   reservation,
   shareLink,
@@ -212,6 +213,26 @@ export async function addMember(
     profileId: await findProfileId(ctx, user.id),
     role,
   };
+}
+
+// F12: участие существующего аккаунта в ещё одной семье — тот же аккаунт, другой профиль.
+export async function addMembership(
+  ctx: TestContext,
+  family: TestFamily,
+  user: TestUser,
+  opts: { role?: TestUser['role']; displayName?: string } = {},
+): Promise<TestUser> {
+  const role = opts.role ?? 'member';
+  const displayName = opts.displayName ?? user.displayName;
+  await ctx.db
+    .insert(member)
+    .values({ organizationId: family.id, userId: user.userId, role, createdAt: new Date() });
+  const [row] = await ctx.db
+    .insert(profile)
+    .values({ familyId: family.id, userId: user.userId, displayName, language: user.language })
+    .returning({ id: profile.id });
+
+  return { ...user, profileId: row!.id, role, displayName };
 }
 
 export type TestChildProfile = { profileId: string; displayName: string };

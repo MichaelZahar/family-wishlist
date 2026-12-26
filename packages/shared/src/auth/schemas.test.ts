@@ -450,11 +450,13 @@ describe('T004 коды и конверт ошибки', () => {
     'WISH_GIFTED',
     // F10: specs/012-emails/contracts/api.md.
     'EMAIL_UNAVAILABLE',
+    'FAMILY_LIMIT_REACHED',
+    'MEMBER_IN_OTHER_FAMILY',
   ];
 
-  it('F8 T004, F6 T004 FR-004, F9 T003 FR-020 FR-028, F10: ERROR_CODES содержит ровно 22 кода контракта — 21 после F9 и EMAIL_UNAVAILABLE, без повторов', () => {
-    expect(ERROR_CODES).toHaveLength(22);
-    expect(new Set(ERROR_CODES).size).toBe(22);
+  it('F8 T004, F6 T004 FR-004, F9 T003 FR-020 FR-028, F10, F12: ERROR_CODES содержит ровно 24 кода контракта — 22 после F10 и два F12, без повторов', () => {
+    expect(ERROR_CODES).toHaveLength(24);
+    expect(new Set(ERROR_CODES).size).toBe(24);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 
