@@ -1,6 +1,6 @@
 # Бэкапы продовой базы
 
-Статус: настройка сервиса ждёт решения о хранилище (ADR-013) · 2026-12-26. Требования — N-BAK-01, N-BAK-02. Почему так — ADR-013. Код — `scripts/backup`.
+Статус: код готов, сервис на проде не настроен · 2026-12-26. Требования — N-BAK-01, N-BAK-02. Почему так — ADR-013. Код — `scripts/backup`.
 
 ## 1. Устройство
 
@@ -15,25 +15,24 @@
 
 ## 2. Первая настройка
 
-Делает пользователь: нужны аккаунты и ключи. Ключи и пароль вводятся только в Railway и менеджер паролей, не в чат и не в репозиторий.
+Делает пользователь: нужен доступ к Railway. Пароль вводится только в Railway и менеджер паролей, не в чат и не в репозиторий.
 
-1. Backblaze B2: аккаунт в регионе EU Central, приватный bucket без Object Lock. Регион выбирается при регистрации.
-2. Lifecycle Settings bucket — «Keep only the last version»: иначе B2 хранит удалённые копии скрытыми версиями дольше 14 дней.
-3. Application Key только для этого bucket, доступ Read and Write. Сохранить `keyID` и `applicationKey`.
-4. Менеджер паролей: новый пароль от 24 символов, запись «Family Wishlist — пароль бэкапов». ⚠️ Без него копии не расшифровать. В ту же запись — `RESTIC_REPOSITORY`, `keyID`, `applicationKey`: они нужны, если потерян Railway.
-5. Railway, проект приложения: новый сервис `backup` из репозитория `family-wishlist`, ветка `main`.
-6. Переменные и настройки сервиса — по таблицам ниже.
-7. Первый запуск — с переменной `RESTIC_INIT=1`, после него её удалить. Запуск вручную: раздел Cron Runs сервиса или `railway cron run`. Последняя строка журнала — `backup — готово`.
-8. Sentry: в Crons появился монитор `db-backup` со статусом OK.
+1. Railway, проект приложения: Create → Bucket, имя `Backups`, регион — тот же, что у базы. Регион потом не меняется. Deploy.
+2. Менеджер паролей: новый пароль от 24 символов, запись «Family Wishlist — пароль бэкапов». ⚠️ Без него копии не расшифровать.
+3. Новый сервис `backup` из репозитория `family-wishlist`, ветка `main`.
+4. Переменные и настройки сервиса — по таблицам ниже.
+5. Первый запуск — с переменной `RESTIC_INIT=1`, после него её удалить. Запуск вручную: раздел Cron Runs сервиса или `railway cron run`. Последняя строка журнала — `backup — готово`.
+6. Sentry: в Crons появился монитор `db-backup` со статусом OK.
 
 | Переменная | Значение |
 | --- | --- |
 | `RAILWAY_DOCKERFILE_PATH` | `scripts/backup/Dockerfile` |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` — приватный адрес; публичный доступ к базе не включать |
-| `RESTIC_REPOSITORY` | `s3:https://<endpoint bucket>/<имя bucket>` |
-| `RESTIC_PASSWORD` | Пароль из шага 4 |
-| `AWS_ACCESS_KEY_ID` | `keyID` из шага 3 |
-| `AWS_SECRET_ACCESS_KEY` | `applicationKey` из шага 3 |
+| `RESTIC_REPOSITORY` | `s3:${{Backups.ENDPOINT}}/${{Backups.BUCKET}}` |
+| `RESTIC_PASSWORD` | Пароль из шага 2 |
+| `AWS_ACCESS_KEY_ID` | `${{Backups.ACCESS_KEY_ID}}` |
+| `AWS_SECRET_ACCESS_KEY` | `${{Backups.SECRET_ACCESS_KEY}}` |
+| `AWS_DEFAULT_REGION` | `${{Backups.REGION}}` |
 | `SENTRY_DSN` | Тот же DSN, что у API; не задана — сигналов нет |
 
 | Настройка | Значение |
@@ -68,10 +67,10 @@
 | Ссылки на вишлисты и приглашения отозваны | Владельцы выпускают новые |
 | Брони и отмены после копии потеряны | Предупредить семью |
 
-**Railway недоступен.** Нужны Docker, пустая база PostgreSQL 17 и запись из менеджера паролей:
+**Восстановление вне Railway**, пока доступен его bucket. Нужны Docker, пустая база PostgreSQL 17, пароль и ключи из вкладки Credentials bucket. ⚠️ При потере аккаунта Railway копии теряются вместе с базой (ADR-013):
 
 1. `docker build -f scripts/backup/Dockerfile -t wishlist-backup .`
-2. Файл вне репозитория с `RESTIC_REPOSITORY`, `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `TARGET_DATABASE_URL`.
+2. Файл вне репозитория с `RESTIC_REPOSITORY`, `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `TARGET_DATABASE_URL`.
 3. `docker run --rm --env-file <файл> wishlist-backup /backup/restore.sh`; затем удалить файл.
 
 ## 4. Проверки

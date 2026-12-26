@@ -13,10 +13,6 @@ fail() {
   exit 1
 }
 
-# Без предела restic повторяет запросы к недоступному хранилищу, а Railway пропускает
-# следующие запуски, пока не завершён текущий.
-restic() { timeout -k 10 300 /usr/local/bin/restic "$@"; }
-
 require_env() {
   local name
   for name in "$@"; do
