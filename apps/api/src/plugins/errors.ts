@@ -47,6 +47,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   // specs/015-multiple-families/contracts/api.md: R-FAM-07, R-FAM-12.
   FAMILY_LIMIT_REACHED: 409,
   MEMBER_IN_OTHER_FAMILY: 409,
+  GIFT_NOTE_LIMIT_REACHED: 409,
 };
 
 export class AppError extends Error {

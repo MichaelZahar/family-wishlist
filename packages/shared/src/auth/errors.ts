@@ -11,6 +11,7 @@ import { z } from 'zod';
 // F10: specs/012-emails/contracts/api.md — EMAIL_UNAVAILABLE, 503.
 // F12: specs/015-multiple-families/contracts/api.md — FAMILY_LIMIT_REACHED, MEMBER_IN_OTHER_FAMILY,
 // оба 409.
+// F16: specs/016-gift-notes/contracts/api.md — GIFT_NOTE_LIMIT_REACHED, 409.
 
 export const ERROR_CODES = [
   'VALIDATION_ERROR',
@@ -37,6 +38,7 @@ export const ERROR_CODES = [
   'EMAIL_UNAVAILABLE',
   'FAMILY_LIMIT_REACHED',
   'MEMBER_IN_OTHER_FAMILY',
+  'GIFT_NOTE_LIMIT_REACHED',
 ] as const;
 
 export const errorCodeSchema = z.enum(ERROR_CODES);

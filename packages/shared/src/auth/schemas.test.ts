@@ -452,11 +452,12 @@ describe('T004 коды и конверт ошибки', () => {
     'EMAIL_UNAVAILABLE',
     'FAMILY_LIMIT_REACHED',
     'MEMBER_IN_OTHER_FAMILY',
+    'GIFT_NOTE_LIMIT_REACHED',
   ];
 
-  it('F8 T004, F6 T004 FR-004, F9 T003 FR-020 FR-028, F10, F12: ERROR_CODES содержит ровно 24 кода контракта — 22 после F10 и два F12, без повторов', () => {
-    expect(ERROR_CODES).toHaveLength(24);
-    expect(new Set(ERROR_CODES).size).toBe(24);
+  it('F8 T004, F6 T004 FR-004, F9 T003 FR-020 FR-028, F10, F12, F16: ERROR_CODES содержит ровно 25 кодов контракта — 22 после F10, два F12 и один F16, без повторов', () => {
+    expect(ERROR_CODES).toHaveLength(25);
+    expect(new Set(ERROR_CODES).size).toBe(25);
     expect([...ERROR_CODES].sort()).toEqual([...contractCodes].sort());
   });
 

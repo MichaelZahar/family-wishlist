@@ -6,7 +6,7 @@ import {
   type WishlistWishesResponse,
 } from '@family-wishlist/shared';
 import { focusManager, type QueryClient, type QueryKey } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
@@ -1517,6 +1517,32 @@ describe('F6 WishlistPage: брони в вишлисте ребёнка', () =>
     Array.from(document.querySelectorAll('img')).forEach((image, index) => {
       expect(image).toBe(images[index]);
     });
+  });
+
+  it('F16 T006 US3.3, AC-7: «Ваши идеи» — в вишлисте ребёнка; в своём вишлисте GN-7 не запрашивается', async () => {
+    const path = `/api/gift-notes/for-wishlist/${WISHLIST_ID}`;
+    const idea = {
+      id: '00000000-0000-4000-8000-0000000000c1',
+      title: 'Кукла для ребёнка',
+      description: null,
+      url: null,
+      recipients: [],
+      createdAt: '2026-12-26T10:00:00.000Z',
+    };
+    await renderChild([shows()], { [`GET ${path}`]: () => jsonResponse(200, { notes: [idea] }) });
+    const block = await screen.findByRole('region', { name: 'Ваши идеи' });
+    expect(block.textContent).toContain('Кукла для ребёнка');
+    cleanup();
+
+    const own = renderWithProviders(
+      <Routes>
+        <Route path="/wishlists/:wishlistId" element={<WishlistPage />} />
+      </Routes>,
+      { route: `/wishlists/${WISHLIST_ID}`, me: MANAGER, handlers: childHandlers() },
+    );
+    await screen.findByRole('link', { name: HEADPHONES });
+    await settle();
+    expect(requestsTo(own.fetchMock, 'GET', path)).toEqual([]);
   });
 
   it('F6 T070 FR-012, «Страницы web»: адрес /profiles/<свой id>/… — свой вишлист: L-16 нет, элементов брони нет', async () => {

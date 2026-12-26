@@ -2,7 +2,6 @@ import {
   CURRENCY_CODES,
   WISH_STORE_MAX_LENGTH,
   wishInputSchema,
-  wishUrlSchema,
   type ParseStatus,
   type Wish,
   type WishInput,
@@ -19,6 +18,7 @@ import {
   type FieldErrorKey,
 } from '../i18n/error-message';
 import { FormField } from './FormField';
+import { completeUrl, isParsableUrl } from './link-url';
 import { WishImage } from './WishImage';
 
 // Форма создания и изменения желания (contracts/api.md, «Страницы web»; FR-006…FR-012).
@@ -90,34 +90,6 @@ function normalize(values: WishValues): WishValues {
   };
 }
 
-// Ссылка без схемы (FR-046, R-26): обрезка пробелов, затем `https://` + значение,
-// `//…` → `https:` + значение. Не дополняются: значение со схемой; значение с ведущим `/` или `\`,
-// кроме `//` и третьего символа не `/` и не `\` (WHATWG URL пропускает лишние `/` и `\` перед
-// хостом); значение с `@` до начала пути (имя пользователя на чужом хосте). Страховка: дополненное
-// значение, которое `new URL` не разбирает или разбирает с именем пользователя или паролем, не
-// дополняется. Остальное проверяет `wishUrlSchema`.
-const SCHEME = /^[a-z][a-z0-9+-]*:/i;
-const SLASH = /^[/\\]/;
-const PROTOCOL_RELATIVE = /^\/\/[^/\\]/;
-
-function completeUrl(value: string): string {
-  const url = value.trim();
-  if (url === '' || SCHEME.test(url)) return url;
-  const relative = PROTOCOL_RELATIVE.test(url);
-  if (!relative && SLASH.test(url)) return url;
-  const authority = (relative ? url.slice(2) : url).split(/[/?#]/, 1)[0] ?? '';
-  if (authority.includes('@')) return url;
-  const completed = relative ? `https:${url}` : `https://${url}`;
-  let parsed: URL;
-  try {
-    parsed = new URL(completed);
-  } catch {
-    return url;
-  }
-  if (parsed.username !== '' || parsed.password !== '') return url;
-  return completed;
-}
-
 // Первые пункты списка валют; остальные — `CURRENCY_CODES` по порядку, без повторов (FR-048).
 const FIRST_CURRENCIES = ['EUR', 'USD'] as const;
 const CURRENCY_ORDER: readonly string[] = [
@@ -166,11 +138,6 @@ export type WishFormInitial = Pick<Wish, WishField | 'imageUrl' | 'parseStatus'>
 
 // Состояние разбора в форме: индикатор и сообщение о сбое (R-21).
 type ParseState = 'idle' | 'parsing' | 'failed';
-
-// Ссылка, для которой запускается W-6: не пуста и проходит `wishUrlSchema` (R-21).
-function isParsableUrl(url: string): boolean {
-  return url !== '' && wishUrlSchema.safeParse(url).success;
-}
 
 interface WishFormProps {
   // Желание для изменения (W-4); без него форма пуста (W-2).

@@ -15,6 +15,7 @@ import { createArchive } from './modules/archive/settle.js';
 import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
 import { emailRoutes } from './modules/emails/routes.js';
+import { giftNoteRoutes } from './modules/gift-notes/routes.js';
 import { googleRoutes } from './modules/google/routes.js';
 import { eventRoutes } from './modules/events/routes.js';
 import { createChangeQueue } from './modules/feed/change-queue.js';
@@ -178,6 +179,7 @@ export async function buildApp(
   app.register(reminderRoutes, { db });
   app.register(feedRoutes, { db, feedMaintenance });
   app.register(reservationRoutes, { db });
+  app.register(giftNoteRoutes, { db });
   app.register(emailRoutes, { db, auth, config, mailer, reportError });
   app.register(googleRoutes, { db, auth, config });
 

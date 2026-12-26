@@ -389,7 +389,7 @@ describe('Layout: навигация F4, события', () => {
   });
 
   it.each(['ru', 'en'] as const)(
-    'F4 T064, T065, F5 T022, F14 T029, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.shared, nav.feed, nav.events на /events (%s)',
+    'F4 T064, T065, F5 T022, F14 T029, N-UX-04: порядок — nav.wishes, nav.wishlists, nav.shared, nav.feed, nav.giftNotes (F16), nav.events на /events (%s)',
     async (language) => {
       await i18n.changeLanguage(language);
       renderLayout(signOutSuccess, { ...ME, profile: { ...ME.profile, language } });
@@ -400,14 +400,15 @@ describe('Layout: навигация F4, события', () => {
       // (specs/006-wishlist-access/contracts/api.md, «Страницы web»; ✅ Q-58).
       // F14 T029: «Обновления» (`/feed`) — сразу после «Открытые мне» (FR-001;
       // specs/009-updates-feed/contracts/api.md, «Страницы web»).
-      expect(links.slice(1, 6).map((link) => link.getAttribute('href'))).toEqual([
+      expect(links.slice(1, 7).map((link) => link.getAttribute('href'))).toEqual([
         '/wishes',
         '/wishlists',
         '/shared',
         '/feed',
+        '/gift-notes',
         '/events',
       ]);
-      expect(links[5]?.textContent.trim()).toBe(text(language, 'nav.events'));
+      expect(links[6]?.textContent.trim()).toBe(text(language, 'nav.events'));
     },
   );
 
@@ -1472,7 +1473,7 @@ describe('F11 T005 Layout: меню и текущий раздел', () => {
     return menu as HTMLElement;
   }
 
-  it('US3.2: «Меню» открывает и закрывает События, Приглашения, Настройки, Выйти', async () => {
+  it('US3.2: «Меню» открывает и закрывает Идеи подарков (F16), События, Приглашения, Настройки, Выйти', async () => {
     await renderApp('/wishes');
     const menu = expectMenu(false);
     fireEvent.click(menuButton());
@@ -1481,7 +1482,7 @@ describe('F11 T005 Layout: меню и текущий раздел', () => {
       within(menu)
         .getAllByRole('link')
         .map((link) => link.getAttribute('href')),
-    ).toEqual(['/events', '/invitations', '/settings']);
+    ).toEqual(['/gift-notes', '/events', '/invitations', '/settings']);
     expect(within(menu).getByRole('button', { name: text('ru', 'nav.signOut') })).toBeDefined();
     fireEvent.click(menuButton());
     expectMenu(false);

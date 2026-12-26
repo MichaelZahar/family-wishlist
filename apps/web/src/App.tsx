@@ -15,6 +15,9 @@ import { FamilyCreatePage } from './pages/FamilyCreatePage';
 import { FamilyPage } from './pages/FamilyPage';
 import { FeedPage } from './pages/FeedPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { GiftNoteCreatePage } from './pages/GiftNoteCreatePage';
+import { GiftNoteEditPage } from './pages/GiftNoteEditPage';
+import { GiftNotesPage } from './pages/GiftNotesPage';
 import { GuestReservationPage } from './pages/GuestReservationPage';
 import { GuestWishlistPage } from './pages/GuestWishlistPage';
 import { InvitationsPage } from './pages/InvitationsPage';
@@ -90,6 +93,10 @@ export function AppRoutes() {
           <Route path="/feed" element={<FeedPage />} />
           {/* F6 (R-12): дарящий — всегда вошедший взрослый, поэтому вне `/profiles`. */}
           <Route path="/reservations" element={<MyReservationsPage />} />
+          {/* F16: идеи — всегда вошедшего взрослого, поэтому вне `/profiles`. */}
+          <Route path="/gift-notes" element={<GiftNotesPage />} />
+          <Route path="/gift-notes/new" element={<GiftNoteCreatePage />} />
+          <Route path="/gift-notes/:noteId/edit" element={<GiftNoteEditPage />} />
           {profileRoutes}
           {/* F8 (R-11): те же страницы детского профиля под управлением вошедшего. */}
           <Route path="/profiles/:profileId" element={<ProfileRoute />}>

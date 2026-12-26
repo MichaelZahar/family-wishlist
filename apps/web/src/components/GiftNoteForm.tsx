@@ -1,0 +1,284 @@
+import {
+  giftNoteInputSchema,
+  type GiftNote,
+  type GiftNoteInput,
+  type GiftNoteRecipient,
+} from '@family-wishlist/shared';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { ApiError } from '../api/client';
+import { useGiftNoteRecipients } from '../api/gift-notes';
+import { parseLink } from '../api/link-parse';
+import {
+  errorMessageKey,
+  fieldErrorKey,
+  type ErrorMessageKey,
+  type FieldErrorKey,
+} from '../i18n/error-message';
+import { FormField } from './FormField';
+import {
+  addTyped,
+  NO_SUGGESTIONS,
+  toRecipientInput,
+  type RecipientErrorKey,
+} from './gift-note-recipients';
+import { completeUrl, isParsableUrl } from './link-url';
+import { RecipientPicker } from './RecipientPicker';
+
+// Форма идеи подарка (specs/016-gift-notes/spec.md, US1, US2). Ссылка заполняет только пустое
+// название: цены, картинки и магазина у идеи нет.
+
+// Порядок — порядок полей в форме: фокус на первое поле с ошибкой.
+const FIELDS = ['url', 'title', 'description', 'recipients'] as const;
+type NoteField = (typeof FIELDS)[number];
+type TextField = Exclude<NoteField, 'recipients'>;
+type NoteErrorKey =
+  | FieldErrorKey
+  | RecipientErrorKey
+  | 'wishes.form.errors.titleRequired'
+  | 'wishes.form.errors.urlInvalid';
+type FieldErrors = Partial<Record<NoteField, NoteErrorKey | undefined>>;
+
+const KEY_BY_FIELD_ERROR: Partial<Record<string, NoteErrorKey>> = {
+  'title:too_small': 'wishes.form.errors.titleRequired',
+  'url:invalid_format': 'wishes.form.errors.urlInvalid',
+  'recipients:too_small': 'giftNotes.recipients.errors.required',
+  'recipients:too_big': 'giftNotes.recipients.errors.tooMany',
+  // Ответ API: профиль вне семьи (D-64).
+  'recipients:custom': 'giftNotes.recipients.errors.unavailable',
+};
+
+// Первая ошибка каждого поля.
+function collectErrors(issues: readonly { path: unknown; code: string }[]): FieldErrors {
+  const errors: FieldErrors = {};
+  for (const { path, code } of issues) {
+    const field = FIELDS.find((item) => item === path);
+    if (field && !errors[field]) {
+      errors[field] = KEY_BY_FIELD_ERROR[`${field}:${code}`] ?? fieldErrorKey(code);
+    }
+  }
+  return errors;
+}
+
+interface GiftNoteFormProps {
+  // Идея для изменения (GN-3); без неё форма пуста (GN-2).
+  initial?: GiftNote;
+  onSubmit: (input: GiftNoteInput) => Promise<unknown>;
+}
+
+export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
+  const { t } = useTranslation();
+  // Подсказки не загрузились — имена вводятся текстом.
+  const suggestions = useGiftNoteRecipients().data ?? NO_SUGGESTIONS;
+
+  const [values, setValues] = useState<Record<TextField, string>>({
+    url: initial?.url ?? '',
+    title: initial?.title ?? '',
+    description: initial?.description ?? '',
+  });
+  const [recipients, setRecipients] = useState<GiftNoteRecipient[]>(initial?.recipients ?? []);
+  const [recipientText, setRecipientText] = useState('');
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [formError, setFormError] = useState<ErrorMessageKey | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Защита от повторной отправки до перерисовки.
+  const inFlight = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const [parseState, setParseState] = useState<'idle' | 'parsing' | 'failed'>('idle');
+  const sourceUrl = useRef(initial?.url ?? '');
+  // Действует только последний разбор: смена ссылки и уход со страницы отменяют прежний.
+  const parsing = useRef<AbortController | null>(null);
+  // Вставка в поле ссылки: фиксация — при следующем изменении значения.
+  const pasted = useRef(false);
+
+  useEffect(() => {
+    const current = parsing;
+    return () => {
+      current.current?.abort();
+    };
+  }, []);
+
+  function setValue(field: TextField, value: string) {
+    setValues((current) => ({ ...current, [field]: value }));
+  }
+
+  // W-6: заполняется только пустое название (US1, сценарии 1 и 2).
+  async function fillTitle(url: string) {
+    const controller = new AbortController();
+    parsing.current = controller;
+    setParseState('parsing');
+    let title: string | null = null;
+    try {
+      const result = await parseLink(url, controller.signal);
+      if (result.status !== 'failed') title = result.title;
+    } catch {
+      // `429`, сетевой сбой, ответ вне контракта: ссылка остаётся.
+    }
+    if (controller.signal.aborted) return;
+    setParseState(title === null ? 'failed' : 'idle');
+    if (title === null) return;
+    const found = title;
+    setValues((current) => (current.title.trim() === '' ? { ...current, title: found } : current));
+    setErrors((current) => ({ ...current, title: undefined }));
+  }
+
+  function commitUrl(value: string) {
+    const url = completeUrl(value);
+    if (url !== value) setValue('url', url);
+    if (url === sourceUrl.current) return;
+    sourceUrl.current = url;
+    parsing.current?.abort();
+    setParseState('idle');
+    if (values.title.trim() === '' && isParsableUrl(url)) void fillTitle(url);
+  }
+
+  // Ошибки под полями; фокус — на первое поле с ошибкой (N-UX-02).
+  function showErrors(next: FieldErrors) {
+    setErrors(next);
+    const first = FIELDS.find((field) => next[field]);
+    if (first) formRef.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
+  }
+
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    setFormError(null);
+
+    const url = completeUrl(values.url);
+    setValue('url', url);
+    // Невыбранный текст становится получателем (US2, сценарий 5).
+    const added = addTyped(recipients, recipientText, suggestions);
+    setRecipients(added.recipients);
+    setRecipientText(added.rest);
+
+    const parsed = giftNoteInputSchema.safeParse({
+      url,
+      title: values.title,
+      description: values.description,
+      recipients: added.recipients.map(toRecipientInput),
+    });
+    const found = collectErrors(
+      (parsed.error?.issues ?? []).map(({ path, code }) => ({ path: path[0], code })),
+    );
+    if (added.error) found.recipients = added.error;
+    if (!parsed.success || added.error) {
+      showErrors(found);
+      return;
+    }
+
+    inFlight.current = true;
+    setBusy(true);
+    setErrors({});
+    try {
+      await onSubmit(parsed.data);
+      parsing.current?.abort();
+    } catch (error) {
+      const refused = collectErrors(error instanceof ApiError ? (error.fields ?? []) : []);
+      if (Object.keys(refused).length > 0) showErrors(refused);
+      else setFormError(errorMessageKey(error));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  function errorText(field: NoteField): string | undefined {
+    const key = errors[field];
+    return key ? t(key) : undefined;
+  }
+
+  const descriptionError = errorText('description');
+
+  return (
+    <form
+      ref={formRef}
+      className="form"
+      noValidate
+      onSubmit={(event) => {
+        void handleSubmit(event);
+      }}
+    >
+      <FormField
+        id="gift-note-url"
+        label={t('giftNotes.form.url')}
+        name="url"
+        type="url"
+        inputMode="url"
+        value={values.url}
+        onPaste={() => {
+          pasted.current = true;
+          // Вставка без изменения значения: флаг не переживает текущее событие.
+          window.setTimeout(() => {
+            pasted.current = false;
+          });
+        }}
+        onChange={(event) => {
+          setValue('url', event.target.value);
+          if (pasted.current) {
+            pasted.current = false;
+            commitUrl(event.target.value);
+          }
+        }}
+        onBlur={(event) => {
+          commitUrl(event.target.value);
+        }}
+        error={errorText('url')}
+      />
+      <p className="parse-status" role="status" aria-live="polite">
+        {parseState === 'parsing' && t('wishes.form.parsing')}
+        {parseState === 'failed' && t('wishes.form.parseFailed')}
+      </p>
+      <FormField
+        id="gift-note-title"
+        label={t('giftNotes.form.title')}
+        name="title"
+        type="text"
+        value={values.title}
+        onChange={(event) => {
+          setValue('title', event.target.value);
+        }}
+        error={errorText('title')}
+      />
+      <div className="form-field">
+        <label htmlFor="gift-note-description">{t('giftNotes.form.description')}</label>
+        <textarea
+          id="gift-note-description"
+          name="description"
+          rows={4}
+          value={values.description}
+          onChange={(event) => {
+            setValue('description', event.target.value);
+          }}
+          aria-invalid={descriptionError ? true : undefined}
+          aria-describedby={descriptionError ? 'gift-note-description-error' : undefined}
+        />
+        {descriptionError && (
+          <p id="gift-note-description-error" role="alert" className="form-error">
+            {descriptionError}
+          </p>
+        )}
+      </div>
+      <RecipientPicker
+        recipients={recipients}
+        text={recipientText}
+        suggestions={suggestions}
+        error={errorText('recipients')}
+        onChange={(next, text, error) => {
+          setRecipients(next);
+          setRecipientText(text);
+          setErrors((current) => ({ ...current, recipients: error ?? undefined }));
+        }}
+      />
+      <button type="submit" disabled={busy}>
+        {t('giftNotes.form.save')}
+      </button>
+      {formError && (
+        <p role="alert" className="form-error">
+          {t(formError)}
+        </p>
+      )}
+    </form>
+  );
+}

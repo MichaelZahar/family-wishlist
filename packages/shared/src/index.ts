@@ -41,6 +41,9 @@ export * from './google/schemas.js';
 // Контракт F12 «Несколько семей на аккаунт» — specs/015-multiple-families/contracts/api.md.
 export * from './families/schemas.js';
 
+// Контракт F16 «Идеи подарков» — specs/016-gift-notes/contracts/api.md.
+export * from './gift-notes/schemas.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

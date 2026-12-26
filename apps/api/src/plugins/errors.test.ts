@@ -51,6 +51,7 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   // F12: specs/015-multiple-families/contracts/api.md.
   ['FAMILY_LIMIT_REACHED', 409],
   ['MEMBER_IN_OTHER_FAMILY', 409],
+  ['GIFT_NOTE_LIMIT_REACHED', 409],
 ];
 
 // Значения только для тестов (C14).

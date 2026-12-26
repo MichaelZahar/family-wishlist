@@ -1349,3 +1349,33 @@ describe('SharedWishlistPage F9 T044: архив', () => {
     expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(2);
   });
 });
+
+describe('SharedWishlistPage F16 T006: «Ваши идеи»', () => {
+  it('US3.1: блок с идеями — перед желаниями вишлиста', async () => {
+    await i18n.changeLanguage('ru');
+    renderWithProviders(<TestRoutes />, {
+      route: `/shared/${WISHLIST_ID}`,
+      handlers: {
+        ...NO_RESERVATIONS,
+        [`GET ${PAGE_PATH}`]: () => jsonResponse(200, PAGE),
+        [`GET /api/gift-notes/for-wishlist/${WISHLIST_ID}`]: () =>
+          jsonResponse(200, {
+            notes: [
+              {
+                id: '00000000-0000-4000-8000-0000000000c1',
+                title: 'Идея для Анны',
+                description: null,
+                url: null,
+                recipients: [],
+                createdAt: '2026-12-26T10:00:00.000Z',
+              },
+            ],
+          }),
+      },
+    });
+    const block = await screen.findByRole('region', { name: 'Ваши идеи' });
+    expect(block.textContent).toContain('Идея для Анны');
+    const wish = screen.getByText(PAGE.wishes[0]?.title ?? '');
+    expect(block.compareDocumentPosition(wish)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+});
