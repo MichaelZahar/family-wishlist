@@ -594,4 +594,19 @@ describe('SettingsPage: удаление аккаунта (F7 US7)', () => {
 
     expect(deleteAccountBlock('ru').textContent).toBe(memberText);
   });
+
+  it('F13: Google настроен — на странице есть «Привязать Google»', async () => {
+    renderWithProviders(<TestRoutes />, {
+      me: meWithLanguage('ru'),
+      route: '/settings',
+      handlers: {
+        [EMAIL_SETTINGS_ROUTE]: emailSettingsHandler(),
+        [GOOGLE_STATUS_ROUTE]: googleStatusHandler({ available: true, linked: false }),
+      },
+    });
+
+    expect(
+      await screen.findByRole('button', { name: text('ru', 'settings.google.link') }),
+    ).toBeDefined();
+  });
 });

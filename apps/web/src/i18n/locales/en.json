@@ -222,8 +222,9 @@
       "errors": {
         "other_email": "That Google account has a different address. Choose the account for {{email}}.",
         "not_linked": "Couldn’t link Google. Try again.",
-        "failed": "Couldn’t link Google. Try again."
-      }
+        "failed": "Couldn’t link Google. Check that the address is verified with Google and try again."
+      },
+      "unlinked": "Google is unlinked. Sign in with your password."
     }
   },
   "wishes": {

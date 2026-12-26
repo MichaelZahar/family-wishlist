@@ -33,7 +33,7 @@ import {
   startGoogle,
   stubGoogle,
 } from '../../test/google.js';
-import { cookieOf, expectEnvelope } from '../../test/http.js';
+import { cookieOf, expectEnvelope, setCookies } from '../../test/http.js';
 
 // F13: GO-1…GO-4 и B-5 (specs/014-google-sign-in/contracts/api.md; spec.md, US1…US3). Тесты
 // фиксируют и поведение Better Auth, на которое опирается ADR-016. Данные вымышленные (C14).
@@ -113,6 +113,7 @@ describe('F13 вход через Google', () => {
         idToken: null,
         accessTokenExpiresAt: null,
         refreshTokenExpiresAt: null,
+        scope: null,
         password: null,
       });
     });
@@ -233,7 +234,7 @@ describe('F13 вход через Google', () => {
       expect(response.headers.location).toBe(page('/login?google=not_linked'));
     });
 
-    it('смена пароля завершает сессии, привязку сохраняет (R-GOO-05)', async () => {
+    it('смена пароля завершает сессии и снимает привязку; чужая цела (R-GOO-05)', async () => {
       await link();
       const adminCookie = await sessionCookie(ctx, admin);
       const issued = await send(
@@ -244,15 +245,42 @@ describe('F13 вход через Google', () => {
         { cookie: adminCookie },
       );
       const token = new URL(issued.json<{ url: string }>().url).hash.slice(1);
-      // Незавершённый вход через Google пишет состояние в ту же таблицу `verification`.
-      const flow = await startGoogle(ctx, 'sign-in');
+      await link(adminCookie, { sub: 'google-sub-0002', email: admin.email });
+      const signingIn = await startGoogle(ctx, 'sign-in');
+      const linking = await startGoogle(ctx, 'link', cookie);
 
       expect((await resetPassword(ctx, token)).statusCode).toBe(200);
 
       expect((await getMe(ctx, cookie)).statusCode).toBe(401);
       expect((await signIn(ctx, member.email, NEW_PASSWORD)).statusCode).toBe(200);
+      expect((await googleRows()).map(({ userId }) => userId)).toEqual([admin.userId]);
       stubGoogle({ sub: SUB, email: member.email });
-      expect((await finish(flow)).headers.location).toBe(page('/?google=signed_in'));
+      expect((await finish(signingIn)).headers.location).toBe(page('/login?google=not_linked'));
+      expect((await finish(linking)).headers.location).toBe(page('/login?google=failed'));
+      expect(await googleRows()).toHaveLength(1);
+    });
+
+    it('вход при открытой сессии другого участника заменяет её; отказ возвращает в настройки', async () => {
+      await link();
+      const adminCookie = await sessionCookie(ctx, admin);
+      const withAdmin = async (identity: Parameters<typeof stubGoogle>[0], query = {}) => {
+        stubGoogle(identity);
+        const flow = await startGoogle(ctx, 'sign-in');
+        return returnFromGoogle(
+          ctx,
+          { state: flow.state, code: GOOGLE_CODE, ...query },
+          `${adminCookie}; ${flow.cookie}`,
+        );
+      };
+
+      const replaced = await withAdmin({ sub: SUB, email: member.email });
+      expect((await getMe(ctx, cookieOf(replaced))).json()).toMatchObject({
+        user: { id: member.userId },
+      });
+      const refused = await withAdmin({ sub: 'sub-9', email: 'stranger@example.test' });
+      expect(refused.headers.location).toBe(page('/settings?google=not_linked'));
+      const cancelled = await withAdmin('failure', { error: 'access_denied' });
+      expect(cancelled.headers.location).toBe(page('/settings'));
     });
   });
 
@@ -306,6 +334,16 @@ describe('F13 вход через Google', () => {
 
       expect((await finish(other)).headers.location).toBe(page('/?google=signed_in'));
       expect((await finish(other)).headers.location).toBe(page('/login?google=failed'));
+    });
+
+    it('cookie состояния — на 5 минут, недоступна скриптам, SameSite=Lax', async () => {
+      const response = await send(ctx, 'POST', '/api/google/sign-in');
+      const [line, ...rest] = setCookies(response);
+
+      expect(rest).toEqual([]);
+      expect(line).toMatch(/Max-Age=300/);
+      expect(line).toMatch(/HttpOnly/);
+      expect(line).toMatch(/SameSite=Lax/);
     });
 
     it('состояние старше 10 минут — отказ', async () => {
@@ -417,7 +455,7 @@ describe('F13 вход через Google', () => {
     }
   });
 
-  it('состояние OAuth в БД — под хешем', async () => {
+  it('ключ поиска состояния OAuth в БД — под хешем', async () => {
     const { state } = await startGoogle(ctx, 'sign-in');
     const [row] = await ctx.db.select().from(verification);
 
@@ -437,14 +475,19 @@ describe('F13 US3: Google не настроен', () => {
     await ctx.close();
   });
 
-  it('US3.1: GO-1 — available: false; GO-2, GO-3 и B-5 — 404; отвязать можно', async () => {
+  it('US3.1: GO-1 — available: false; GO-2, GO-3 и B-5 — 404; прежнюю привязку видно и можно снять', async () => {
     const { admin } = await createFamily(ctx);
     const cookie = await sessionCookie(ctx, admin);
 
-    expect((await get(ctx, '/api/google', cookie)).json()).toEqual({
-      available: false,
-      linked: false,
+    const status = async () => (await get(ctx, '/api/google', cookie)).json<GoogleStatus>();
+    expect(await status()).toEqual({ available: false, linked: false });
+    await ctx.db.insert(account).values({
+      userId: admin.userId,
+      providerId: 'google',
+      accountId: SUB,
+      updatedAt: new Date(),
     });
+    expect(await status()).toEqual({ available: false, linked: true });
     for (const path of ['sign-in', 'link']) {
       expectEnvelope(
         await send(ctx, 'POST', `/api/google/${path}`, undefined, { cookie }),
@@ -456,5 +499,6 @@ describe('F13 US3: Google не настроен', () => {
     expect((await send(ctx, 'DELETE', '/api/google/link', undefined, { cookie })).statusCode).toBe(
       204,
     );
+    expect(await status()).toEqual({ available: false, linked: false });
   });
 });

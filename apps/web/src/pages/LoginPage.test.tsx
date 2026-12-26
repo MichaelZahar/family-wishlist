@@ -565,4 +565,16 @@ describe('F6 T016 LoginPage: сигнал смены сессии', () => {
     expect(await screen.findByText(HOME)).toBeDefined();
     await expectOneSignal(tab);
   });
+
+  it('F13: Google настроен — на странице есть «Войти через Google»', async () => {
+    renderWithProviders(<TestRoutes />, {
+      me: null,
+      route: '/login',
+      handlers: { [GOOGLE_STATUS_ROUTE]: googleStatusHandler({ available: true, linked: false }) },
+    });
+
+    expect(
+      await screen.findByRole('button', { name: text('ru', 'login.google.submit') }),
+    ).toBeDefined();
+  });
 });

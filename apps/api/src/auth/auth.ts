@@ -4,11 +4,11 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { organization } from 'better-auth/plugins';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import { member, profile, verification } from '../db/schema/index.js';
+import { account, member, profile, verification } from '../db/schema/index.js';
 import { type AuthLogger, formatAuthLog } from './logger.js';
 import { getProfileInput } from './profile-context.js';
 
@@ -42,8 +42,9 @@ export interface PasswordHasher {
   verify: (data: { hash: string; password: string }) => Promise<boolean>;
 }
 
-// Токены Google не нужны: доступа к данным Google у приложения нет (F13 R-6).
+// Токены и области доступа Google не нужны: к данным Google приложение не обращается (F13 R-6).
 const NO_OAUTH_TOKENS = {
+  scope: null,
   accessToken: null,
   refreshToken: null,
   idToken: null,
@@ -104,6 +105,11 @@ export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
       // F10 R-11: после смены пароля остальные ссылки сброса аккаунта не действуют (R-MAIL-09).
       onPasswordReset: async ({ user }) => {
         await db.delete(verification).where(eq(verification.value, user.id));
+        // F13 (R-GOO-05): привязанный Google снимается, иначе он пережил бы возврат аккаунта
+        // владельцу. Сессии уже завершены: начатая привязка не завершится.
+        await db
+          .delete(account)
+          .where(and(eq(account.userId, user.id), eq(account.providerId, GOOGLE_PROVIDER)));
       },
       // Письмо отсюда не отправляется: ссылку участнику передаёт admin (R-6) или письмо F10
       // (modules/emails). Колбэк только отдаёт токен в контекст `captureResetToken`; вне контекста токен отбрасывается. В лог ничего не идёт.

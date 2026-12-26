@@ -148,7 +148,7 @@ describe('F13 экраны', () => {
       });
     });
 
-    it('US1.4: отвязка меняет состояние, фокус — на заголовке блока или кнопке', async () => {
+    it('US1.4: отвязка меняет состояние, фокус не потерян', async () => {
       renderPart('settings', { available: true, linked: true });
       const unlink = await screen.findByRole('button', { name: 'Отвязать Google' });
       unlink.focus();
@@ -164,17 +164,19 @@ describe('F13 экраны', () => {
       expect((await screen.findByRole('alert')).textContent).toContain(EMAIL);
     });
 
-    it('US3.1: не настроен — блока нет; прежнюю привязку можно снять, после этого блок исчезает', async () => {
+    it('US3.1: не настроен — блока нет; прежнюю привязку можно снять, фокус — на заголовке', async () => {
       const { fetchMock, unmount } = renderPart('settings', { available: false, linked: false });
       await loaded(fetchMock);
       expect(screen.queryByRole('heading')).toBeNull();
       unmount();
 
       renderPart('settings', { available: false, linked: true });
-      fireEvent.click(await screen.findByRole('button', { name: 'Отвязать Google' }));
-      await waitFor(() => {
-        expect(screen.queryByRole('heading')).toBeNull();
-      });
+      const unlink = await screen.findByRole('button', { name: 'Отвязать Google' });
+      unlink.focus();
+      fireEvent.click(unlink);
+      await screen.findByText('Google отвязан. Входите по паролю.');
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('heading'));
     });
   });
 

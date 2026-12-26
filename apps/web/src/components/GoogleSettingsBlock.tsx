@@ -17,7 +17,7 @@ export function GoogleSettingsBlock({ email }: { email: string }) {
   const error = link.error ?? unlink.error;
   const busy = link.busy || unlink.isPending;
 
-  // Нажатая кнопка исчезает вместе с привязкой: фокус переходит на заголовок блока.
+  // Google не настроен: после отвязки кнопки нет, фокус переходит на заголовок блока.
   const title = useRef<HTMLHeadingElement>(null);
   const acted = useRef(false);
   useEffect(() => {
@@ -25,7 +25,10 @@ export function GoogleSettingsBlock({ email }: { email: string }) {
     acted.current = false;
   }, [linked]);
 
-  if (!status.data || (!status.data.available && !linked)) return null;
+  const available = status.data?.available === true;
+  // После отвязки блок остаётся до ухода со страницы: на нём фокус и итог действия.
+  if (!status.data || (!available && !linked && unlink.isIdle)) return null;
+  const state = linked ? 'linked' : available ? 'off' : 'unlinked';
 
   // Кнопки не выключаются через `disabled` на время запроса: выключенная кнопка теряет фокус.
   function change() {
@@ -45,7 +48,7 @@ export function GoogleSettingsBlock({ email }: { email: string }) {
       <h2 id={titleId} ref={title} tabIndex={-1}>
         {t('settings.google.title')}
       </h2>
-      <p role="status">{t(linked ? 'settings.google.linked' : 'settings.google.off', { email })}</p>
+      <p role="status">{t(`settings.google.${state}`, { email })}</p>
       {error ? (
         <p role="alert" className="form-error">
           {t(errorMessageKey(error))}
@@ -58,11 +61,13 @@ export function GoogleSettingsBlock({ email }: { email: string }) {
           </p>
         )
       )}
-      <div className="button-row">
-        <button type="button" aria-disabled={busy} onClick={change}>
-          {t(linked ? 'settings.google.unlink' : 'settings.google.link')}
-        </button>
-      </div>
+      {state !== 'unlinked' && (
+        <div className="button-row">
+          <button type="button" aria-disabled={busy} onClick={change}>
+            {t(linked ? 'settings.google.unlink' : 'settings.google.link')}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
