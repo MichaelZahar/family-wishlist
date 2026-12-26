@@ -111,6 +111,7 @@
 - Фаза 3: ✅ деплой 2026-12-04 (PR #4, #5): `Dockerfile`, helmet и CSP, `pnpm audit` в CI, Sentry, UptimeRobot. Настройки сервиса — в интерфейсе Railway, без `railway.json` (ADR-002, «Последствия: деплой»).
 - Фаза 3 без своего домена: адрес — `*.up.railway.app`. С 2026-12-26 — `family-wishlist.zakharenkov.pro` (ADR-002).
 - Из фазы 5 в фазу 3 перенесены helmet и аудит зависимостей. Бэкапы — фаза 5.
+- Фаза 5: ✅ лимиты входа по адресу и по email, 2026-12-26 (`specs/001-auth-family/research.md`, R-7).
 
 ### 5.1 Порядок фич
 

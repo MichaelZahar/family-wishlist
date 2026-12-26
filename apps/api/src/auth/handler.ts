@@ -2,7 +2,7 @@ import { GOOGLE_RESULT_PARAM, type GoogleError } from '@family-wishlist/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { AppError } from '../plugins/errors.js';
-import { limitByIp, limitByIpAndEmail } from '../plugins/rate-limit.js';
+import { createSignInLimiter, limitByIp, limitByIpAndEmail } from '../plugins/rate-limit.js';
 import type { Auth } from './auth.js';
 
 // Роуты Better Auth, открытые наружу (ADR-007, research.md R-5; contracts/api.md, B-1…B-4).
@@ -11,6 +11,8 @@ import type { Auth } from './auth.js';
 const BASE_PATH = '/api/auth';
 const SIGN_IN_LIMIT = 5;
 const SIGN_IN_WINDOW = '1 minute';
+// Все попытки с одного адреса и все попытки по одному email (R-7, «Общие лимиты входа»).
+const SIGN_IN_TOTALS = { ipMax: 30, emailMax: 100, timeWindow: '1 hour' } as const;
 // Предел тела роутов /api/auth/* (R-7, S-14): email и пароль — сотни байт. Превышение Fastify
 // отклоняет до разбора тела; ответ — `400 VALIDATION_ERROR` в конверте (plugins/errors.ts).
 const BODY_LIMIT_BYTES = 16 * 1024;
@@ -127,14 +129,20 @@ export function registerAuthHandler(app: FastifyInstance, { auth, google }: Auth
   const config = { session: 'read' } as const;
   const limited = { bodyLimit: BODY_LIMIT_BYTES } as const;
 
-  // B-1. Лимит — пара «адрес + email» (R-7, FR-019).
+  // B-1. Лимиты: хуком — пара «адрес + email», в обработчике — адрес и email отдельно (R-7, FR-019, FR-039).
+  const limitSignIn = createSignInLimiter(app, SIGN_IN_TOTALS);
+  const signIn = forward('/sign-in/email');
   app.post(
     `${BASE_PATH}/sign-in/email`,
     {
       ...limited,
       config: { ...config, rateLimit: limitByIpAndEmail(SIGN_IN_LIMIT, SIGN_IN_WINDOW) },
     },
-    forward('/sign-in/email'),
+    async (request, reply) => {
+      await limitSignIn(request, reply);
+
+      return signIn(request, reply);
+    },
   );
   // B-2.
   app.post(`${BASE_PATH}/sign-out`, { ...limited, config }, forward('/sign-out'));

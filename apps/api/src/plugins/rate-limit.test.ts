@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Actor } from '../authz/policy.js';
 import { registerErrorHandling } from './errors.js';
-import { limitByIp, limitByIpAndEmail, limitByUser, registerRateLimit } from './rate-limit.js';
+import {
+  createSignInLimiter,
+  limitByIp,
+  limitByIpAndEmail,
+  limitByUser,
+  registerRateLimit,
+} from './rate-limit.js';
 
 // Источник: research.md R-7; contracts/api.md, «Общие правила»; FR-019, FR-020, N-SEC-07.
 // S-14, S-15 — находки финального ревью безопасности (T080).
@@ -467,6 +473,32 @@ describe('S-15 FR-019 limitByIpAndEmail: счётчик не вытесняет�
     }
 
     expectRateLimited(await signIn('victim@example.test'));
+  }, 60_000);
+});
+
+describe('S-15 FR-039 createSignInLimiter: счётчики не вытесняются чужими ключами', () => {
+  const FLOOD_REQUESTS = 6000;
+
+  it('S-15 FR-039: 6000 попыток с разных адресов с уникальными email не сбрасывают счётчики адреса и email', async () => {
+    const app = await buildTestApp();
+    const limit = createSignInLimiter(app, { ipMax: 1, emailMax: 1, timeWindow: '1 minute' });
+    app.post('/api/sign-in', async (request, reply) => {
+      await limit(request, reply);
+      return { ok: true };
+    });
+    const signIn = (remoteAddress: string, email: string) =>
+      app.inject({ method: 'POST', url: '/api/sign-in', remoteAddress, payload: { email } });
+
+    expect((await signIn(IP_A, 'victim@example.test')).statusCode).toBe(200);
+
+    for (let index = 0; index < FLOOD_REQUESTS; index += 1) {
+      const address = `10.1.${Math.floor(index / 250).toString()}.${(index % 250).toString()}`;
+      const flood = await signIn(address, `flood-${index.toString()}@example.test`);
+      expect(flood.statusCode).toBe(200);
+    }
+
+    expectRateLimited(await signIn(IP_A, 'other@example.test'));
+    expectRateLimited(await signIn(IP_B, 'victim@example.test'));
   }, 60_000);
 });
 

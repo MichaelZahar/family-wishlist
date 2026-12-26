@@ -48,7 +48,7 @@ function ipKey(request: FastifyRequest): string {
 // Наибольшая длина email (RFC 5321). Более длинный email в ключ не входит: такие запросы делят
 // счётчик адреса (R-7, S-14).
 const EMAIL_LENGTH_MAX = 254;
-// Записей в хранилище счётчиков входа. Умолчание плагина — 5000: поток уникальных email с одного
+// Записей в каждом хранилище счётчиков входа. Умолчание плагина — 5000: поток уникальных email с одного
 // адреса вытеснял чужой счётчик раньше конца окна (R-7, S-15).
 const SIGN_IN_STORE_SIZE = 100_000;
 // Записей в хранилище счётчиков выпуска ссылки на вишлист (L-14), скрытия напоминания (RM-2,
@@ -136,19 +136,34 @@ export function limitByIpAndEmail(max: number, timeWindow: TimeWindow): RateLimi
   };
 }
 
-// Ограничитель G-3 с ключом «ссылка + адрес клиента» (specs/010-reservations/research.md, R-9, S-7;
-// FR-027). Вызывается в обработчике после `assertCan`, а не хуком: второй обработчик
-// `app.rateLimit()` на роуте с общим лимитом плагин молча пропускает. Создаётся один раз на
-// приложение: у каждого вызова `createRateLimit` своё хранилище. Ссылка не установлена —
-// исключение, а не счёт по одному адресу.
+type RequestLimiter = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+
+// Ограничитель, который вызывает обработчик, а не хук: второй обработчик `app.rateLimit()` на роуте
+// с `config.rateLimit` плагин молча пропускает. Создаётся один раз на приложение: у каждого вызова
+// `createRateLimit` своё хранилище.
 //
 // Решение — только по `isExceeded`: `isAllowed` равен `false` и в пределах лимита. `x-ratelimit-*`
-// этого счётчика не отдаются: в ответе остаются заголовки общего лимита.
+// этого счётчика не отдаются: в ответе остаются заголовки лимита роута.
+function createHandlerLimiter(app: FastifyInstance, options: RateLimitOptions): RequestLimiter {
+  const check = app.createRateLimit(options);
+
+  return async (request, reply) => {
+    const limit = await check(request);
+    if (limit.isAllowed || !limit.isExceeded) return;
+
+    reply.header('retry-after', limit.ttlInSeconds);
+    throw new AppError('RATE_LIMITED');
+  };
+}
+
+// Лимит G-3 с ключом «ссылка + адрес клиента» (specs/010-reservations/research.md, R-9, S-7;
+// FR-027). Вызывается после `assertCan`. Ссылка не установлена — исключение, а не счёт по одному
+// адресу.
 export function createShareLinkLimiter(
   app: FastifyInstance,
   max: number,
   timeWindow: TimeWindow,
-): (request: FastifyRequest, reply: FastifyReply) => Promise<void> {
+): RequestLimiter {
   // Тип `CreateRateLimitOptions` не знает `cache`, хотя хранилище его читает.
   const options: RateLimitOptions = {
     max,
@@ -160,13 +175,31 @@ export function createShareLinkLimiter(
       return `link:${request.shareLinkId}|${ipKey(request)}`;
     },
   };
-  const check = app.createRateLimit(options);
+
+  return createHandlerLimiter(app, options);
+}
+
+// Общие лимиты входа, B-1, поверх лимита пары «адрес + email» (specs/001-auth-family/research.md,
+// R-7, «Общие лимиты входа»): по адресу — перебор разных email, по email — перебор с разных адресов.
+//
+// Порядок обязателен: попытка, отклонённая по паре или по адресу, счётчик email не увеличивает.
+// Поэтому с одного адреса закрыть вход владельцу email нельзя, пока `emailMax` больше `2 * ipMax`:
+// окно счётчика email накрывает не больше двух окон счётчика адреса.
+export function createSignInLimiter(
+  app: FastifyInstance,
+  { ipMax, emailMax, timeWindow }: { ipMax: number; emailMax: number; timeWindow: TimeWindow },
+): RequestLimiter {
+  const store = { timeWindow, cache: SIGN_IN_STORE_SIZE };
+  const byIp = createHandlerLimiter(app, { ...store, max: ipMax, keyGenerator: ipKey });
+  const byEmail = createHandlerLimiter(app, {
+    ...store,
+    max: emailMax,
+    keyGenerator: (request) => `email:${emailHashOf(request.body) ?? ''}`,
+  });
 
   return async (request, reply) => {
-    const limit = await check(request);
-    if (limit.isAllowed || !limit.isExceeded) return;
-
-    reply.header('retry-after', limit.ttlInSeconds);
-    throw new AppError('RATE_LIMITED');
+    await byIp(request, reply);
+    // Без email или с email длиннее 254 символов аккаунта нет: такие запросы считает только адрес.
+    if (emailHashOf(request.body) !== undefined) await byEmail(request, reply);
   };
 }

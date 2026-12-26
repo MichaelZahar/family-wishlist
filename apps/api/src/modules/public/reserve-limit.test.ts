@@ -295,11 +295,15 @@ describe('F6 T046 G-3: лимит 10 в час на ссылку и IP (FR-027, 
 
     it('F6 T046 S-7, R-9: ограничитель один на приложение — 10 за час, хранилище 100 000; запросы новых не создают; запрос без установленной ссылки — исключение, а не ключ по IP', async () => {
       const s = await setup();
-      const ours = () => created.options as RateLimitOptions[];
+      // Кроме G-3, ограничители в обработчике создаёт вход: 30 и 100 в час (F1, FR-039).
+      const all = () => created.options as RateLimitOptions[];
+      const ours = () => all().filter(({ max }) => max === HOUR_LIMIT);
+      expect(all()).toHaveLength(3);
       expect(ours()).toHaveLength(1);
 
       await spend(s.link, IP, 3);
 
+      expect(all()).toHaveLength(3);
       expect(ours()).toHaveLength(1);
       const [limit] = ours();
       expect(limit).toMatchObject({ max: HOUR_LIMIT, cache: STORE_SIZE });
