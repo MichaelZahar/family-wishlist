@@ -1,5 +1,5 @@
 import { meSchema, type Me, type UpdateMeBody } from '@family-wishlist/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 import type { Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
@@ -65,6 +65,17 @@ export async function updateMe(db: Db, actor: Actor, changes: UpdateMeBody): Pro
   const { displayName, language } = changes;
 
   await db.transaction(async (tx) => {
+    // F12: язык меняется во всех профилях аккаунта. Порядок один у всех запросов: иначе два запроса из
+    // разных семей заблокировали бы друг друга.
+    if (language !== undefined) {
+      await tx
+        .select({ id: profile.id })
+        .from(profile)
+        .where(eq(profile.userId, actor.userId))
+        .orderBy(asc(profile.id))
+        .for('update');
+    }
+
     const updated = await tx
       .update(profile)
       .set({

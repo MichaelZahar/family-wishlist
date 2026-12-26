@@ -119,7 +119,9 @@ export const passwordResetRoutes: FastifyPluginCallbackZod<{
         try {
           await assertOnlyThisFamily();
         } catch (error) {
-          await db.delete(verification).where(eq(verification.value, target.userId));
+          // Только своя ссылка: у участника могут быть ссылки из писем.
+          const { internalAdapter } = await auth.$context;
+          await internalAdapter.deleteVerificationByIdentifier(`reset-password:${issuedToken}`);
           throw error;
         }
 

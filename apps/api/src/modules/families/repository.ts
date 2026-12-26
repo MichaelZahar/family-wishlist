@@ -6,7 +6,14 @@ import { and, asc, eq, ne } from 'drizzle-orm';
 import type { Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { applyLockLimits, restoreStatementTimeout, type Tx } from '../../db/lock-limits.js';
-import { member, organization, profile, user, verification } from '../../db/schema/index.js';
+import {
+  member,
+  organization,
+  profile,
+  session,
+  user,
+  verification,
+} from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
 import { lockFamily } from '../family/lock-limits.js';
 import { claim, findActive, markUsedBy } from '../invitations/repository.js';
@@ -102,17 +109,25 @@ async function accountFamilyIds(tx: Tx, userId: string): Promise<string[]> {
   return rows.map(({ familyId }) => familyId);
 }
 
-// R-FAM-12, R-7: ссылку сброса, известную admin прежней семьи, вступление гасит. После `COMMIT`:
-// E-5, который не увидел новое участие, вставил свою строку раньше и попадает под удаление.
-async function deleteResetLinks(db: Db, userId: string): Promise<void> {
+// R-FAM-12, R-7: ссылку сброса, известную admin прежней семьи, вступление гасит. Дважды: в
+// транзакции — сбой после `COMMIT` ссылку не оставит; после `COMMIT` — E-5, который не увидел новое
+// участие, вставил свою строку раньше и попадает под удаление.
+async function deleteResetLinks(db: Pick<Db, 'delete'>, userId: string): Promise<void> {
   await db.delete(verification).where(eq(verification.value, userId));
+}
+
+// R-FAM-12, R-12: прежняя ссылка уже могла дать admin вход. В новую семью ведёт только сессия, из
+// которой в неё вступили.
+async function closeOldAccess(tx: Tx, userId: string, sessionId: string): Promise<void> {
+  await deleteResetLinks(tx, userId);
+  await tx.delete(session).where(and(eq(session.userId, userId), ne(session.id, sessionId)));
 }
 
 // FM-2: возвращает id семьи.
 export async function createFamily(
   db: Db,
   actor: Actor,
-  { name, displayName }: { name: string; displayName: string },
+  { name, displayName, sessionId }: { name: string; displayName: string; sessionId: string },
 ): Promise<string> {
   const familyId = await db.transaction(async (tx) => {
     if (!(await lockAccount(tx, actor.userId))) throw new AppError('UNAUTHENTICATED');
@@ -125,6 +140,7 @@ export async function createFamily(
       .values({ name, slug: randomUUID(), createdAt: new Date() })
       .returning({ id: organization.id });
     await addAccount(tx, actor, { familyId: family!.id, role: 'admin', displayName });
+    await closeOldAccess(tx, actor.userId, sessionId);
 
     return family!.id;
   });
@@ -137,7 +153,11 @@ export async function createFamily(
 export async function joinFamily(
   db: Db,
   actor: Actor,
-  { tokenHash, displayName }: { tokenHash: string; displayName: string },
+  {
+    tokenHash,
+    displayName,
+    sessionId,
+  }: { tokenHash: string; displayName: string; sessionId: string },
 ): Promise<string> {
   const found = await findActive(db, tokenHash);
   if (!found) throw new AppError('INVITATION_INVALID');
@@ -156,6 +176,7 @@ export async function joinFamily(
 
     const profileId = await addAccount(tx, actor, { familyId, role: 'member', displayName });
     await markUsedBy(tx, claimed.id, familyId, profileId);
+    await closeOldAccess(tx, actor.userId, sessionId);
   });
   await deleteResetLinks(db, actor.userId);
 

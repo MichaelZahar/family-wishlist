@@ -38,8 +38,14 @@ function useEnterFamily<Input>(request: (input: Input) => Promise<unknown>) {
       notifySessionChanged();
       return meSchema.parse(body);
     },
-    onSuccess: (me) => {
+    onSuccess: async (me) => {
+      // Запрос `me`, начатый до смены семьи, вернул бы в кэш прежнюю.
+      await queryClient.cancelQueries({ queryKey: meQueryKey });
       queryClient.setQueryData(meQueryKey, me);
+    },
+    // Из семьи могли удалить, а при сбое ответа новая семья уже могла появиться.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: familiesQueryKey });
     },
   });
 }

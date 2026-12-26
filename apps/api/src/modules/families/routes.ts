@@ -6,12 +6,14 @@ import {
   type Me,
   meSchema,
 } from '@family-wishlist/shared';
+import { APIError } from 'better-auth/api';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 
 import { toInternalError } from '../../auth/account.js';
 import type { Auth } from '../../auth/auth.js';
 import { requireActor } from '../../auth/session.js';
+import type { Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitByUser } from '../../plugins/rate-limit.js';
@@ -27,14 +29,33 @@ export const familiesRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Auth }> = 
   { db, auth },
   done,
 ) => {
+  const headersOf = (request: FastifyRequest) =>
+    new Headers({ cookie: request.headers.cookie ?? '' });
+
+  async function sessionIdOf(request: FastifyRequest): Promise<string> {
+    const current = await auth.api.getSession({
+      headers: headersOf(request),
+      query: { disableRefresh: true },
+    });
+    if (!current) throw new AppError('UNAUTHENTICATED');
+
+    return current.session.id;
+  }
+
   // R-2: открытая семья — поле сессии. Участие проверено вызывающим.
-  async function open(request: FastifyRequest, userId: string, familyId: string): Promise<Me> {
+  async function open(request: FastifyRequest, actor: Actor, familyId: string): Promise<Me> {
+    const { userId } = actor;
+    const activate = (organizationId: string) =>
+      auth.api.setActiveOrganization({ body: { organizationId }, headers: headersOf(request) });
+
     try {
-      await auth.api.setActiveOrganization({
-        body: { organizationId: familyId },
-        headers: new Headers({ cookie: request.headers.cookie ?? '' }),
-      });
+      await activate(familyId);
     } catch (error) {
+      // Участника удалили после проверки: Better Auth закрывает открытую семью сессии.
+      if (error instanceof APIError && error.status === 'FORBIDDEN') {
+        await activate(actor.familyId).catch(() => undefined);
+        throw new AppError('NOT_FOUND');
+      }
       throw toInternalError(request.log, error, 'families', 'setActiveOrganization');
     }
 
@@ -55,9 +76,12 @@ export const familiesRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Auth }> = 
     },
     async (request, reply) => {
       const actor = requireActor(request);
-      const familyId = await createFamily(db, actor, request.body);
+      const familyId = await createFamily(db, actor, {
+        ...request.body,
+        sessionId: await sessionIdOf(request),
+      });
 
-      return reply.code(201).send(await open(request, actor.userId, familyId));
+      return reply.code(201).send(await open(request, actor, familyId));
     },
   );
 
@@ -68,11 +92,11 @@ export const familiesRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Auth }> = 
       config: { archive: 'optional', rateLimit: limitByUser(60, '1 minute') },
     },
     async (request) => {
-      const { userId } = requireActor(request);
+      const actor = requireActor(request);
       const { familyId } = request.body;
-      if (!(await markOpened(db, userId, familyId))) throw new AppError('NOT_FOUND');
+      if (!(await markOpened(db, actor.userId, familyId))) throw new AppError('NOT_FOUND');
 
-      return open(request, userId, familyId);
+      return open(request, actor, familyId);
     },
   );
 
@@ -85,9 +109,13 @@ export const familiesRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Auth }> = 
     async (request, reply) => {
       const actor = requireActor(request);
       const { token, displayName } = request.body;
-      const familyId = await joinFamily(db, actor, { tokenHash: hashToken(token), displayName });
+      const familyId = await joinFamily(db, actor, {
+        tokenHash: hashToken(token),
+        displayName,
+        sessionId: await sessionIdOf(request),
+      });
 
-      return reply.code(201).send(await open(request, actor.userId, familyId));
+      return reply.code(201).send(await open(request, actor, familyId));
     },
   );
 

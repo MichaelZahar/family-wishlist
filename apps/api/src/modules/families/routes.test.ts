@@ -32,6 +32,7 @@ import {
 } from '../../test/factories.js';
 import {
   acceptInvitation,
+  changeRole,
   get,
   getMe,
   issueResetToken,
@@ -446,6 +447,44 @@ describe('F12 несколько семей на аккаунт', () => {
       expect((await signIn(ctx, person.email, person.password)).statusCode).toBe(200);
     });
 
+    it.each([
+      ['вступления', async () => join((await createInvitation(ctx, other, otherAdmin)).token)],
+      ['создания семьи', async () => create('Новая')],
+    ])('R-12: после %s другие сессии аккаунта завершены, чужие — нет', async (_title, act) => {
+      const older = await sessionCookie(ctx, person);
+      const adminCookie = await sessionCookie(ctx, homeAdmin);
+
+      expect((await act()).statusCode).toBe(201);
+
+      expectEnvelope(await getMe(ctx, older), 401, 'UNAUTHENTICATED');
+      expect(await familyIds()).toHaveLength(2);
+      expect((await getMe(ctx, adminCookie)).statusCode).toBe(200);
+    });
+
+    it('US5.3, R-MAIL-09: снятие и удаление admin не отменяют ссылку из письма участника двух семей', async () => {
+      const second = await addMember(ctx, home, { displayName: 'Вера', role: 'admin' });
+      const third = await addMember(ctx, home, { displayName: 'Глеб', role: 'admin' });
+      const single = await addMember(ctx, home, { displayName: 'Дина' });
+      await addMembership(ctx, other, person);
+      for (const { userId } of [person, single]) {
+        await ctx.db.insert(verification).values({
+          identifier: `link-${userId}`,
+          value: userId,
+          expiresAt: new Date(Date.now() + 60_000),
+        });
+      }
+      const by = await sessionCookie(ctx, homeAdmin);
+      const left = async () => (await ctx.db.select().from(verification)).map((row) => row.value);
+
+      expect(
+        (await changeRole(ctx, second.profileId, { role: 'member' }, { cookie: by })).statusCode,
+      ).toBe(200);
+      expect(await left()).toEqual([person.userId]);
+      expect((await removeMember(ctx, third.profileId, { cookie: by })).statusCode).toBe(204);
+      expect((await removeMember(ctx, person.profileId, { cookie: by })).statusCode).toBe(204);
+      expect(await left()).toEqual([person.userId]);
+    });
+
     it('R-7: участник вступил во время выпуска → 409, ссылки нет', async () => {
       const adminCookie = await sessionCookie(ctx, homeAdmin);
       const request = ctx.auth.api.requestPasswordReset;
@@ -474,6 +513,52 @@ describe('F12 несколько семей на аккаунт', () => {
       }
       expect(await ctx.db.select().from(verification)).toEqual([]);
     });
+  });
+
+  it('US4.2: участника удалили, пока семья открывалась → 404, прежняя семья открыта', async () => {
+    await addMembership(ctx, other, person);
+    const auth = ctx.auth.api as unknown as Record<string, unknown>;
+    const activate = ctx.auth.api.setActiveOrganization;
+    auth.setActiveOrganization = async (input: Parameters<typeof activate>[0]) => {
+      await ctx.db
+        .delete(member)
+        .where(and(eq(member.userId, person.userId), eq(member.organizationId, other.id)));
+      return activate(input);
+    };
+
+    try {
+      expectEnvelope(await open(other.id), 404, 'NOT_FOUND');
+    } finally {
+      auth.setActiveOrganization = activate;
+    }
+    expect(await openFamilyId()).toBe(home.id);
+  });
+
+  it('FR-004: одновременная смена языка из двух семей — оба ответа 200', async () => {
+    await addMembership(ctx, other, person);
+    const second = await sessionCookie(ctx, person);
+    await open(other.id, second);
+
+    for (let round = 0; round < 10; round += 1) {
+      const answers = await Promise.all(
+        [cookie, second].map((by, index) =>
+          send(ctx, 'PATCH', '/api/me', { language: index ? 'ru' : 'en' }, { cookie: by }),
+        ),
+      );
+      expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+    }
+    const [, profiles] = await rowsOf(person.userId);
+    expect(new Set(profiles.map(({ language }) => language)).size).toBe(1);
+  });
+
+  it.each([
+    ['FM-2', () => create('Новая'), [...Array<number>(9).fill(201), 409, 429]],
+    ['FM-4', () => join('A'.repeat(43)), [...Array<number>(10).fill(410), 429]],
+  ])('FR-006: %s — не больше 10 в час на пользователя', async (_title, act, expected) => {
+    const statuses = [];
+    for (let index = 0; index < 11; index += 1) statuses.push((await act()).statusCode);
+
+    expect(statuses).toEqual(expected);
   });
 
   it('FR-006: FM-3 — не больше 60 в минуту на пользователя', async () => {

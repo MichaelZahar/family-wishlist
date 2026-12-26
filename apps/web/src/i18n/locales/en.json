@@ -70,7 +70,7 @@
     "submit": "Join the family",
     "signIn": "Already have an account? Sign in and join",
     "join": {
-      "intro": "You are invited to the family “{{familyName}}”. You are signed in as {{email}}. Your other families and wishes stay as they are.",
+      "intro": "You are invited to the family “{{familyName}}”. You are signed in as {{email}}. Your other families and wishes stay as they are. You will need to sign in again on your other devices.",
       "submit": "Join",
       "decline": "Don’t join"
     }
@@ -168,7 +168,7 @@
     "create": {
       "link": "Create another family",
       "title": "Another family",
-      "intro": "Each family has its own members, wishes and wishlists. You can switch families at the top of the page.",
+      "intro": "Each family has its own members, wishes and wishlists. You can switch families at the top of the page. You will need to sign in again on your other devices.",
       "name": "Family name",
       "submit": "Create",
       "back": "Don’t create"

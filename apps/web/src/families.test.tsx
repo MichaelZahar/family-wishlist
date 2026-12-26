@@ -1,9 +1,10 @@
 import { type Family, type Me } from '@family-wishlist/shared';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useLocation } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRoutes } from './App';
+import { meQueryKey } from './auth/use-me';
 import i18n from './i18n';
 import { FEED_COUNT_ROUTE, feedCountHandler } from './test/feed';
 import { GOOGLE_STATUS_ROUTE, googleStatusHandler } from './test/google';
@@ -17,7 +18,7 @@ import {
   renderWithProviders,
   type FetchHandlers,
 } from './test/render';
-import { REMINDERS_ROUTE, remindersHandler } from './test/reminders';
+import { REMINDERS_ROUTE, remindersHandler, settle } from './test/reminders';
 import { expectNoSignal, expectOneSignal, openOtherTab } from './test/session-channel';
 
 // F12 (specs/015-multiple-families/spec.md, US1…US3, US6): семьи аккаунта в web. Данные
@@ -106,9 +107,12 @@ const findSwitcher = () => screen.findByRole('combobox', { name: ru('families.sw
 const findMember = (family: Family) =>
   screen.findByText(`Участник: ${family.name}`, { selector: '.member-name' });
 
+const queryMember = (family: Family) =>
+  screen.queryByText(`Участник: ${family.name}`, { selector: '.member-name' });
+
 async function expectOtherFamily() {
   expect(await findMember(OTHER)).toBeDefined();
-  expect(screen.queryByText(`Участник: ${HOME.name}`, { selector: '.member-name' })).toBeNull();
+  expect(queryMember(HOME)).toBeNull();
   expect(currentPath()).toBe('/');
 }
 
@@ -155,9 +159,102 @@ describe('F12 семьи аккаунта', () => {
       await expectOneSignal(tab);
     });
 
+    it('FR-003: данные прежней семьи не видны, пока грузятся данные новой', async () => {
+      const members = vi.fn<() => Promise<Response>>();
+      const answer = (family: Family) =>
+        jsonResponse(200, {
+          members: [
+            {
+              profileId: IN_HOME.profile.id,
+              displayName: `Участник: ${family.name}`,
+              role: 'admin',
+            },
+          ],
+        });
+      let finish: (response: Response) => void = () => undefined;
+      members.mockImplementation(() => Promise.resolve(answer(HOME)));
+      renderApp('/', { handlers: { 'GET /api/family/members': () => members() } });
+      await findMember(HOME);
+      const select = await findSwitcher();
+
+      members.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      fireEvent.change(select, { target: { value: OTHER.id } });
+
+      await waitFor(() => {
+        expect(queryMember(HOME)).toBeNull();
+      });
+      finish(answer(OTHER));
+      await expectOtherFamily();
+    });
+
+    it('FR-003: ответ `me`, начатый до переключения, прежнюю семью не возвращает', async () => {
+      let late: ((response: Response) => void) | undefined;
+      let hold = false;
+      let current = IN_HOME;
+      const { queryClient } = renderApp('/', {
+        handlers: {
+          'GET /api/me': () => {
+            if (!hold) return jsonResponse(200, current);
+            hold = false;
+            return new Promise<Response>((resolve) => {
+              late = resolve;
+            });
+          },
+          'PUT /api/families/open': () => {
+            current = IN_OTHER;
+            return jsonResponse(200, IN_OTHER);
+          },
+        },
+      });
+      const select = await findSwitcher();
+      hold = true;
+      void queryClient.invalidateQueries({ queryKey: meQueryKey });
+      await waitFor(() => {
+        expect(late).toBeDefined();
+      });
+
+      fireEvent.change(select, { target: { value: OTHER.id } });
+      await waitFor(async () => {
+        expect(((await findSwitcher()) as HTMLSelectElement).value).toBe(OTHER.id);
+      });
+      // Вся история, не только итог: следующий перезапрос исправил бы подмену.
+      const seen = new Set<string | undefined>();
+      const stop = queryClient.getQueryCache().subscribe(() => {
+        seen.add(queryClient.getQueryData<Me>(meQueryKey)?.family.id);
+      });
+      late?.(jsonResponse(200, IN_HOME));
+      await settle(20);
+      stop();
+
+      expect(seen).not.toContain(HOME.id);
+      expect(queryClient.getQueryData(meQueryKey)).toEqual(IN_OTHER);
+    });
+
+    it('Edge: сигнала между вкладками нет — перезапрос `me` пересоздаёт страницы новой семьи', async () => {
+      let current = IN_HOME;
+      const { queryClient } = renderApp('/wishes', {
+        handlers: { 'GET /api/me': () => jsonResponse(200, current) },
+      });
+      await findSwitcher();
+      queryClient.setQueryData(['family', 'members'], { members: [] });
+
+      current = IN_OTHER;
+      await queryClient.invalidateQueries({ queryKey: meQueryKey });
+
+      await waitFor(async () => {
+        expect(((await findSwitcher()) as HTMLSelectElement).value).toBe(OTHER.id);
+      });
+      expect(queryClient.getQueryData(['family', 'members'])).toBeUndefined();
+    });
+
     it('отказ: открыта прежняя семья, причина названа, сигнала нет', async () => {
       const tab = openOtherTab();
-      renderApp('/', {
+      const { fetchMock } = renderApp('/', {
         handlers: { 'PUT /api/families/open': () => errorResponse(404, 'NOT_FOUND') },
       });
 
@@ -166,8 +263,34 @@ describe('F12 семьи аккаунта', () => {
       expect(await screen.findByText(ru('errors.notFound'))).toBeDefined();
       expect(((await findSwitcher()) as HTMLSelectElement).value).toBe(HOME.id);
       expect(await findMember(HOME)).toBeDefined();
+      // Из семьи могли удалить: список семей запрошен снова.
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'GET', '/api/families')).toHaveLength(2);
+      });
       await expectNoSignal(tab);
     });
+  });
+
+  it('R-FAM-06: новое название семьи — и в переключателе', async () => {
+    let name = HOME.name;
+    renderApp('/', {
+      handlers: {
+        'GET /api/me': () => jsonResponse(200, makeMe({ family: { ...HOME, name } })),
+        'GET /api/families': () => jsonResponse(200, { families: [{ ...HOME, name }, OTHER] }),
+        'PATCH /api/family': () => {
+          name = 'Новый дом';
+          return jsonResponse(200, { ...HOME, name });
+        },
+      },
+    });
+    const select = await findSwitcher();
+
+    fireEvent.change(await screen.findByLabelText(ru('family.rename.label')), {
+      target: { value: 'Новый дом' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ru('family.rename.save') }));
+
+    expect(await within(select).findByRole('option', { name: 'Новый дом' })).toBeDefined();
   });
 
   describe('US2: ещё одна семья', () => {
@@ -273,6 +396,16 @@ describe('F12 семьи аккаунта', () => {
       expect(currentPath()).toBe('/wishes');
       expect(new Set(opened)).toEqual(new Set(['after']));
       expect(requestsTo(fetchMock, 'PUT', '/api/families/open')).toHaveLength(1);
+    });
+
+    it('сбой: страница прежней семьи не показана, параметр остаётся', async () => {
+      const { fetchMock } = renderApp(`/wishes?family=${OTHER.id}`, {
+        handlers: { 'PUT /api/families/open': () => errorResponse(500, 'INTERNAL_ERROR') },
+      });
+
+      expect((await screen.findByRole('alert')).textContent).toBe(ru('errors.generic'));
+      expect(screen.getByTestId('search').textContent).toBe(`?family=${OTHER.id}`);
+      expect(requestsTo(fetchMock, 'GET', '/api/wishes')).toEqual([]);
     });
 
     it.each([
