@@ -127,6 +127,13 @@
       "when": 1798313020126,
       "tag": "0017_loud_blindfold",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798321281845,
+      "tag": "0018_daily_lenny_balinger",
+      "breakpoints": true
     }
   ]
 }

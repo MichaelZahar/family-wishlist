@@ -30,6 +30,8 @@ export const giftNote = pgTable(
     title: text('title').notNull(),
     description: text('description'),
     url: text('url'),
+    // Адрес картинки с сайта магазина (ADR-008).
+    imageUrl: text('image_url'),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow().notNull(),
   },
   (table) => [
@@ -49,6 +51,10 @@ export const giftNote = pgTable(
     check(
       'gift_note_url_check',
       sql`${table.url} IS NULL OR (char_length(${table.url}) <= 2048 AND ${table.url} ~* '^https?://')`,
+    ),
+    check(
+      'gift_note_image_url_check',
+      sql`${table.imageUrl} IS NULL OR (${table.url} IS NOT NULL AND char_length(${table.imageUrl}) <= 2048 AND ${table.imageUrl} ~* '^https://')`,
     ),
   ],
 );

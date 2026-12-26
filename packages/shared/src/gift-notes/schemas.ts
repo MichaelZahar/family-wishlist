@@ -1,7 +1,12 @@
 import { z } from 'zod';
 
 import { displayNameSchema, displayNameValueSchema } from '../auth/schemas.js';
-import { wishDescriptionSchema, wishTitleSchema, wishUrlSchema } from '../wishes/schemas.js';
+import {
+  wishDescriptionSchema,
+  wishImageUrlSchema,
+  wishTitleSchema,
+  wishUrlSchema,
+} from '../wishes/schemas.js';
 
 // Контракт F16: specs/016-gift-notes/contracts/api.md.
 
@@ -23,12 +28,20 @@ export const giftNoteRecipientInputSchema = z.union([
 export type GiftNoteRecipientInput = z.infer<typeof giftNoteRecipientInputSchema>;
 
 // GN-2 · POST /gift-notes, GN-3 · PUT /gift-notes/:noteId. Поля идеи — правила желания F2 (FR-002).
-export const giftNoteInputSchema = z.object({
-  title: wishTitleSchema,
-  description: wishDescriptionSchema,
-  url: wishUrlSchema,
-  recipients: z.array(giftNoteRecipientInputSchema).min(1).max(GIFT_NOTE_RECIPIENTS_MAX),
-});
+// Картинка — только вместе со ссылкой, по которой найдена (Q-156).
+export const giftNoteInputSchema = z
+  .object({
+    title: wishTitleSchema,
+    description: wishDescriptionSchema,
+    url: wishUrlSchema,
+    imageUrl: wishImageUrlSchema.nullish().transform((value) => value ?? null),
+    recipients: z.array(giftNoteRecipientInputSchema).min(1).max(GIFT_NOTE_RECIPIENTS_MAX),
+  })
+  .superRefine(({ url, imageUrl }, ctx) => {
+    if (url === null && imageUrl !== null) {
+      ctx.addIssue({ code: 'custom', path: ['imageUrl'], message: 'Image requires a link' });
+    }
+  });
 export type GiftNoteInput = z.input<typeof giftNoteInputSchema>;
 
 // `profileId: null` — введённое имя.
@@ -43,6 +56,7 @@ export const giftNoteSchema = z.object({
   title: z.string().min(1).max(200),
   description: z.string().min(1).max(2000).nullable(),
   url: z.string().min(1).max(2048).nullable(),
+  imageUrl: wishImageUrlSchema.nullable(),
   // Пусто — получателя больше нет в семье (Q-153).
   recipients: z.array(giftNoteRecipientSchema).max(GIFT_NOTE_RECIPIENTS_MAX),
   createdAt: z.iso.datetime({ precision: 3 }),

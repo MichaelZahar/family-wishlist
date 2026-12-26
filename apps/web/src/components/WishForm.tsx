@@ -18,8 +18,8 @@ import {
   type FieldErrorKey,
 } from '../i18n/error-message';
 import { FormField } from './FormField';
+import { FormImage } from './FormImage';
 import { completeUrl, isParsableUrl } from './link-url';
-import { WishImage } from './WishImage';
 
 // Форма создания и изменения желания (contracts/api.md, «Страницы web»; FR-006…FR-012).
 // F3: разбор ссылки W-6 при фиксации ссылки (specs/004-link-parsing/research.md, R-21, R-22).
@@ -354,28 +354,15 @@ export function WishForm({ initial, onSubmit }: WishFormProps) {
         {parseState === 'failed' && t('wishes.form.parseFailed')}
       </p>
       {imageUrl !== null && (
-        <figure className="wish-form-image">
-          <figcaption>{t('wishes.form.image')}</figcaption>
-          <WishImage
-            src={imageUrl}
-            width={64}
-            height={64}
-            loading="eager"
-            className="wish-image-thumbnail"
-          />
-          {/* FR-011: очищает только картинку; `parseStatus`, магазин и ссылка не меняются. */}
-          <button
-            type="button"
-            className="wish-form-image-remove"
-            onClick={() => {
-              // Кнопка исчезает вместе с картинкой: фокус переходит на следующее поле «Название», а не на body.
-              titleRef.current?.focus();
-              setImageUrl(null);
-            }}
-          >
-            {t('wishes.form.removeImage')}
-          </button>
-        </figure>
+        // FR-011: очищает только картинку; `parseStatus`, магазин и ссылка не меняются.
+        <FormImage
+          src={imageUrl}
+          onRemove={() => {
+            // Кнопка исчезает вместе с картинкой: фокус переходит на следующее поле «Название», а не на body.
+            titleRef.current?.focus();
+            setImageUrl(null);
+          }}
+        />
       )}
       <FormField
         id="wish-title"

@@ -28,12 +28,13 @@ const SUGGESTIONS: GiftNoteRecipientsResponse = {
     { id: '00000000-0000-4000-8000-0000000000b2', name: 'миша' },
   ],
 };
-const parsedTitle = (title: string | null) => ({
-  status: 'partial',
+const IMAGE = 'https://cdn.example.test/ski.jpg';
+const parsedTitle = (title: string | null, imageUrl: string | null = null) => ({
+  status: title !== null && imageUrl !== null ? 'success' : 'partial',
   title,
   price: null,
   currency: null,
-  imageUrl: null,
+  imageUrl,
   store: 'shop.example.test',
 });
 
@@ -210,6 +211,7 @@ describe('F16 форма идеи', () => {
       title: 'Лыжи',
       description: null,
       url: null,
+      imageUrl: null,
       recipients: [{ profileId: MISHA }, { name: 'Оля' }],
     });
   });
@@ -329,6 +331,7 @@ describe('F16 форма идеи', () => {
         title: 'Лыжи',
         description: 'Беговые',
         url: URL,
+        imageUrl: IMAGE,
         recipients: [
           { profileId: MISHA, name: 'Миша' },
           { profileId: null, name: 'Оля' },
@@ -344,7 +347,95 @@ describe('F16 форма идеи', () => {
       title: 'Санки',
       description: 'Беговые',
       url: URL,
+      imageUrl: IMAGE,
       recipients: [{ profileId: MISHA }, { name: 'Оля' }],
     });
+  });
+
+  const linkField = () => screen.getByRole('textbox', { name: 'Ссылка на товар' });
+  const images = () => [...document.querySelectorAll('img')].map((item) => item.src);
+  const findImage = () => screen.queryByRole('button', { name: 'Найти картинку' });
+  const removeImage = () => screen.getByRole('button', { name: 'Убрать картинку' });
+  const withoutImage: GiftNote = {
+    id: '00000000-0000-4000-8000-0000000000c1',
+    title: 'Лыжи',
+    description: null,
+    url: URL,
+    imageUrl: null,
+    recipients: [{ profileId: null, name: 'Оля' }],
+    createdAt: '2026-12-26T10:00:00.000Z',
+  };
+
+  it('US1.6, AC-9: картинка по ссылке сохраняется, в том числе при введённом названии', async () => {
+    const { onSubmit } = setup({
+      handlers: {
+        'POST /api/wishes/parse': () => jsonResponse(200, parsedTitle('Лыжи беговые', IMAGE)),
+      },
+    });
+    type(title(), 'Моё');
+    paste(linkField(), URL);
+    expect(findImage()).toBeNull();
+    await waitFor(() => {
+      expect(images()).toEqual([IMAGE]);
+    });
+    expect(document.querySelector('img')?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(valueOf(title())).toBe('Моё');
+    type(field(), 'Оля');
+    click(save());
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ url: URL, imageUrl: IMAGE });
+  });
+
+  it('US1.6: «Убрать картинку» — фокус на названии, картинка не сохраняется, ссылка остаётся', () => {
+    const { onSubmit } = setup({ initial: { ...withoutImage, imageUrl: IMAGE } });
+    click(removeImage());
+    expect(images()).toEqual([]);
+    expect(document.activeElement).toBe(title());
+    click(save());
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ url: URL, imageUrl: null });
+  });
+
+  it('US1.6: ссылка сменилась — картинки прежней нет, в том числе при отправке без ухода из поля', () => {
+    const parse = vi.fn(() => jsonResponse(200, { status: 'failed' }));
+    const { onSubmit } = setup({
+      initial: { ...withoutImage, imageUrl: IMAGE },
+      handlers: { 'POST /api/wishes/parse': parse },
+    });
+    clear(linkField());
+    type(linkField(), 'https://shop.example.test/sled');
+    press('Enter');
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      url: 'https://shop.example.test/sled',
+      imageUrl: null,
+    });
+    fireEvent.blur(linkField());
+    expect(images()).toEqual([]);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it('US1.7: «Найти картинку» у прежней идеи: не нашлась — сообщение; нашлась — фокус на «Убрать»', async () => {
+    const parse = vi
+      .fn<() => Response>()
+      .mockReturnValueOnce(jsonResponse(200, parsedTitle('Другое')))
+      .mockReturnValueOnce(jsonResponse(200, parsedTitle('Другое', IMAGE)));
+    setup({ initial: withoutImage, handlers: { 'POST /api/wishes/parse': parse } });
+    expect(parse).not.toHaveBeenCalled();
+    click(findImage() as HTMLElement);
+    expect(screen.getByText('Ищем картинку…')).toBeTruthy();
+    click(findImage() as HTMLElement);
+    expect(await screen.findByText('Картинку по ссылке найти не удалось.')).toBeTruthy();
+    expect(parse).toHaveBeenCalledTimes(1);
+
+    click(findImage() as HTMLElement);
+    await waitFor(() => {
+      expect(images()).toEqual([IMAGE]);
+    });
+    expect(document.activeElement).toBe(removeImage());
+    expect(valueOf(title())).toBe('Лыжи');
+    expect(findImage()).toBeNull();
+  });
+
+  it('US1.7: без ссылки «Найти картинку» нет', () => {
+    setup({ initial: { ...withoutImage, url: null } });
+    expect(findImage()).toBeNull();
   });
 });

@@ -12,14 +12,17 @@ function isHttpUrl(url: string): boolean {
 
 interface WishUrlProps {
   url: string | null;
+  // Текст ссылки вместо адреса; класс — вместо `wish-url`.
+  label?: string;
+  className?: string;
 }
 
-export function WishUrl({ url }: WishUrlProps) {
+export function WishUrl({ url, label, className = 'wish-url' }: WishUrlProps) {
   if (url === null) return null;
-  if (!isHttpUrl(url)) return <span className="wish-url">{url}</span>;
+  if (!isHttpUrl(url)) return <span className={className}>{label ?? url}</span>;
   return (
-    <a className="wish-url" href={url} target="_blank" rel="noopener noreferrer">
-      {url}
+    <a className={className} href={url} target="_blank" rel="noopener noreferrer">
+      {label ?? url}
     </a>
   );
 }

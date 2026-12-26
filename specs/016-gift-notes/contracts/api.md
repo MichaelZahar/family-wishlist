@@ -8,6 +8,7 @@ type GiftNoteInput = {
   title: WishTitle;
   description?: WishDescription | null;
   url?: WishUrl | null;
+  imageUrl?: WishImageUrl | null; // только вместе с url
   recipients: GiftNoteRecipientInput[]; // 1…20
 };
 type GiftNoteRecipient = { profileId: uuid | null; name: string }; // null — введённое имя
@@ -16,6 +17,7 @@ type GiftNote = {
   title: string;
   description: string | null;
   url: string | null;
+  imageUrl: string | null;
   recipients: GiftNoteRecipient[]; // 0 — получателя больше нет в семье
   createdAt: datetime;
 };
@@ -38,7 +40,8 @@ type GiftNoteRecipientsResponse = {
 
 - Получатель не из семьи, сам актор — `400 VALIDATION_ERROR`, `fields: [{ path: 'recipients', code: 'custom' }]`.
 - GN-7: вишлист открыт актору или принадлежит ребёнку под его управлением.
-- Название по ссылке — прежний W-6.
+- `imageUrl` без `url` — `400 VALIDATION_ERROR`, `fields: [{ path: 'imageUrl', code: 'custom' }]`.
+- Название и картинка по ссылке — прежний W-6.
 
 ## Страницы web
 
@@ -46,7 +49,7 @@ type GiftNoteRecipientsResponse = {
 | --------------------------- | ---------------------------------------------------------------------------- |
 | Шапка                       | «Идеи подарков» — после «Обновления»; уже 640 px — под «Меню»                |
 | `/gift-notes`               | Список, «Записать идею», «Изменить», «Удалить», запомненные имена с «Забыть» |
-| `/gift-notes/new`           | Форма: ссылка, название, описание, «Кому»                                    |
+| `/gift-notes/new`           | Форма: ссылка, картинка, название, описание, «Кому»                          |
 | `/gift-notes/:noteId/edit`  | Та же форма; идея — из GN-1                                                  |
-| `/shared/:wishlistId`       | Блок «Ваши идеи» перед желаниями                                             |
+| `/shared/:wishlistId`       | Блок «Ваши идеи» перед желаниями: ряд с прокруткой                           |
 | `/profiles/:id/wishlists/…` | Блок «Ваши идеи» у вишлиста ребёнка                                          |

@@ -1,0 +1,2 @@
+ALTER TABLE "gift_note" ADD COLUMN "image_url" text;--> statement-breakpoint
+ALTER TABLE "gift_note" ADD CONSTRAINT "gift_note_image_url_check" CHECK ("gift_note"."image_url" IS NULL OR ("gift_note"."url" IS NOT NULL AND char_length("gift_note"."image_url") <= 2048 AND "gift_note"."image_url" ~* '^https://'));

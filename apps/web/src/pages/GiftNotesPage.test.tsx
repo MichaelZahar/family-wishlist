@@ -1,6 +1,5 @@
 import type { GiftNote, GiftNoteInput } from '@family-wishlist/shared';
 import { screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +19,7 @@ import { GiftNotesPage } from './GiftNotesPage';
 
 // F16 T005, T006: specs/016-gift-notes/spec.md, US1…US3.
 
+const IMAGE = 'https://cdn.example.test/ski.jpg';
 const NOTES = 'GET /api/gift-notes';
 const RECIPIENTS = 'GET /api/gift-notes/recipients';
 const WISHLIST_ID = '00000000-0000-4000-8000-0000000000d1';
@@ -31,6 +31,7 @@ function note(index: number, overrides: Partial<GiftNote> = {}): GiftNote {
     title: `Идея ${index}`,
     description: null,
     url: null,
+    imageUrl: null,
     recipients: [{ profileId: null, name: 'Оля' }],
     createdAt: '2026-12-26T10:00:00.000Z',
     ...overrides,
@@ -94,6 +95,7 @@ describe('F16 страницы идей', () => {
       note(1, {
         description: 'Беговые',
         url: 'https://shop.example.test/ski',
+        imageUrl: IMAGE,
         recipients: [
           { profileId: null, name: 'Оля' },
           { profileId: null, name: 'Петя' },
@@ -103,6 +105,10 @@ describe('F16 страницы идей', () => {
     ]);
     expect(await screen.findByText('Беговые')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'https://shop.example.test/ski' })).toBeTruthy();
+    expect(
+      [...document.querySelectorAll('li img')].map((item) => item.getAttribute('src')),
+    ).toEqual([IMAGE]);
+    expect(document.querySelectorAll('li .wish-image-placeholder')).toHaveLength(1);
     expect(screen.getByText(/^Кому:/).textContent).toContain('Кому: Оля, Петя');
     expect(screen.getByText('Петя').tagName).toBe('BDI');
     expect(screen.getByText('Получателя больше нет в семье.')).toBeTruthy();
@@ -258,45 +264,37 @@ describe('F16 T006 блок «Ваши идеи»', () => {
   const render = (respond: () => Response) =>
     renderWithProviders(<GiftIdeas wishlistId={WISHLIST_ID} />, { handlers: { [IDEAS]: respond } });
 
-  it('US3.1, US3.5: три идеи и «Показать все» с фокусом на четвёртой', async () => {
-    render(() => jsonResponse(200, { notes: [1, 2, 3, 4, 5].map((index) => note(index)) }));
+  it('US3.1, US3.5: все идеи в ряду: картинка или заглушка, название — ссылка, если она есть', async () => {
+    render(() =>
+      jsonResponse(200, {
+        notes: [
+          note(1, {
+            url: 'https://shop.example.test/ski',
+            imageUrl: IMAGE,
+            description: 'Беговые',
+          }),
+          note(2, { url: 'https://shop.example.test/sled' }),
+          ...[3, 4, 5].map((index) => note(index)),
+        ],
+      }),
+    );
     const block = await screen.findByRole('region', { name: 'Ваши идеи' });
-    expect(within(block).getAllByRole('listitem')).toHaveLength(3);
-    expect(
-      within(block).getByRole('link', { name: 'Изменить идею «Идея 1»' }).getAttribute('href'),
-    ).toBe(`/gift-notes/${note(1).id}/edit`);
-    click(screen.getByRole('button', { name: 'Показать все (5)' }));
     const items = within(block).getAllByRole('listitem');
-    expect(items).toHaveLength(5);
-    expect(document.activeElement).toBe(items[3]);
-    expect(screen.queryByRole('button')).toBeNull();
-  });
+    expect(items.map((item) => item.textContent)).toEqual([1, 2, 3, 4, 5].map((n) => `Идея ${n}`));
 
-  it('US3.5, N-UX-02: повторный рендер страницы фокус не перехватывает', async () => {
-    function Parent() {
-      const [count, setCount] = useState(0);
-      return (
-        <>
-          <GiftIdeas wishlistId={WISHLIST_ID} />
-          <button
-            type="button"
-            onClick={() => {
-              setCount(count + 1);
-            }}
-          >
-            Нажато {count}
-          </button>
-        </>
-      );
-    }
-    renderWithProviders(<Parent />, {
-      handlers: {
-        [IDEAS]: () => jsonResponse(200, { notes: [1, 2, 3, 4].map((index) => note(index)) }),
-      },
-    });
-    click(await screen.findByRole('button', { name: 'Показать все (4)' }));
-    click(screen.getByRole('button', { name: 'Нажато 0' }));
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Нажато 1' }));
+    const link = within(block).getByRole('link', { name: 'Идея 1' });
+    expect(link.getAttribute('href')).toBe('https://shop.example.test/ski');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(within(block).getAllByRole('link')).toHaveLength(2);
+
+    const images = block.querySelectorAll('img');
+    expect(images).toHaveLength(1);
+    expect(items[0]?.contains(images[0] ?? null)).toBe(true);
+    expect(images[0]?.getAttribute('src')).toBe(IMAGE);
+    expect(images[0]?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(block.querySelectorAll('.wish-image-placeholder')).toHaveLength(4);
+    // N-UX-02: ряд прокручивается с клавиатуры.
+    expect(within(block).getByRole('group', { name: 'Ваши идеи' }).tabIndex).toBe(0);
   });
 
   it.each([

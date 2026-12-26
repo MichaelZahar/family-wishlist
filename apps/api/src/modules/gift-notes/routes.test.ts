@@ -107,6 +107,7 @@ describe('F16 идеи подарков', () => {
         title: 'Лыжи',
         description: 'Беговые',
         url: 'https://shop.example.test/ski',
+        imageUrl: 'https://cdn.example.test/ski.jpg',
         recipients: [{ name: 'Тётя Зоя' }, { profileId: target.profileId }],
         authorProfileId: target.profileId,
         familyId: otherFamily.family.id,
@@ -117,6 +118,7 @@ describe('F16 идеи подарков', () => {
         title: 'Лыжи',
         description: 'Беговые',
         url: 'https://shop.example.test/ski',
+        imageUrl: 'https://cdn.example.test/ski.jpg',
         recipients: [
           { profileId: null, name: 'Тётя Зоя' },
           { profileId: target.profileId, name: 'Миша' },
@@ -126,6 +128,39 @@ describe('F16 идеи подарков', () => {
       expect(await notes()).toEqual([second, first]);
       const rows = await ctx.db.select().from(giftNote).where(eq(giftNote.id, second.id));
       expect(rows[0]).toMatchObject({ familyId: family.id, authorProfileId: author.profileId });
+    });
+
+    it('US1.6, AC-9: картинка заменяется и убирается; без ссылки и не https — 400, строки нет', async () => {
+      const input = {
+        title: 'Лыжи',
+        url: 'https://shop.example.test/ski',
+        imageUrl: 'https://cdn.example.test/ski.jpg',
+        recipients: [{ name: 'Оля' }],
+      };
+      const note = await created(input);
+      expect(note.imageUrl).toBe(input.imageUrl);
+      const other = 'https://cdn.example.test/other.jpg';
+      expect((await update(note.id, { ...input, imageUrl: other })).json<GiftNote>().imageUrl).toBe(
+        other,
+      );
+      expect((await notes())[0]?.imageUrl).toBe(other);
+
+      for (const [refused, code] of [
+        [{ ...input, url: null }, 'custom'],
+        [{ ...input, imageUrl: 'http://cdn.example.test/ski.jpg' }, 'invalid_format'],
+        [{ ...input, imageUrl: 'https://127.0.0.1/ski.jpg' }, 'invalid_format'],
+      ] as const) {
+        const response = await create(refused);
+        expectEnvelope(response, 400, 'VALIDATION_ERROR');
+        expect(response.json()).toMatchObject({ error: { fields: [{ path: 'imageUrl', code }] } });
+      }
+      expect(await notes()).toHaveLength(1);
+      await expect(
+        ctx.db.update(giftNote).set({ url: null }).where(eq(giftNote.id, note.id)),
+      ).rejects.toMatchObject({ cause: { constraint: 'gift_note_image_url_check' } });
+
+      const withoutImage = { title: input.title, url: input.url, recipients: input.recipients };
+      expect((await update(note.id, withoutImage)).json<GiftNote>().imageUrl).toBeNull();
     });
 
     it('US1.5: правка заменяет все поля, id и createdAt прежние; удаление убирает идею; повтор — 404', async () => {

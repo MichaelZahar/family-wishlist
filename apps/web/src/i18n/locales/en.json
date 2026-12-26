@@ -601,7 +601,10 @@
       "url": "Product link",
       "title": "Title",
       "description": "Description",
-      "save": "Save idea"
+      "save": "Save idea",
+      "findImage": "Find image",
+      "searchingImage": "Looking for an image…",
+      "noImage": "We couldn’t find an image at this link."
     },
     "recipients": {
       "label": "For",
@@ -628,10 +631,7 @@
     },
     "ideas": {
       "title": "Your ideas",
-      "private": "Only you can see them.",
-      "showAll": "Show all ({{total}})",
-      "edit": "Edit the idea “{{title}}”",
-      "editShort": "Edit"
+      "private": "Only you can see them."
     }
   },
   "errors": {
