@@ -179,6 +179,23 @@ describe('EventEditPage', () => {
     expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
+  // F-2 (ревью гейта 3): вишлист события ушёл в архив — список вишлистов в кэше устарел.
+  it('F9 T063 F-2, FR-024, R-14: 409 WISHLIST_ARCHIVED на EV-4 — errors.wishlistArchived, список вишлистов инвалидирован, перехода нет', async () => {
+    const { queryClient } = renderEdit(EVENT_ID, {
+      get: () => jsonResponse(200, EVENT),
+      put: () => errorResponse(409, 'WISHLIST_ARCHIVED'),
+    });
+    await findFilledForm();
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
+    save();
+
+    await findAlert(text('ru', 'errors.wishlistArchived'));
+    await waitFor(() => {
+      expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(true);
+    });
+    expect(screen.queryByText(LIST_PAGE)).toBeNull();
+  });
+
   it('F4 T064 FR-040…FR-042: 404 на EV-3 — errors.notFound и ссылка на /events, формы нет', async () => {
     const { fetchMock } = renderEdit(FOREIGN_ID, {
       get: () => errorResponse(404, 'NOT_FOUND'),

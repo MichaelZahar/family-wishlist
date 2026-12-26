@@ -15,13 +15,13 @@ export type ReservationViewInput = {
   ownerDisplayName: string;
   // Видно ли желание дарящему сейчас: вычисляет запрос.
   visible: boolean;
-  // `member` — RS-2, `guest` — G-4 (F9 R-11).
+  // `member` — RS-2 и RS-4, `guest` — G-4 (F9 R-11).
   viewer: 'member' | 'guest';
 };
 
 type AvailableView = Extract<ReservationView, { status: 'available' }>;
 
-// Одно правило показа брони для RS-2 и G-4 (specs/010-reservations/research.md, R-11):
+// Одно правило показа брони для RS-2, RS-4 и G-4 (specs/010-reservations/research.md, R-11):
 // удалено → недоступно → доступно. У первых двух — только данные на момент брони (FR-041…FR-043).
 // F9 R-11, S-3: подаренная бронь гостю — всегда «недоступно»: после архива он не читает правок
 // владельца, в том числе факта удаления; `changed` у подаренной — всегда false.

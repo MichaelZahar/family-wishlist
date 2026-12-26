@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -30,6 +30,7 @@ export function WishPage() {
   const [deleteError, setDeleteError] = useState<ErrorMessageKey | null>(null);
   // `404` на W-5: желание удалено в другой вкладке; страница — как при `404` на W-3 (R-5).
   const [gone, setGone] = useState(false);
+  const giftedMarkId = useId();
 
   async function handleDelete() {
     if (deleteWish.isPending) return;
@@ -64,7 +65,7 @@ export function WishPage() {
     <main className="page">
       <h1>{wish.title}</h1>
       <ProfileLabel />
-      {wish.gifted && <GiftedMark />}
+      {wish.gifted && <GiftedMark id={giftedMarkId} />}
       {wish.imageUrl !== null && (
         <WishImage
           src={wish.imageUrl}
@@ -112,7 +113,7 @@ export function WishPage() {
         </p>
       )}
       {/* F4: блок «Вишлисты» (specs/003-wishlists/contracts/api.md, «Страницы web»). */}
-      <WishWishlists wishId={wish.id} />
+      <WishWishlists wishId={wish.id} giftedMarkId={wish.gifted ? giftedMarkId : undefined} />
       <p className="form-footer">
         <Link to={profilePath('/wishes')}>{t('wishes.view.backToPool')}</Link>
       </p>

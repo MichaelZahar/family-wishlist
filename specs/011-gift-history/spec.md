@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-25
 
-**Status**: Утверждена владельцем 2026-12-25
+**Status**: Implemented
 
 **Input**: User description: "docs/briefs/F9-gift-history.md"
 

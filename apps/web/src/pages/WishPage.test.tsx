@@ -766,3 +766,98 @@ describe('F9 T030 WishPage: «Подарено»', () => {
     },
   );
 });
+
+// F-1 (ревью гейта 3 F9) · блок «Вишлисты» подаренного желания (specs/011-gift-history/spec.md, US2.7,
+// FR-020, FR-047; research.md, R-14): добавить нельзя, исключить можно. Данные вымышленные (C14).
+describe('F9 T063 F-1 WishPage: вишлисты подаренного желания', () => {
+  const OTHER_ID = '00000000-0000-4000-8000-000000000213';
+  const INCLUDED = 'На день рождения';
+  const OTHER = 'На Новый год';
+  const TWO_WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
+    wishlists: [...WISHLISTS.wishlists, { ...WISHLISTS.wishlists[0], id: OTHER_ID, title: OTHER }],
+  });
+
+  // Желание входит в INCLUDED; `gifted` меняет сервер, L-8 исключает желание.
+  function renderGifted(state: { gifted: boolean }, add?: FetchHandler) {
+    const membership = new Set([WISHLIST_ID]);
+    return renderWithProviders(<TestRoutes />, {
+      route: `/wishes/${CONCRETE_ID}`,
+      handlers: {
+        [`GET /api/wishes/${CONCRETE_ID}`]: () =>
+          jsonResponse(200, { ...CONCRETE, gifted: state.gifted }),
+        'GET /api/wishlists': () => jsonResponse(200, TWO_WISHLISTS),
+        [`GET /api/wishes/${CONCRETE_ID}/wishlists`]: () =>
+          jsonResponse(200, { wishlistIds: [...membership] }),
+        [`DELETE /api/wishlists/${WISHLIST_ID}/wishes/${CONCRETE_ID}`]: () => {
+          membership.delete(WISHLIST_ID);
+          return noContent();
+        },
+        ...(add ? { [`POST /api/wishlists/${OTHER_ID}/wishes`]: add } : {}),
+      },
+    });
+  }
+
+  function box(name: string): HTMLInputElement {
+    return screen.getByRole<HTMLInputElement>('checkbox', { name });
+  }
+
+  // Флажок недоступен, `aria-describedby` указывает на существующий текст «Подарено».
+  function expectBlockedAsGifted(name: string, gifted: string): void {
+    expect(box(name).checked, name).toBe(false);
+    expect(box(name).disabled, name).toBe(true);
+    const ids = (box(name).getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+    expect(
+      ids.map((id) => document.getElementById(id)?.textContent),
+      `описание «${name}»`,
+    ).toContain(gifted);
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T063 F-1, FR-020, FR-047: вишлист без подаренного желания — флажок недоступен и описан «Подарено»; из своего вишлиста желание исключается, после этого и он недоступен (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const gifted = text(language, 'history.gifted');
+      const { fetchMock } = renderGifted({ gifted: true });
+      await waitFor(() => {
+        expect(box(INCLUDED).checked).toBe(true);
+      });
+
+      expectBlockedAsGifted(OTHER, gifted);
+      expect(box(INCLUDED).disabled).toBe(false);
+
+      fireEvent.click(box(INCLUDED));
+
+      await waitFor(() => {
+        expect(writeRequests(fetchMock)).toEqual([
+          `DELETE /api/wishlists/${WISHLIST_ID}/wishes/${CONCRETE_ID}`,
+        ]);
+        expectBlockedAsGifted(INCLUDED, gifted);
+      });
+    },
+  );
+
+  it('F9 T063 F-1, US2.7, FR-020: 409 WISH_GIFTED — errors.wishGifted, желание перечитано: появляется «Подарено», флажок недоступен', async () => {
+    await i18n.changeLanguage('ru');
+    const gifted = text('ru', 'history.gifted');
+    const state = { gifted: false };
+    const { fetchMock } = renderGifted(state, () => {
+      state.gifted = true;
+      return errorResponse(409, 'WISH_GIFTED');
+    });
+    await waitFor(() => {
+      expect(box(INCLUDED).checked).toBe(true);
+    });
+    expect(box(OTHER).disabled).toBe(false);
+    expect(screen.queryByText(gifted)).toBeNull();
+
+    fireEvent.click(box(OTHER));
+
+    await findAlert(text('ru', 'errors.wishGifted'));
+    expect(await screen.findByText(gifted)).toBeDefined();
+    expect(requestsTo(fetchMock, 'GET', `/api/wishes/${CONCRETE_ID}`)).toHaveLength(2);
+    await waitFor(() => {
+      expectBlockedAsGifted(OTHER, gifted);
+      expect(box(INCLUDED).disabled).toBe(false);
+    });
+  });
+});

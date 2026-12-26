@@ -6,9 +6,11 @@ import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
   createFamily,
+  addToWishlist,
   createWishlist,
   resetDb,
   sessionCookie,
+  shareWishlist,
   type TestFamily,
   type TestUser,
   createReservation,
@@ -30,7 +32,7 @@ import {
   visitWith,
 } from '../../test/archive.js';
 import { createRace } from '../../test/race.js';
-import { cancelReservation } from '../../test/reservation-requests.js';
+import { cancelReservation, reserve } from '../../test/reservation-requests.js';
 
 // Гонки E-12 (specs/005-admin-panel, US1, R-2, R-4) с путями записи F5 (specs/006-wishlist-access):
 // L-12 к удаляемому (research.md R-8, S-9: `FOR KEY SHARE` профиля получателя) и L-14 удаляемого
@@ -400,10 +402,14 @@ describe('F9 T049: E-12 дарящего × переход в архив и RS-3
     const giverCookie = await sessionCookie(ctx, giver);
 
     return {
+      family,
+      owner,
+      giver,
       wish,
       row,
       removeGiver: () => removeMember(ctx, giver.profileId, { cookie: adminCookie }),
       cancel: () => cancelReservation(ctx, row.id, { cookie: giverCookie }),
+      reserveAgain: () => reserve(ctx, wish.id, { cookie: giverCookie }),
     };
   }
 
@@ -435,6 +441,41 @@ describe('F9 T049: E-12 дарящего × переход в архив и RS-3
       race.resume();
 
       race.expectStatuses(await Promise.all([pending, cancelling]), [204, 404]);
+      expect(await reservationOf(ctx, s.wish.id)).toEqual({ ...s.row, reserverProfileId: null });
+    },
+    TIMEOUT,
+  );
+
+  // T062-1 (ревью гейта 3). RS-1 стоит перед вставкой и держит FOR KEY SHARE профиля дарящего. E-12
+  // не ДОЛЖНА изменить строку подаренной брони раньше, чем получит профиль: иначе вставка RS-1 ждёт
+  // E-12, каскад E-12 ждёт RS-1 — `40P01`.
+  it(
+    'F9 T062-1 AC-11, FR-019, FR-041, R-9: RS-1 дарящего на подаренное им желание раньше E-12 → E-12 ждёт; 409 и 204 без 40P01, «подарено» остаётся без профиля',
+    async () => {
+      const s = await setupGifted('member');
+      const active = await createWishlist(ctx, {
+        family: s.family,
+        profileId: s.owner.profileId,
+      });
+      await addToWishlist(ctx, {
+        wishlistId: active.id,
+        wishId: s.wish.id,
+        familyId: s.family.id,
+      });
+      await shareWishlist(ctx, {
+        family: s.family,
+        wishlistId: active.id,
+        profileId: s.giver.profileId,
+      });
+      const gate = race.pause('first-query', /^insert into "reservation"/i);
+      const reserving = race.start(s.reserveAgain());
+      await pausedRequest(gate, reserving);
+      const removing = race.start(s.removeGiver());
+      expect(await race.waitersOrSettled(1, removing)).toBe('waiting');
+
+      race.resume();
+
+      race.expectStatuses(await Promise.all([reserving, removing]), [409, 204]);
       expect(await reservationOf(ctx, s.wish.id)).toEqual({ ...s.row, reserverProfileId: null });
     },
     TIMEOUT,

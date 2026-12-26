@@ -190,10 +190,10 @@ US4.2 и US4.3 в части API проверяет T022.
 **Точка Г**: C1 и C1a — код 0
 
 - [x] T061 оркестратор · Пройти `specs/011-gift-history/quickstart.md` целиком, включая «Проверка выпуска» и «Проверка сбоя перехода», до ревью (P-14, P-36, P-41; N-BAK-03; S-1, S-4). Изменение поведения — правка спеки и новая задача
-- [ ] T062 security-reviewer · Финальное ревью диффа против `origin/main` после T056 и T061 (гейт 3): тайна брони, изоляция, гость, журналы, миграция; critical и high закрыты
-- [ ] T063 reviewer · Ревью диффа против `origin/main` после T056 и T061: спека, `contracts/api.md`, ADR-012, `CLAUDE.md`; находки закрыты
+- [x] T062 security-reviewer · Финальное ревью диффа против `origin/main` после T056 и T061 (гейт 3): тайна брони, изоляция, гость, журналы, миграция; critical и high закрыты
+- [x] T063 reviewer · Ревью диффа против `origin/main` после T056 и T061: спека, `contracts/api.md`, ADR-012, `CLAUDE.md`; находки закрыты
 - [ ] T064 оркестратор · `/verify-spec` по `specs/011-gift-history/spec.md` после T062, T063 (гейт 2); код менялся после T060 — повторить C1 и C1a
-- [ ] T065 architect · Записать F9 в `docs/process-log.md`; Status `Implemented` в `specs/011-gift-history/spec.md`; обновить `docs/README.md`, `docs/plan.md`, 5.1
+- [x] T065 architect · Записать F9 в `docs/process-log.md`; Status `Implemented` в `specs/011-gift-history/spec.md`; обновить `docs/README.md`, `docs/plan.md`, 5.1
 - [ ] T066 оркестратор · Подготовить описание PR по `.claude/skills/release/SKILL.md`: риски спеки, РК-1…РК-4 и T038-2…T038-4 с условиями пересмотра (P-5). Перед созданием — `git fetch origin main` (P-29). PR — только по явной команде владельца (C26)
 
 ---

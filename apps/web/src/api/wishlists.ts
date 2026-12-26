@@ -25,6 +25,7 @@ import {
   wishlistQueryKey,
   wishlistsQueryKey,
   wishlistWishesQueryKey,
+  wishQueryKey,
   wishWishlistsQueryKey,
 } from './query-keys';
 
@@ -252,7 +253,8 @@ export function useWishWishlists(wishId: string) {
 
 // Флажок блока «Вишлисты»: отметка — L-7 с одним желанием, снятие — L-8 (R-14). После обоих
 // устарели вишлисты и состав желания (R-19). `404` — вишлист или желание уже удалены в другой
-// вкладке: кэш так же устарел.
+// вкладке: кэш так же устарел. `WISH_GIFTED` — желание подарено: перечитывается и оно само, ключ
+// состава вложен в ключ желания (F9, R-14).
 export function useToggleWishInWishlist(wishId: string) {
   const queryClient = useQueryClient();
   const { profileId, request } = useProfileApi();
@@ -276,7 +278,13 @@ export function useToggleWishInWishlist(wishId: string) {
       );
       return refresh();
     },
-    onError: refresh,
+    onError: async (error) => {
+      if (!isWishGiftedError(error)) return refresh();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: wishlistsQueryKey(profileId) }),
+        queryClient.invalidateQueries({ queryKey: wishQueryKey(profileId, wishId) }),
+      ]);
+    },
   });
 }
 

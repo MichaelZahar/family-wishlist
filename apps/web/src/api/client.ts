@@ -89,7 +89,7 @@ export function isNotFoundError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'NOT_FOUND';
 }
 
-// F9: вишлист ушёл в архив (L-4, L-7, L-8, L-12, L-14).
+// F9: вишлист ушёл в архив (L-4, L-7, L-8, L-12, L-14) или событие меняют у архивного вишлиста (EV-4).
 export function isWishlistArchivedError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'WISHLIST_ARCHIVED';
 }

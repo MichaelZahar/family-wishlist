@@ -7,7 +7,7 @@ import {
 } from '@family-wishlist/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import { isNotFoundError } from './client';
+import { isNotFoundError, isWishlistArchivedError } from './client';
 import { useProfileApi, type ProfileRequest } from './profile-api';
 import { eventQueryKey, eventsQueryKey, wishlistsQueryKey } from './query-keys';
 
@@ -80,7 +80,7 @@ export function useCreateEvent() {
   });
 }
 
-// EV-4.
+// EV-4. `WISHLIST_ARCHIVED` — вишлист события ушёл в архив: вишлисты перечитываются (F9, R-14).
 export function useUpdateEvent() {
   const queryClient = useQueryClient();
   const { profileId, request } = useProfileApi();
@@ -90,6 +90,11 @@ export function useUpdateEvent() {
     onSuccess: (event, { eventId }) => {
       queryClient.setQueryData(eventQueryKey(profileId, eventId), event);
       invalidateEventViews(queryClient, profileId);
+    },
+    onError: async (error) => {
+      if (isWishlistArchivedError(error)) {
+        await queryClient.invalidateQueries({ queryKey: wishlistsQueryKey(profileId) });
+      }
     },
   });
 }
