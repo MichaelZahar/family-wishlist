@@ -42,6 +42,8 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   // specs/011-gift-history/research.md, R-10: вишлист в архиве; подаренное желание в L-7.
   WISHLIST_ARCHIVED: 409,
   WISH_GIFTED: 409,
+  // specs/012-emails/contracts/api.md: отправка не настроена или сервис писем отказал.
+  EMAIL_UNAVAILABLE: 503,
 };
 
 export class AppError extends Error {
@@ -248,7 +250,8 @@ function sendError(
   reportError?: ReportError,
 ): unknown {
   if (error instanceof AppError) {
-    if (error.statusCode >= ERROR_STATUS.INTERNAL_ERROR) report(error, log, reportError);
+    // `EMAIL_UNAVAILABLE` — ожидаемое состояние; сбой сервиса писем записывает сам роут (F10).
+    if (error.code === 'INTERNAL_ERROR') report(error, log, reportError);
     return reply.code(error.statusCode).send(envelope(error.code, error.message, error.fields));
   }
 

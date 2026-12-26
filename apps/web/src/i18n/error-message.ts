@@ -28,6 +28,8 @@ const KEY_BY_CODE = {
   // F9: specs/011-gift-history/contracts/api.md.
   WISHLIST_ARCHIVED: 'errors.wishlistArchived',
   WISH_GIFTED: 'errors.wishGifted',
+  // F10: specs/012-emails/contracts/api.md.
+  EMAIL_UNAVAILABLE: 'errors.emailUnavailable',
 } as const satisfies Record<ErrorCode, string>;
 
 // contracts/api.md, «Код B-4»: коды Better Auth, которых нет в `ERROR_CODES`.

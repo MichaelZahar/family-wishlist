@@ -8,6 +8,7 @@ import { z } from 'zod';
 // F6: specs/010-reservations/contracts/api.md, «Общие правила» — WISH_ALREADY_RESERVED, 409 (R-8).
 // F9: specs/011-gift-history/contracts/api.md, «Общие правила» — WISHLIST_ARCHIVED, WISH_GIFTED,
 // оба 409 (R-10).
+// F10: specs/012-emails/contracts/api.md — EMAIL_UNAVAILABLE, 503.
 
 export const ERROR_CODES = [
   'VALIDATION_ERROR',
@@ -31,6 +32,7 @@ export const ERROR_CODES = [
   'WISH_ALREADY_RESERVED',
   'WISHLIST_ARCHIVED',
   'WISH_GIFTED',
+  'EMAIL_UNAVAILABLE',
 ] as const;
 
 export const errorCodeSchema = z.enum(ERROR_CODES);

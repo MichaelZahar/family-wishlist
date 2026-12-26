@@ -67,6 +67,12 @@ const OPTIONAL_ROUTES = [
   'POST /api/family/children',
   'PATCH /api/family/children/:profileId',
   'POST /api/wishes/parse',
+  // F10: вишлистов в запросе и ответе нет.
+  'GET /api/email-settings',
+  'PUT /api/email-settings',
+  'DELETE /api/email-settings',
+  'POST /api/email-settings/confirm',
+  'POST /api/password-reset',
 ];
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';

@@ -139,6 +139,9 @@ export function LoginPage() {
         </button>
       </form>
       <p className="form-footer">
+        <Link to="/forgot-password">{t('login.forgotLink')}</Link>
+      </p>
+      <p className="form-footer">
         <Link to="/register">{t('login.registerLink')}</Link>
       </p>
     </main>

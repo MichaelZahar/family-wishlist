@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, apiFetch } from '../api/client';
 import { familyMembersQueryKey } from '../api/query-keys';
 import { meQueryKey, useMe } from '../auth/use-me';
+import { EmailSettingsBlock } from '../components/EmailSettingsBlock';
 import { FormField } from '../components/FormField';
 import { SUPPORTED_LANGUAGES } from '../i18n';
 import {
@@ -183,6 +184,7 @@ export function SettingsPage() {
     <main className="page">
       <h1>{t('settings.title')}</h1>
       {me && <SettingsForm me={me} />}
+      {me && <EmailSettingsBlock email={me.user.email} />}
       {/* F7 US7 (FR-031; specs/005-admin-panel/research.md, R-11): процедура удаления аккаунта
           через admin семьи; действия самоудаления нет. Одинаков для member и admin. */}
       <section className="settings-section" aria-labelledby={deleteAccountTitleId}>

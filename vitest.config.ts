@@ -19,6 +19,8 @@ delete process.env.SENTRY_DSN;
 delete process.env.SENTRY_WEB_DSN;
 delete process.env.SENTRY_RELEASE;
 delete process.env.PORT;
+delete process.env.RESEND_API_KEY;
+delete process.env.EMAIL_FROM;
 
 // Тест времени ответа (F1 T074, SC-010; F2 T052, SC-009; N-PERF-01)
 // не входит в `pnpm test`: нагружает CPU и зависит от машины. Включается переменной окружения:

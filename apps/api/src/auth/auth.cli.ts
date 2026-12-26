@@ -22,5 +22,6 @@ export const auth = createAuth({
     sentryWebDsn: undefined,
     isProduction: false,
     linkParseAllowLoopback: false,
+    mail: undefined,
   },
 });

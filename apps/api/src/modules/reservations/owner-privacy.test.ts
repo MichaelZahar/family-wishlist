@@ -142,6 +142,11 @@ const EXCLUDED_ROUTES: Readonly<Record<string, string>> = {
   'PUT /api/family/members/:profileId/role': NO_WISHES,
   'PATCH /api/family': NO_WISHES,
   // E-6…E-10.
+  'GET /api/email-settings': NO_WISHES,
+  'PUT /api/email-settings': NO_WISHES,
+  'DELETE /api/email-settings': NO_WISHES,
+  'POST /api/email-settings/confirm': NO_WISHES,
+  'POST /api/password-reset': NO_WISHES,
   'GET /api/invitations': NO_WISHES,
   'POST /api/invitations': NO_WISHES,
   'DELETE /api/invitations/:id': NO_WISHES,

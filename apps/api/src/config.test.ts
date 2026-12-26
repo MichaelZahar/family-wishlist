@@ -558,3 +558,39 @@ describe('F3 T014 buildApp: запись warn при включённом обх
     expect(warnings[0]!.msg).toContain('LINK_PARSE_ALLOW_LOOPBACK');
   });
 });
+
+describe('F10 FR-013: отправка писем', () => {
+  const RESEND_API_KEY = 're_fake_key';
+
+  it.each(['no-reply@example.test', 'Family Wishlist <no-reply@example.test>'])(
+    'ключ и отправитель «%s» включают отправку',
+    (from) => {
+      expect(loadConfig({ ...validEnv, RESEND_API_KEY, EMAIL_FROM: from }).mail).toEqual({
+        apiKey: RESEND_API_KEY,
+        from,
+      });
+    },
+  );
+
+  it('обе пустые — отправка выключена', () => {
+    expect(loadConfig({ ...validEnv, RESEND_API_KEY: '', EMAIL_FROM: '' }).mail).toBeUndefined();
+  });
+
+  it.each([{ RESEND_API_KEY }, { EMAIL_FROM: 'no-reply@example.test' }])(
+    'одна из двух — ошибка без значения',
+    (part) => {
+      const message = errorMessage({ ...validEnv, ...part });
+      expect(message).toContain('RESEND_API_KEY, EMAIL_FROM');
+      expect(message).not.toContain(Object.values(part)[0]);
+    },
+  );
+
+  it.each([
+    'не адрес',
+    'A <b@example.test',
+    'A\n<b@example.test>',
+    'a@example.test, b@example.test',
+  ])('неверный отправитель «%s» — ошибка', (from) => {
+    expect(errorMessage({ ...validEnv, RESEND_API_KEY, EMAIL_FROM: from })).toContain('EMAIL_FROM');
+  });
+});
