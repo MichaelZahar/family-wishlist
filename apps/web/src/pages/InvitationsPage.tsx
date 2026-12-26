@@ -83,7 +83,7 @@ function InvitationsManager() {
   const revoke = useRevokeInvitation();
 
   // FR-038: ссылка с токеном — только в состоянии страницы, не в кэше запросов.
-  const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ id: string; url: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<InvitationHistoryItem | null>(null);
   const [actionError, setActionError] = useState<ErrorMessageKey | null>(null);
@@ -102,10 +102,10 @@ function InvitationsManager() {
     setCreating(true);
     setActionError(null);
     try {
-      const { url } = invitationCreatedSchema.parse(
+      const { id, url } = invitationCreatedSchema.parse(
         await apiFetch<unknown>('/api/invitations', { method: 'POST' }),
       );
-      setCreatedUrl(url);
+      setCreated({ id, url });
       // Запись нового приглашения — из ответа E-6, без ссылки (FR-024, FR-038).
       void refresh();
     } catch (error) {
@@ -135,6 +135,8 @@ function InvitationsManager() {
       onSuccess: () => {
         // Запись остаётся в состоянии `revoked`, её «Отозвать» исчезает.
         focusAfterDialog.current = createButton.current;
+        // U-1: ссылка отозванного приглашения не работает, показывать её нечего.
+        setCreated((current) => (current?.id === invitation.id ? null : current));
       },
       onError: (error) => {
         setActionError(errorMessageKey(error));
@@ -163,10 +165,10 @@ function InvitationsManager() {
           {t(actionError)}
         </p>
       )}
-      {createdUrl !== null && (
+      {created !== null && (
         <SecretLinkPanel
-          key={createdUrl}
-          url={createdUrl}
+          key={created.id}
+          url={created.url}
           labels={{
             link: t('invitations.linkLabel'),
             hint: t('invitations.linkHint'),
@@ -175,13 +177,13 @@ function InvitationsManager() {
             close: t('invitations.close'),
           }}
           onClose={() => {
-            setCreatedUrl(null);
+            setCreated(null);
             createButton.current?.focus();
           }}
         >
           {/* F10, R-MAIL-10: письмо отправляет почтовая программа admin, адрес система не получает. */}
           <p>
-            <a href={invitationMailto(createdUrl)}>{t('invitations.mail.action')}</a>
+            <a href={invitationMailto(created.url)}>{t('invitations.mail.action')}</a>
           </p>
         </SecretLinkPanel>
       )}

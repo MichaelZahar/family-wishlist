@@ -48,7 +48,7 @@ const FIELDS = [
 }[];
 
 type FieldName = (typeof FIELDS)[number]['name'];
-type FieldMessageKey = FieldErrorKey | 'register.passwordTooShort';
+type FieldMessageKey = FieldErrorKey | 'register.passwordTooShort' | 'errors.emailTaken';
 type FieldErrors = Partial<Record<FieldName, FieldMessageKey>>;
 
 interface Issue {
@@ -154,6 +154,11 @@ function AcceptForm({ token }: AcceptFormProps) {
     } catch (error) {
       inFlight.current = false;
       setSubmitting(false);
+      // U-3: «email уже занят» — ошибка поля email, а не всей формы.
+      if (error instanceof ApiError && error.code === 'EMAIL_TAKEN') {
+        showFieldErrors({ email: 'errors.emailTaken' });
+        return;
+      }
       const fields = error instanceof ApiError ? (error.fields ?? []) : [];
       const { errors, unassigned } = collectFieldErrors(fields);
       if (unassigned || fields.length === 0) setFormError(errorMessageKey(error));

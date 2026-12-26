@@ -1101,6 +1101,31 @@ describe('InvitationsPage', () => {
       },
     );
 
+    it('U-1: отзыв только что созданного приглашения убирает панель с его ссылкой', async () => {
+      renderInvitations();
+      await createInvitation();
+
+      confirmRevoke(await openRevokeDialog(CREATED_ROW));
+
+      await waitFor(() => {
+        expect(queryLink('ru')).toBeNull();
+      });
+      expectNotInMarkup(FAKE_TOKEN);
+    });
+
+    it('U-1: отзыв другого приглашения панель со ссылкой не трогает', async () => {
+      renderInvitations();
+      const link = await createInvitation();
+
+      confirmRevoke(await openRevokeDialog(OLDER));
+
+      await waitFor(() => {
+        expect(rowOf(OLDER)?.textContent).toContain(text('ru', STATUS_KEYS.revoked));
+      });
+      expect(link.isConnected).toBe(true);
+      expect(link.value).toBe(CREATED.url);
+    });
+
     it('T050: кнопка подтверждения недоступна во время запроса — повторного отзыва нет', async () => {
       const pending = deferredResponse();
       const { fetchMock } = renderInvitations({

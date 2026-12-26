@@ -274,6 +274,19 @@ describe('RegisterPage', () => {
     },
   );
 
+  it('U-3, FR-035: EMAIL_TAKEN — ошибка поля email, фокус в нём, общей ошибки формы нет', async () => {
+    renderRegister(() => errorResponse(409, 'EMAIL_TAKEN'));
+
+    const inputs = await fillForm('ru');
+    fireEvent.click(await findSubmit('ru'));
+
+    await waitFor(() => {
+      expect(fieldErrorText(inputs.email)).toBe(text('ru', 'errors.emailTaken'));
+    });
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(document.activeElement).toBe(inputs.email);
+  });
+
   it('T030: сетевая ошибка показывает errors.generic в role="alert"', async () => {
     const { fetchMock } = renderRegister(() => {
       throw new TypeError('Failed to fetch');

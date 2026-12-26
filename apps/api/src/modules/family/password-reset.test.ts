@@ -594,6 +594,25 @@ describe('T058 E-5 POST /api/family/members/:profileId/password-reset и B-4', (
       expect((await signIn(ctx, member.email, OLD_PASSWORD)).statusCode).toBe(401);
     });
 
+    it('FR-040: 31-я попытка сброса за час с одного адреса → 429 и с верным токеном; токен не израсходован, с другого адреса сброс проходит', async () => {
+      const { member, token } = await issued();
+      const ip = '203.0.113.77';
+
+      for (let index = 0; index < 30; index += 1) {
+        const guess = { token: `wrong-token-${index.toString()}`, newPassword: NEW_PASSWORD };
+
+        expectBetterAuthError(await resetPassword(ctx, guess, { ip }), 'INVALID_TOKEN');
+      }
+
+      const limited = await resetPassword(ctx, { token, newPassword: NEW_PASSWORD }, { ip });
+
+      expectEnvelope(limited, 429, 'RATE_LIMITED');
+      expect(Number(limited.headers['retry-after'])).toBeGreaterThan(60);
+
+      expectReset(await resetPassword(ctx, { token, newPassword: NEW_PASSWORD }));
+      expect((await signIn(ctx, member.email, NEW_PASSWORD)).statusCode).toBe(200);
+    });
+
     it('T058 AC-8, FR-022: повторное использование токена → 400 INVALID_TOKEN, пароль остаётся от первого сброса', async () => {
       const { member, token } = await issued();
 
