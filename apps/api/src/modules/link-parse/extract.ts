@@ -53,6 +53,8 @@ const META_KEYS: Record<string, keyof MetaSources> = {
 interface JsonLdFields {
   titles: string[];
   prices: PriceCandidate[];
+  // Нижние цены диапазонов `AggregateOffer`: только если точной цены на странице нет (FR-056).
+  lowPrices: PriceCandidate[];
   images: string[];
 }
 
@@ -61,38 +63,41 @@ const isObject = (value: unknown): value is JsonObject =>
 
 const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : [value]);
 
-function isProductType(type: unknown): boolean {
+function hasType(type: unknown, name: string): boolean {
   return asList(type).some((item) => {
     if (typeof item !== 'string') return false;
     const prefix = SCHEMA_PREFIXES.find((candidate) => item.startsWith(candidate)) ?? '';
-    return item.slice(prefix.length) === 'Product';
+    return item.slice(prefix.length) === name;
   });
 }
 
-function pairOf(source: JsonObject): PriceCandidate | undefined {
-  const { price, priceCurrency } = source;
+function pairOf(price: unknown, priceCurrency: unknown): PriceCandidate | undefined {
   if ((typeof price !== 'string' && typeof price !== 'number') || typeof priceCurrency !== 'string')
     return undefined;
   return { price, currency: priceCurrency };
 }
 
-// `Offer.price` + `priceCurrency`; без них — `priceSpecification`. `AggregateOffer` без `price`
-// цены не даёт.
-function offerPrices(offers: unknown): PriceCandidate[] {
-  const prices: PriceCandidate[] = [];
+// `Offer.price` + `priceCurrency`; без них — `priceSpecification`. `AggregateOffer.lowPrice` —
+// отдельным списком (FR-056).
+function collectOffers(offers: unknown, fields: JsonLdFields): void {
   for (const offer of asList(offers)) {
     if (!isObject(offer)) continue;
-    const direct = pairOf(offer);
+    if (hasType(offer['@type'], 'AggregateOffer')) {
+      const lowest = pairOf(offer.lowPrice, offer.priceCurrency);
+      if (lowest !== undefined) fields.lowPrices.push(lowest);
+    }
+    const direct = pairOf(offer.price, offer.priceCurrency);
     if (direct !== undefined) {
-      prices.push(direct);
+      fields.prices.push(direct);
       continue;
     }
     for (const specification of asList(offer.priceSpecification)) {
-      const pair = isObject(specification) ? pairOf(specification) : undefined;
-      if (pair !== undefined) prices.push(pair);
+      const pair = isObject(specification)
+        ? pairOf(specification.price, specification.priceCurrency)
+        : undefined;
+      if (pair !== undefined) fields.prices.push(pair);
     }
   }
-  return prices;
 }
 
 // `Product.image`: строка, массив, `ImageObject.url` / `contentUrl`.
@@ -111,7 +116,7 @@ function productImages(image: unknown): string[] {
 
 function collectProduct(product: JsonObject, fields: JsonLdFields): void {
   if (typeof product.name === 'string') fields.titles.push(product.name);
-  fields.prices.push(...offerPrices(product.offers));
+  collectOffers(product.offers, fields);
   fields.images.push(...productImages(product.image));
 }
 
@@ -134,7 +139,7 @@ function walkJsonLd(root: unknown, fields: JsonLdFields): void {
     }
 
     const object = value as JsonObject;
-    if (isProductType(object['@type'])) collectProduct(object, fields);
+    if (hasType(object['@type'], 'Product')) collectProduct(object, fields);
     for (const child of Object.values(object)) {
       if (nodes > JSON_LD_MAX_NODES) return;
       visit(child, depth + 1);
@@ -178,7 +183,7 @@ export function extract(chunks: Iterable<string>): PageMetadata {
     ogImageUrl: [],
     ogSiteName: [],
   };
-  const jsonLd: JsonLdFields = { titles: [], prices: [], images: [] };
+  const jsonLd: JsonLdFields = { titles: [], prices: [], lowPrices: [], images: [] };
 
   let blocks = 0;
   // Текст текущего блока JSON-LD; `undefined` — вне блока или блок пропускается.
@@ -232,6 +237,7 @@ export function extract(chunks: Iterable<string>): PageMetadata {
       ...jsonLd.prices,
       ...metaPairs(meta.productAmount, meta.productCurrency),
       ...metaPairs(meta.ogAmount, meta.ogCurrency),
+      ...jsonLd.lowPrices,
     ],
     images: [...meta.ogImageSecure, ...meta.ogImage, ...meta.ogImageUrl, ...jsonLd.images],
     siteNames: meta.ogSiteName,

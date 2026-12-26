@@ -61,6 +61,8 @@ export interface LinkParseRecord {
   found: { title: boolean; price: boolean; image: boolean; siteName: boolean };
   host?: string;
   redirects: number;
+  // Код ответа сайта при отказе по коду; есть и тогда, когда поля нашёл Claude.
+  httpStatus?: number;
   durationMs: number;
   // Есть только у попыток, дошедших до запасного разбора (FR-055).
   assist?: AssistRecord;
@@ -71,6 +73,7 @@ export interface LinkParseRecord {
 interface Trace {
   host: string | undefined;
   redirects: number;
+  httpStatus: number | undefined;
   siteName: boolean;
   // Адрес страницы проверен и внешний: без этого ссылка Claude не передаётся (FR-051).
   verified: boolean;
@@ -137,6 +140,7 @@ function writeRecord(
     found,
     ...(trace.host === undefined ? {} : { host: trace.host }),
     redirects: trace.redirects,
+    ...(trace.httpStatus === undefined ? {} : { httpStatus: trace.httpStatus }),
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     ...(trace.assist === undefined ? {} : { assist: trace.assist }),
     ...(trace.error === undefined ? {} : { error: trace.error }),
@@ -209,7 +213,10 @@ async function readPage(
   };
   const page = await safeFetch(url, fetchOptions);
   trace.redirects = page.redirects;
-  if (!page.ok) return { fields: null, reason: page.reason };
+  if (!page.ok) {
+    trace.httpStatus = page.status;
+    return { fields: null, reason: page.reason };
+  }
 
   trace.host = hostOf(page.url);
   const fields = sanitize(extract(decodeHtml(page.body, page.contentType)), page.url);
@@ -293,6 +300,7 @@ export async function parseLink(url: string, options: ParseLinkOptions): Promise
   const trace: Trace = {
     host: link === null ? undefined : hostOf(link),
     redirects: 0,
+    httpStatus: undefined,
     siteName: false,
     verified: false,
     assist: undefined,

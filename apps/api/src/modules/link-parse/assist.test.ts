@@ -36,10 +36,11 @@ const READING: PageReading = {
   usage: { inputTokens: 12_000, outputTokens: 90 },
 };
 
-const failure = (reason: FetchFailureReason): SafeFetchResult => ({
+const failure = (reason: FetchFailureReason, status?: number): SafeFetchResult => ({
   ok: false,
   reason,
   redirects: 0,
+  ...(status === undefined ? {} : { status }),
 });
 
 function page(meta: Record<string, string>, url = LINK): SafeFetchResult {
@@ -92,7 +93,7 @@ describe('F3 T110 запасной разбор', () => {
   });
 
   it('US6 сценарий 1: сайт отказал нашему серверу — поля от Claude, магазин — домен', async () => {
-    respond(failure('http_status'));
+    respond(failure('http_status', 403));
     const { parse, read, records } = setup();
 
     await expect(parse()).resolves.toEqual({
@@ -108,6 +109,7 @@ describe('F3 T110 запасной разбор', () => {
       {
         outcome: 'success',
         host: 'www.shop.test',
+        httpStatus: 403,
         assist: { outcome: 'answered', fetched: true, inputTokens: 12_000, outputTokens: 90 },
       },
     ]);

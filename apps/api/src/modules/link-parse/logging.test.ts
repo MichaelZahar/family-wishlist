@@ -86,6 +86,7 @@ const ALLOWED_KEYS = new Set([
   'found',
   'host',
   'redirects',
+  'httpStatus',
   'durationMs',
   'error',
 ]);
@@ -444,6 +445,15 @@ describe('F3 T067 US5, AC-11, FR-043, SC-008: одна запись link_parse �
       expectNoRawErrors(logged.lines);
     },
   );
+
+  it('FR-043, R-20: код ответа сайта — в записи при отказе по коду, при другой причине его нет', async () => {
+    const refused = await attempt(pages.url('/status/500', HOST));
+    const notHtml = await attempt(pages.url('/not-html', HOST));
+
+    expect(refused.entry).toMatchObject({ reason: 'http_status', httpStatus: 500 });
+    expect(refused.response.body).toBe(FAILED_BODY);
+    expect(notHtml.entry).not.toHaveProperty('httpStatus');
+  });
 
   it('FR-044, R-20: текст ошибки Node (ENOTFOUND <имя>) в журнал не попадает — только причина', async () => {
     const { entry } = await attempt(`http://${UNKNOWN_HOST}/`);

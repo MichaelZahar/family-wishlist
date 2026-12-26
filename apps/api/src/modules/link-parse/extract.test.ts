@@ -121,7 +121,48 @@ describe('F3 T030 R-14: источники полей и порядок', () => 
     ]);
   });
 
-  it('R-14: AggregateOffer без price цены не даёт', () => {
+  const range = { '@type': 'AggregateOffer', lowPrice: '100', priceCurrency: 'EUR' };
+  const exact = { price: '150', currency: 'EUR' };
+  const lowest = { price: '100', currency: 'EUR' };
+
+  it.each([
+    ['price в том же предложении', { ...range, price: '150' }],
+    [
+      'priceSpecification',
+      { ...range, priceSpecification: { price: '150', priceCurrency: 'EUR' } },
+    ],
+    ['соседнее предложение', [range, { '@type': 'Offer', price: '150', priceCurrency: 'EUR' }]],
+  ])('FR-056: точная цена раньше нижней: %s', (_, offers) => {
+    expect(run(page(ldJson({ '@type': 'Product', offers }))).prices).toEqual([exact, lowest]);
+  });
+
+  it('FR-056: точная цена из meta раньше нижней цены диапазона', () => {
+    const result = run(
+      page(
+        ldJson({ '@type': 'Product', offers: range }) +
+          meta('product:price:amount', '150') +
+          meta('product:price:currency', 'EUR'),
+      ),
+    );
+
+    expect(result.prices).toEqual([exact, lowest]);
+  });
+
+  it('FR-056: lowPrice вне AggregateOffer не читается', () => {
+    const offers = { ...range, '@type': 'Offer' };
+
+    expect(run(page(ldJson({ '@type': 'Product', offers }))).prices).toEqual([]);
+  });
+
+  it('FR-056: диапазон без валюты цены не даёт', () => {
+    const result = run(
+      page(ldJson({ '@type': 'Product', offers: { '@type': 'AggregateOffer', lowPrice: 100 } })),
+    );
+
+    expect(result.prices).toEqual([]);
+  });
+
+  it('FR-056: AggregateOffer без price — нижняя цена диапазона', () => {
     const result = run(
       page(
         ldJson({
@@ -138,7 +179,7 @@ describe('F3 T030 R-14: источники полей и порядок', () => 
     );
 
     expect(result.titles).toEqual(['Товар']);
-    expect(result.prices).toEqual([]);
+    expect(result.prices).toEqual([{ price: '100', currency: 'RUB' }]);
   });
 
   it('R-14: картинка — og:image:secure_url → og:image → og:image:url → Product.image', () => {
