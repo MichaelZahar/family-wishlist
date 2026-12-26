@@ -251,7 +251,7 @@
 - F6 «Бронирование» (`specs/010-reservations`) реализована и смержена (PR #24). Запись о процессе — `docs/process-log.md`. ADR-011 (гостевая бронь) принят. Миграция F6 — `0013_perfect_blockbuster` (таблица `reservation`), после `0012_dizzy_omega_flight`.
 - F9 «История подарков» (`specs/011-gift-history`) реализована и смержена (PR #28), волна 4. Запись о процессе — `docs/process-log.md`. ADR-012 (хранимый день архива, переход при первом запросе) принят. Миграция F9 — `0014_warm_northstar` (состояние и день архива `wishlist`, `added_on`, `reservation.status`, представление `gifted_wish`), после `0013_perfect_blockbuster`.
 - F10 «Email-уведомления» (`specs/012-emails`) реализована и смержена (PR #31), волна 4. Запись о процессе — `docs/process-log.md`. ADR-014 (Resend, таймер в процессе) принят. Миграция F10 — `0015_swift_vance_astro`, только новые таблицы, после `0014_warm_northstar`. Отправка выключена до переменных `RESEND_API_KEY` и `EMAIL_FROM` в Railway (Q-115).
-- F11 «PWA, мобильная вёрстка» (`specs/013-pwa`) реализована, волна 4. Запись о процессе — `docs/process-log.md`. ADR-015 (service worker без данных пользователя) принят. Миграции нет.
+- F11 «PWA, мобильная вёрстка» (`specs/013-pwa`) реализована и смержена (PR #33), волна 4. Запись о процессе — `docs/process-log.md`. ADR-015 (service worker без данных пользователя) принят. Миграции нет.
 - F13 «Вход через Google» (`specs/014-google-sign-in`) реализована, волна 4. Запись о процессе — `docs/process-log.md`. ADR-016 (только привязанный аккаунт) принят. Миграции нет. Вход выключен до переменных `GOOGLE_CLIENT_ID` и `GOOGLE_CLIENT_SECRET` в Railway (Q-140).
 
 | Не настроено                                      | Когда                                    |

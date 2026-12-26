@@ -9,4 +9,4 @@
 - [x] T007 e2e: без связи, хранилище, 360 px, axe
 - [x] T008 Документы: PRD, NFR, ADR-015, CLAUDE.md, README, план
 - [x] T009 Ревью кода и безопасности, правки, C1, C1a
-- [ ] T010 PR, CI, мерж, запись в `process-log.md`
+- [x] T010 PR, CI, мерж, запись в `process-log.md`
