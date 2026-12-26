@@ -19,7 +19,7 @@
 | ADR-013 | Бэкапы: Cron-сервис Railway, restic, Railway Storage Bucket | Принят · уточняет ADR-002 |
 | ADR-014 | Письма: Resend, таймер в процессе API, служебный запрос подписок | Принят · уточняет ADR-002, ADR-003, ADR-004; сервис включает владелец (Q-115) |
 | ADR-015 | PWA: service worker без данных пользователя | Принят · уточняет ADR-002 |
-| ADR-016 | Вход через Google: только привязанный аккаунт | Принят · уточняет ADR-003, ADR-007; ключ создаёт владелец (Q-140) |
+| ADR-016 | Вход через Google: только привязанный аккаунт | Принят · уточняет ADR-003, ADR-007; ключ задан 2026-12-26 (Q-140) |
 
 ## ADR-001. Технический стек
 
@@ -96,7 +96,7 @@
 | Порт | `API_PORT`, иначе `PORT` (задаёт Railway); в образе `API_HOST=::` |
 | Адрес клиента | За прокси Railway — заголовок `X-Real-IP` (`CLIENT_IP_HEADER`, без учёта регистра: `x-real-ip`, `X-Real-IP`; `specs/001-auth-family/research.md`, R-7) |
 | Остановка | По `SIGTERM`/`SIGINT`: `app.close()`, затем закрытие пула БД |
-| Адрес приложения | `https://<сервис>.up.railway.app`; свой домен — сменой `APP_URL` |
+| Адрес приложения | `https://family-wishlist.zakharenkov.pro` с 2026-12-26 (решение владельца); до этого — `https://<сервис>.up.railway.app` |
 
 - Образ — `Dockerfile` в корне: несколько этапов, `node:26-slim` с закреплённым digest (`node:26-slim@sha256:…`), pnpm из `packageManager` через corepack, `pnpm install --frozen-lockfile`, `pnpm build`.
 - Digest обновляется вручную при обновлении Node. TBD: автоматизация (Renovate или Dependabot).
@@ -110,7 +110,7 @@
 | Source | Репозиторий, ветка `main`, автодеплой при push, «Wait for CI» включён; Root Directory пусто |
 | Build | Builder — Dockerfile, путь `Dockerfile`; Custom Build Command пусто; Watch Paths пусто |
 | Deploy | Custom Start Command пусто (`CMD` из `Dockerfile`); pre-deploy step — `node dist/db/migrate-cli.js`; Healthcheck Path — `/api/health`; Restart Policy — On Failure, 10 попыток |
-| Networking | Публичный домен `*.up.railway.app`, порт 3000 |
+| Networking | Свой домен `family-wishlist.zakharenkov.pro`, порт 8080; прежний `*.up.railway.app` оставлен. DNS в Porkbun: CNAME и TXT со значениями из Railway |
 | Тариф | Hobby, лимит расходов задан |
 
 - ⚠️ Настройки вне репозитория: при пересоздании сервиса их ДОЛЖНО восстановить по этой таблице и таблице переменных ниже. Изменение настройки в интерфейсе — в том же PR правка этого раздела.
@@ -136,13 +136,14 @@
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `BETTER_AUTH_SECRET` | ≥ 32 символа |
-| `APP_URL` | `https://${{RAILWAY_PUBLIC_DOMAIN}}` |
+| `APP_URL` | `https://${{RAILWAY_PUBLIC_DOMAIN}}`; со своим доменом Railway подставляет его |
 | `CLIENT_IP_HEADER` | `x-real-ip` |
 | `SENTRY_DSN`, `SENTRY_WEB_DSN` | DSN проектов API и web |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Письма (ADR-014): ключ Resend с правом только отправки и отправитель `Имя <адрес>` на подтверждённом домене. Обе или ни одной; нет — письма выключены |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Вход через Google (ADR-016). Обе или ни одной; нет — вход через Google выключен |
 
 - Переменные задаёт пользователь в Railway; шаблон — `.env.example`.
+- ⚠️ Смена домена: по прежнему адресу страницы открываются, но изменяющие запросы получают `403 ORIGIN_NOT_ALLOWED`. Участники входят заново, ссылки с прежним адресом выпускаются заново, адрес возврата в клиенте Google меняется (ADR-016). Гостевые брони в `localStorage` остаются на прежнем адресе.
 - Бэкапы Postgres — фаза 5 (N-BAK-01).
 - PostgreSQL на Railway, проверка 2026-12-25 (F14, T106; интерфейс и запрос только на чтение):
 
@@ -689,7 +690,7 @@
 
 ## ADR-016. Вход через Google: только привязанный аккаунт
 
-**Статус:** принят · 2026-12-26 (автономный режим) · уточняет ADR-003, ADR-007. Ключ Google создаёт владелец (Q-140); до него вход через Google выключен.
+**Статус:** принят · 2026-12-26 (автономный режим) · уточняет ADR-003, ADR-007. Ключ Google создал владелец 2026-12-26 (Q-140).
 
 **Контекст.** F13 добавляет второй способ входа через OAuth-провайдер Better Auth.
 

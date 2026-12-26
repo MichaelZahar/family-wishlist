@@ -234,7 +234,7 @@
 
 ## Состояние
 
-Фаза 3 «Walking skeleton» завершена: прод на Railway — `https://family-wishlist-production-30258392.up.railway.app`, деплой из `main` после зелёного CI (PR #4, #5; ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, `wish`, `event`, `wishlist`, `wishlist_item`, `wishlist_share`, `share_link`, `hidden_reminder` (F15), `reservation` (F6), `feed_entry`, `feed_mark` (F14), `email_subscription`, `emailed_reminder` (F10), таблицы Better Auth; представление `gifted_wish` (F9). Поля `wish` из F3: `image_url`, `store`, `parse_status`. F7 новых таблиц не добавляет; миграция `0007_next_forge`: в `family_invitation` ссылки на профиль — `ON DELETE SET NULL`, `created_by_profile_id` допускает NULL, `created_at` — с миллисекундами.
+Фаза 3 «Walking skeleton» завершена: прод на Railway — `https://family-wishlist.zakharenkov.pro`, деплой из `main` после зелёного CI (PR #4, #5; ADR-002, «Последствия: деплой»). Таблицы в схеме: `profile`, `family_invitation`, `wish`, `event`, `wishlist`, `wishlist_item`, `wishlist_share`, `share_link`, `hidden_reminder` (F15), `reservation` (F6), `feed_entry`, `feed_mark` (F14), `email_subscription`, `emailed_reminder` (F10), таблицы Better Auth; представление `gifted_wish` (F9). Поля `wish` из F3: `image_url`, `store`, `parse_status`. F7 новых таблиц не добавляет; миграция `0007_next_forge`: в `family_invitation` ссылки на профиль — `ON DELETE SET NULL`, `created_by_profile_id` допускает NULL, `created_at` — с миллисекундами.
 
 - F1 (`specs/001-auth-family`) реализована и смержена (PR #2). Запись о процессе — `docs/process-log.md`.
 - Защита `main` включена: merge только через PR с зелёным CI; правило действует и для admin.
@@ -252,7 +252,7 @@
 - F9 «История подарков» (`specs/011-gift-history`) реализована и смержена (PR #28), волна 4. Запись о процессе — `docs/process-log.md`. ADR-012 (хранимый день архива, переход при первом запросе) принят. Миграция F9 — `0014_warm_northstar` (состояние и день архива `wishlist`, `added_on`, `reservation.status`, представление `gifted_wish`), после `0013_perfect_blockbuster`.
 - F10 «Email-уведомления» (`specs/012-emails`) реализована и смержена (PR #31), волна 4. Запись о процессе — `docs/process-log.md`. ADR-014 (Resend, таймер в процессе) принят. Миграция F10 — `0015_swift_vance_astro`, только новые таблицы, после `0014_warm_northstar`. Отправка выключена до переменных `RESEND_API_KEY` и `EMAIL_FROM` в Railway (Q-115).
 - F11 «PWA, мобильная вёрстка» (`specs/013-pwa`) реализована и смержена (PR #33), волна 4. Запись о процессе — `docs/process-log.md`. ADR-015 (service worker без данных пользователя) принят. Миграции нет.
-- F13 «Вход через Google» (`specs/014-google-sign-in`) реализована, волна 4. Запись о процессе — `docs/process-log.md`. ADR-016 (только привязанный аккаунт) принят. Миграции нет. Вход выключен до переменных `GOOGLE_CLIENT_ID` и `GOOGLE_CLIENT_SECRET` в Railway (Q-140).
+- F13 «Вход через Google» (`specs/014-google-sign-in`) реализована и смержена (PR #34), волна 4. Запись о процессе — `docs/process-log.md`. ADR-016 (только привязанный аккаунт) принят. Миграции нет. На проде включён с 2026-12-26 (Q-140).
 
 | Не настроено                                      | Когда                                    |
 | ------------------------------------------------- | ---------------------------------------- |
