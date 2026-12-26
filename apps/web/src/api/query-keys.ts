@@ -87,3 +87,10 @@ export const emailSettingsQueryKey = ['email-settings'] as const;
 export const googleStatusQueryKey = ['google'] as const;
 // Детские профили семьи (F8 CH-1, specs/007-child-profiles/research.md, R-11).
 export const childProfilesQueryKey = ['family', 'children'] as const;
+// Идеи подарков (F16, specs/016-gift-notes/contracts/api.md): всегда вошедшего взрослого — вне
+// префикса профиля. Изменение идеи или имени инвалидирует весь префикс.
+export const giftNotesQueryKey = ['gift-notes'] as const;
+export const giftNoteListQueryKey = [...giftNotesQueryKey, 'list'] as const;
+export const giftNoteRecipientsQueryKey = [...giftNotesQueryKey, 'recipients'] as const;
+export const wishlistGiftNotesQueryKey = (wishlistId: string) =>
+  [...giftNotesQueryKey, 'wishlist', wishlistId] as const;

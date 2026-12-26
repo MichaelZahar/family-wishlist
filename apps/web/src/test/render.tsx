@@ -82,7 +82,12 @@ export function stubFetch({ me = null, handlers = {} }: StubFetchOptions = {}): 
   };
   const fetchMock: FetchMock = vi.fn(async (input, init) => {
     const key = requestKey(input, init);
-    const handler = routes[key];
+    // F16: «Ваши идеи» (GN-7) запрашивает каждый открытый вишлист; по умолчанию идей нет.
+    const handler =
+      routes[key] ??
+      (key.startsWith('GET /api/gift-notes/for-wishlist/')
+        ? () => jsonResponse(200, { notes: [] })
+        : undefined);
     if (!handler) throw new Error(`Нет заглушки для запроса: ${key}`);
     return handler(init, requestUrl(input));
   });

@@ -165,6 +165,8 @@ function bodyCandidates(ids: Ids): unknown[] {
     { name: 'Гостевая семья', displayName: 'Гостевое имя' },
     { familyId: ids.profileId },
     { token: 'A'.repeat(43), displayName: 'Гостевое имя' },
+    // F16 GN-2, GN-3: расширение обхода, не ослабление.
+    { title: 'Гостевая идея', recipients: [{ name: 'Гостевое имя' }] },
   ];
 }
 

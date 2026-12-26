@@ -16,6 +16,7 @@ import { ArchivesOn } from '../components/ArchivesOn';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EventDate } from '../components/EventDate';
 import { useFocusLossOnRemoval } from '../components/focus-loss';
+import { GiftIdeas } from '../components/GiftIdeas';
 import { GiftedMark } from '../components/GiftedMark';
 import { Price } from '../components/Price';
 import { ReservationsError } from '../components/ReservationsError';
@@ -170,6 +171,8 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
           {t(actionError)}
         </p>
       )}
+      {/* F16: «Ваши идеи» для ребёнка; о своём вишлисте идей не бывает. */}
+      {isChild && <GiftIdeas wishlistId={wishlistId} />}
       {isChild && (
         <p role="status" className="reservation-status">
           {announcement}

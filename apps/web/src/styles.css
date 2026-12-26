@@ -154,8 +154,8 @@ input[type='checkbox'] {
 /* Шапка — полоса на всю ширину окна, содержимое шире колонки страницы: пункты в одну строку. */
 .layout-header {
   max-width: none;
-  padding-right: max(1rem, env(safe-area-inset-right), calc(50% - 35rem));
-  padding-left: max(1rem, env(safe-area-inset-left), calc(50% - 35rem));
+  padding-right: max(1rem, env(safe-area-inset-right), calc(50% - 39rem));
+  padding-left: max(1rem, env(safe-area-inset-left), calc(50% - 39rem));
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -1107,4 +1107,117 @@ a.wish-title:hover {
   color: #fff;
   background: var(--accent);
   border-radius: 0.75rem;
+}
+
+/* F16: идеи подарков (specs/016-gift-notes). Пояснение у поля и заголовка. */
+.field-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.gift-note-recipients {
+  font-weight: 700;
+}
+
+/* «Ваши идеи» в чужом вишлисте: фон отделяет их от желаний владельца. */
+.gift-ideas {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: var(--accent-soft);
+  border-radius: var(--radius-card);
+}
+
+.gift-ideas h2 {
+  margin: 0;
+}
+
+.gift-ideas ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gift-ideas button {
+  margin-top: 0.75rem;
+}
+
+/* Поле «Кому»: выбранные — над полем, подсказки — поверх следующих полей. */
+.recipient-picker,
+.recipient-combobox {
+  position: relative;
+}
+
+.recipient-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recipient-chip {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-left: 0.875rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius-button);
+}
+
+.recipient-chip bdi {
+  min-width: 0;
+}
+
+.form .recipient-chip button {
+  flex: none;
+  width: 2.75rem;
+  padding: 0;
+  font-size: 1.25rem;
+  color: inherit;
+  background: none;
+  border-color: transparent;
+}
+
+.recipient-options {
+  position: absolute;
+  inset: calc(100% + 0.25rem) 0 auto;
+  z-index: 1;
+  max-height: 15rem;
+  margin: 0;
+  padding: 0.25rem;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius);
+  box-shadow: 0 0.25rem 1rem rgb(42 34 48 / 18%);
+}
+
+.recipient-options li {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.625rem;
+  cursor: pointer;
+  border-radius: calc(var(--radius) - 0.25rem);
+}
+
+.recipient-options li:hover,
+.recipient-options li[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+
+.recipient-options li[aria-selected='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.recipient-option-hint {
+  font-size: 0.875rem;
+  color: var(--muted);
 }

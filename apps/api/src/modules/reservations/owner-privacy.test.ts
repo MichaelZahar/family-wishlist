@@ -112,11 +112,21 @@ type RouteCode = keyof typeof COMPARED_ROUTES;
 const OWN_REFUSALS = 'владельцу — отказ; отказы сравнивает owner-refusals.test.ts (T035)';
 const GUEST_ACCESS =
   'РК-1: по токену ссылки или брони владелец видит то же, что гость; права сверх токена — случай T048 ниже';
+const GIFT_NOTES =
+  'идеи подарков вошедшего (F16): брони модуль не читает, владельцу вишлиста GN-7 — 404';
 const NO_WISHES = 'не читает и не меняет желания и вишлисты, желания в запросе и ответе нет';
 
 // Роуты вне сравнения и причина. `/api/health` и `/api/auth/*` (Better Auth) исключает
 // `isIsolationExempt`: доменных таблиц они не читают.
 const EXCLUDED_ROUTES: Readonly<Record<string, string>> = {
+  // GN-1…GN-7 F16.
+  'GET /api/gift-notes': GIFT_NOTES,
+  'POST /api/gift-notes': GIFT_NOTES,
+  'PUT /api/gift-notes/:noteId': GIFT_NOTES,
+  'DELETE /api/gift-notes/:noteId': GIFT_NOTES,
+  'GET /api/gift-notes/recipients': GIFT_NOTES,
+  'DELETE /api/gift-notes/names/:nameId': GIFT_NOTES,
+  'GET /api/gift-notes/for-wishlist/:wishlistId': GIFT_NOTES,
   // SH-3, RS-1, RS-3.
   'GET /api/shared-wishlists/:wishlistId/reservations': OWN_REFUSALS,
   'POST /api/reservations': OWN_REFUSALS,

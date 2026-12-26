@@ -394,7 +394,7 @@ const F5_CELLS: SubjectCell[] = F5_ROWS.flatMap(({ row, action, allowed }) =>
   })),
 );
 
-// Все ключи Action F1–F8, F14 и F15. Record<Action, true> не даёт пропустить действие: новое действие без
+// Все ключи Action F1–F8, F14, F15 и F16. Record<Action, true> не даёт пропустить действие: новое действие без
 // строки здесь — ошибка tsc.
 const ALL_ACTIONS: Record<Action, true> = {
   'member.list': true,
@@ -430,6 +430,9 @@ const ALL_ACTIONS: Record<Action, true> = {
   'reservation.create': true,
   'reservation.viewOwn': true,
   'reservation.cancel': true,
+  // F16 T002: specs/016-gift-notes/plan.md.
+  'giftNote.view': true,
+  'giftNote.edit': true,
 };
 
 // F6 T012: столбец «Гость», гость ссылки — ровно три права (specs/010-reservations/research.md, R-7).
@@ -500,8 +503,8 @@ describe('F5 T012 R-2 столбец «Гость»: каждое действи
     expect(actions.filter((action) => can(guestSubject(), action))).toEqual(LINK_GUEST_ACTIONS);
   });
 
-  it('F5 T012, F8 T008, F15 T007, F14 T008, F6 T012 N-SEC-01: перебор — 29 действий F1–F8, F14 и F15', () => {
-    expect(actions).toHaveLength(29);
+  it('F5 T012, F8 T008, F15 T007, F14 T008, F6 T012, F16 T002 N-SEC-01: перебор — 31 действие F1–F8, F14, F15 и F16', () => {
+    expect(actions).toHaveLength(31);
   });
 });
 

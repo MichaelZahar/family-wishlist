@@ -205,6 +205,9 @@ export function Layout() {
             className={menuOpen ? 'nav-menu nav-menu-open' : 'nav-menu'}
             onKeyDown={closeMenuOnEscape}
           >
+            <NavLink to="/gift-notes" onClick={leaveMenu}>
+              {t('nav.giftNotes')}
+            </NavLink>
             <NavLink to={profilePath(profileId, '/events')} onClick={leaveMenu}>
               {t('nav.events')}
             </NavLink>

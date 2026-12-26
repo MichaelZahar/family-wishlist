@@ -12,7 +12,7 @@ import { SHARED_ADMIN_STATE } from './support/shared-family.ts';
 test.use({ storageState: SHARED_ADMIN_STATE });
 
 const TABS = ['nav.wishes', 'nav.wishlists', 'nav.shared', 'nav.feed'] as const;
-const MENU_LINKS = ['nav.events', 'nav.invitations', 'nav.settings'] as const;
+const MENU_LINKS = ['nav.giftNotes', 'nav.events', 'nav.invitations', 'nav.settings'] as const;
 
 function navigation(page: Page, language: Language) {
   const nav = page.getByRole('navigation', { name: translate(language, 'nav.label') });
