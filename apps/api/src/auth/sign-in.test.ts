@@ -595,7 +595,7 @@ describe('T037 B-1 вход и B-2 выход', () => {
 
     async function exhaustIp(ipOf: (index: number) => string) {
       for (let index = 0; index < IP_LIMIT; index += 1) {
-        const response = await signInFrom(ipOf(index), `user-${index.toString()}@example.test`);
+        const response = await signInFrom(ipOf(index), `spray-${index.toString()}@example.test`);
 
         expect(response.statusCode).toBe(401);
       }
