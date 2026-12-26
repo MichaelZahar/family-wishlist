@@ -155,7 +155,7 @@
 | `/wishlists/:wishlistId/add` (`WishlistAddPage`, F4) | Без изменений: флажок и название, без картинки и магазина (FR-049, R-29)                                                                                                            | User Story 3       |
 
 - Картинка — компонент `WishImage`: `alt=""`, `referrerpolicy="no-referrer"`, `decoding="async"`, `width`/`height`; в пуле и на странице вишлиста — `loading="lazy"`. Ошибка загрузки — заглушка (FR-017…FR-019, FR-049; `research.md`, R-22).
-- `WishlistPage`: строка желания — `WishImage` с теми же параметрами и классом миниатюры, что в `PoolPage`, магазин — тем же классом строки; стили пула переиспользуются. Кнопка «Исключить» F4 остаётся в строке (FR-049; `research.md`, R-29).
+- `WishlistPage`: строка желания — `WishImage` с теми же параметрами и классом миниатюры, что в `PoolPage`, магазин — тем же классом строки; стили пула переиспользуются. Кнопка «Исключить» F4 остаётся в строке, на 360 px — под сведениями (ADR-018; FR-049; `research.md`, R-29).
 - `WishForm`:
   - Порядок полей — `url`, `title`, `description`, `price`, `currency`, `store`; область `role="status"` и миниатюра — сразу после `url`. Фокус на первое поле с ошибкой — по этому порядку (FR-047, N-UX-02). Изменение F2: там `title`, `description`, `url`, `price`, `currency` (`research.md`, R-27).
   - Список `currency` — пустой пункт (выбран по умолчанию), `EUR`, `USD`, затем остальные коды `CURRENCY_CODES` по алфавиту; каждый код — один пункт; подпись пункта — по F2 (FR-048). Изменение F2: там порядок `CURRENCY_CODES` (`research.md`, R-27).

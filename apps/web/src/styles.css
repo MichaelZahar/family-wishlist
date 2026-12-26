@@ -7,6 +7,7 @@
   --accent: #a8245c;
   --accent-hover: #8c1a4a;
   --accent-soft: #fbe7ef;
+  --placeholder: #cf9ab2;
   --ink: #2a2230;
   --muted: #655b6c;
   --line: #e6e0ea;
@@ -64,7 +65,7 @@ button,
   cursor: pointer;
 }
 
-button:hover,
+button:not(:disabled, [aria-disabled='true']):hover,
 .button-row > a:hover {
   color: var(--ink);
   background: var(--accent-soft);
@@ -78,9 +79,9 @@ button:hover,
   border-color: var(--accent);
 }
 
-.button-primary:hover,
-.button-row > .button-primary:hover,
-.form button[type='submit']:hover {
+.button-primary:not(:disabled, [aria-disabled='true']):hover,
+.button-row > .button-primary:not(:disabled, [aria-disabled='true']):hover,
+.form button[type='submit']:not(:disabled, [aria-disabled='true']):hover {
   color: #fff;
   background: var(--accent-hover);
 }
@@ -96,13 +97,15 @@ a.button-primary {
   border-color: var(--danger);
 }
 
-.button-danger:hover,
+.button-danger:not(:disabled, [aria-disabled='true']):hover,
 .dialog .button-danger {
   color: #fff;
   background: var(--danger);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'],
+select:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -119,7 +122,7 @@ textarea {
   border-radius: var(--radius);
 }
 
-/* Стрелка — `data:`, его разрешает CSP `img-src`. */
+/* Стрелка — `data:`, его разрешает CSP `img-src`. `%23655b6c` — это `--muted`: в `url()` переменных нет. */
 select {
   padding-right: 2.5rem;
   appearance: none;
@@ -220,8 +223,10 @@ input[type='checkbox'] {
 }
 
 .layout-nav a[aria-current='page'] {
+  font-weight: 800;
   color: var(--accent);
   background: var(--accent-soft);
+  box-shadow: inset 0 -3px var(--accent);
 }
 
 .layout-nav .layout-brand,
@@ -231,6 +236,7 @@ input[type='checkbox'] {
   font-weight: 800;
   color: var(--accent);
   background: none;
+  box-shadow: none;
 }
 
 /* F11 (specs/013-pwa, R-PWA-06): навигация — один список ссылок. От 640 px всё в строке шапки;
@@ -382,6 +388,10 @@ html:has(.offline-notice) {
 
   .layout-header .profile-switcher {
     flex-wrap: nowrap;
+  }
+
+  .profile-switcher label {
+    flex: none;
   }
 
   .layout-nav,
@@ -653,13 +663,12 @@ html:has(.offline-notice) {
   font-weight: 800;
 }
 
+/* Название-ссылка — цветом акцента: простое название (события, желания получателя) — цветом текста. */
 a.wish-title {
-  color: var(--ink);
   text-decoration: none;
 }
 
 a.wish-title:hover {
-  color: var(--accent);
   text-decoration: underline;
 }
 
@@ -772,7 +781,7 @@ a.wish-title:hover {
   position: absolute;
   inset: 30%;
   content: '';
-  border: 2px solid #cf9ab2;
+  border: 2px solid var(--placeholder);
   border-radius: 0.25rem;
 }
 
@@ -783,7 +792,7 @@ a.wish-title:hover {
   width: 12%;
   height: 12%;
   content: '';
-  background: #cf9ab2;
+  background: var(--placeholder);
   border-radius: 50%;
 }
 
@@ -868,7 +877,7 @@ a.wish-title:hover {
   border-color: transparent;
 }
 
-.shared-wish-toggle:hover {
+.shared-wish-toggle:not(:disabled, [aria-disabled='true']):hover {
   color: var(--accent-hover);
   text-decoration: underline;
   background: none;
@@ -891,13 +900,8 @@ a.wish-title:hover {
 }
 
 .wish-reservation button {
+  padding-inline: 0.75rem;
   white-space: nowrap;
-}
-
-.access-block button[aria-disabled='true'],
-.settings-section button[aria-disabled='true'],
-.wish-reservation button[aria-disabled='true'] {
-  opacity: 0.6;
 }
 
 .reservation-state {
@@ -991,11 +995,6 @@ a.wish-title:hover {
   gap: 0.5rem;
 }
 
-.guest-reservation-form button[aria-disabled='true'],
-.reservation-item button[aria-disabled='true'] {
-  opacity: 0.6;
-}
-
 /* «Показать занятые» и «Мои брони в этом браузере»: предупреждение — под кнопкой. */
 .guest-reservations {
   display: flex;
@@ -1079,10 +1078,6 @@ a.wish-title:hover {
   /* У длинных названий — рядом с началом строки, а не по центру её высоты. */
   align-self: flex-start;
   white-space: nowrap;
-}
-
-.reminder-hide[aria-disabled='true'] {
-  opacity: 0.6;
 }
 
 .reminder-error {

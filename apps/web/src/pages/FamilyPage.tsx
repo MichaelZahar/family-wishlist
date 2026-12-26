@@ -210,6 +210,7 @@ export function FamilyPage() {
                     {canDropSelf(member) && (
                       <button
                         type="button"
+                        className="button-danger"
                         disabled={actionBusy}
                         aria-describedby={nameId}
                         onClick={() => {

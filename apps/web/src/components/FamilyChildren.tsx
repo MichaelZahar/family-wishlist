@@ -333,6 +333,7 @@ function ChildRow({
               </button>
               <button
                 type="button"
+                className="button-danger"
                 aria-describedby={nameId}
                 onClick={(event) => {
                   onDelete(event.currentTarget);
