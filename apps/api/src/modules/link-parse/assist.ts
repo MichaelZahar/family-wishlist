@@ -26,6 +26,9 @@ export interface AssistRecord extends Partial<TokenUsage> {
   outcome: 'answered' | 'limit' | 'busy' | 'error';
   // Страница загружена сервисом Anthropic.
   fetched?: boolean;
+  // Claude вернул цену с загруженной страницы. `true` при `found.price: false` — цена или валюта
+  // не прошла проверку.
+  price?: boolean;
   code?: string;
 }
 
@@ -75,7 +78,12 @@ export function createLinkAssist(reader: PageReader): LinkAssist {
         entry.dollars = costOf(reading.usage);
         return {
           reading,
-          record: { outcome: 'answered', fetched: reading.fetched, ...reading.usage },
+          record: {
+            outcome: 'answered',
+            fetched: reading.fetched,
+            price: reading.price !== null,
+            ...reading.usage,
+          },
         };
       } catch (error) {
         const { code, usage } =
