@@ -26,7 +26,8 @@ export interface AssistRecord extends Partial<TokenUsage> {
   outcome: 'answered' | 'limit' | 'busy' | 'error';
   // Страница загружена сервисом Anthropic.
   fetched?: boolean;
-  // Claude вернул цену; вместе с `found.price` отличает «не нашёл» от «не прошла проверку».
+  // Claude вернул цену с загруженной страницы. `true` при `found.price: false` — цена или валюта
+  // не прошла проверку.
   price?: boolean;
   code?: string;
 }
