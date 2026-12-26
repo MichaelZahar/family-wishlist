@@ -9,7 +9,7 @@
 | [backups.md](backups.md) | Бэкапы продовой базы: настройка, восстановление, проверки | Код готов, сервис на проде не настроен |
 | [adr.md](adr.md) | ADR-001…014 | Приняты |
 | [plan.md](plan.md) | Фазы, development flow, роли агентов, порядок фич | Снимок 2026-12-25 |
-| [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 2.0.1 |
+| [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 2.1.0 |
 | [briefs/F1-auth-family.md](briefs/F1-auth-family.md) | Brief F1: auth и семья, R-AUTH-…, AC-1…10 | Утверждён |
 | [briefs/F2-wish-pool.md](briefs/F2-wish-pool.md) | Brief F2: пул желаний, R-WSH-01, AC-1…8 | Утверждён |
 | [briefs/F3-link-parsing.md](briefs/F3-link-parsing.md) | Brief F3: разбор ссылок, R-WSH-02…03, AC-1…16 | Утверждён |
