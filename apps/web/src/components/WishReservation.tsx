@@ -124,6 +124,7 @@ export function WishReservation({
           <button
             ref={actionRef}
             type="button"
+            className="button-primary"
             aria-label={t('reservations.reserveLabel', { title: wish.title })}
             aria-disabled={pending}
             onClick={(event) => {

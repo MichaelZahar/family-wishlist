@@ -149,6 +149,7 @@ export function WishlistAddPage() {
       <div className="button-row">
         <button
           type="button"
+          className="button-primary"
           disabled={submitUnavailable}
           onClick={() => {
             void handleSubmit();

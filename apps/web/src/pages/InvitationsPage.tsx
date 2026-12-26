@@ -157,6 +157,7 @@ function InvitationsManager() {
       <button
         ref={createButton}
         type="button"
+        className="button-primary"
         disabled={creating}
         onClick={() => {
           void handleCreate();

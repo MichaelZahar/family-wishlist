@@ -53,6 +53,7 @@ export function GuestReservationForm({ wish, onSubmit }: GuestReservationFormPro
     <button
       ref={button}
       type="button"
+      className="button-primary"
       aria-label={t('reservations.reserveLabel', { title: wish.title })}
       onClick={() => {
         setOpen(true);

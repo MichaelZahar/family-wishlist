@@ -9,6 +9,7 @@ import './i18n';
 import { buildSentryOptions } from './observability/sentry-options';
 import { listenForInstallPrompt } from './pwa/install';
 import { registerServiceWorker } from './pwa/register';
+import '@fontsource-variable/nunito/wght.css';
 import './styles.css';
 
 // D5: Sentry — до рендера и только при заданном `VITE_SENTRY_DSN`.

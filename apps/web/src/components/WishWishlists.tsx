@@ -56,7 +56,9 @@ export function WishWishlists({
         <>
           <p>{t('wishlists.wishBlock.empty')}</p>
           <p className="form-footer">
-            <Link to={profilePath('/wishlists/new')}>{t('wishlists.list.create')}</Link>
+            <Link to={profilePath('/wishlists/new')} className="button-primary">
+              {t('wishlists.list.create')}
+            </Link>
           </p>
         </>
       )}
