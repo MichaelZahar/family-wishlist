@@ -38,7 +38,12 @@
     "password": "Password",
     "submit": "Sign in",
     "registerLink": "No account yet? Create a family",
-    "forgotLink": "Forgot your password?"
+    "forgotLink": "Forgot your password?",
+    "google": {
+      "submit": "Sign in with Google",
+      "notLinked": "This Google account isn’t linked. Sign in with your password and link Google in Settings.",
+      "failed": "Couldn’t sign in with Google. Try again or use your password."
+    }
   },
   "forgotPassword": {
     "title": "Reset password",
@@ -207,6 +212,18 @@
       "enable": "Turn on emails",
       "resend": "Send the message again",
       "disable": "Turn off emails"
+    },
+    "google": {
+      "title": "Sign in with Google",
+      "off": "Link the Google account for {{email}} to sign in without a password. Your password will still work.",
+      "linked": "Google is linked: {{email}}. You can sign in with Google or your password.",
+      "link": "Link Google",
+      "unlink": "Unlink Google",
+      "errors": {
+        "other_email": "That Google account has a different address. Choose the account for {{email}}.",
+        "not_linked": "Couldn’t link Google. Try again.",
+        "failed": "Couldn’t link Google. Try again."
+      }
     }
   },
   "wishes": {

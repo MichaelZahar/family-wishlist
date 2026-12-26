@@ -18,8 +18,8 @@ export async function createTestApp(
   options: FastifyServerOptions = {},
   overrides: TestAppOverrides = {},
 ): Promise<TestApp> {
-  const { config: configOverrides, realPasswordHash, ...deps } = overrides;
-  const ctx = createTestContext({ realPasswordHash });
+  const { config: configOverrides, realPasswordHash, google, ...deps } = overrides;
+  const ctx = createTestContext({ realPasswordHash, google });
   const config: Config = { ...ctx.config, ...configOverrides };
 
   try {

@@ -31,6 +31,7 @@ import {
   type FetchHandler,
 } from '../test/render';
 import { EMAIL_SETTINGS_ROUTE, emailSettingsHandler } from '../test/emails';
+import { GOOGLE_STATUS_ROUTE, googleStatusHandler } from '../test/google';
 import { SettingsPage } from './SettingsPage';
 
 // T066 · User Story 5, E-3 `PATCH /api/me` (contracts/api.md; research.md, R-11).
@@ -81,6 +82,7 @@ function renderSettings(me: Me = meWithLanguage('ru'), update?: FetchHandler) {
       'GET /api/me': () => jsonResponse(200, state.me),
       [UPDATE_ROUTE]: update ?? applyUpdate,
       [EMAIL_SETTINGS_ROUTE]: emailSettingsHandler(),
+      [GOOGLE_STATUS_ROUTE]: googleStatusHandler(),
     },
   });
   return { ...result, state, applyUpdate };

@@ -67,14 +67,20 @@ export type TestContextOptions = {
   // `true` — scrypt Better Auth, как в рабочем коде. По умолчанию — быстрый хеш
   // `fast-password-hash.ts`: scrypt на каждый `signUpEmail` замедляет тесты в разы.
   realPasswordHash?: boolean;
+  // Вход через Google (F13): Better Auth получает его при создании, поэтому не в `overrides.config`.
+  google?: Config['google'];
 };
 
 export function createTestContext({
   realPasswordHash = false,
+  google,
 }: TestContextOptions = {}): TestContext {
   const { db, pool } = createTestDb();
   // Тесты идут только против тестовой БД (ADR-006, C4).
-  const config = loadConfig({ ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST });
+  const config: Config = {
+    ...loadConfig({ ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST }),
+    google,
+  };
   const passwordHasher = realPasswordHash ? undefined : fastPasswordHasher;
   const auth = createAuth({ db, config, ...(passwordHasher ? { passwordHasher } : {}) });
 

@@ -16,6 +16,7 @@ import {
   type FetchHandler,
   type FetchMock,
 } from '../test/render';
+import { GOOGLE_STATUS_ROUTE, googleStatusHandler } from '../test/google';
 import { expectPreviousSessionCacheRemoved, seedPreviousSessionCache } from '../test/page';
 import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { LoginPage } from './LoginPage';
@@ -84,7 +85,10 @@ function renderLogin(signIn?: FetchHandler) {
   return renderWithProviders(<TestRoutes />, {
     route: '/login',
     me: null,
-    handlers: signIn ? { [SIGN_IN_ROUTE]: signIn } : {},
+    handlers: {
+      [GOOGLE_STATUS_ROUTE]: googleStatusHandler(),
+      ...(signIn ? { [SIGN_IN_ROUTE]: signIn } : {}),
+    },
   });
 }
 
@@ -96,6 +100,7 @@ function renderLoginWithSession(signIn: () => Response) {
     handlers: {
       'GET /api/me': () =>
         signedIn ? jsonResponse(200, ME) : errorResponse(401, 'UNAUTHENTICATED'),
+      [GOOGLE_STATUS_ROUTE]: googleStatusHandler(),
       [SIGN_IN_ROUTE]: () => {
         const response = signIn();
         signedIn = response.ok;

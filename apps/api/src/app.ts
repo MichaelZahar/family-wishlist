@@ -15,6 +15,7 @@ import { createArchive } from './modules/archive/settle.js';
 import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
 import { emailRoutes } from './modules/emails/routes.js';
+import { googleRoutes } from './modules/google/routes.js';
 import { eventRoutes } from './modules/events/routes.js';
 import { createChangeQueue } from './modules/feed/change-queue.js';
 import type { FeedMaintenance } from './modules/feed/maintenance.js';
@@ -128,7 +129,7 @@ export async function buildApp(
   const archive = createArchive(db);
   registerArchive(base, { archive, reportError });
   await registerRateLimit(base, { clientIpHeader: config.clientIpHeader });
-  registerAuthHandler(base, { auth });
+  registerAuthHandler(base, { auth, google: config.google && { appUrl: config.appUrl } });
 
   const app = base.withTypeProvider<ZodTypeProvider>();
 
@@ -162,6 +163,7 @@ export async function buildApp(
   app.register(feedRoutes, { db, feedMaintenance });
   app.register(reservationRoutes, { db });
   app.register(emailRoutes, { db, auth, config, mailer, reportError });
+  app.register(googleRoutes, { db, auth, config });
 
   // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.
   if (webDistDir !== undefined) await registerStatic(base, webDistDir);

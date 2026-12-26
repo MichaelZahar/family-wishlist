@@ -20,6 +20,7 @@ export const SESSION_UPDATE_AGE_SECONDS = DAY_SECONDS;
 // Единственный роут, которому сессия нужна до появления участия: регистрация (E-1, E-10; R-4).
 const SIGN_UP_PATH = '/sign-up/email';
 const HTTP_INTERNAL_ERROR = 500;
+export const GOOGLE_PROVIDER = 'google';
 
 // R-6: токен сброса пароля из колбэка `sendResetPassword` доходит до вызывающего роута (E-5)
 // через контекст вызова. Параллельные выпуски токены не смешивают: у каждого вызова свой объект.
@@ -40,6 +41,15 @@ export interface PasswordHasher {
   hash: (password: string) => Promise<string>;
   verify: (data: { hash: string; password: string }) => Promise<boolean>;
 }
+
+// Токены Google не нужны: доступа к данным Google у приложения нет (F13 R-6).
+const NO_OAUTH_TOKENS = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+};
 
 export interface AuthDeps {
   db: Db;
@@ -109,7 +119,32 @@ export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
     // R-7: лимиты — @fastify/rate-limit.
     rateLimit: { enabled: false },
     verification: { storeIdentifier: 'hashed' },
+    // F13 (ADR-016): Google входит только в аккаунт, к которому привязан из настроек. Регистрации и
+    // привязки по совпадению email нет: адрес при регистрации не проверяется, и чужой пароль открыл
+    // бы аккаунт настоящего владельца адреса.
+    ...(config.google
+      ? {
+          socialProviders: {
+            google: {
+              ...config.google,
+              disableSignUp: true,
+              disableDefaultScope: true,
+              scope: ['openid', 'email'],
+              includeGrantedScopes: false,
+              prompt: 'select_account' as const,
+            },
+          },
+        }
+      : {}),
+    account: {
+      updateAccountOnSignIn: false,
+      accountLinking: { disableImplicitLinking: true, allowDifferentEmails: false },
+    },
     databaseHooks: {
+      account: {
+        create: { before: () => Promise.resolve({ data: NO_OAUTH_TOKENS }) },
+        update: { before: () => Promise.resolve({ data: NO_OAUTH_TOKENS }) },
+      },
       session: {
         create: {
           // R-18: активная семья новой сессии — семья единственного участия аккаунта (I-1).

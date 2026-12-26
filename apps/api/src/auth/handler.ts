@@ -1,7 +1,8 @@
+import { GOOGLE_RESULT_PARAM, type GoogleError } from '@family-wishlist/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { AppError } from '../plugins/errors.js';
-import { limitByIpAndEmail } from '../plugins/rate-limit.js';
+import { limitByIp, limitByIpAndEmail } from '../plugins/rate-limit.js';
 import type { Auth } from './auth.js';
 
 // Роуты Better Auth, открытые наружу (ADR-007, research.md R-5; contracts/api.md, B-1…B-4).
@@ -87,7 +88,31 @@ async function sendWebResponse(reply: FastifyReply, response: Response): Promise
   return reply.send(Buffer.from(await response.arrayBuffer()));
 }
 
-export function registerAuthHandler(app: FastifyInstance, { auth }: { auth: Auth }): void {
+const GOOGLE_CALLBACK_PATH = '/callback/google';
+
+// Код ошибки Better Auth → код страницы. Отказ пользователя на странице Google сообщения не даёт.
+// «Не привязан» и «аккаунта нет» не различаются (N-SEC-07).
+function googleErrorOf(code: string): GoogleError | undefined {
+  switch (code) {
+    case 'access_denied':
+      return undefined;
+    case 'account_not_linked':
+    case 'signup_disabled':
+      return 'not_linked';
+    case 'email_does_not_match':
+      return 'other_email';
+    default:
+      return 'failed';
+  }
+}
+
+export interface AuthHandlerDeps {
+  auth: Auth;
+  // Возврат из Google, B-5 (F13); `undefined` — выключен, роут отвечает `404`.
+  google?: { appUrl: string } | undefined;
+}
+
+export function registerAuthHandler(app: FastifyInstance, { auth, google }: AuthHandlerDeps): void {
   const forward =
     (path: string, { query = false }: { query?: boolean } = {}) =>
     async (request: FastifyRequest, reply: FastifyReply) =>
@@ -121,6 +146,33 @@ export function registerAuthHandler(app: FastifyInstance, { auth }: { auth: Auth
   );
   // B-4.
   app.post(`${BASE_PATH}/reset-password`, { ...limited, config }, forward('/reset-password'));
+
+  // B-5. Возврат из Google (specs/014-google-sign-in/contracts/api.md). Браузер открывает адрес сам,
+  // поэтому любой отказ — переход на страницу web с кодом из короткого списка: код и описание из
+  // адреса возврата дальше не идут.
+  app.get(
+    `${BASE_PATH}${GOOGLE_CALLBACK_PATH}`,
+    {
+      exposeHeadRoute: false,
+      config: { ...config, rateLimit: limitByIp(30, '1 minute') },
+    },
+    async (request, reply) => {
+      if (!google) return notFound();
+
+      const response = await auth.handler(toWebRequest(request, GOOGLE_CALLBACK_PATH, true));
+      const location = response.headers.get('location');
+      const target = location === null ? null : new URL(location, google.appUrl);
+      const code = target ? target.searchParams.get('error') : 'no_redirect';
+      if (code === null) return sendWebResponse(reply, response);
+
+      const page = new URL(request.actor ? '/settings' : '/login', google.appUrl);
+      const error = googleErrorOf(code);
+      if (error) page.searchParams.set(GOOGLE_RESULT_PARAM, error);
+      reply.header('set-cookie', response.headers.getSetCookie());
+
+      return reply.redirect(page.href);
+    },
+  );
 
   // Остальные пути и методы Better Auth закрыты (R-5, FR-003).
   app.all(BASE_PATH, { ...limited, exposeHeadRoute: false, config }, notFound);
