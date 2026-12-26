@@ -337,8 +337,6 @@ describe('T049 E-9 POST /api/invitations/lookup', () => {
     it.each([
       ['admin приглашающей семьи', 'a', 'admin'],
       ['member приглашающей семьи', 'a', 'member'],
-      ['admin другой семьи', 'b', 'admin'],
-      ['member другой семьи', 'b', 'member'],
     ] as const)(
       'T049 US3 сценарий 6, FR-010: %s открывает действующее приглашение → 409 ALREADY_IN_FAMILY, название семьи не раскрыто',
       async (_title, side, role) => {
@@ -357,6 +355,23 @@ describe('T049 E-9 POST /api/invitations/lookup', () => {
         expect(await dbSnapshot(ctx.db)).toEqual(before);
         // Без сессии тот же токен действует.
         expect((await lookup(ctx, { token: invitation.token })).statusCode).toBe(200);
+      },
+    );
+
+    // F12 (R-FAM-08) меняет F1 FR-010: участник другой семьи приглашение открывает.
+    it.each(['admin', 'member'] as const)(
+      'F12 US1.1: %s другой семьи открывает приглашение → 200 с названием семьи, ничего не меняется',
+      async (role) => {
+        const families = await createTwoFamilies(ctx);
+        const invitation = await createInvitation(ctx, families.a.family, families.a.admin);
+        const cookie = await sessionCookie(ctx, families.b[role]);
+        const before = await dbSnapshot(ctx.db);
+
+        const response = await lookup(ctx, { token: invitation.token }, { cookie });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json<unknown>()).toEqual({ familyName: families.a.family.name });
+        expect(await dbSnapshot(ctx.db)).toEqual(before);
       },
     );
   });

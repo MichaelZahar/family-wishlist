@@ -1,4 +1,4 @@
-import type { FeedEntry, Language, Reminder } from '@family-wishlist/shared';
+import type { Family, FeedEntry, Language, Reminder } from '@family-wishlist/shared';
 
 import type { Letter } from '../../outbound/mailer.js';
 
@@ -36,6 +36,7 @@ const TEXTS = {
       updateSubject: 'Новое в открытых вам вишлистах',
       reminders: 'Скоро события',
       updates: 'Новое в вишлистах',
+      family: 'Семья',
       feed: 'Все обновления',
       settings: 'Выключить письма можно в настройках',
     },
@@ -62,6 +63,7 @@ const TEXTS = {
       updateSubject: 'News from wishlists shared with you',
       reminders: 'Coming up',
       updates: 'New in wishlists',
+      family: 'Family',
       feed: 'All updates',
       settings: 'You can turn these emails off in settings',
     },
@@ -174,16 +176,23 @@ export function resetLetter(language: Language, url: string): Letter {
   });
 }
 
-export type DigestContent = { reminders: readonly Reminder[]; updates: readonly FeedEntry[] };
+export type DigestContent = {
+  reminders: readonly Reminder[];
+  updates: readonly FeedEntry[];
+  // F12 (specs/015-multiple-families/plan.md, R-9): задана, если у получателя несколько семей.
+  family?: Family | null;
+};
 
 export function digestLetter(
   language: Language,
   appUrl: string,
-  { reminders, updates }: DigestContent,
+  { reminders, updates, family }: DigestContent,
 ): Letter {
   const texts = TEXTS[language].digest;
+  // Страница откроет семью письма, даже если в приложении открыта другая.
+  const page = (path: string) => `${appUrl}${path}${family ? `?family=${family.id}` : ''}`;
   const wishlistLinks = (wishlists: readonly { id: string; title: string }[]): Link[] =>
-    wishlists.map(({ id, title }) => ({ label: isolate(title), url: `${appUrl}/shared/${id}` }));
+    wishlists.map(({ id, title }) => ({ label: isolate(title), url: page(`/shared/${id}`) }));
   const sections: Section[] = [
     {
       title: texts.reminders,
@@ -203,11 +212,11 @@ export function digestLetter(
 
   return render(language, {
     subject: reminders.length > 0 ? texts.reminderSubject : texts.updateSubject,
-    paragraphs: [],
+    paragraphs: family ? [`${texts.family}: ${quote(language, family.name)}`] : [],
     sections: sections.filter(({ items }) => items.length > 0),
     links: [
-      ...(updates.length > 0 ? [{ label: texts.feed, url: `${appUrl}/feed` }] : []),
-      { label: texts.settings, url: `${appUrl}/settings` },
+      ...(updates.length > 0 ? [{ label: texts.feed, url: page('/feed') }] : []),
+      { label: texts.settings, url: page('/settings') },
     ],
   });
 }

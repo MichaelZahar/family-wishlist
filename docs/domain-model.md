@@ -9,7 +9,7 @@
 | Сущность | Назначение | Ключевые поля |
 | --- | --- | --- |
 | **Family** | Семья (= organization Better Auth) | `id`, `name` |
-| **Profile** | Член семьи, владелец пула | `id`, `family_id`, `user_id?`, `managed_by_profile_id?`, `display_name`, `language?` (ru/en), `avatar_url?` |
+| **Profile** | Член семьи, владелец пула | `id`, `family_id`, `user_id?`, `managed_by_profile_id?`, `display_name`, `language?` (ru/en), `avatar_url?`; с F12: `last_opened_at?` — когда аккаунт последний раз открыл эту семью |
 | **FamilyInvitation** | Приглашение взрослого в семью (ADR-007) | `id`, `family_id`, `token_hash`, `created_by_profile_id?`, `created_at`, `expires_at`, `used_at?`, `used_by_profile_id?`, `revoked_at?`; ссылки на профиль пусты, если автор или вступивший удалён (Q-51) |
 | **Wish** | Желание | `id`, `family_id`, `owner_profile_id`, `title`, `description?`, `url?`, `price?`, `currency?`, `created_at`, `deleted_at?`; с F3: `image_url?`, `store?`, `parse_status` (not_parsed/success/partial/failed) (Q-25; `specs/004-link-parsing/data-model.md`) |
 | **Wishlist** | Подборка | `id`, `family_id`, `owner_profile_id`, `title`, `event_id?`, `created_at`; с F9: `status` (active/archived), `count_from` — начало отсчёта, `archive_on?` — день архива, `archived_event_title?`, `archived_event_date?` — снимок события (D-44); описания нет (Q-39). Правила — `specs/011-gift-history/data-model.md` |
@@ -31,7 +31,7 @@
 | Связь | Кардинальность |
 | --- | --- |
 | Family → Profile | 1 : N |
-| User → Profile | 1 : 0..1 в рамках семьи |
+| User → Profile | 1 : N, в одной семье — 0..1 (D-62) |
 | Family → FamilyInvitation | 1 : N |
 | Profile (взрослый) → Profile (детский) | 1 : N через `managed_by_profile_id` |
 | Profile → Wish | 1 : N |
@@ -69,7 +69,7 @@
 - **D-17.** У профиля ≤ 50 событий (Q-43).
 - **D-18.** Новая привязка вишлиста к разовому событию с датой раньше сегодняшней (по D-16) отклоняется; привязка, сделанная раньше, сохраняется (Q-44).
 - **D-19.** В семье ≥ 1 участника с ролью admin (R-FAM-02, Q-48).
-- **D-20.** Удаление взрослого участника физическое: аккаунт, участие, профиль, желания, вишлисты, события стираются; `created_by_profile_id` и `used_by_profile_id` его приглашений обнуляются; его действующие приглашения отзываются; WishlistShare и ShareLink его вишлистов и WishlistShare, где он получатель, стираются (D-22); его активные брони и все брони на его желания стираются, его подаренные брони обезличиваются (D-42, R-HIS-11; R-FAM-03, R-FAM-04, Q-47, Q-51).
+- **D-20.** Удаление взрослого участника физическое. Аккаунт и все сессии стираются, если других семей у него нет; есть — остаются, кроме сессий с этой открытой семьёй (R-FAM-11, F12). В любом случае участие, профиль, желания, вишлисты, события стираются; `created_by_profile_id` и `used_by_profile_id` его приглашений обнуляются; его действующие приглашения отзываются; WishlistShare и ShareLink его вишлистов и WishlistShare, где он получатель, стираются (D-22); его активные брони и все брони на его желания стираются, его подаренные брони обезличиваются (D-42, R-HIS-11; R-FAM-03, R-FAM-04, Q-47, Q-51).
 - **D-21.** У вишлиста ≤ 1 ShareLink с пустым `revoked_at` (ADR-005).
 - **D-22.** WishlistShare и ShareLink удаляются физически вместе с вишлистом (D-14); WishlistShare — вместе с профилем получателя (`briefs/F5-wishlist-access.md`). Брони при этом сохраняются (D-41).
 - **D-23.** Управляющий детского профиля — взрослый профиль той же семьи: `user_id IS NOT NULL`, `family_id` совпадает. У детского профиля один управляющий (Q-67). Участник, который управляет хотя бы одним детским профилем, не удаляется (R-CHD-06; дополняет D-20 F7). Проверка: та же семья — составной FK `(managed_by_profile_id, family_id)` → `profile (id, family_id)`, не сам себе — `CHECK`; взрослость — путь записи создания и смены управляющего (`specs/007-child-profiles/research.md`, R-5).
@@ -94,6 +94,7 @@
 - **D-52.** Service worker хранит на устройстве только файлы страницы «Нет подключения» (R-PWA-05, ADR-015).
 - **D-60.** Google — способ входа в существующий аккаунт: строка `account` с `provider_id = 'google'` появляется только из живой сессии этого аккаунта и при совпадении email (R-GOO-01, R-GOO-02). Пароль есть у каждого аккаунта.
 - **D-61.** Токены Google не хранятся: в строке привязки — только идентификатор `sub` (R-GOO-06). Смена пароля её удаляет (R-GOO-05).
+- **D-62.** У аккаунта в одной семье ≤ 1 профиль: `UNIQUE (user_id, family_id)`; профиль и участие (`member`) создаются и удаляются вместе. Семей у аккаунта ≤ 10 (R-FAM-07). `language` одинаков во всех профилях аккаунта (Q-146).
 
 ## 4. Жизненный цикл
 

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
 
+import { focusHeading } from './focus-heading';
 import { useManagedProfiles } from './managed-profiles';
 import { parseProfilePath, profilePath } from './selected-profile';
 
@@ -20,14 +21,6 @@ function sectionOf(path: string): string {
   return (
     SECTIONS.find((section) => path === section || path.startsWith(`${section}/`)) ?? '/wishes'
   );
-}
-
-function focusHeading(): boolean {
-  const heading = document.querySelector<HTMLElement>('main h1') ?? document.querySelector('h1');
-  if (!heading) return false;
-  if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
-  heading.focus();
-  return true;
 }
 
 export function ProfileSwitcher() {

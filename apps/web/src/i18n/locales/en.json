@@ -67,7 +67,13 @@
     "email": "Email address",
     "password": "Password",
     "displayName": "Your name",
-    "submit": "Join the family"
+    "submit": "Join the family",
+    "signIn": "Already have an account? Sign in and join",
+    "join": {
+      "intro": "You are invited to the family “{{familyName}}”. You are signed in as {{email}}. Your other families and wishes stay as they are.",
+      "submit": "Join",
+      "decline": "Don’t join"
+    }
   },
   "resetPassword": {
     "title": "New password",
@@ -108,8 +114,8 @@
     },
     "remove": {
       "confirmTitle": "Remove member {{name}}?",
-      "confirmSelfTitle": "Delete your account?",
-      "confirmText": "The member’s account, wishes, wishlists and events will be deleted. This cannot be undone.",
+      "confirmSelfTitle": "Remove yourself from the family?",
+      "confirmText": "The member’s wishes, wishlists and events in this family will be deleted. If they have no other family, their account will be deleted too. This cannot be undone.",
       "confirm": "Delete",
       "cancel": "Cancel"
     },
@@ -154,6 +160,18 @@
         "confirm": "Delete child profile",
         "cancel": "Cancel"
       }
+    }
+  },
+  "families": {
+    "switcher": "Family",
+    "displayName": "Your name in this family",
+    "create": {
+      "link": "Create another family",
+      "title": "Another family",
+      "intro": "Each family has its own members, wishes and wishlists. You can switch families at the top of the page.",
+      "name": "Family name",
+      "submit": "Create",
+      "back": "Don’t create"
     }
   },
   "invitations": {
@@ -560,7 +578,7 @@
     "forbidden": "You don't have permission to do this.",
     "notFound": "Not found.",
     "emailTaken": "This email is already taken.",
-    "alreadyInFamily": "You are already in a family. Sign out to continue.",
+    "alreadyInFamily": "You are already in the family. Open the app to continue.",
     "invitationNotActive": "This invitation is no longer active.",
     "invitationInvalid": "This invitation link is not valid. Ask the family admin for a new one.",
     "resetLinkInvalid": "This password reset link is not valid. Ask the family admin for a new one.",
@@ -580,7 +598,9 @@
       "too_big": "The value is too long.",
       "invalid_format": "Invalid format."
     },
-    "emailUnavailable": "Couldn’t send the email. Try again later."
+    "emailUnavailable": "Couldn’t send the email. Try again later.",
+    "familyLimitReached": "You can be in at most 10 families.",
+    "memberInOtherFamily": "This member is also in another family. They set a new password themselves: “Forgot your password?” on the sign-in page."
   },
   "guest": {
     "openInApp": "Open in the app",

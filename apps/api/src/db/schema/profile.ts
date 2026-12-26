@@ -28,10 +28,13 @@ export const profile = pgTable(
     language: text('language', { enum: ['ru', 'en'] }),
     avatarUrl: text('avatar_url'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    // F12 (specs/015-multiple-families/plan.md, R-8): новая сессия открывает семью с последним
+    // значением. NULL — семью не открывали переключателем.
+    lastOpenedAt: timestamp('last_opened_at', { withTimezone: true }),
   },
   (table) => [
-    // FR-026, I-1: один профиль на аккаунт.
-    uniqueIndex('profile_user_id_uidx').on(table.userId),
+    // F12, D-62: один профиль на аккаунт в семье.
+    uniqueIndex('profile_user_id_family_uidx').on(table.userId, table.familyId),
     // D-06: профиль либо взрослый (есть аккаунт), либо управляемый (есть управляющий профиль).
     check(
       'profile_adult_xor_managed_check',

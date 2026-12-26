@@ -133,7 +133,7 @@ describe('T011 ограничения таблицы profile', () => {
     expect(result).toEqual({ code: '23514', constraint: 'profile_adult_language_check' });
   });
 
-  it('T011 I-1, FR-026: второй профиль с тем же user_id отклоняется', async () => {
+  it('T011 I-1, F12 D-62: второй профиль аккаунта в той же семье отклоняется, в другой — вставляется', async () => {
     await ctx.db
       .insert(profile)
       .values({ familyId, userId, displayName: 'Первый', language: 'ru' });
@@ -142,7 +142,20 @@ describe('T011 ограничения таблицы profile', () => {
       ctx.db.insert(profile).values({ familyId, userId, displayName: 'Второй', language: 'en' }),
     );
 
-    expect(result).toEqual({ code: '23505', constraint: 'profile_user_id_uidx' });
+    expect(result).toEqual({ code: '23505', constraint: 'profile_user_id_family_uidx' });
+
+    const [other] = await ctx.db
+      .insert(organization)
+      .values({ name: 'Другая', slug: randomUUID(), createdAt: new Date() })
+      .returning({ id: organization.id });
+    const elsewhere = {
+      familyId: other!.id,
+      userId,
+      displayName: 'Второй',
+      language: 'en',
+    } as const;
+
+    expect(await failureOf(ctx.db.insert(profile).values(elsewhere))).toBe('inserted');
   });
 
   it('T011 D-11: language вне ru и en отклоняется', async () => {

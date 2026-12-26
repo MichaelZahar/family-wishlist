@@ -2,9 +2,10 @@ import { emailSchema } from '@family-wishlist/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type HTMLInputAutoCompleteAttribute, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 
 import { authClient } from '../api/auth-client';
+import { afterLogin } from '../auth/after-login';
 import { removePreviousSessionCache } from '../auth/session-cache';
 import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
@@ -38,6 +39,7 @@ export function LoginPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [values, setValues] = useState(EMPTY_VALUES);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -91,7 +93,7 @@ export function LoginPage() {
       removePreviousSessionCache(queryClient);
       // Сброс кеша `me`: прежнее «сессии нет» заменяется ответом E-2.
       await queryClient.invalidateQueries({ queryKey: meQueryKey });
-      await navigate('/', { replace: true });
+      await navigate(afterLogin(location.state), { replace: true });
     } catch (error) {
       // Сетевую ошибку `authClient` бросает.
       showFormError(error);

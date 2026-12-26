@@ -38,6 +38,9 @@ export * from './emails/schemas.js';
 // Контракт F13 «Вход через Google» — specs/014-google-sign-in/contracts/api.md.
 export * from './google/schemas.js';
 
+// Контракт F12 «Несколько семей на аккаунт» — specs/015-multiple-families/contracts/api.md.
+export * from './families/schemas.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

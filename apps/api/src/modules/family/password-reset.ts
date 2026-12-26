@@ -13,6 +13,7 @@ import { profile, user, verification } from '../../db/schema/index.js';
 import { isUuid } from '../../db/uuid.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitByUser } from '../../plugins/rate-limit.js';
+import { hasOtherFamily } from '../families/repository.js';
 
 // E-5: ссылка сброса пароля от admin (research.md R-6; FR-021, FR-023, FR-024). Хеширование
 // токена, его срок и смена пароля остаются в Better Auth (N-SEC-04); письмо не отправляется.
@@ -80,6 +81,14 @@ export const passwordResetRoutes: FastifyPluginCallbackZod<{
 
       if (!target) throw new AppError('NOT_FOUND');
 
+      // F12 (R-FAM-12): ссылка открыла бы admin и другую семью участника.
+      const assertOnlyThisFamily = async () => {
+        if (await hasOtherFamily(db, target.userId, actor.familyId)) {
+          throw new AppError('MEMBER_IN_OTHER_FAMILY');
+        }
+      };
+      await assertOnlyThisFamily();
+
       // Выпуски для одного участника идут по очереди: действует ссылка последнего (S-17).
       const { token, expiresAt } = await inOrder(target.userId, async () => {
         // FR-024: прежние ссылки участника перестают действовать. В F1 других строк
@@ -104,6 +113,14 @@ export const passwordResetRoutes: FastifyPluginCallbackZod<{
 
         if (issuedToken === undefined || !issued) {
           throw new Error('passwordReset: Better Auth не выпустил токен');
+        }
+
+        // Участник вступил в другую семью во время выпуска (F12 R-7).
+        try {
+          await assertOnlyThisFamily();
+        } catch (error) {
+          await db.delete(verification).where(eq(verification.value, target.userId));
+          throw error;
         }
 
         return { token: issuedToken, expiresAt: issued.expiresAt };

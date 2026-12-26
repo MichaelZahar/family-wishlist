@@ -227,8 +227,9 @@ describe('F9 T019: сбой перехода (R-3, S-1, S-5)', () => {
     ['E-7', 201, () => ({ method: 'POST', url: '/api/invitations' })],
     ['E-8', 404, () => ({ method: 'DELETE', url: `/api/invitations/${UNKNOWN_ID}` })],
     [
+      // F12 (R-FAM-08): вход открыт — E-9 отвечает по токену; неизвестный — 410, прежде — 409.
       'E-9',
-      409,
+      410,
       () => ({
         method: 'POST',
         url: '/api/invitations/lookup',

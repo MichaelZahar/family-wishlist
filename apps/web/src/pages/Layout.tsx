@@ -16,6 +16,7 @@ import { useFeedCount } from '../api/feed';
 import { useReminders } from '../api/reminders';
 import { endSession } from '../auth/session-cache';
 import { useMe } from '../auth/use-me';
+import { FamilySwitcher } from '../components/FamilySwitcher';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { ProfileSwitcher } from '../profiles/ProfileSwitcher';
 import {
@@ -229,6 +230,7 @@ export function Layout() {
           </div>
         </nav>
         {/* Переключатель профиля — вне `<nav>` (F8 R-11): локаторы навигации F2–F7 не меняются. */}
+        <FamilySwitcher />
         <ProfileSwitcher />
         {signOutError && (
           <p role="alert" className="form-error">

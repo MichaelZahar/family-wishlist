@@ -4,8 +4,16 @@ import { and, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { Action, Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { applyLockLimits, restoreStatementTimeout } from '../../db/lock-limits.js';
-import { familyInvitation, member, profile, user, verification } from '../../db/schema/index.js';
+import {
+  familyInvitation,
+  member,
+  profile,
+  session,
+  user,
+  verification,
+} from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
+import { hasOtherFamily, lockAccount } from '../families/repository.js';
 import { anonymizeGifted } from '../reservations/repository.js';
 import { lockFamily, reloadActor, type Tx } from './lock-limits.js';
 
@@ -201,6 +209,25 @@ export async function removeMember(db: Db, actor: Actor, profileId: string): Pro
     // До удаления: каскад `profile` стёр бы и подаренные (F9 FR-041).
     await anonymizeGifted(tx, actor.familyId, target.profileId);
 
-    await tx.delete(user).where(eq(user.id, target.userId));
+    // F12 (R-FAM-11): есть другая семья — стираются только данные этой. Каскад идёт от профиля в
+    // обоих случаях. Аккаунт под блокировкой: одновременное вступление или удаление из другой семьи
+    // ответа не меняет.
+    await lockAccount(tx, target.userId);
+    if (!(await hasOtherFamily(tx, target.userId, actor.familyId))) {
+      await tx.delete(user).where(eq(user.id, target.userId));
+      return;
+    }
+
+    await tx
+      .delete(profile)
+      .where(and(eq(profile.id, target.profileId), eq(profile.familyId, actor.familyId)));
+    await tx
+      .delete(member)
+      .where(and(eq(member.id, target.memberId), eq(member.organizationId, actor.familyId)));
+    await tx
+      .delete(session)
+      .where(
+        and(eq(session.userId, target.userId), eq(session.activeOrganizationId, actor.familyId)),
+      );
   });
 }

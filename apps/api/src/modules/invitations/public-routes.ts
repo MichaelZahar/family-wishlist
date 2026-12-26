@@ -10,12 +10,13 @@ import type { Auth } from '../../auth/auth.js';
 import type { Db } from '../../db/client.js';
 import { AppError } from '../../plugins/errors.js';
 import { limitByIp } from '../../plugins/rate-limit.js';
-import { findActiveFamilyName } from './repository.js';
+import { listFamilies } from '../families/repository.js';
+import { findActive } from './repository.js';
 import { acceptInvitation } from './service.js';
 import { hashToken } from './token.js';
 
-// E-9, E-10: приглашение глазами приглашённого (contracts/api.md). Вне матрицы прав: предусловие
-// «запрос без актора», как у E-1 (docs/permissions.md, раздел 3). Токен приходит в теле (R-3)
+// E-9, E-10: приглашение глазами приглашённого (contracts/api.md). Вне матрицы прав: E-9 читает
+// по токену, у E-10 предусловие «запрос без актора», как у E-1 (docs/permissions.md, раздел 3). Токен приходит в теле (R-3)
 // и в логи не пишется; искать его можно только по хешу (R-2).
 
 const LOOKUP_LIMIT = 30;
@@ -39,15 +40,16 @@ export const invitationPublicRoutes: FastifyPluginCallbackZod<{ db: Db; auth: Au
       config: { archive: 'optional', rateLimit: limitByIp(LOOKUP_LIMIT, LIMIT_WINDOW) },
     },
     async (request) => {
-      // FR-010: участник семьи приглашение не открывает; название семьи не раскрывается.
+      const found = await findActive(db, hashToken(request.body.token));
+      if (!found) throw new AppError('INVITATION_INVALID');
+
+      // F12 (R-FAM-08): вошедшему — приглашения в семьи, где он ещё не состоит.
       if (request.actor !== null) {
-        throw new AppError('ALREADY_IN_FAMILY');
+        const own = await listFamilies(db, request.actor.userId);
+        if (own.some(({ id }) => id === found.familyId)) throw new AppError('ALREADY_IN_FAMILY');
       }
 
-      const familyName = await findActiveFamilyName(db, hashToken(request.body.token));
-      if (familyName === null) throw new AppError('INVITATION_INVALID');
-
-      return { familyName };
+      return { familyName: found.familyName };
     },
   );
 

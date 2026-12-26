@@ -84,6 +84,11 @@ export async function updateMe(db: Db, actor: Actor, changes: UpdateMeBody): Pro
       throw new Error('me: профиль актора не найден');
     }
 
+    // F12 (Q-146): язык один на аккаунт — и в профилях других его семей (исключение ADR-017).
+    if (language !== undefined) {
+      await tx.update(profile).set({ language }).where(eq(profile.userId, actor.userId));
+    }
+
     if (displayName !== undefined) {
       await tx.update(user).set({ name: displayName }).where(eq(user.id, actor.userId));
     }

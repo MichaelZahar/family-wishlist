@@ -8,4 +8,4 @@
 - [x] T006 Перечни маршрутов: `coverage.test.ts`, `owner-privacy.test.ts`, `guest-column.test.ts`
 - [x] T007 Документы: PRD, доменная модель, права, NFR, ADR-016, CLAUDE.md, README, план
 - [x] T008 Ревью кода и безопасности, правки, C1, C1a
-- [ ] T009 PR, CI, мерж, запись в `process-log.md`
+- [x] T009 PR, CI, мерж, запись в `process-log.md`

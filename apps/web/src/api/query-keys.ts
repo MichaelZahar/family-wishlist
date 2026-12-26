@@ -1,4 +1,6 @@
 // Ключи кэша запросов, общие для нескольких страниц.
+// Семьи аккаунта, FM-1 (F12).
+export const familiesQueryKey = ['families'] as const;
 export const familyMembersQueryKey = ['family', 'members'] as const;
 export const invitationsQueryKey = ['invitations'] as const;
 // История приглашений F7 (E-6, specs/005-admin-panel/research.md, R-10): под `invitationsQueryKey`.

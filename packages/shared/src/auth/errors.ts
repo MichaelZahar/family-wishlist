@@ -9,6 +9,8 @@ import { z } from 'zod';
 // F9: specs/011-gift-history/contracts/api.md, «Общие правила» — WISHLIST_ARCHIVED, WISH_GIFTED,
 // оба 409 (R-10).
 // F10: specs/012-emails/contracts/api.md — EMAIL_UNAVAILABLE, 503.
+// F12: specs/015-multiple-families/contracts/api.md — FAMILY_LIMIT_REACHED, MEMBER_IN_OTHER_FAMILY,
+// оба 409.
 
 export const ERROR_CODES = [
   'VALIDATION_ERROR',
@@ -33,6 +35,8 @@ export const ERROR_CODES = [
   'WISHLIST_ARCHIVED',
   'WISH_GIFTED',
   'EMAIL_UNAVAILABLE',
+  'FAMILY_LIMIT_REACHED',
+  'MEMBER_IN_OTHER_FAMILY',
 ] as const;
 
 export const errorCodeSchema = z.enum(ERROR_CODES);

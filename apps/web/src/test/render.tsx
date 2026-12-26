@@ -76,6 +76,8 @@ function requestKey(input: RequestInfo | URL, init: RequestInit | undefined): st
 export function stubFetch({ me = null, handlers = {} }: StubFetchOptions = {}): FetchMock {
   const routes: FetchHandlers = {
     'GET /api/me': () => (me ? jsonResponse(200, me) : errorResponse(401, 'UNAUTHENTICATED')),
+    // F12: FM-1 запрашивает каждая страница с `Layout`; по умолчанию семья одна.
+    'GET /api/families': () => jsonResponse(200, { families: me ? [me.family] : [] }),
     ...handlers,
   };
   const fetchMock: FetchMock = vi.fn(async (input, init) => {

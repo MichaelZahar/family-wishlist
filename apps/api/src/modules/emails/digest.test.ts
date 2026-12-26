@@ -7,6 +7,7 @@ import { createTestApp, type TestApp } from '../../test/app.js';
 import { createDatedList, dayStart, LONG_AGO, setTime, statusOf } from '../../test/archive.js';
 import {
   addMember,
+  addMembership,
   addToWishlist,
   createFamily,
   createFeedEntry,
@@ -428,6 +429,42 @@ describe('F10 T006 письмо дня', () => {
     expect(errors).toEqual([]);
     const [row] = await ctx.db.select().from(emailSubscription);
     expect(row!.checkedOn).toBe('2027-03-01');
+  });
+
+  it('F12 US6.1: участник двух семей получает письмо от каждой, семья названа', async () => {
+    const { family: other, admin } = await createFamily(ctx, { familyName: 'Дача' });
+    const inOther = await addMembership(ctx, other, recipient);
+    await openedEvent();
+    await createDatedList(ctx, {
+      family: other,
+      profileId: admin.profileId,
+      eventTitle: 'Урожай',
+      eventDate: EVENT_DAY,
+      recipients: [inOther],
+      openedAt: dayStart(LONG_AGO),
+    });
+    await subscribe(recipient);
+    await subscribe(inOther, {}, other);
+
+    await run(at('2027-03-01'));
+
+    expect(errors).toEqual([]);
+    expect(memory.sent).toHaveLength(2);
+    const byFamily = (id: string) => texts().find((text) => text.includes(`?family=${id}`))!;
+    expect(byFamily(other.id)).toMatch(/Урожай/);
+    expect(byFamily(other.id)).toMatch(/Дача/);
+    expect(byFamily(other.id)).not.toMatch(/Новоселье/);
+    expect(byFamily(family.id)).toContain('Новоселье');
+    expect(byFamily(family.id)).toContain(family.name);
+
+    // Одна семья — письмо прежнее.
+    memory.sent.length = 0;
+    vi.useRealTimers();
+    const cookie = await sessionCookie(ctx, admin);
+    expect((await removeMember(ctx, inOther.profileId, { cookie })).statusCode).toBe(204);
+    await run(at('2027-03-12'));
+    expect(memory.sent).toHaveLength(1);
+    expect(texts()[0]).not.toContain('?family=');
   });
 
   it('удаление участника стирает согласие и отметки', async () => {
