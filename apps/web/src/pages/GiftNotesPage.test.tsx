@@ -1,0 +1,223 @@
+import type { GiftNote, GiftNoteInput } from '@family-wishlist/shared';
+import { screen, waitFor, within } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { GiftIdeas } from '../components/GiftIdeas';
+import i18n from '../i18n';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandlers,
+} from '../test/render';
+import { clear, click, type } from '../test/user';
+import { GiftNoteCreatePage } from './GiftNoteCreatePage';
+import { GiftNoteEditPage } from './GiftNoteEditPage';
+import { GiftNotesPage } from './GiftNotesPage';
+
+// F16 T005, T006: specs/016-gift-notes/spec.md, US1…US3.
+
+const NOTES = 'GET /api/gift-notes';
+const RECIPIENTS = 'GET /api/gift-notes/recipients';
+const WISHLIST_ID = '00000000-0000-4000-8000-0000000000d1';
+const IDEAS = `GET /api/gift-notes/for-wishlist/${WISHLIST_ID}`;
+
+function note(index: number, overrides: Partial<GiftNote> = {}): GiftNote {
+  return {
+    id: `00000000-0000-4000-8000-0000000000c${index}`,
+    title: `Идея ${index}`,
+    description: null,
+    url: null,
+    recipients: [{ profileId: null, name: 'Оля' }],
+    createdAt: '2026-12-26T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+// Сервер в памяти: список и имена меняются запросами страниц.
+function setup(route: string, initial: GiftNote[], extra: FetchHandlers = {}) {
+  const state = {
+    notes: initial,
+    names: [{ id: '00000000-0000-4000-8000-0000000000b1', name: 'Оля' }],
+  };
+  const saved = (init: RequestInit | undefined, id: string) => {
+    const input = JSON.parse(init?.body as string) as GiftNoteInput;
+    return note(9, { id, title: input.title });
+  };
+  const first = initial[0]?.id ?? '';
+  const handlers: FetchHandlers = {
+    [NOTES]: () => jsonResponse(200, { notes: state.notes }),
+    [RECIPIENTS]: () => jsonResponse(200, { members: [], names: state.names }),
+    'POST /api/gift-notes': (init) => {
+      const created = saved(init, note(9).id);
+      state.notes = [created, ...state.notes];
+      return jsonResponse(201, created);
+    },
+    [`PUT /api/gift-notes/${first}`]: (init) => {
+      const updated = saved(init, first);
+      state.notes = state.notes.map((item) => (item.id === first ? updated : item));
+      return jsonResponse(200, updated);
+    },
+    [`DELETE /api/gift-notes/${first}`]: () => {
+      state.notes = state.notes.filter(({ id }) => id !== first);
+      return new Response(null, { status: 204 });
+    },
+    'DELETE /api/gift-notes/names/00000000-0000-4000-8000-0000000000b1': () => {
+      state.names = [];
+      return new Response(null, { status: 204 });
+    },
+    ...extra,
+  };
+  renderWithProviders(
+    <Routes>
+      <Route path="/gift-notes" element={<GiftNotesPage />} />
+      <Route path="/gift-notes/new" element={<GiftNoteCreatePage />} />
+      <Route path="/gift-notes/:noteId/edit" element={<GiftNoteEditPage />} />
+    </Routes>,
+    { route, handlers },
+  );
+}
+
+const titles = () =>
+  screen.queryAllByText(/^(Идея \d|Лыжи|Санки)$/).map((item) => item.textContent);
+
+describe('F16 страницы идей', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('список: поля, получатели в <bdi>, удалённый получатель (Q-153)', async () => {
+    setup('/gift-notes', [
+      note(1, {
+        description: 'Беговые',
+        url: 'https://shop.example.test/ski',
+        recipients: [
+          { profileId: null, name: 'Оля' },
+          { profileId: null, name: 'Петя' },
+        ],
+      }),
+      note(2, { recipients: [] }),
+    ]);
+    expect(await screen.findByText('Беговые')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'https://shop.example.test/ski' })).toBeTruthy();
+    expect(screen.getByText(/^Кому:/).textContent).toContain('Кому: Оля, Петя');
+    expect(screen.getByText('Петя').tagName).toBe('BDI');
+    expect(screen.getByText('Получателя больше нет в семье.')).toBeTruthy();
+  });
+
+  it('пустой список и ошибка загрузки', async () => {
+    setup('/gift-notes', []);
+    expect(await screen.findByText(/^Идей пока нет/)).toBeTruthy();
+  });
+
+  it('ошибка загрузки списка', async () => {
+    setup('/gift-notes', [], { [NOTES]: () => errorResponse(500, 'INTERNAL_ERROR') });
+    expect((await screen.findByRole('alert')).textContent).toContain('Что-то пошло не так');
+  });
+
+  it('US1.3: новая идея первая в списке', async () => {
+    setup('/gift-notes', [note(1)]);
+    click(await screen.findByRole('link', { name: 'Записать идею' }));
+    type(screen.getByRole('textbox', { name: 'Название' }), 'Лыжи');
+    type(screen.getByRole('combobox', { name: 'Кому' }), 'Оля');
+    click(screen.getByRole('button', { name: 'Сохранить идею' }));
+    await screen.findByText('Лыжи');
+    expect(titles()).toEqual(['Лыжи', 'Идея 1']);
+  });
+
+  it('US1.5: изменение и удаление с подтверждением', async () => {
+    setup('/gift-notes', [note(1), note(2)]);
+    click((await screen.findAllByRole('link', { name: 'Изменить' }))[0] as HTMLElement);
+    const title = screen.getByRole('textbox', { name: 'Название' });
+    clear(title);
+    type(title, 'Санки');
+    click(screen.getByRole('button', { name: 'Сохранить идею' }));
+    await screen.findByText('Санки');
+    expect(titles()).toEqual(['Санки', 'Идея 2']);
+
+    click(screen.getAllByRole('button', { name: 'Удалить' })[0] as HTMLElement);
+    const dialog = screen.getByRole('alertdialog', { name: 'Удалить идею?' });
+    click(within(dialog).getByRole('button', { name: 'Удалить' }));
+    await waitFor(() => {
+      expect(titles()).toEqual(['Идея 2']);
+    });
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  });
+
+  it('US1.5: идея уже удалена в другой вкладке — итог тот же; сбой — ошибка, идея на месте', async () => {
+    const respond = vi
+      .fn<() => Response>()
+      .mockReturnValueOnce(errorResponse(500, 'INTERNAL_ERROR'))
+      .mockReturnValueOnce(errorResponse(404, 'NOT_FOUND'));
+    let gone = false;
+    setup('/gift-notes', [note(1)], {
+      [NOTES]: () => jsonResponse(200, { notes: gone ? [] : [note(1)] }),
+      [`DELETE /api/gift-notes/${note(1).id}`]: respond,
+    });
+    const confirm = async () => {
+      click(await screen.findByRole('button', { name: 'Удалить' }));
+      click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Удалить' }));
+    };
+    await confirm();
+    expect((await screen.findByRole('alert')).textContent).toContain('Что-то пошло не так');
+    expect(titles()).toEqual(['Идея 1']);
+    gone = true;
+    await confirm();
+    expect(await screen.findByText(/^Идей пока нет/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('US2.7, AC-8: «Забыть» убирает имя, идея не меняется', async () => {
+    setup('/gift-notes', [note(1)]);
+    click(await screen.findByRole('button', { name: 'Забыть имя Оля' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Запомненные имена' })).toBeNull();
+    });
+    expect(screen.getByText(/^Кому:/).textContent).toContain('Кому: Оля');
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  });
+
+  it('изменение: идеи нет — сообщение и возврат', async () => {
+    setup('/gift-notes/unknown/edit', [note(1)]);
+    expect((await screen.findByRole('alert')).textContent).toContain('Идея не найдена');
+    expect(screen.getByRole('link', { name: 'Вернуться к идеям' }).getAttribute('href')).toBe(
+      '/gift-notes',
+    );
+  });
+});
+
+describe('F16 T006 блок «Ваши идеи»', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  const render = (respond: () => Response) =>
+    renderWithProviders(<GiftIdeas wishlistId={WISHLIST_ID} />, { handlers: { [IDEAS]: respond } });
+
+  it('US3.1, US3.5: три идеи и «Показать все» с фокусом на четвёртой', async () => {
+    render(() => jsonResponse(200, { notes: [1, 2, 3, 4, 5].map((index) => note(index)) }));
+    const block = await screen.findByRole('region', { name: 'Ваши идеи' });
+    expect(within(block).getAllByRole('listitem')).toHaveLength(3);
+    expect(
+      within(block).getByRole('link', { name: 'Изменить идею «Идея 1»' }).getAttribute('href'),
+    ).toBe(`/gift-notes/${note(1).id}/edit`);
+    click(screen.getByRole('button', { name: 'Показать все (5)' }));
+    const items = within(block).getAllByRole('listitem');
+    expect(items).toHaveLength(5);
+    expect(document.activeElement).toBe(items[3]);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it.each([
+    ['идей нет', () => jsonResponse(200, { notes: [] })],
+    ['сбой загрузки', () => errorResponse(500, 'INTERNAL_ERROR')],
+  ])('US3.2, Edge Cases: %s — блока нет', async (_case, respond) => {
+    const { fetchMock, container } = render(respond);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    await Promise.all(fetchMock.mock.results.map(({ value }) => value as Promise<Response>));
+    expect(container.innerHTML).toBe('');
+  });
+});

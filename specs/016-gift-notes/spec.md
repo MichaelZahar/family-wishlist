@@ -1,6 +1,6 @@
 # Feature Specification: F16 · Идеи подарков (Gift notes)
 
-**Feature Branch**: `016-gift-notes` | **Created**: 2026-12-26 | **Status**: Draft
+**Feature Branch**: `016-gift-notes` | **Created**: 2026-12-26 | **Status**: Implemented
 
 **Input**: `docs/briefs/F16-gift-notes.md`; правила R-IDEA-01…06 — `docs/prd.md`, раздел 5.
 

@@ -9,6 +9,7 @@
     "wishlists": "My wishlists",
     "shared": "Shared with me",
     "feed": "Updates",
+    "giftNotes": "Gift notes",
     "events": "Events",
     "invitations": "Invitations",
     "settings": "Settings",
@@ -569,6 +570,68 @@
       "confirmText": "The event will be deleted. Its wishlists stay, without an event.",
       "confirm": "Delete",
       "cancel": "Cancel"
+    }
+  },
+  "giftNotes": {
+    "list": {
+      "title": "Gift notes",
+      "private": "Only you can see your ideas.",
+      "create": "Add an idea",
+      "empty": "No ideas yet. Write down the first one so you don't forget it.",
+      "recipients": "For:",
+      "noRecipients": "This person is no longer in the family.",
+      "edit": "Edit",
+      "delete": "Delete"
+    },
+    "names": {
+      "title": "Remembered names",
+      "hint": "We suggest these names in the “For” field.",
+      "forget": "Forget",
+      "forgetLabel": "Forget the name {{name}}"
+    },
+    "new": {
+      "title": "New idea"
+    },
+    "edit": {
+      "title": "Edit idea",
+      "backToList": "Back to gift notes",
+      "notFound": "Idea not found. You may have deleted it."
+    },
+    "form": {
+      "url": "Product link",
+      "title": "Title",
+      "description": "Description",
+      "save": "Save idea"
+    },
+    "recipients": {
+      "label": "For",
+      "hint": "Pick from the list, or type a name and press Enter. You can add several people.",
+      "suggestions": "Suggestions",
+      "inFamily": "in the family",
+      "add": "Add “{{name}}”",
+      "remove": "Remove: {{name}}",
+      "selected": "Selected",
+      "added": "Added: {{name}}",
+      "removed": "Removed: {{name}}",
+      "errors": {
+        "required": "Say who the gift is for.",
+        "name": "A name must be 1 to 80 characters long.",
+        "tooMany": "You can add at most 20 people.",
+        "unavailable": "Someone you picked is no longer in the family. Remove them and choose again."
+      }
+    },
+    "delete": {
+      "confirmTitle": "Delete this idea?",
+      "confirmText": "You won't be able to restore it.",
+      "confirm": "Delete",
+      "cancel": "Cancel"
+    },
+    "ideas": {
+      "title": "Your ideas",
+      "private": "Only you can see them.",
+      "showAll": "Show all ({{total}})",
+      "edit": "Edit the idea “{{title}}”",
+      "editShort": "Edit"
     }
   },
   "errors": {

@@ -13,6 +13,7 @@ import {
 import { useSharedReservations } from '../api/reservations';
 import { useSharedWishlist } from '../api/shared';
 import { mergePages } from '../api/wishlists';
+import { GiftIdeas } from '../components/GiftIdeas';
 import { ReservationsError } from '../components/ReservationsError';
 import { SharedWishlistView } from '../components/SharedWishlistView';
 import { WishReservation } from '../components/WishReservation';
@@ -23,6 +24,7 @@ import { errorMessageKey } from '../i18n/error-message';
 // Ошибка, в том числе следующей страницы, скрывает загруженные желания.
 // F6 US1 (specs/010-reservations/contracts/api.md, «Страницы web»; research.md, R-12): состояния
 // броней — один SH-3 на вишлист; его ошибка желания не скрывает.
+// F16 US3 (specs/016-gift-notes): «Ваши идеи» — перед желаниями.
 // F9 US4 (specs/011-gift-history/contracts/api.md, «Страницы web»; FR-030, FR-031): в архивном
 // вишлисте брони показаны и снимаются, «Забронировать» нет.
 export function SharedWishlistPage() {
@@ -100,6 +102,7 @@ export function SharedWishlistPage() {
         notice={
           <>
             {header.archived && <p className="item-line">{t('history.archive.mark')}</p>}
+            <GiftIdeas wishlistId={wishlistId} />
             <p role="status" className="reservation-status">
               {announcement}
             </p>
