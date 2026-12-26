@@ -559,6 +559,30 @@ describe('F3 T014 buildApp: запись warn при включённом обх
   });
 });
 
+describe('F13 FR-010: вход через Google', () => {
+  const GOOGLE_CLIENT_ID = 'fake-client-id';
+  const GOOGLE_CLIENT_SECRET = 'fake-client-secret';
+
+  it('обе заданы — вход включён; обе пустые — выключен', () => {
+    expect(loadConfig({ ...validEnv, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET }).google).toEqual({
+      clientId: GOOGLE_CLIENT_ID,
+      clientSecret: GOOGLE_CLIENT_SECRET,
+    });
+    expect(
+      loadConfig({ ...validEnv, GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' }).google,
+    ).toBeUndefined();
+  });
+
+  it.each([{ GOOGLE_CLIENT_ID }, { GOOGLE_CLIENT_SECRET }])(
+    'одна из двух — ошибка без значения',
+    (part) => {
+      const message = errorMessage({ ...validEnv, ...part });
+      expect(message).toContain('GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET');
+      expect(message).not.toContain(Object.values(part)[0]);
+    },
+  );
+});
+
 describe('F10 FR-013: отправка писем', () => {
   const RESEND_API_KEY = 're_fake_key';
 

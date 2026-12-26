@@ -2,6 +2,7 @@ import { init } from '@sentry/react';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { announceGoogleSignIn } from './api/google';
 import { App } from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import './i18n';
@@ -23,6 +24,8 @@ const root = document.getElementById('root');
 if (!root) {
   throw new Error('Не найден элемент #root');
 }
+
+announceGoogleSignIn();
 
 createRoot(root).render(
   <StrictMode>

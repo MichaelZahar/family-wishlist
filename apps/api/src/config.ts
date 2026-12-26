@@ -23,6 +23,8 @@ export type Config = {
   linkParseAllowLoopback: boolean;
   // Отправка писем (F10, ADR-014); `undefined` — выключена.
   mail: { apiKey: string; from: string } | undefined;
+  // Вход через Google (F13, ADR-016); `undefined` — выключен.
+  google: { clientId: string; clientSecret: string } | undefined;
 };
 
 export const CLIENT_IP_HEADERS = ['x-real-ip'] as const;
@@ -147,6 +149,9 @@ const envSchema = z.object({
     emptyToUndefined,
     z.string().refine(isMailbox, { error: 'ожидается адрес или «Имя <адрес>»' }).optional(),
   ),
+  // Вход через Google (specs/014-google-sign-in/spec.md, FR-010): обе или ни одной.
+  GOOGLE_CLIENT_ID: optionalString(),
+  GOOGLE_CLIENT_SECRET: optionalString(),
   // Признак среды Railway (R-12, L-2): значение не читается и не выводится (C14).
   RAILWAY_ENVIRONMENT_ID: optionalString(),
 });
@@ -230,6 +235,16 @@ function mailProblems(parsed: ParsedEnv): string[] {
   return ['RESEND_API_KEY, EMAIL_FROM: задана одна из двух; ожидаются обе или ни одной'];
 }
 
+function googleProblems(parsed: ParsedEnv): string[] {
+  if ((parsed.GOOGLE_CLIENT_ID === undefined) === (parsed.GOOGLE_CLIENT_SECRET === undefined)) {
+    return [];
+  }
+
+  return [
+    'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: задана одна из двух; ожидаются обе или ни одной',
+  ];
+}
+
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const result = envSchema.safeParse(env);
 
@@ -248,6 +263,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     ...(isProduction ? productionProblems(parsed) : []),
     ...linkParseLoopbackProblems(parsed, isProduction),
     ...mailProblems(parsed),
+    ...googleProblems(parsed),
   ];
   if (problems.length > 0) throw configError(problems);
 
@@ -266,6 +282,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mail:
       parsed.RESEND_API_KEY !== undefined && parsed.EMAIL_FROM !== undefined
         ? { apiKey: parsed.RESEND_API_KEY, from: parsed.EMAIL_FROM }
+        : undefined,
+    google:
+      parsed.GOOGLE_CLIENT_ID !== undefined && parsed.GOOGLE_CLIENT_SECRET !== undefined
+        ? { clientId: parsed.GOOGLE_CLIENT_ID, clientSecret: parsed.GOOGLE_CLIENT_SECRET }
         : undefined,
   };
 }

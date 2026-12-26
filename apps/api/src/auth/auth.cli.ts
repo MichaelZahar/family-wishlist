@@ -23,5 +23,6 @@ export const auth = createAuth({
     isProduction: false,
     linkParseAllowLoopback: false,
     mail: undefined,
+    google: undefined,
   },
 });

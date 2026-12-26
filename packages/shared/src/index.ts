@@ -35,6 +35,9 @@ export * from './reservations/schemas.js';
 // Контракт F10 «Email-уведомления» — specs/012-emails/contracts/api.md.
 export * from './emails/schemas.js';
 
+// Контракт F13 «Вход через Google» — specs/014-google-sign-in/contracts/api.md.
+export * from './google/schemas.js';
+
 // Контракт API (zod-схемы) живёт в этом пакете — см. docs/adr.md, ADR-001.
 // Схема ниже — заглушка каркаса: проверяет, что zod и сборка пакета работают.
 export const appInfoSchema = z.object({

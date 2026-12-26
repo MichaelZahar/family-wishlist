@@ -16,6 +16,7 @@ import {
   type FetchHandler,
   type FetchMock,
 } from '../test/render';
+import { GOOGLE_STATUS_ROUTE, googleStatusHandler } from '../test/google';
 import { expectPreviousSessionCacheRemoved, seedPreviousSessionCache } from '../test/page';
 import { expectNoSignal, expectOneSignal, openOtherTab } from '../test/session-channel';
 import { LoginPage } from './LoginPage';
@@ -84,7 +85,10 @@ function renderLogin(signIn?: FetchHandler) {
   return renderWithProviders(<TestRoutes />, {
     route: '/login',
     me: null,
-    handlers: signIn ? { [SIGN_IN_ROUTE]: signIn } : {},
+    handlers: {
+      [GOOGLE_STATUS_ROUTE]: googleStatusHandler(),
+      ...(signIn ? { [SIGN_IN_ROUTE]: signIn } : {}),
+    },
   });
 }
 
@@ -96,6 +100,7 @@ function renderLoginWithSession(signIn: () => Response) {
     handlers: {
       'GET /api/me': () =>
         signedIn ? jsonResponse(200, ME) : errorResponse(401, 'UNAUTHENTICATED'),
+      [GOOGLE_STATUS_ROUTE]: googleStatusHandler(),
       [SIGN_IN_ROUTE]: () => {
         const response = signIn();
         signedIn = response.ok;
@@ -559,5 +564,17 @@ describe('F6 T016 LoginPage: сигнал смены сессии', () => {
     fireEvent.click(await findSubmit('ru'));
     expect(await screen.findByText(HOME)).toBeDefined();
     await expectOneSignal(tab);
+  });
+
+  it('F13: Google настроен — на странице есть «Войти через Google»', async () => {
+    renderWithProviders(<TestRoutes />, {
+      me: null,
+      route: '/login',
+      handlers: { [GOOGLE_STATUS_ROUTE]: googleStatusHandler({ available: true, linked: false }) },
+    });
+
+    expect(
+      await screen.findByRole('button', { name: text('ru', 'login.google.submit') }),
+    ).toBeDefined();
   });
 });

@@ -72,8 +72,27 @@ const REDACT_PATHS = [
 
 // Опции логгера Fastify (N-PRV-03, C14). Тела запросов штатные сериализаторы не пишут;
 // `redact` страхует на случай сериализаторов, которые пишут заголовки.
-export function buildLoggerOptions(): { redact: { paths: string[]; censor: string } } {
-  return { redact: { paths: [...REDACT_PATHS], censor: '[redacted]' } };
+export function buildLoggerOptions() {
+  return {
+    redact: { paths: [...REDACT_PATHS], censor: '[redacted]' },
+    serializers: { req: describeRequest },
+  };
+}
+
+// Возврат из Google (F13, B-5) несёт в адресе код входа и состояние: в журнал — только путь.
+const OAUTH_CALLBACK_PREFIX = '/api/auth/callback/';
+
+// Поля — как у штатного сериализатора Fastify (`lib/logger-pino.js`), кроме версии роута.
+function describeRequest(request: FastifyRequest) {
+  const { url } = request;
+
+  return {
+    method: request.method,
+    url: url.startsWith(OAUTH_CALLBACK_PREFIX) ? url.split('?')[0] : url,
+    host: request.host,
+    remoteAddress: request.ip,
+    remotePort: request.socket.remotePort,
+  };
 }
 
 function envelope(code: ErrorCode, message: string, fields?: ErrorField[]): ErrorEnvelope {

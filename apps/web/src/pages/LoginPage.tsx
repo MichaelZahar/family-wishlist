@@ -9,6 +9,7 @@ import { removePreviousSessionCache } from '../auth/session-cache';
 import { notifySessionChanged } from '../auth/session-channel';
 import { meQueryKey } from '../auth/use-me';
 import { FormField } from '../components/FormField';
+import { GoogleSignIn } from '../components/GoogleSignIn';
 import {
   errorMessageKey,
   fieldErrorKey,
@@ -138,6 +139,7 @@ export function LoginPage() {
           {t('login.submit')}
         </button>
       </form>
+      <GoogleSignIn />
       <p className="form-footer">
         <Link to="/forgot-password">{t('login.forgotLink')}</Link>
       </p>

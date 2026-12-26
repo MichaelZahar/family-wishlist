@@ -104,6 +104,11 @@ export function limitEmailEnableByUser(max: number, timeWindow: TimeWindow): Rat
   return limitByUserWithLargeStore(max, timeWindow);
 }
 
+// То же для привязки Google, GO-3 (specs/014-google-sign-in/spec.md, FR-009).
+export function limitGoogleLinkByUser(max: number, timeWindow: TimeWindow): RateLimitOptions {
+  return limitByUserWithLargeStore(max, timeWindow);
+}
+
 // То же для скрытия напоминания, RM-2 (specs/008-event-reminders/research.md, R-8; FR-036).
 export function limitReminderHideByUser(max: number, timeWindow: TimeWindow): RateLimitOptions {
   return limitByUserWithLargeStore(max, timeWindow);

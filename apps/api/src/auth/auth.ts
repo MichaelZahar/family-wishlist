@@ -4,11 +4,11 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { organization } from 'better-auth/plugins';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import { member, profile, verification } from '../db/schema/index.js';
+import { account, member, profile, verification } from '../db/schema/index.js';
 import { type AuthLogger, formatAuthLog } from './logger.js';
 import { getProfileInput } from './profile-context.js';
 
@@ -20,6 +20,7 @@ export const SESSION_UPDATE_AGE_SECONDS = DAY_SECONDS;
 // Единственный роут, которому сессия нужна до появления участия: регистрация (E-1, E-10; R-4).
 const SIGN_UP_PATH = '/sign-up/email';
 const HTTP_INTERNAL_ERROR = 500;
+export const GOOGLE_PROVIDER = 'google';
 
 // R-6: токен сброса пароля из колбэка `sendResetPassword` доходит до вызывающего роута (E-5)
 // через контекст вызова. Параллельные выпуски токены не смешивают: у каждого вызова свой объект.
@@ -40,6 +41,16 @@ export interface PasswordHasher {
   hash: (password: string) => Promise<string>;
   verify: (data: { hash: string; password: string }) => Promise<boolean>;
 }
+
+// Токены и области доступа Google не нужны: к данным Google приложение не обращается (F13 R-6).
+const NO_OAUTH_TOKENS = {
+  scope: null,
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+};
 
 export interface AuthDeps {
   db: Db;
@@ -94,6 +105,11 @@ export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
       // F10 R-11: после смены пароля остальные ссылки сброса аккаунта не действуют (R-MAIL-09).
       onPasswordReset: async ({ user }) => {
         await db.delete(verification).where(eq(verification.value, user.id));
+        // F13 (R-GOO-05): привязанный Google снимается, иначе он пережил бы возврат аккаунта
+        // владельцу. Сессии уже завершены: начатая привязка не завершится.
+        await db
+          .delete(account)
+          .where(and(eq(account.userId, user.id), eq(account.providerId, GOOGLE_PROVIDER)));
       },
       // Письмо отсюда не отправляется: ссылку участнику передаёт admin (R-6) или письмо F10
       // (modules/emails). Колбэк только отдаёт токен в контекст `captureResetToken`; вне контекста токен отбрасывается. В лог ничего не идёт.
@@ -109,7 +125,32 @@ export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
     // R-7: лимиты — @fastify/rate-limit.
     rateLimit: { enabled: false },
     verification: { storeIdentifier: 'hashed' },
+    // F13 (ADR-016): Google входит только в аккаунт, к которому привязан из настроек. Регистрации и
+    // привязки по совпадению email нет: адрес при регистрации не проверяется, и чужой пароль открыл
+    // бы аккаунт настоящего владельца адреса.
+    ...(config.google
+      ? {
+          socialProviders: {
+            google: {
+              ...config.google,
+              disableSignUp: true,
+              disableDefaultScope: true,
+              scope: ['openid', 'email'],
+              includeGrantedScopes: false,
+              prompt: 'select_account' as const,
+            },
+          },
+        }
+      : {}),
+    account: {
+      updateAccountOnSignIn: false,
+      accountLinking: { disableImplicitLinking: true, allowDifferentEmails: false },
+    },
     databaseHooks: {
+      account: {
+        create: { before: () => Promise.resolve({ data: NO_OAUTH_TOKENS }) },
+        update: { before: () => Promise.resolve({ data: NO_OAUTH_TOKENS }) },
+      },
       session: {
         create: {
           // R-18: активная семья новой сессии — семья единственного участия аккаунта (I-1).

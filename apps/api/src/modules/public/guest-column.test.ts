@@ -44,11 +44,15 @@ vi.mock('fastify', async (importOriginal) => {
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
 const GUEST_URL = '/api/public/wishlist';
 // Роуты вне столбца «Гость» (R-22): гостевой API, регистрация и вход по приглашению, health,
-// Better Auth; F10 — подтверждение писем по токену и запрос сброса пароля: сессии у них нет
+// Better Auth; F10 — подтверждение писем по токену и запрос сброса пароля; F13 — состояние
+// входа через Google и начало входа: сессии у них нет
 // (docs/permissions.md, раздел 3).
 const EXEMPT = new Set([
   'POST /api/email-settings/confirm',
   'POST /api/password-reset',
+  'GET /api/google',
+  'HEAD /api/google',
+  'POST /api/google/sign-in',
   'POST /api/register',
   'POST /api/invitations/lookup',
   'POST /api/invitations/accept',

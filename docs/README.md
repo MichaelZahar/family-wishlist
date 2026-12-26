@@ -7,7 +7,7 @@
 | [permissions.md](permissions.md) | Матрица прав по субъектам и действиям | Готово |
 | [nfr.md](nfr.md) | Безопасность, приватность, производительность, бэкапы, i18n | Готово |
 | [backups.md](backups.md) | Бэкапы продовой базы: настройка, восстановление, проверки | Код готов, сервис на проде не настроен |
-| [adr.md](adr.md) | ADR-001…015 | Приняты |
+| [adr.md](adr.md) | ADR-001…016 | Приняты |
 | [plan.md](plan.md) | Фазы, development flow, роли агентов, порядок фич | Снимок 2026-12-25 |
 | [constitution.md](constitution.md) | Принципы для людей и агентов, гейты, DoD | Версия 2.1.0 |
 | [briefs/F1-auth-family.md](briefs/F1-auth-family.md) | Brief F1: auth и семья, R-AUTH-…, AC-1…10 | Утверждён |
@@ -21,6 +21,7 @@
 | [briefs/F9-gift-history.md](briefs/F9-gift-history.md) | Brief F9: история подарков, R-HIS-01…11, AC-1…13 | Утверждён |
 | [briefs/F10-emails.md](briefs/F10-emails.md) | Brief F10: письма, R-MAIL-01…11, AC-1…10 | Утверждён; Q-115 (сервис) открыт |
 | [briefs/F11-pwa.md](briefs/F11-pwa.md) | Brief F11: PWA и мобильная вёрстка, R-PWA-01…08, AC-1…9 | Утверждён |
+| [briefs/F13-google-sign-in.md](briefs/F13-google-sign-in.md) | Brief F13: вход через Google, R-GOO-01…07, AC-1…7 | Утверждён; Q-140 (ключ Google) открыт |
 | [briefs/F14-updates-feed.md](briefs/F14-updates-feed.md) | Brief F14: лента обновлений, R-FEED-01…10, AC-1…25 | Утверждён |
 | [briefs/F15-event-reminders.md](briefs/F15-event-reminders.md) | Brief F15: напоминания, R-EVT-01…08, AC-1…18 | Утверждён |
 | [style-guide.md](style-guide.md) | Правила написания документации | Действует |

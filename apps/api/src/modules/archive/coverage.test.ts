@@ -73,6 +73,11 @@ const OPTIONAL_ROUTES = [
   'DELETE /api/email-settings',
   'POST /api/email-settings/confirm',
   'POST /api/password-reset',
+  // F13: вишлистов в запросе и ответе нет.
+  'GET /api/google',
+  'POST /api/google/sign-in',
+  'POST /api/google/link',
+  'DELETE /api/google/link',
 ];
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
