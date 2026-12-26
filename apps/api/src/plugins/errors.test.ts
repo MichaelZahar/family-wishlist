@@ -46,6 +46,8 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   // F9 T004: specs/011-gift-history/contracts/api.md, «Общие правила»; FR-020, FR-028.
   ['WISHLIST_ARCHIVED', 409],
   ['WISH_GIFTED', 409],
+  // F10: specs/012-emails/contracts/api.md.
+  ['EMAIL_UNAVAILABLE', 503],
 ];
 
 // Значения только для тестов (C14).

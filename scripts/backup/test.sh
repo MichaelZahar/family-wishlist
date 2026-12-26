@@ -95,6 +95,8 @@ sql src "INSERT INTO session (expires_at, token, updated_at, user_id)
 sql src "INSERT INTO verification (identifier, value, expires_at) VALUES ('x', 'y', now())"
 sql src "INSERT INTO family_invitation (family_id, token_hash, expires_at)
   SELECT id, repeat('a', 64), now() + interval '1 day' FROM organization LIMIT 1"
+sql src "INSERT INTO email_subscription (recipient_profile_id, family_id, time_zone)
+  SELECT id, family_id, 'UTC' FROM profile LIMIT 1"
 
 if tool noinit -e DATABASE_URL="$(db_url src)" -- /backup/backup.sh; then die 'хранилище создано без RESTIC_INIT'; fi
 grep -q 'RESTIC_INIT=1' "$LOGS/noinit.log" || die 'причина отказа без хранилища'
@@ -110,10 +112,11 @@ passed 'в журнале нет email и паролей'
 
 tool restore -e TARGET_DATABASE_URL="$(db_url dst)" -- /backup/restore.sh || die 'восстановление'
 [[ $(sql dst 'SELECT (SELECT count(*) FROM session) + (SELECT count(*) FROM verification) +
+  (SELECT count(*) FROM email_subscription) +
   (SELECT count(*) FROM family_invitation WHERE revoked_at IS NULL AND used_at IS NULL)') == 0 ]] ||
   die 'доступы из копии не закрыты'
-passed 'сессии, ссылки сброса и приглашения из копии закрыты'
-for db in src dst; do sql "$db" 'DELETE FROM session; DELETE FROM verification; DELETE FROM family_invitation'; done
+passed 'сессии, ссылки сброса и приглашения из копии закрыты, подписки на письма сняты'
+for db in src dst; do sql "$db" 'DELETE FROM session; DELETE FROM verification; DELETE FROM family_invitation; DELETE FROM email_subscription'; done
 [[ $(content src) == "$(content dst)" ]] || die 'восстановленная база отличается'
 passed 'восстановленная база совпадает с исходной'
 

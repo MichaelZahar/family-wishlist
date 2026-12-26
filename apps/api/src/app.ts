@@ -14,6 +14,7 @@ import { registerArchive } from './modules/archive/hook.js';
 import { createArchive } from './modules/archive/settle.js';
 import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
+import { emailRoutes } from './modules/emails/routes.js';
 import { eventRoutes } from './modules/events/routes.js';
 import { createChangeQueue } from './modules/feed/change-queue.js';
 import type { FeedMaintenance } from './modules/feed/maintenance.js';
@@ -33,6 +34,7 @@ import { sharedWishlistRoutes } from './modules/shared-wishlists/routes.js';
 import { wishRoutes } from './modules/wishes/routes.js';
 import { wishlistAccessRoutes } from './modules/wishlist-access/routes.js';
 import { wishlistRoutes } from './modules/wishlists/routes.js';
+import type { Mailer } from './outbound/mailer.js';
 import { createResolveHost, type ResolveHost } from './outbound/safe-fetch.js';
 import {
   buildLoggerOptions,
@@ -65,6 +67,8 @@ export interface AppDeps {
   // Очистка ленты (F14 R-11). Создаёт и останавливает server.ts: остановка — до закрытия пула. Не
   // задана — очистка не запускается (тесты).
   feedMaintenance?: FeedMaintenance | undefined;
+  // Отправка писем (F10, ADR-014). Не задана — `503 EMAIL_UNAVAILABLE`.
+  mailer?: Mailer | undefined;
 }
 
 // Приём запроса — не дольше 30 с (specs/011-gift-history/research.md, R-6; S-2): придержанное тело
@@ -77,7 +81,7 @@ function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOpti
 }
 
 export async function buildApp(
-  { db, auth, config, reportError, resolveHost, feedLimits, feedMaintenance }: AppDeps,
+  { db, auth, config, reportError, resolveHost, feedLimits, feedMaintenance, mailer }: AppDeps,
   options: FastifyServerOptions = {},
 ) {
   const helmetOptions = buildHelmetOptions(config);
@@ -157,6 +161,7 @@ export async function buildApp(
   app.register(reminderRoutes, { db });
   app.register(feedRoutes, { db, feedMaintenance });
   app.register(reservationRoutes, { db });
+  app.register(emailRoutes, { db, auth, config, mailer, reportError });
 
   // Web из API (ADR-002, «Последствия: деплой»): только при заданном `WEB_DIST_DIR`.
   if (webDistDir !== undefined) await registerStatic(base, webDistDir);

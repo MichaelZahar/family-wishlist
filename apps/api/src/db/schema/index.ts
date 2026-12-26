@@ -11,3 +11,4 @@ export * from './wishlist-access.js';
 export * from './hidden-reminder.js';
 export * from './feed.js';
 export * from './reservation.js';
+export * from './email.js';

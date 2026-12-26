@@ -99,6 +99,11 @@ export function limitShareLinkByUser(max: number, timeWindow: TimeWindow): RateL
   return limitByUserWithLargeStore(max, timeWindow);
 }
 
+// То же для включения писем, EM-2 (specs/012-emails/spec.md, FR-004).
+export function limitEmailEnableByUser(max: number, timeWindow: TimeWindow): RateLimitOptions {
+  return limitByUserWithLargeStore(max, timeWindow);
+}
+
 // То же для скрытия напоминания, RM-2 (specs/008-event-reminders/research.md, R-8; FR-036).
 export function limitReminderHideByUser(max: number, timeWindow: TimeWindow): RateLimitOptions {
   return limitByUserWithLargeStore(max, timeWindow);

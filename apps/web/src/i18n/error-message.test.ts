@@ -34,6 +34,7 @@ const KEY_BY_CODE: Record<ErrorCode, string> = {
   // F9: specs/011-gift-history/contracts/api.md, «Общие правила», «Ключи i18n».
   WISHLIST_ARCHIVED: 'errors.wishlistArchived',
   WISH_GIFTED: 'errors.wishGifted',
+  EMAIL_UNAVAILABLE: 'errors.emailUnavailable',
 };
 
 const FIELD_CODES_WITH_OWN_KEY = ['too_small', 'too_big', 'invalid_format'] as const;
@@ -137,6 +138,7 @@ describe('errorMessageKey', () => {
   it.each([
     ['WISHLIST_ARCHIVED', 'errors.wishlistArchived'],
     ['WISH_GIFTED', 'errors.wishGifted'],
+    ['EMAIL_UNAVAILABLE', 'errors.emailUnavailable'],
   ] as const)('F9 T004 FR-020, FR-028, P-30: ApiError 409 %s → ключ %s', async (code, key) => {
     expect(errorMessageKey(await apiErrorFor(409, code))).toBe(key);
   });
