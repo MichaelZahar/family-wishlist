@@ -14,6 +14,7 @@ import {
   markChecked,
   reminderKey,
   type Subscriber,
+  subscriptionStatus,
 } from './repository.js';
 
 // Письмо дня (specs/012-emails/plan.md, R-2…R-9; R-MAIL-03…07).
@@ -65,7 +66,11 @@ export function createDigest({ db, mailer, appUrl, log, reportError }: DigestDep
 
   function fail(error: unknown): void {
     log.error({ err: describeForLog(error) }, 'сбой письма дня');
-    reportError?.(error);
+    try {
+      reportError?.(error);
+    } catch (failure) {
+      log.error({ err: describeForLog(failure) }, 'сбой отчёта об ошибке');
+    }
   }
 
   async function check(subscriber: Subscriber): Promise<void> {
@@ -93,7 +98,13 @@ export function createDigest({ db, mailer, appUrl, log, reportError }: DigestDep
       subscriber.updatesFrom.getTime(),
       page.viewedAt === null ? 0 : Date.parse(page.viewedAt),
     );
-    const updates = page.entries.filter(({ time }) => Date.parse(time) > seen);
+    // Первая страница всегда содержит `asOf` (F14 R-5). Записи позже него уйдут завтра: иначе они
+    // пришли бы дважды.
+    const asOf = new Date(page.asOf!);
+    const updates = page.entries.filter(({ time }) => {
+      const at = Date.parse(time);
+      return at > seen && at <= asOf.getTime();
+    });
 
     if (due.length > 0 || updates.length > 0) {
       const letter = digestLetter(subscriber.language, appUrl, {
@@ -102,13 +113,14 @@ export function createDigest({ db, mailer, appUrl, log, reportError }: DigestDep
       });
       // R-7: другое содержание с прежним ключом Resend отклоняет, поэтому хеш — часть ключа.
       const hash = createHash('sha256').update(letter.text).digest('hex');
+      // Подписки прочитаны в начале прохода: за это время письма могли выключить (R-MAIL-02).
+      if ((await subscriptionStatus(db, scope)) !== 'active') return;
       await mailer.send(subscriber.email, letter, `digest/${scope.profileId}/${today}/${hash}`);
     }
 
     await markChecked(db, scope, {
       today,
-      // Первая страница всегда содержит `asOf` (F14 R-5).
-      updatesFrom: new Date(page.asOf!),
+      updatesFrom: asOf,
       reminders: due.map(({ key }) => key),
     });
   }

@@ -7,31 +7,31 @@ import {
   type Language,
   requestPasswordResetBodySchema,
 } from '@family-wishlist/shared';
-import { and, count, eq, gt } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 
-import { captureResetToken, type Auth } from '../../auth/auth.js';
+import { type Auth } from '../../auth/auth.js';
 import { requireActor } from '../../auth/session.js';
 import { type Actor, recipientOf } from '../../authz/policy.js';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
-import { profile, user, verification } from '../../db/schema/index.js';
+import { profile, user } from '../../db/schema/index.js';
 import type { Mailer } from '../../outbound/mailer.js';
 import { AppError, reportUnhandled, type ReportError } from '../../plugins/errors.js';
-import { limitByIp, limitByUser } from '../../plugins/rate-limit.js';
+import { limitByIp, limitEmailEnableByUser } from '../../plugins/rate-limit.js';
 import { generateToken } from '../invitations/token.js';
-import { confirmLetter, resetLetter } from './letters.js';
+import { CONFIRM_LETTERS_PER_DAY, createDailyBudget, RESET_LETTERS_PER_DAY } from './budget.js';
+import { confirmLetter } from './letters.js';
 import {
   confirmSubscription,
   deleteSubscription,
   requestSubscription,
   subscriptionStatus,
 } from './repository.js';
+import { createResetQueue } from './reset.js';
 
 // EM-1…EM-4, E-14 (specs/012-emails/contracts/api.md). Вне матрицы прав: собственный `Me`, токен
 // подтверждения и запрос без актора (docs/permissions.md, раздел 3).
-
-const RESET_LINKS_MAX = 3;
 
 type Deps = {
   db: Db;
@@ -47,6 +47,7 @@ export const emailRoutes: FastifyPluginCallbackZod<Deps> = (
   done,
 ) => {
   const archive = 'optional' as const;
+  const confirmBudget = createDailyBudget(CONFIRM_LETTERS_PER_DAY);
 
   function requireMailer(): Mailer {
     if (!mailer) throw new AppError('EMAIL_UNAVAILABLE');
@@ -77,7 +78,7 @@ export const emailRoutes: FastifyPluginCallbackZod<Deps> = (
     '/api/email-settings',
     {
       schema: { body: enableEmailsBodySchema, response: { 200: emailSettingsSchema } },
-      config: { archive, rateLimit: limitByUser(5, '1 hour') },
+      config: { archive, rateLimit: limitEmailEnableByUser(3, '1 day') },
     },
     async (request) => {
       const actor = requireActor(request);
@@ -90,6 +91,10 @@ export const emailRoutes: FastifyPluginCallbackZod<Deps> = (
       });
       if (!pending) return { available: true, status: 'active' as const };
 
+      if (!confirmBudget.take()) {
+        request.log.warn('письма подтверждения: суточный предел исчерпан');
+        throw new AppError('EMAIL_UNAVAILABLE');
+      }
       try {
         await sender.send(
           email,
@@ -122,36 +127,20 @@ export const emailRoutes: FastifyPluginCallbackZod<Deps> = (
     },
   );
 
-  // Выпуск ссылки сброса (R-10). Прежние ссылки, в том числе от admin, не отзываются (R-MAIL-09).
-  async function sendReset(sender: Mailer, email: string): Promise<void> {
-    const [account] = await db
-      .select({ userId: user.id, email: user.email, language: profile.language })
-      .from(user)
-      .innerJoin(profile, eq(profile.userId, user.id))
-      .where(eq(user.email, email));
-    if (!account?.language) return;
-
-    const [links] = await db
-      .select({ value: count() })
-      .from(verification)
-      .where(and(eq(verification.value, account.userId), gt(verification.expiresAt, new Date())));
-    if (links!.value >= RESET_LINKS_MAX) return;
-
-    const token = await captureResetToken(() =>
-      auth.api.requestPasswordReset({ body: { email: account.email } }),
-    );
-    if (token === undefined) throw new Error('passwordReset: Better Auth не выпустил токен');
-
-    await sender.send(
-      account.email,
-      resetLetter(account.language, `${config.appUrl}/reset-password#${token}`),
-      randomUUID(),
-    );
-  }
-
-  // Одна очередь: проверка предела и выпуск двух запросов не пересекаются.
-  let queue: Promise<void> = Promise.resolve();
-  app.addHook('preClose', () => queue);
+  const resets =
+    mailer &&
+    createResetQueue({
+      db,
+      auth,
+      appUrl: config.appUrl,
+      mailer,
+      budget: createDailyBudget(RESET_LETTERS_PER_DAY),
+      reportError,
+    });
+  // До `onClose`: там закрывается пул БД.
+  app.addHook('preClose', async () => {
+    await resets?.stop();
+  });
 
   // E-14. Ответ — до поиска аккаунта (FR-010).
   app.post(
@@ -161,13 +150,8 @@ export const emailRoutes: FastifyPluginCallbackZod<Deps> = (
       config: { archive, rateLimit: limitByIp(10, '1 hour') },
     },
     (request, reply) => {
-      const sender = requireMailer();
-      const { email } = request.body;
-      queue = queue
-        .then(() => sendReset(sender, email))
-        .catch((error: unknown) => {
-          reportUnhandled(error, request.log, reportError);
-        });
+      if (!resets) throw new AppError('EMAIL_UNAVAILABLE');
+      resets.add(request.body.email, request.log);
 
       return reply.code(204).send();
     },

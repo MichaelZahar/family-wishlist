@@ -22,6 +22,8 @@ import {
   type TestWishlist,
 } from '../../test/factories.js';
 import { removeMember } from '../../test/family-requests.js';
+import { closeTo } from '../../test/feed-requests.js';
+import { expectNoContent } from '../../test/reservation-requests.js';
 import { createMemoryMailer } from '../../test/mailer.js';
 import { addDays } from '../events/occurrence.js';
 import { createDigest, localTime } from './digest.js';
@@ -132,11 +134,12 @@ describe('F10 T006 письмо дня', () => {
     const shift = 12 - start.getUTCHours();
     const timeZone = shift === 0 ? 'UTC' : `Etc/GMT${shift > 0 ? '-' : '+'}${Math.abs(shift)}`;
     const day = (days: number) => new Date(start.getTime() + days * DAY_MS);
+    const date = addDays(localTime(start, timeZone).date, daysToEvent);
     const opened = await createDatedList(ctx, {
       family,
       profileId: owner.profileId,
       eventTitle: 'Новоселье',
-      eventDate: addDays(localTime(start, timeZone).date, daysToEvent),
+      eventDate: date,
       countFrom: localTime(day(-10), timeZone).date,
       recipients: [recipient],
       openedAt: day(-10),
@@ -144,7 +147,7 @@ describe('F10 T006 письмо дня', () => {
     await update(opened.list, 'Атлас', day(-1));
     await subscribe(recipient, { timeZone, updatesFrom: day(-2) });
 
-    return { list: opened.list, day };
+    return { list: opened.list, event: opened.event!, date, day };
   }
 
   it('US2.1, US2.2: напоминание и запись ленты — одно письмо; дальше тишина до второго срока', async () => {
@@ -177,7 +180,8 @@ describe('F10 T006 письмо дня', () => {
     expect(texts()).toHaveLength(1);
     expect(texts()[0]).toContain('Атлас');
 
-    await update(list, 'Лупа', new Date(day(0).getTime() + 60 * 60 * 1000));
+    vi.useRealTimers();
+    await update(list, 'Лупа', new Date());
     await run(day(0));
     expect(memory.sent).toHaveLength(1);
     await run(day(1));
@@ -218,23 +222,88 @@ describe('F10 T006 письмо дня', () => {
   });
 
   it('US2.3: скрытое напоминание и просмотренная запись в письмо не попадают', async () => {
-    const { event: opened, list } = await openedEvent();
-    await update(list, 'Атлас', at('2027-02-28'));
-    await hideReminder(ctx, {
-      event: opened!,
-      recipient,
-      occurrenceDate: EVENT_DAY,
-      offsetDays: 14,
-    });
-    await setFeedMark(ctx, {
+    const { event: opened, date, day } = await realTimeSetup(14);
+    await hideReminder(ctx, { event: opened, recipient, occurrenceDate: date, offsetDays: 14 });
+    await setFeedMark(ctx, { family, profileId: recipient.profileId, viewedAt: new Date() });
+
+    await run(day(0));
+    expect(memory.attempts).toEqual([]);
+  });
+
+  it('US2.3, AC-5: доступ отозван до проверки — ни события, ни записей', async () => {
+    const { list, day } = await realTimeSetup(14);
+    const cookie = await sessionCookie(ctx, owner);
+    expectNoContent(await closeTo(ctx, cookie, list.id, recipient.profileId));
+
+    await run(day(0));
+    expect(memory.attempts).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it('R-6: запись позже `asOf` не попадает в письмо и приходит в следующем', async () => {
+    const { list, day } = await realTimeSetup(60);
+    const late = new Date(Date.now() + 60 * 60 * 1000);
+    await update(list, 'Поздняя', late);
+
+    await run(day(0));
+    expect(texts()[0]).toContain('Атлас');
+    expect(texts()[0]).not.toContain('Поздняя');
+    expect((await ctx.db.select().from(emailSubscription))[0]!.updatesFrom < late).toBe(true);
+  });
+
+  it('R-MAIL-02: письма выключены во время прохода — письмо не уходит', async () => {
+    const second = await addMember(ctx, family);
+    await createDatedList(ctx, {
       family,
-      profileId: recipient.profileId,
-      viewedAt: at('2027-02-28', '12:00'),
+      profileId: owner.profileId,
+      eventDate: EVENT_DAY,
+      recipients: [recipient, second],
     });
     await subscribe(recipient);
+    await subscribe(second);
+    const sent: string[] = [];
+    digest = createDigest({
+      db: ctx.db,
+      appUrl: ctx.config.appUrl,
+      log: { error: (details) => errors.push(details) },
+      mailer: {
+        send: async (to) => {
+          sent.push(to);
+          await ctx.db.delete(emailSubscription);
+        },
+      },
+    });
 
     await run(at('2027-03-01'));
-    expect(memory.attempts).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('смена пояса в день письма второго письма не даёт', async () => {
+    await openedEvent();
+    await subscribe(recipient);
+    await run(at('2027-03-01', '19:00'));
+    await run(at('2027-03-01', '18:00'));
+    expect(memory.sent).toHaveLength(1);
+
+    await ctx.db.delete(emailedReminder);
+    // На западе ещё 1 марта, 13:00.
+    await ctx.db.update(emailSubscription).set({ timeZone: 'America/New_York' });
+    await run(at('2027-03-01', '18:10'));
+    expect(memory.sent).toHaveLength(1);
+  });
+
+  it('сбой до конца дня: письмо уходит на следующий день', async () => {
+    await openedEvent();
+    await subscribe(recipient);
+    memory.state.failWith = new MailError(500, 'x');
+    await run(at('2027-03-01', '18:50'));
+    memory.state.failWith = undefined;
+    await run(at('2027-03-01', '19:10'));
+    expect(memory.sent).toHaveLength(0);
+
+    await run(at('2027-03-02'));
+    expect(texts()[0]).toContain('Новоселье');
   });
 
   it('R-MAIL-07, C5: вишлист, не открытый получателю, и чужая семья в письмо не попадают', async () => {
@@ -315,24 +384,26 @@ describe('F10 T006 письмо дня', () => {
   });
 
   it('US2.5, SC-001: письма с бронью и без неё одинаковы', async () => {
+    const { list, day } = await realTimeSetup(14);
     const wish = await createWish(ctx, { family, profileId: owner.profileId, title: 'Глобус' });
-    const { list } = await openedEvent({ wishes: [wish] });
-    await update(list, 'Атлас', at('2027-02-28'));
-    await subscribe(recipient);
+    await addToWishlist(ctx, { wishlistId: list.id, wishId: wish.id, familyId: family.id });
+    const [before] = await ctx.db.select().from(emailSubscription);
     await subscribe(owner);
     const reserver = await addMember(ctx, family);
 
-    await run(at('2027-03-01'));
+    await run(day(0));
     const without = structuredClone(memory.attempts);
     expect(without).toHaveLength(1);
+    expect(without[0]!.letter.text).toContain('Атлас');
+    expect(without[0]!.letter.text).toContain('Новоселье');
 
     await ctx.db.delete(emailedReminder);
     await ctx.db
       .update(emailSubscription)
-      .set({ checkedOn: null, updatesFrom: dayStart(LONG_AGO) });
-    await createReservation(ctx, { wish, reserver, createdAt: at('2027-02-20') });
+      .set({ checkedOn: null, updatesFrom: before!.updatesFrom });
+    await createReservation(ctx, { wish, reserver, createdAt: day(-1) });
     memory.attempts.length = 0;
-    await run(at('2027-03-01'));
+    await run(day(0));
 
     expect(memory.attempts).toEqual(without);
   });

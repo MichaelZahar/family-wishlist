@@ -17,6 +17,7 @@ import { get, NEW_PASSWORD, resetPassword, send, signIn } from '../../test/famil
 import { memoryLog } from '../../test/feed-cleanup.js';
 import { expectEnvelope } from '../../test/http.js';
 import { createMemoryMailer, tokenIn } from '../../test/mailer.js';
+import { CONFIRM_LETTERS_PER_DAY } from './budget.js';
 
 // F10 T005, T007: EM-1…EM-4 и E-14 (specs/012-emails/contracts/api.md; spec.md, US1, US3).
 // Данные вымышленные (C14).
@@ -155,12 +156,30 @@ describe('F10 письма: роуты', () => {
       expect(memory.attempts).toEqual([]);
     });
 
-    it('FR-004: шестое включение за час — 429, письма нет', async () => {
-      for (let index = 0; index < 5; index += 1) {
+    it('FR-004: четвёртое включение за сутки — 429, письма нет', async () => {
+      for (let index = 0; index < 3; index += 1) {
         expect((await enable()).statusCode).toBe(200);
       }
       expectEnvelope(await enable(), 429, 'RATE_LIMITED');
-      expect(memory.sent).toHaveLength(5);
+      expect(memory.sent).toHaveLength(3);
+    });
+
+    it('FR-004: 31-е подтверждение с одного адреса за час — 429', async () => {
+      const attempt = () =>
+        send(ctx, 'POST', `${SETTINGS}/confirm`, { token: 'x' }, { ip: '203.0.113.8' });
+      for (let index = 0; index < 30; index += 1) {
+        expect((await attempt()).statusCode).toBe(400);
+      }
+      expectEnvelope(await attempt(), 429, 'RATE_LIMITED');
+    });
+
+    it('R-MAIL-05: подтверждение начинает отсчёт записей ленты', async () => {
+      await enable();
+      await ctx.db.update(emailSubscription).set({ updatesFrom: new Date(0) });
+      const before = Date.now();
+      await confirm(lastToken());
+
+      expect((await rows())[0]!.updatesFrom.getTime()).toBeGreaterThanOrEqual(before);
     });
 
     it('FR-011: в журнале нет email и токенов', async () => {
@@ -276,9 +295,100 @@ describe('F10 письма: роуты', () => {
       await drain(1);
     });
 
+    it('три сбоя отправки не занимают предел ссылок: следующий запрос приходит; ссылка admin цела', async () => {
+      const issued = await send(
+        ctx,
+        'POST',
+        `/api/family/members/${member.profileId}/password-reset`,
+        undefined,
+        { cookie: await sessionCookie(ctx, admin) },
+      );
+      for (const status of [429, 500, undefined]) {
+        memory.state.failWith = new MailError(status, 'x');
+        await request(member.email);
+      }
+      await vi.waitFor(() => {
+        expect(reported).toHaveLength(3);
+      });
+      expect(
+        await ctx.db.select().from(verification).where(eq(verification.value, member.userId)),
+      ).toHaveLength(1);
+
+      memory.state.failWith = undefined;
+      await request(member.email);
+      await vi.waitFor(() => {
+        expect(memory.sent).toHaveLength(1);
+      });
+      const adminToken = issued.json<{ url: string }>().url.split('#')[1]!;
+      expect((await resetPassword(ctx, adminToken)).statusCode).toBe(200);
+    });
+
     it('не email — 400', async () => {
       expectEnvelope(await request('не адрес'), 400, 'VALIDATION_ERROR');
     });
+  });
+});
+
+describe('F10 FR-004: суточный предел писем и остановка', () => {
+  const memory = createMemoryMailer();
+  let ctx: TestApp;
+
+  beforeEach(async () => {
+    memory.sent.length = 0;
+    ctx = await createTestApp({}, { mailer: memory.mailer });
+    await resetDb(ctx.db);
+  });
+
+  it('писем подтверждения — не больше предела на весь сервис; остальным — 503', async () => {
+    const { family } = await createFamily(ctx);
+    const statuses: number[] = [];
+    for (let index = 0; index <= CONFIRM_LETTERS_PER_DAY; index += 1) {
+      const cookie = await sessionCookie(ctx, await addMember(ctx, family));
+      statuses.push((await send(ctx, 'PUT', SETTINGS, { timeZone: ZONE }, { cookie })).statusCode);
+    }
+    await ctx.close();
+
+    expect(statuses.filter((status) => status === 200)).toHaveLength(CONFIRM_LETTERS_PER_DAY);
+    expect(statuses.at(-1)).toBe(503);
+    expect(memory.sent).toHaveLength(CONFIRM_LETTERS_PER_DAY);
+  });
+
+  it('остановка ждёт письмо сброса, которое отправляется, и не начинает следующие', async () => {
+    const { admin, family } = await createFamily(ctx);
+    const second = await addMember(ctx, family);
+    await ctx.close();
+    const started: string[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const app = await createTestApp(
+      {},
+      {
+        mailer: {
+          send: async (to) => {
+            started.push(to);
+            await gate;
+          },
+        },
+      },
+    );
+    for (const { email } of [admin, second]) {
+      await send(app, 'POST', '/api/password-reset', { email });
+    }
+    await vi.waitFor(() => {
+      expect(started).toHaveLength(1);
+    });
+    let closed = false;
+    const closing = app.close().then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+
+    expect(started).toEqual([admin.email]);
   });
 });
 

@@ -81,6 +81,16 @@ describe('F10 T006 тексты писем', () => {
     expect(letter.text).toContain(LIST.title);
   });
 
+  it('N-UX-04: значения справа налево изолированы, прочие — без лишних символов', () => {
+    const { text, html } = digestLetter('ru', APP, {
+      reminders: [{ ...REMINDER, ownerDisplayName: 'דנה' }],
+      updates: [],
+    });
+
+    expect(text).toContain('\u2068דנה\u2069: «Новоселье»');
+    expect(html).toContain('\u2068דנה\u2069');
+  });
+
   it.each(['ru', 'en'] as const)('подтверждение и сброс на %s содержат ссылку', (language) => {
     for (const letter of [
       confirmLetter(language, `${APP}/email-confirm#t`),

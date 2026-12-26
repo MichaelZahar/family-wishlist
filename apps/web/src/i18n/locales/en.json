@@ -202,7 +202,7 @@
       "text": "Event reminders and news from wishlists shared with you, in one email, at most once a day.",
       "unavailable": "Email sending isn’t set up yet.",
       "off": "Emails are off.",
-      "pending": "We sent a message to {{email}}. Open the link in it to turn on emails.",
+      "pending": "{{email}} isn’t confirmed yet. Open the link in the message or send it again.",
       "active": "Emails are on: {{email}}.",
       "enable": "Turn on emails",
       "resend": "Send the message again",

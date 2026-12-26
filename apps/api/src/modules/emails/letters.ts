@@ -68,8 +68,14 @@ const TEXTS = {
   },
 } as const;
 
+// Значение с письмом справа налево не должно переставлять соседний текст: U+2068…U+2069.
+function isolate(value: string): string {
+  return /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(value) ? `\u2068${value}\u2069` : value;
+}
+
 function quote(language: Language, value: string): string {
-  return language === 'ru' ? `«${value}»` : `“${value}”`;
+  const text = isolate(value);
+  return language === 'ru' ? `«${text}»` : `“${text}”`;
 }
 
 function reminderText(language: Language, reminder: Reminder): string {
@@ -81,12 +87,12 @@ function reminderText(language: Language, reminder: Reminder): string {
     timeZone: 'UTC',
   }).format(new Date(`${reminder.occurrenceDate}T00:00:00Z`));
 
-  return `${reminder.ownerDisplayName}: ${quote(language, reminder.eventTitle)}, ${day} (${when})`;
+  return `${isolate(reminder.ownerDisplayName)}: ${quote(language, reminder.eventTitle)}, ${day} (${when})`;
 }
 
 function updateText(language: Language, entry: FeedEntry): string {
   const ru = language === 'ru';
-  const owner = entry.ownerDisplayName;
+  const owner = isolate(entry.ownerDisplayName);
 
   switch (entry.type) {
     case 'wishlist_opened':
@@ -136,8 +142,7 @@ function render(language: Language, content: Content): Letter {
       ({ title, items }) =>
         `<h2 style="font-size:1.1em">${escapeHtml(title)}</h2><ul>${items
           .map(
-            (item) =>
-              `<li><bdi>${escapeHtml(item.text)}</bdi><br>${item.links.map(anchor).join(', ')}</li>`,
+            (item) => `<li>${escapeHtml(item.text)}<br>${item.links.map(anchor).join(', ')}</li>`,
           )
           .join('')}</ul>`,
     ),
@@ -178,7 +183,7 @@ export function digestLetter(
 ): Letter {
   const texts = TEXTS[language].digest;
   const wishlistLinks = (wishlists: readonly { id: string; title: string }[]): Link[] =>
-    wishlists.map(({ id, title }) => ({ label: title, url: `${appUrl}/shared/${id}` }));
+    wishlists.map(({ id, title }) => ({ label: isolate(title), url: `${appUrl}/shared/${id}` }));
   const sections: Section[] = [
     {
       title: texts.reminders,

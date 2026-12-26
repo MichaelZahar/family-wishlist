@@ -95,8 +95,8 @@ export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
       onPasswordReset: async ({ user }) => {
         await db.delete(verification).where(eq(verification.value, user.id));
       },
-      // Письмо отсюда не отправляется: ссылку участнику передаёт admin (R-6) или письмо F10 (modules/emails). Колбэк только отдаёт токен
-      // в контекст `captureResetToken`; вне контекста токен отбрасывается. В лог ничего не идёт.
+      // Письмо отсюда не отправляется: ссылку участнику передаёт admin (R-6) или письмо F10
+      // (modules/emails). Колбэк только отдаёт токен в контекст `captureResetToken`; вне контекста токен отбрасывается. В лог ничего не идёт.
       sendResetPassword: ({ token }) => {
         const capture = resetTokenStorage.getStore();
         if (capture) capture.token = token;

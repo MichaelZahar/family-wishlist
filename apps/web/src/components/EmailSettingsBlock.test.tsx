@@ -48,7 +48,7 @@ describe('F10 T008 EmailSettingsBlock', () => {
     const { fetchMock } = renderBlock({ available: true, status: 'off' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Включить письма' }));
-    await screen.findByText(`Мы отправили письмо на ${EMAIL}.`, { exact: false });
+    await screen.findByText(`Адрес ${EMAIL} не подтверждён.`, { exact: false });
     expect(jsonBody(requestsTo(fetchMock, 'PUT', PATH)[0])).toEqual({
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
