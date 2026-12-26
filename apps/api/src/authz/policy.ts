@@ -41,7 +41,9 @@ export type Action =
   | 'reservation.view'
   | 'reservation.create'
   | 'reservation.viewOwn'
-  | 'reservation.cancel';
+  | 'reservation.cancel'
+  | 'giftNote.view'
+  | 'giftNote.edit';
 
 declare const guestBrand: unique symbol;
 
@@ -128,6 +130,10 @@ const PERMISSIONS: Record<Action, readonly SubjectKey[]> = {
   'reservation.create': ['member', 'admin', 'guest'],
   'reservation.viewOwn': ['member', 'admin', 'reservationGuest'],
   'reservation.cancel': ['member', 'admin', 'reservationGuest'],
+  // docs/permissions.md, «Идеи подарков» (F16, D-63). «Только автор» — область giftNotesOf, не право:
+  // роль admin доступа к чужим идеям не даёт.
+  'giftNote.view': ['member', 'admin'],
+  'giftNote.edit': ['member', 'admin'],
 };
 
 export function can(subject: Subject, action: Action): boolean {
@@ -327,4 +333,18 @@ export function cancellableBy(actor: Actor): CancelScope {
     profileId: actor.profileId,
     guestInShared: actor.role === 'admin',
   } as CancelScope;
+}
+
+declare const giftNoteScopeBrand: unique symbol;
+
+// Область идей подарков и запомненных имён: только их автор — сам актор (F16, D-63, FR-001). GN-7
+// по ней же находит вишлист: открыт актору или принадлежит ребёнку под его управлением.
+export type GiftNoteScope = {
+  readonly familyId: string;
+  readonly authorProfileId: string;
+  readonly [giftNoteScopeBrand]: true;
+};
+
+export function giftNotesOf(actor: Actor): GiftNoteScope {
+  return { familyId: actor.familyId, authorProfileId: actor.profileId } as GiftNoteScope;
 }

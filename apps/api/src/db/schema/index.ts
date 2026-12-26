@@ -8,6 +8,7 @@ export * from './wish.js';
 export * from './event.js';
 export * from './wishlist.js';
 export * from './wishlist-access.js';
+export * from './gift-note.js';
 export * from './hidden-reminder.js';
 export * from './feed.js';
 export * from './reservation.js';

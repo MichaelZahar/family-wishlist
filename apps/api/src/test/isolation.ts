@@ -118,6 +118,14 @@ export const ISOLATION_COVERED_ROUTES: readonly IsolationCoverage[] = [
     route: 'GET /api/wishlists/:wishlistId/reservations',
     test: 'modules/reservations/child.test.ts',
   },
+  // GN-3, GN-4, GN-6, GN-7 F16.
+  { route: 'PUT /api/gift-notes/:noteId', test: 'modules/gift-notes/routes.test.ts' },
+  { route: 'DELETE /api/gift-notes/:noteId', test: 'modules/gift-notes/routes.test.ts' },
+  { route: 'DELETE /api/gift-notes/names/:nameId', test: 'modules/gift-notes/routes.test.ts' },
+  {
+    route: 'GET /api/gift-notes/for-wishlist/:wishlistId',
+    test: 'modules/gift-notes/routes.test.ts',
+  },
 ];
 
 const MIGRATIONS_TABLE = '__drizzle_migrations';

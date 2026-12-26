@@ -120,6 +120,13 @@
       "when": 1798282202575,
       "tag": "0016_gray_juggernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798313020126,
+      "tag": "0017_loud_blindfold",
+      "breakpoints": true
     }
   ]
 }

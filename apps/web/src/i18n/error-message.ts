@@ -33,6 +33,8 @@ const KEY_BY_CODE = {
   // F12: specs/015-multiple-families/contracts/api.md.
   FAMILY_LIMIT_REACHED: 'errors.familyLimitReached',
   MEMBER_IN_OTHER_FAMILY: 'errors.memberInOtherFamily',
+  // F16: specs/016-gift-notes/contracts/api.md.
+  GIFT_NOTE_LIMIT_REACHED: 'errors.giftNoteLimitReached',
 } as const satisfies Record<ErrorCode, string>;
 
 // contracts/api.md, «Код B-4»: коды Better Auth, которых нет в `ERROR_CODES`.

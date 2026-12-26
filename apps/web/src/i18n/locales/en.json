@@ -600,6 +600,7 @@
     },
     "emailUnavailable": "Couldn’t send the email. Try again later.",
     "familyLimitReached": "You can be in at most 10 families.",
+    "giftNoteLimitReached": "You can keep at most 200 ideas. Delete one you no longer need to add a new one.",
     "memberInOtherFamily": "This member is also in another family. They set a new password themselves: “Forgot your password?” on the sign-in page."
   },
   "guest": {
