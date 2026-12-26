@@ -72,6 +72,8 @@ interface Trace {
   host: string | undefined;
   redirects: number;
   siteName: boolean;
+  // Адрес страницы проверен и внешний: без этого ссылка Claude не передаётся (FR-051).
+  verified: boolean;
   assist: AssistRecord | undefined;
   error: LinkParseRecord['error'];
 }
@@ -186,11 +188,14 @@ async function complete(
   };
 }
 
-async function run(
+type PageOutcome =
+  { fields: ParsedFields; url: URL } | { fields: null; reason: ParseFailureReason };
+
+async function readPage(
   url: string,
   options: ParseLinkOptions,
   trace: Trace,
-): Promise<ParseLinkOutcome> {
+): Promise<PageOutcome> {
   const fetchOptions: SafeFetchOptions = {
     allowLoopback: options.allowLoopback,
     acceptLanguage: options.acceptLanguage,
@@ -198,21 +203,34 @@ async function run(
     onTarget: (target) => {
       trace.host = hostOf(target);
     },
+    onVerified: () => {
+      trace.verified = true;
+    },
   };
   const page = await safeFetch(url, fetchOptions);
   trace.redirects = page.redirects;
+  if (!page.ok) return { fields: null, reason: page.reason };
 
-  let fields: ParsedFields | null = null;
-  if (page.ok) {
-    trace.host = hostOf(page.url);
-    fields = sanitize(extract(decodeHtml(page.body, page.contentType)), page.url);
-    trace.siteName = fields.siteName !== null;
-  } else if (!ASSISTED_FAILURES.has(page.reason)) {
-    return failed(page.reason);
+  trace.host = hostOf(page.url);
+  const fields = sanitize(extract(decodeHtml(page.body, page.contentType)), page.url);
+  trace.siteName = fields.siteName !== null;
+  return { fields, url: page.url };
+}
+
+async function run(
+  url: string,
+  page: PageOutcome,
+  options: ParseLinkOptions,
+  trace: Trace,
+): Promise<ParseLinkOutcome> {
+  const reason = page.fields === null ? page.reason : 'no_metadata';
+  if (page.fields === null && !(trace.verified && ASSISTED_FAILURES.has(reason))) {
+    return failed(reason);
   }
 
   // Редирект мог вести на запрещённый адрес, поэтому после сбоя передаётся исходная ссылка.
-  fields = await complete(fields, page.ok ? page.url : new URL(url), options, trace);
+  const address = page.fields === null ? new URL(url) : page.url;
+  const fields = await complete(page.fields, address, options, trace);
 
   const hasTitle = fields !== null && fields.title !== null;
   const hasImage = fields !== null && fields.imageUrl !== null;
@@ -220,7 +238,7 @@ async function run(
 
   // R-4: магазин на исход не влияет.
   if (fields === null || (!hasTitle && !hasImage && !hasPrice)) {
-    return failed(page.ok ? 'no_metadata' : page.reason);
+    return failed(reason);
   }
 
   return {
@@ -244,9 +262,16 @@ async function attempt(
   // S-2: отказ `busy` — тоже попытка с записью; DNS и соединения нет.
   if (active >= LINK_PARSE_MAX_CONCURRENT) return failed('busy');
 
-  active += 1;
   try {
-    const outcome = await run(url, options, trace);
+    active += 1;
+    let page: PageOutcome;
+    try {
+      page = await readPage(url, options, trace);
+    } finally {
+      // Ожидание Claude место не занимает: у него свой предел (`ASSISTS_MAX_CONCURRENT`).
+      active -= 1;
+    }
+    const outcome = await run(url, page, options, trace);
     // R-4, T053: ответ вне контракта — сбой разбора, не 500 сериализатора. Ошибка zod
     // не передаётся ни в лог, ни в reportError: в ней значения со страницы (R53-4, S-1, C14).
     if (!linkParseResultSchema.safeParse(outcome.result).success) return failed('internal');
@@ -254,8 +279,6 @@ async function attempt(
   } catch (error) {
     trace.error = errorFields(error);
     return failed('internal');
-  } finally {
-    active -= 1;
   }
 }
 
@@ -271,6 +294,7 @@ export async function parseLink(url: string, options: ParseLinkOptions): Promise
     host: link === null ? undefined : hostOf(link),
     redirects: 0,
     siteName: false,
+    verified: false,
     assist: undefined,
     error: undefined,
   };

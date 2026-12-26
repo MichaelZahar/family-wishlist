@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createPageReader, PageReaderError, readableAddress } from './page-reader.js';
+import {
+  costOf,
+  createPageReader,
+  PAGE_READ_TIMEOUT_MS,
+  PageReaderError,
+  readableAddress,
+} from './page-reader.js';
 
 // F3 T110, FR-050…FR-055, ADR-020. Сеть подменена; данные вымышленные (C14).
 
@@ -60,8 +66,7 @@ describe('F3 T110 createPageReader', () => {
     await expect(reader.read(ADDRESS)).resolves.toEqual({
       ...ANSWER,
       fetched: true,
-      inputTokens: 12_000,
-      outputTokens: 90,
+      usage: { inputTokens: 12_000, outputTokens: 90 },
     });
 
     expect(mock).toHaveBeenCalledTimes(1);
@@ -95,6 +100,30 @@ describe('F3 T110 createPageReader', () => {
       imageUrl: null,
       fetched: false,
     });
+  });
+
+  it('FR-037: сервис молчит — ошибка timeout через 20 с', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mock, reader } = readerWith(() => new Promise(() => undefined));
+      mock.mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('aborted', 'AbortError'));
+            });
+          }),
+      );
+      const failed = reader.read(ADDRESS).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      await vi.advanceTimersByTimeAsync(PAGE_READ_TIMEOUT_MS);
+      await expect(failed).resolves.toMatchObject({ code: 'timeout', usage: undefined });
+      expect(mock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -131,7 +160,27 @@ describe('F3 T110 createPageReader', () => {
   });
 });
 
+describe('F3 T110 costOf', () => {
+  it.each([
+    [100_000, 2_000, 0.011],
+    [100_001, 2_000, 0.0550005],
+  ])('%i входных и %i выходных токенов — $%d', (inputTokens, outputTokens, dollars) => {
+    expect(costOf({ inputTokens, outputTokens })).toBeCloseTo(dollars, 10);
+  });
+});
+
 describe('F3 T110 readableAddress', () => {
+  it.each([
+    'access_token=x',
+    'sessionid=x',
+    'sid=1',
+    'email=a',
+    'to=anna%40example.test',
+    'X-Amz-Signature=x',
+  ])('FR-052: %s — null', (query) => {
+    expect(readableAddress(new URL(`https://a.test/p?id=1&${query}`))).toBeNull();
+  });
+
   it.each([
     ['https://a.test/p?utm_source=x&id=1&fbclid=y#frag', 'https://a.test/p?id=1'],
     ['https://a.test/p?q=a%20b&flag', 'https://a.test/p?q=a%20b&flag'],

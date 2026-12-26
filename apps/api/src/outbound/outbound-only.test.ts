@@ -142,6 +142,9 @@ function networkModule(specifier: string): string | undefined {
   const bare = specifier.startsWith('node:') ? specifier.slice('node:'.length) : specifier;
   const root = bare.split('/')[0] ?? '';
   if (bare === 'undici' || bare.startsWith('undici/')) return 'undici';
+  if (bare === '@anthropic-ai/sdk' || bare.startsWith('@anthropic-ai/sdk/')) {
+    return '@anthropic-ai/sdk';
+  }
   return NETWORK_MODULES.includes(root) ? root : undefined;
 }
 
@@ -238,6 +241,7 @@ describe('F3 T022 L-1, R-23: сетевой доступ только в apps/ap
       [`import { execFile } from 'node:child_process';`, 'импорт node:child_process'],
       [`export { request } from 'undici';`, 'импорт undici'],
       [`const { Agent } = await import('undici/agent');`, 'импорт undici/agent'],
+      [`import Anthropic from '@anthropic-ai/sdk';`, 'импорт @anthropic-ai/sdk'],
       [`const net = require('net');`, 'импорт net'],
       [`import net from 'node:net';`, 'импорт node:net'],
       [`import * as net from 'node:net';`, 'импорт node:net'],

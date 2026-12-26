@@ -6,9 +6,10 @@ import { z } from 'zod';
 // R-30). Страницу загружает сервис Anthropic инструментом `web_fetch`: из нашей сети запроса к
 // сайту нет, SSRF-проверки safe-fetch.ts не нужны. Адрес API постоянный.
 
-// Самая дешёвая модель. Стоимость и суточный предел — ADR-020; менять вместе.
+// Стоимость и суточный предел — ADR-020; менять вместе с `costOf`.
 const MODEL = 'claude-haiku-5-5';
 export const PAGE_READ_TIMEOUT_MS = 20_000;
+// Предел только для текста: на PDF не действует, поэтому расход считает `costOf`.
 const MAX_CONTENT_TOKENS = 30_000;
 const MAX_OUTPUT_TOKENS = 2_000;
 // Предел `web_fetch`.
@@ -34,11 +35,18 @@ const readingSchema = z.object({
   imageUrl: z.string().nullable(),
 });
 
+export type TokenUsage = { inputTokens: number; outputTokens: number };
+
+// Цены Haiku 5.5 на 2026-12-26, $ за млн токенов; выше 100 000 входных токенов — в 5 раз дороже.
+export function costOf({ inputTokens, outputTokens }: TokenUsage): number {
+  const rate = inputTokens > 100_000 ? 5 : 1;
+  return ((inputTokens * 0.1 + outputTokens * 0.5) * rate) / 1_000_000;
+}
+
 export type PageReading = z.infer<typeof readingSchema> & {
   // `false` — сайт не отдал страницу: название взято из слов адреса, прочее пусто.
   fetched: boolean;
-  inputTokens: number;
-  outputTokens: number;
+  usage: TokenUsage;
 };
 
 export interface PageReader {
@@ -48,20 +56,34 @@ export interface PageReader {
 // В тексте — только статус или причина: адреса, ключа и ответа сервиса нет (FR-044, C14).
 export class PageReaderError extends Error {
   readonly code: string;
+  // `undefined` — ответа нет, расход неизвестен.
+  readonly usage: TokenUsage | undefined;
 
-  constructor(code: string) {
+  constructor(code: string, usage?: TokenUsage) {
     super(`Claude: ${code}`);
     this.name = 'PageReaderError';
     this.code = code;
+    this.usage = usage;
   }
 }
 
-/** Адрес для `web_fetch` без фрагмента и рекламных меток; `null` — сервис его не примет. */
+// Имена параметров, в которых бывают данные человека или доступ (FR-052).
+const PRIVATE_PARAMETER =
+  /token|session|passw|secret|signature|e-?mail|(?:^|[-_])(?:auth|sid|sig|otp|jwt)(?:$|[-_])/i;
+
+/**
+ * Адрес для `web_fetch` без фрагмента и рекламных меток; `null` — сервис его не примет либо в нём
+ * могут быть личные данные.
+ */
 export function readableAddress(url: URL): string | null {
   const clean = new URL(url);
   clean.hash = '';
   for (const name of [...clean.searchParams.keys()]) {
     if (/^(?:utm_.*|gclid|fbclid|yclid|msclkid)$/i.test(name)) clean.searchParams.delete(name);
+  }
+  const parameters = [...clean.searchParams];
+  if (parameters.some(([name, value]) => PRIVATE_PARAMETER.test(name) || value.includes('@'))) {
+    return null;
   }
   return clean.href.length <= MAX_URL_LENGTH ? clean.href : null;
 }
@@ -113,8 +135,12 @@ export function createPageReader({ apiKey }: { apiKey: string }): PageReader {
         throw new PageReaderError('unknown');
       }
 
+      const usage: TokenUsage = {
+        inputTokens: message.usage.input_tokens,
+        outputTokens: message.usage.output_tokens,
+      };
       if (message.stop_reason !== 'end_turn') {
-        throw new PageReaderError(`stop_${String(message.stop_reason)}`);
+        throw new PageReaderError(`stop_${String(message.stop_reason)}`, usage);
       }
 
       const fetched = message.content.some(
@@ -123,6 +149,7 @@ export function createPageReader({ apiKey }: { apiKey: string }): PageReader {
       );
       const reading = parseReading(
         message.content.findLast((block) => block.type === 'text')?.text,
+        usage,
       );
 
       return {
@@ -132,17 +159,16 @@ export function createPageReader({ apiKey }: { apiKey: string }): PageReader {
         currency: fetched ? reading.currency : null,
         imageUrl: fetched ? reading.imageUrl : null,
         fetched,
-        inputTokens: message.usage.input_tokens,
-        outputTokens: message.usage.output_tokens,
+        usage,
       };
     },
   };
 }
 
-function parseReading(text: string | undefined): z.infer<typeof readingSchema> {
+function parseReading(text: string | undefined, usage: TokenUsage): z.infer<typeof readingSchema> {
   try {
     return readingSchema.parse(JSON.parse(text ?? ''));
   } catch {
-    throw new PageReaderError('bad_answer');
+    throw new PageReaderError('bad_answer', usage);
   }
 }

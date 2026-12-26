@@ -3,9 +3,9 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 
 import { requireActor } from '../../auth/session.js';
 import { assertCan } from '../../authz/policy.js';
+import type { PageReader } from '../../outbound/page-reader.js';
 import type { ResolveHost } from '../../outbound/safe-fetch.js';
 import { limitByUser } from '../../plugins/rate-limit.js';
-import type { PageReader } from '../../outbound/page-reader.js';
 import { createLinkAssist } from './assist.js';
 import { parseLink } from './parse.js';
 
