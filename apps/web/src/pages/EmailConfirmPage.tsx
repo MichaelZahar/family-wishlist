@@ -57,6 +57,7 @@ export function EmailConfirmPage() {
           )}
           <button
             type="button"
+            className="button-primary"
             onClick={() => {
               void handleConfirm();
             }}

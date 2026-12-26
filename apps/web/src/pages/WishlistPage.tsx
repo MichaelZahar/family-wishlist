@@ -148,7 +148,9 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
       <div className="button-row">
         {!archived && (
           <>
-            <Link to={`${basePath}/add`}>{t('wishlists.view.addWishes')}</Link>
+            <Link to={`${basePath}/add`} className="button-primary">
+              {t('wishlists.view.addWishes')}
+            </Link>
             <Link to={`${basePath}/edit`}>{t('wishlists.view.edit')}</Link>
           </>
         )}

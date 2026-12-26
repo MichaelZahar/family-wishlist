@@ -357,6 +357,7 @@ export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessP
               <p className="form-footer">
                 <button
                   type="button"
+                  className="button-primary"
                   disabled={busy || chosen.length === 0}
                   onClick={() => {
                     void handleOpen();

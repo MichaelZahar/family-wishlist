@@ -1,4 +1,28 @@
 /* Mobile-first, от 360 px без горизонтальной прокрутки (N-UX-01). */
+
+/* Тема (ADR-018): цвета и скругления меняются только здесь. Контраст текста — не ниже 4,5:1,
+   рамок полей — не ниже 3:1 (N-UX-02). Акцент повторяют `index.html`, `offline.css`,
+   `manifest.webmanifest` и значки в `public/icons`: переменные CSS им недоступны. */
+:root {
+  --accent: #a8245c;
+  --accent-hover: #8c1a4a;
+  --accent-soft: #fbe7ef;
+  --ink: #2a2230;
+  --muted: #655b6c;
+  --line: #e6e0ea;
+  --field-line: #8a7f91;
+  --background: #f7f5f9;
+  --surface: #fff;
+  --danger: #b00020;
+  --danger-soft: #fdecee;
+  --success: #1b5e20;
+  --radius: 0.875rem;
+  --radius-card: 1.25rem;
+  /* Полукруглые края у кнопки в одну строку; подпись в две строки не режется. */
+  --radius-button: 1.375rem;
+  --shadow: 0 1px 3px rgb(42 34 48 / 10%);
+}
+
 *,
 *::before,
 *::after {
@@ -7,9 +31,110 @@
 
 body {
   margin: 0;
-  font-family: system-ui, sans-serif;
+  font-family: 'Nunito Variable', system-ui, sans-serif;
   line-height: 1.5;
+  color: var(--ink);
+  background: var(--background);
   overflow-wrap: anywhere;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 0.15em;
+}
+
+a:hover {
+  color: var(--accent-hover);
+}
+
+/* Кнопки: обычная — белая с рамкой, `button-primary` и отправка формы — главное действие,
+   `button-danger` — удаление. Ссылка-действие в `button-row` выглядит как обычная кнопка. */
+button,
+.button-primary,
+.button-row > a {
+  min-height: 2.75rem;
+  padding: 0.5rem 1.125rem;
+  font: inherit;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-button);
+  cursor: pointer;
+}
+
+button:hover,
+.button-row > a:hover {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+
+.button-primary,
+.button-row > .button-primary,
+.form button[type='submit'] {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.button-primary:hover,
+.button-row > .button-primary:hover,
+.form button[type='submit']:hover {
+  color: #fff;
+  background: var(--accent-hover);
+}
+
+a.button-primary {
+  display: inline-flex;
+  align-items: center;
+}
+
+.button-danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.button-danger:hover,
+.dialog .button-danger {
+  color: #fff;
+  background: var(--danger);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+input:not([type='checkbox']),
+select,
+textarea {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius);
+}
+
+/* Стрелка — `data:`, его разрешает CSP `img-src`. */
+select {
+  padding-right: 2.5rem;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23655b6c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1.25rem;
+}
+
+input[type='checkbox'] {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--accent);
 }
 
 .layout-header,
@@ -23,8 +148,18 @@ body {
     max(1rem, env(safe-area-inset-left));
 }
 
+/* Шапка — полоса на всю ширину окна, содержимое шире колонки страницы: пункты в одну строку. */
+.layout-header {
+  max-width: none;
+  padding-right: max(1rem, env(safe-area-inset-right), calc(50% - 35rem));
+  padding-left: max(1rem, env(safe-area-inset-left), calc(50% - 35rem));
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
 .page,
 .session-state {
+  padding-top: 1.25rem;
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
@@ -32,13 +167,20 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 1rem;
+  gap: 0.25rem 0;
 }
 
 .layout-nav a {
   display: inline-block;
-  padding: 0.5rem 0;
+  padding: 0.5rem 0.625rem;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+
+.layout-nav a:hover {
+  color: var(--accent);
 }
 
 /* Текст только для вспомогательных технологий. Ближайший предок — с `position: relative`. */
@@ -68,7 +210,7 @@ body {
   line-height: 1.5rem;
   text-align: center;
   color: #fff;
-  background: #1a4fd6;
+  background: var(--accent);
   border-radius: 0.75rem;
 }
 
@@ -78,11 +220,17 @@ body {
 }
 
 .layout-nav a[aria-current='page'] {
-  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
-.layout-brand {
-  font-weight: 700;
+.layout-nav .layout-brand,
+.layout-nav .layout-brand[aria-current='page'] {
+  padding-left: 0;
+  font-size: 1.125rem;
+  font-weight: 800;
+  color: var(--accent);
+  background: none;
 }
 
 /* F11 (specs/013-pwa, R-PWA-06): навигация — один список ссылок. От 640 px всё в строке шапки;
@@ -100,9 +248,7 @@ body {
 @media (width < 40rem) {
   .nav-menu-button {
     display: block;
-    min-height: 2.75rem;
-    padding: 0.5rem 0.75rem;
-    font: inherit;
+    margin-left: auto;
   }
 
   .nav-menu {
@@ -118,8 +264,7 @@ body {
 
   .nav-menu a {
     width: 100%;
-    padding: 0.625rem 0;
-    border-bottom: 1px solid #ddd;
+    padding: 0.625rem 0.75rem;
   }
 
   .nav-menu .layout-sign-out {
@@ -138,8 +283,8 @@ body {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: #fff;
-    border-top: 1px solid #767676;
+    background: var(--surface);
+    box-shadow: 0 -1px 0.5rem rgb(42 34 48 / 12%);
   }
 
   .layout-nav .nav-tabs a {
@@ -153,14 +298,14 @@ body {
     font-size: 0.6875rem;
     line-height: 1rem;
     text-align: center;
-    text-decoration: none;
-    color: #333;
+    color: var(--muted);
+    border-radius: 0;
   }
 
   .layout-nav .nav-tabs a[aria-current='page'] {
-    font-weight: 400;
-    color: #1a4fd6;
-    box-shadow: inset 0 3px #1a4fd6;
+    color: var(--accent);
+    background: none;
+    box-shadow: inset 0 3px var(--accent);
   }
 
   .nav-tabs a:focus-visible {
@@ -213,12 +358,37 @@ html:has(.offline-notice) {
   padding: calc(0.5rem + env(safe-area-inset-top)) 1rem 0.5rem;
   text-align: center;
   color: #fff;
-  background: #333;
+  background: var(--ink);
 }
 
 .layout-tagline {
   margin: 0;
   font-size: 0.875rem;
+  color: var(--muted);
+}
+
+/* Шире 640 px: под строкой пунктов — переключатели и подпись в одну строку. */
+@media (width >= 40rem) {
+  .layout-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1.5rem;
+  }
+
+  .layout-sign-out {
+    margin-left: auto;
+  }
+
+  .layout-header .profile-switcher {
+    flex-wrap: nowrap;
+  }
+
+  .layout-nav,
+  .layout-header > .form-error,
+  .layout-header > .form-status {
+    flex-basis: 100%;
+  }
 }
 
 /* F8: переключатель профиля в шапке — подпись над полем, поле во всю ширину на 360 px (R-17). */
@@ -234,25 +404,27 @@ html:has(.offline-notice) {
   flex: 1 1 12rem;
   min-width: 0;
   max-width: 100%;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  font: inherit;
 }
 
 /* F8: метка профиля под заголовком страницы; не заголовок (FR-009). */
 .profile-label {
-  margin: -0.5rem 0 1rem;
+  margin: -0.25rem 0 1rem;
   font-size: 0.875rem;
+  color: var(--muted);
 }
 
 .page h1 {
-  margin: 0 0 1rem;
-  font-size: 1.5rem;
+  margin: 0 0 0.75rem;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.2;
 }
 
 .page h2 {
-  margin: 1rem 0 0.5rem;
-  font-size: 1.125rem;
+  margin: 1.5rem 0 0.75rem;
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.3;
 }
 
 .form {
@@ -267,24 +439,26 @@ html:has(.offline-notice) {
   gap: 0.25rem;
 }
 
-.form input,
+.form-field > label {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.form input:not([type='checkbox']),
 .form textarea,
 .form button {
   width: 100%;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  font: inherit;
 }
 
 .form input[aria-invalid='true'],
 .form textarea[aria-invalid='true'],
 .form select[aria-invalid='true'] {
-  border-color: #b00020;
+  border-color: var(--danger);
 }
 
 .form-error {
   margin: 0;
-  color: #b00020;
+  color: var(--danger);
 }
 
 .form-footer {
@@ -292,31 +466,23 @@ html:has(.offline-notice) {
 }
 
 .family-name {
-  margin: 0;
+  margin: 0 0 1rem;
+  font-weight: 700;
+}
+
+.member-name {
   font-weight: 700;
 }
 
 .member-role {
   font-size: 0.875rem;
-}
-
-.layout-sign-out {
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  font: inherit;
+  color: var(--muted);
 }
 
 /* Видимый фокус для клавиатуры (N-UX-02). */
 :focus-visible {
-  outline: 3px solid #1a4fd6;
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
-}
-
-.page button,
-.page select {
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  font: inherit;
 }
 
 .form select {
@@ -325,19 +491,37 @@ html:has(.offline-notice) {
 
 .form-status {
   margin: 0;
-  color: #1b5e20;
+  color: var(--success);
 }
 
 .form-status:empty {
   display: none;
 }
 
+.page h3 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 1.0625rem;
+}
+
+.form h3 {
+  margin-bottom: 0;
+}
+
 .settings-section {
   margin-top: 1.5rem;
 }
 
+.page > section.settings-section {
+  margin-top: 2rem;
+  border-top: 1px solid var(--line);
+}
+
+/* Список — карточки. */
 .item-list {
-  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  margin: 1rem 0 0;
   padding: 0;
   list-style: none;
 }
@@ -348,8 +532,10 @@ html:has(.offline-notice) {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid #ddd;
+  padding: 0.875rem;
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
 }
 
 .item-line {
@@ -366,6 +552,10 @@ html:has(.offline-notice) {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.page > .button-row {
+  margin-top: 1rem;
 }
 
 /* F11: ссылка-действие в строке с кнопками — той же высоты, зона нажатия 44 px (FR-009). */
@@ -392,25 +582,16 @@ html:has(.offline-notice) {
   white-space: nowrap;
 }
 
-.button-danger {
-  color: #fff;
-  background: #b00020;
-  border: 1px solid #b00020;
-}
-
-.button-danger:disabled {
-  opacity: 0.6;
-}
-
 /* Ссылка с токеном: длинная строка — в поле, страница не прокручивается по горизонтали. */
 .link-panel {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   margin: 1rem 0;
-  padding: 0.75rem;
-  border: 1px solid #767676;
-  border-radius: 0.25rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-card);
 }
 
 .link-panel h2,
@@ -421,9 +602,6 @@ html:has(.offline-notice) {
 .link-panel input {
   width: 100%;
   min-width: 0;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  font: inherit;
 }
 
 .link-panel-hint {
@@ -439,7 +617,7 @@ html:has(.offline-notice) {
   align-items: center;
   justify-content: center;
   padding: 1rem;
-  background: rgb(0 0 0 / 60%);
+  background: rgb(42 34 48 / 60%);
 }
 
 .dialog {
@@ -449,11 +627,11 @@ html:has(.offline-notice) {
   width: 100%;
   max-width: 24rem;
   max-height: 100%;
-  padding: 1rem;
+  padding: 1.25rem;
   overflow-y: auto;
-  color: #111;
-  background: #fff;
-  border-radius: 0.25rem;
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: var(--radius-card);
 }
 
 .dialog p {
@@ -472,7 +650,17 @@ html:has(.offline-notice) {
 }
 
 .wish-title {
-  font-weight: 700;
+  font-weight: 800;
+}
+
+a.wish-title {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.wish-title:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 /* Описание желания: переносы строк из ввода сохраняются. */
@@ -486,7 +674,8 @@ html:has(.offline-notice) {
   max-width: 100%;
   height: auto;
   object-fit: contain;
-  background: #f2f2f2;
+  background: var(--background);
+  border-radius: var(--radius);
 }
 
 .wish-image-thumbnail {
@@ -511,15 +700,15 @@ html:has(.offline-notice) {
    интервалов строки пула одной высоты на 360 px. Высота не фиксирована и у контейнера нет
    `overflow: hidden`: при интервалах WCAG 1.4.12 строки растут, рамка фокуса не срезается. */
 .wish-row {
-  flex-wrap: nowrap;
   justify-content: flex-start;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
 }
 
-/* Базис 0: ширину сведений задаёт строка, а не длина названия или ссылки, — длинный текст
-   обрезается многоточием и не вытесняет кнопку строки (FR-049, N-UX-01). */
+/* Базис — постоянный: ширину сведений задаёт строка, а не длина названия или ссылки, — длинный
+   текст обрезается многоточием (FR-049, N-UX-01). Кнопка строки, которой рядом со сведениями
+   тесно (360 px), — на следующей строке, под сведениями: иначе от названия остаётся 2–3 слова. */
 .wish-row .wish-info {
-  flex: 1 1 0;
+  flex: 1 1 10rem;
   justify-content: center;
   min-width: 0;
   min-height: 5.25rem;
@@ -544,8 +733,12 @@ html:has(.offline-notice) {
   line-height: 1.25rem;
 }
 
+.wish-row > button {
+  margin-left: auto;
+}
+
 .wish-store {
-  color: #555;
+  color: var(--muted);
 }
 
 /* Магазин на странице желания: подпись и значение в одной строке. */
@@ -571,15 +764,15 @@ html:has(.offline-notice) {
   display: block;
   flex: none;
   max-width: 100%;
-  background: #eceff1;
-  border-radius: 0.25rem;
+  background: var(--accent-soft);
+  border-radius: var(--radius);
 }
 
 .wish-image-placeholder::before {
   position: absolute;
   inset: 30%;
   content: '';
-  border: 2px solid #b0bec5;
+  border: 2px solid #cf9ab2;
   border-radius: 0.25rem;
 }
 
@@ -590,7 +783,7 @@ html:has(.offline-notice) {
   width: 12%;
   height: 12%;
   content: '';
-  background: #b0bec5;
+  background: #cf9ab2;
   border-radius: 50%;
 }
 
@@ -609,7 +802,7 @@ html:has(.offline-notice) {
 .parse-status {
   margin: 0;
   min-height: 1.5em;
-  color: #555;
+  color: var(--muted);
 }
 
 /* Флажок с подписью в пуле для выбора: длинное название переносится (N-UX-01). */
@@ -625,15 +818,14 @@ html:has(.offline-notice) {
    чтобы появление текста объявлялось. */
 .selection-note {
   margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #767676;
-  border-radius: 0.25rem;
+  padding: 0.5rem 0.875rem;
+  background: var(--accent-soft);
+  border-radius: var(--radius);
 }
 
 .selection-note:empty {
   margin: 0;
   padding: 0;
-  border: 0;
 }
 
 /* Группа полей «Новое событие» в форме вишлиста. */
@@ -643,9 +835,9 @@ html:has(.offline-notice) {
   gap: 0.75rem;
   min-width: 0;
   margin: 0;
-  padding: 0.75rem;
-  border: 1px solid #767676;
-  border-radius: 0.25rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
 }
 
 /* F5: строка желания получателя и гостя (R-17). Страницы желания нет: название, магазин и
@@ -666,10 +858,20 @@ html:has(.offline-notice) {
   font-size: 0.875rem;
 }
 
-/* Кнопка раскрытия не сжимается меньше подписи. */
+/* Кнопка раскрытия не сжимается меньше подписи; второстепенная — без рамки. */
 .shared-wish-toggle {
   flex: none;
   align-self: flex-start;
+  padding-inline: 0;
+  color: var(--accent);
+  background: none;
+  border-color: transparent;
+}
+
+.shared-wish-toggle:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+  background: none;
 }
 
 .shared-wish-description {
@@ -684,21 +886,12 @@ html:has(.offline-notice) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.75rem;
+  gap: 0.375rem 0.75rem;
+  margin-top: 0.375rem;
 }
 
 .wish-reservation button {
   white-space: nowrap;
-}
-
-/* Вишлист ребёнка: сведения не уже кнопки брони, «Исключить» при 360 px — на следующей строке
-   (P-18, SC-013). */
-.wish-row:has(.wish-reservation) {
-  flex-wrap: wrap;
-}
-
-.wish-row:has(.wish-reservation) .wish-info {
-  flex-basis: 10rem;
 }
 
 .access-block button[aria-disabled='true'],
@@ -709,9 +902,19 @@ html:has(.offline-notice) {
 
 .reservation-state {
   margin: 0;
+  padding: 0.125rem 0.625rem;
   min-width: 0;
+  font-size: 0.9375rem;
   font-weight: 700;
+  background: var(--background);
+  border-radius: var(--radius);
   overflow-wrap: anywhere;
+}
+
+/* Бронь, которую можно отменить, — обычно своя: выделена акцентом. */
+.wish-reservation:has(button) .reservation-state {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* F9: что увидит владелец после события (FR-021). Переносится, в отличие от строк сведений. */
@@ -719,6 +922,7 @@ html:has(.offline-notice) {
   margin: 0;
   min-width: 0;
   font-size: 0.875rem;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
@@ -728,7 +932,7 @@ html:has(.offline-notice) {
 }
 
 .reservation-guest-label {
-  color: #555;
+  color: var(--muted);
   font-weight: 400;
 }
 
@@ -827,7 +1031,7 @@ html:has(.offline-notice) {
 }
 
 .reservation-mark {
-  color: #555;
+  color: var(--muted);
 }
 
 .my-reservations-link {
@@ -837,12 +1041,8 @@ html:has(.offline-notice) {
 /* Пометка «Открыт» в списке вишлистов (FR-007). */
 .wishlist-open-mark {
   font-size: 0.875rem;
-  color: #2e5e2e;
-}
-
-.access-block h3 {
-  margin: 0.75rem 0 0.25rem;
-  font-size: 1rem;
+  font-weight: 700;
+  color: var(--success);
 }
 
 /* F15: блок напоминаний на «Открытые мне»; здесь и в записи ленты F14 несколько
@@ -910,6 +1110,6 @@ html:has(.offline-notice) {
   font-weight: 700;
   line-height: 1.5rem;
   color: #fff;
-  background: #1a4fd6;
+  background: var(--accent);
   border-radius: 0.75rem;
 }

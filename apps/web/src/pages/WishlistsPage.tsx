@@ -22,7 +22,9 @@ export function WishlistsPage() {
       <h1>{t('wishlists.list.title')}</h1>
       <ProfileLabel />
       <p className="form-footer">
-        <Link to={profilePath('/wishlists/new')}>{t('wishlists.list.create')}</Link>
+        <Link to={profilePath('/wishlists/new')} className="button-primary">
+          {t('wishlists.list.create')}
+        </Link>
       </p>
       {query.status === 'pending' && <p role="status">{t('app.loading')}</p>}
       {query.status === 'error' && (
