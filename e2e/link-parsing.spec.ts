@@ -683,7 +683,9 @@ test.describe('US3: картинка и магазин в пуле и на ст�
     });
 
     await test.step('после прокрутки вниз: картинки нижних строк запрошены', async () => {
-      await poolItems(page).last().scrollIntoViewIfNeeded();
+      // По строкам, как листает пользователь: строки, которые прыжок в конец пула проскакивает дальше
+      // порога ленивой загрузки, браузер и не должен запрашивать. Высота строки — из темы (ADR-018).
+      for (const row of farRows) await poolItems(page).nth(row).scrollIntoViewIfNeeded();
       await expect.poll(() => farPaths.filter((path) => images.count(path) === 0)).toEqual([]);
       await expectImageLoaded(poolItems(page).last().locator('img'));
     });
