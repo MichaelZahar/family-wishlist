@@ -22,7 +22,8 @@ import {
 
 // F12 T009 (specs/015-multiple-families/spec.md, US1…US4): отдельный проект после `chromium` и
 // `history`. `emptyPoolMember` остаётся admin второй семьи до конца прогона, и новый вход открывает
-// её; параллельные сценарии этого участника так не прошли бы. `parseMember1` в конце удалён из неё.
+// её; параллельные сценарии этого участника так не прошли бы. `parseMember1` в конце удалён из неё,
+// его сохранённая сессия завершена.
 // Расход лимитов: 0 × E-1, 0 × E-10, 1 × B-1, 1 × FM-2, 1 × FM-4.
 
 test.use({ viewport: { width: 360, height: 740 } });
@@ -118,10 +119,10 @@ test('F12 AC-1…AC-4, AC-6: вторая семья, вступление с п
     await expect(memberRow(guest, admin.displayName)).toHaveCount(1);
     await expect(switcher(guest).getByRole('option', { name: second })).toHaveCount(0);
 
-    // Прежняя сессия участника работала в первой семье: удаление её не закрыло.
+    // R-12: вступление завершило прежнюю сессию участника.
     const session = await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE });
     const other = await session.newPage();
     await other.goto('/');
-    await expect(memberRow(other, admin.displayName)).toHaveCount(1);
+    await expectLoginPage(other);
   });
 });
