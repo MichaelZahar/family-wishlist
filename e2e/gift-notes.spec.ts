@@ -23,6 +23,9 @@ import {
 // у `parseMember1` 2 × L-12, 2 × L-5.
 
 const PRODUCT_URL = 'https://shop.example.test/ski';
+const IMAGE_URL = 'https://cdn.example.test/ski.svg';
+const IMAGE_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#3a7"/></svg>';
 
 const recipientField = (page: Page) =>
   page.getByRole('combobox', { name: t('giftNotes.recipients.label') });
@@ -79,23 +82,28 @@ test('US1, US2, US3, US4: идея по ссылке для двоих, имя �
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(ideas(page)).toHaveCount(0);
 
+    await page.route(IMAGE_URL, (route) =>
+      route.fulfill({ contentType: 'image/svg+xml', body: IMAGE_SVG }),
+    );
     await page.route('**/api/wishes/parse', (route) =>
       route.fulfill({
         json: {
-          status: 'partial',
+          status: 'success',
           title,
           price: null,
           currency: null,
-          imageUrl: null,
+          imageUrl: IMAGE_URL,
           store: 'shop.example.test',
         },
       }),
     );
     await page.getByRole('link', { name: t('nav.giftNotes'), exact: true }).click();
     await page.getByRole('link', { name: t('giftNotes.list.create'), exact: true }).click();
-    await page.getByLabel(t('giftNotes.form.url'), { exact: true }).fill(PRODUCT_URL);
+    await page.getByLabel(t('giftNotes.form.url'), { exact: true }).pressSequentially(PRODUCT_URL);
     await page.keyboard.press('Tab');
+    await expect(page.getByLabel(t('giftNotes.form.title'), { exact: true })).toBeFocused();
     await expect(page.getByLabel(t('giftNotes.form.title'), { exact: true })).toHaveValue(title);
+    await expect(page.locator(`form img[src="${IMAGE_URL}"]`)).toBeVisible();
 
     await recipientField(page).click();
     await page
@@ -111,6 +119,7 @@ test('US1, US2, US3, US4: идея по ссылке для двоих, имя �
     const row = listItems(page).filter({ hasText: title });
     await expect(row).toContainText(`${ownerName}, ${friend}`);
     await expect(row.getByRole('link', { name: PRODUCT_URL })).toHaveAttribute('href', PRODUCT_URL);
+    await expect(row.locator(`img[src="${IMAGE_URL}"]`)).toBeVisible();
     await expectNoViolations(page);
 
     // AC-3: имя не из семьи подсказано в следующей идее. Подсказки выбираются с клавиатуры.
@@ -127,16 +136,24 @@ test('US1, US2, US3, US4: идея по ссылке для двоих, имя �
       new RegExp(friend),
     );
 
-    // AC-4: блок в вишлисте; оттуда идея меняется.
+    // AC-4: блок в вишлисте: картинка, название — ссылка на товар.
     await page.goto(`/shared/${wishlist.id}`);
-    await expect(ideas(page).getByText(title, { exact: true })).toBeVisible();
+    await expect(ideas(page).getByRole('link', { name: title, exact: true })).toHaveAttribute(
+      'href',
+      PRODUCT_URL,
+    );
+    await expect(ideas(page).locator(`img[src="${IMAGE_URL}"]`)).toBeVisible();
     await expectNoViolations(page);
-    await ideas(page)
-      .getByRole('link', { name: t('giftNotes.ideas.edit').replace('{{title}}', title) })
-      .click();
+
+    // US1.5: изменение из списка; картинка остаётся.
+    await page.goto('/gift-notes');
+    await row.getByRole('link', { name: t('giftNotes.list.edit'), exact: true }).click();
     await page.getByLabel(t('giftNotes.form.title'), { exact: true }).fill(changed);
     await page.getByRole('button', { name: t('giftNotes.form.save') }).click();
     await expect(listItems(page).filter({ hasText: changed })).toHaveCount(1);
+    await expect(
+      listItems(page).filter({ hasText: changed }).locator(`img[src="${IMAGE_URL}"]`),
+    ).toBeVisible();
 
     // AC-6: владелец вишлиста идеи не видит.
     await owner.goto(`/wishlists/${wishlist.id}`);
@@ -176,12 +193,15 @@ test('FR-007: 360 px — список, форма с подсказками и �
   await page.setViewportSize({ width: 360, height: 740 });
   const suffix = uniqueSuffix();
   const title = `${'Оченьдлинноеназвание'.repeat(8)} ${suffix}`;
+  const more = [1, 2, 3].map((index) => `Идея ${index} ${suffix}`);
   const longName = `${'Длинноеимя'.repeat(5)}${suffix}`;
   const ownerContext = await openContext({ storageState: SHARED_PARSE_MEMBER_1_STATE });
   const owner = await ownerContext.newPage();
   await owner.goto('/wishlists');
   const { parseMember1, parseMember2 } = readSharedFamily();
   const ownerName = parseMember1.displayName;
+  await page.goto('/wishes');
+  const ownerId = await familyProfileIdViaApi(page, ownerName);
   const authorId = await familyProfileIdViaApi(owner, parseMember2.displayName);
   const wishlist = await createWishlistViaApi(owner, `Вишлист 360 ${suffix}`);
 
@@ -203,11 +223,37 @@ test('FR-007: 360 px — список, форма с подсказками и �
     await expectNoHorizontalScroll(page);
 
     await page.goto(`/shared/${wishlist.id}`);
-    await expect(ideas(page)).toBeVisible();
+    await expect(ideas(page).getByRole('listitem')).toHaveCount(1);
     await expectNoHorizontalScroll(page);
+
+    // US3.5: идей больше, чем помещается, — прокручивается ряд, в том числе с клавиатуры.
+    await page.evaluate(
+      async ({ titles, profileId }) => {
+        for (const extra of titles) {
+          await fetch('/api/gift-notes', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: extra, recipients: [{ profileId }] }),
+          });
+        }
+      },
+      { titles: more, profileId: ownerId },
+    );
+    await page.reload();
+    await expect(ideas(page).getByRole('listitem')).toHaveCount(1 + more.length);
+    await expectNoHorizontalScroll(page);
+    const strip = ideas(page).getByRole('group');
+    await strip.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect
+      .poll(() =>
+        strip.evaluate((element) => (element as unknown as { scrollLeft: number }).scrollLeft),
+      )
+      .toBeGreaterThan(0);
     await expectNoViolations(page);
   } finally {
-    await cleanUp(page, [title], [longName]);
+    await cleanUp(page, [title, ...more], [longName]);
     await deleteWishlistsViaApi(owner, [wishlist.id]);
   }
 });

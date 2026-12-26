@@ -1,60 +1,43 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
 
 import { useWishlistGiftNotes } from '../api/gift-notes';
+import { WishImage } from './WishImage';
 import { WishUrl } from './WishUrl';
 
-const COLLAPSED_COUNT = 3;
-
-// «Ваши идеи» в открытом вишлисте (specs/016-gift-notes/spec.md, US3). Идей нет, запрос идёт или не
-// удался — блока нет: вишлист от него не зависит.
+// «Ваши идеи» в открытом вишлисте (specs/016-gift-notes/spec.md, US3): идеи в один ряд, лишние —
+// прокруткой (Q-157). Идей нет, запрос идёт или не удался — блока нет: вишлист от него не зависит.
 export function GiftIdeas({ wishlistId }: { wishlistId: string }) {
   const { t } = useTranslation();
   const titleId = useId();
-  const [showAll, setShowAll] = useState(false);
-  const listRef = useRef<HTMLUListElement>(null);
-  // «Показать все» исчезает: фокус — на первую из открытых идей, один раз.
-  useEffect(() => {
-    if (showAll) listRef.current?.querySelector<HTMLElement>('li[tabindex]')?.focus();
-  }, [showAll]);
   const notes = useWishlistGiftNotes(wishlistId).data?.notes ?? [];
   if (notes.length === 0) return null;
-  const visible = showAll ? notes : notes.slice(0, COLLAPSED_COUNT);
 
   return (
     <section className="gift-ideas" aria-labelledby={titleId}>
       <h2 id={titleId}>{t('giftNotes.ideas.title')}</h2>
       <p className="field-hint">{t('giftNotes.ideas.private')}</p>
-      <ul ref={listRef}>
-        {visible.map(({ id, title, description, url }, index) => (
-          <li key={id} tabIndex={showAll && index === COLLAPSED_COUNT ? -1 : undefined}>
-            <span className="wish-title">{title}</span>
-            {description !== null && <p className="item-line wish-description">{description}</p>}
-            {url !== null && (
-              <p className="item-line">
-                <WishUrl url={url} />
-              </p>
-            )}
-            <Link
-              to={`/gift-notes/${encodeURIComponent(id)}/edit`}
-              aria-label={t('giftNotes.ideas.edit', { title })}
-            >
-              {t('giftNotes.ideas.editShort')}
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {visible.length < notes.length && (
-        <button
-          type="button"
-          onClick={() => {
-            setShowAll(true);
-          }}
-        >
-          {t('giftNotes.ideas.showAll', { total: notes.length })}
-        </button>
-      )}
+      {/* Прокрутка с клавиатуры, когда ссылок в ряду нет (N-UX-02). */}
+      <div className="gift-ideas-scroll" role="group" aria-labelledby={titleId} tabIndex={0}>
+        <ul>
+          {notes.map(({ id, title, url, imageUrl }) => (
+            <li key={id}>
+              <WishImage
+                src={imageUrl}
+                width={128}
+                height={96}
+                loading="lazy"
+                className="gift-idea-image"
+              />
+              {url === null ? (
+                <span className="gift-idea-title">{title}</span>
+              ) : (
+                <WishUrl url={url} label={title} className="gift-idea-title" />
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }

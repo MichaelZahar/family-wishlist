@@ -19,6 +19,7 @@ describe('F16 T001 giftNoteInputSchema', () => {
       title: 'Лыжи',
       description: null,
       url: null,
+      imageUrl: null,
       recipients: [{ profileId: PROFILE_ID }, { name: 'Коллега Оля' }],
     });
   });
@@ -29,6 +30,11 @@ describe('F16 T001 giftNoteInputSchema', () => {
       'ссылка без http',
       { title: 'Лыжи', url: 'ftp://a.test', recipients: [{ name: 'Оля' }] },
       'url',
+    ],
+    [
+      'картинка без ссылки',
+      { title: 'Лыжи', imageUrl: 'https://cdn.example.test/a.jpg', recipients: [{ name: 'Оля' }] },
+      'imageUrl',
     ],
     ['нет получателей', { title: 'Лыжи', recipients: [] }, 'recipients'],
     ['пустое имя', { title: 'Лыжи', recipients: [{ name: ' ' }] }, 'recipients'],

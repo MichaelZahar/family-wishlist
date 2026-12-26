@@ -17,13 +17,13 @@
 
 ## Модель данных
 
-Миграция `0017`, только новые таблицы; прежний код с новой схемой работает (N-BAK-03).
+Миграция `0017`, только новые таблицы; `0018` — столбец `gift_note.image_url`, допускает NULL. Прежний код с новой схемой работает (N-BAK-03).
 
-| Таблица               | Столбцы                                                                               | Ограничения                                                                                                                 |
-| --------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `gift_note`           | `id`, `family_id`, `author_profile_id`, `title`, `description?`, `url?`, `created_at` | FK (`author_profile_id`, `family_id`) → `profile`, CASCADE                                                                  |
-| `gift_note_recipient` | `note_id`, `family_id`, `position`, `profile_id?`, `name?`, `name_key?`               | PK (`note_id`, `position`); CHECK: ровно одно из `profile_id`, `name`; FK на `gift_note` и `profile` с `family_id`, CASCADE |
-| `gift_note_name`      | `id`, `family_id`, `author_profile_id`, `name`, `name_key`, `used_at`                 | `UNIQUE (author_profile_id, name_key)`; FK на `profile`, CASCADE                                                            |
+| Таблица               | Столбцы                                                                                             | Ограничения                                                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `gift_note`           | `id`, `family_id`, `author_profile_id`, `title`, `description?`, `url?`, `image_url?`, `created_at` | FK (`author_profile_id`, `family_id`) → `profile`, CASCADE                                                                  |
+| `gift_note_recipient` | `note_id`, `family_id`, `position`, `profile_id?`, `name?`, `name_key?`                             | PK (`note_id`, `position`); CHECK: ровно одно из `profile_id`, `name`; FK на `gift_note` и `profile` с `family_id`, CASCADE |
+| `gift_note_name`      | `id`, `family_id`, `author_profile_id`, `name`, `name_key`, `used_at`                               | `UNIQUE (author_profile_id, name_key)`; FK на `profile`, CASCADE                                                            |
 
 ADR не нужен: стек, хостинг, auth и существующая модель не меняются.
 

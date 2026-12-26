@@ -44,6 +44,7 @@ export type GiftNoteValues = {
   title: string;
   description: string | null;
   url: string | null;
+  imageUrl: string | null;
   recipients: GiftNoteRecipientInput[];
 };
 
@@ -80,6 +81,7 @@ async function selectNotes(
       title: giftNote.title,
       description: giftNote.description,
       url: giftNote.url,
+      imageUrl: giftNote.imageUrl,
       createdAt: giftNote.createdAt,
     })
     .from(giftNote)
@@ -278,6 +280,7 @@ async function createNote(db: Db, scope: GiftNoteScope, input: GiftNoteValues): 
         title: input.title,
         description: input.description,
         url: input.url,
+        imageUrl: input.imageUrl,
       })
       .returning({ id: giftNote.id });
     if (!created) throw new Error('gift_note: строка не создана');
@@ -307,7 +310,12 @@ async function updateNote(
 
     const updated = await tx
       .update(giftNote)
-      .set({ title: input.title, description: input.description, url: input.url })
+      .set({
+        title: input.title,
+        description: input.description,
+        url: input.url,
+        imageUrl: input.imageUrl,
+      })
       .where(target)
       .returning({ id: giftNote.id });
     await restoreStatementTimeout(tx);

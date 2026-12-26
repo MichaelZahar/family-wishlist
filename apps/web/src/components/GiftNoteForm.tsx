@@ -17,6 +17,7 @@ import {
   type FieldErrorKey,
 } from '../i18n/error-message';
 import { FormField } from './FormField';
+import { FormImage } from './FormImage';
 import {
   addTyped,
   NO_SUGGESTIONS,
@@ -26,8 +27,8 @@ import {
 import { completeUrl, isParsableUrl } from './link-url';
 import { RecipientPicker } from './RecipientPicker';
 
-// Форма идеи подарка (specs/016-gift-notes/spec.md, US1, US2). Ссылка заполняет только пустое
-// название: цены, картинки и магазина у идеи нет.
+// Форма идеи подарка (specs/016-gift-notes/spec.md, US1, US2). Ссылка заполняет пустое название и
+// картинку; цены и магазина у идеи нет.
 
 // Порядок — порядок полей в форме: фокус на первое поле с ошибкой.
 const FIELDS = ['url', 'title', 'description', 'recipients'] as const;
@@ -38,6 +39,8 @@ type NoteErrorKey =
   | RecipientErrorKey
   | 'wishes.form.errors.titleRequired'
   | 'wishes.form.errors.urlInvalid';
+// `searching` — разбор ради картинки по кнопке «Найти картинку» (US1, сценарий 7).
+type ParseState = 'idle' | 'parsing' | 'searching' | 'failed' | 'noImage';
 type FieldErrors = Partial<Record<NoteField, NoteErrorKey | undefined>>;
 
 const KEY_BY_FIELD_ERROR: Partial<Record<string, NoteErrorKey>> = {
@@ -86,12 +89,24 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
   const inFlight = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
 
-  const [parseState, setParseState] = useState<'idle' | 'parsing' | 'failed'>('idle');
-  const sourceUrl = useRef(initial?.url ?? '');
+  // Картинка относится к ссылке `sourceUrl`.
+  const [imageUrl, setImageUrl] = useState<string | null>(initial?.imageUrl ?? null);
+  const [parseState, setParseState] = useState<ParseState>('idle');
+  const [sourceUrl, setSourceUrl] = useState(initial?.url ?? '');
   // Действует только последний разбор: смена ссылки и уход со страницы отменяют прежний.
   const parsing = useRef<AbortController | null>(null);
   // Вставка в поле ссылки: фиксация — при следующем изменении значения.
   const pasted = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const findRef = useRef<HTMLButtonElement>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  // Картинка найдена, пока фокус был на «Найти картинку»: кнопка исчезает, фокус — на «Убрать».
+  const focusRemove = useRef(false);
+
+  useEffect(() => {
+    if (imageUrl !== null && focusRemove.current) removeRef.current?.focus();
+    focusRemove.current = false;
+  }, [imageUrl]);
 
   useEffect(() => {
     const current = parsing;
@@ -104,21 +119,27 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
     setValues((current) => ({ ...current, [field]: value }));
   }
 
-  // W-6: заполняется только пустое название (US1, сценарии 1 и 2).
-  async function fillTitle(url: string) {
+  // W-6: картинка и пустое название (US1, сценарии 1, 2 и 7).
+  async function fillFromLink(url: string, state: 'parsing' | 'searching') {
     const controller = new AbortController();
     parsing.current = controller;
-    setParseState('parsing');
+    setParseState(state);
     let title: string | null = null;
+    let image: string | null = null;
     try {
       const result = await parseLink(url, controller.signal);
-      if (result.status !== 'failed') title = result.title;
+      if (result.status !== 'failed') ({ title, imageUrl: image } = result);
     } catch {
       // `429`, сетевой сбой, ответ вне контракта: ссылка остаётся.
     }
     if (controller.signal.aborted) return;
-    setParseState(title === null ? 'failed' : 'idle');
-    if (title === null) return;
+    if (state === 'searching') setParseState(image === null ? 'noImage' : 'idle');
+    else setParseState(title === null && image === null ? 'failed' : 'idle');
+    if (image !== null) {
+      focusRemove.current = findRef.current !== null && document.activeElement === findRef.current;
+      setImageUrl(image);
+    }
+    if (title === null || titleRef.current?.value.trim() !== '') return;
     const found = title;
     setValues((current) => (current.title.trim() === '' ? { ...current, title: found } : current));
     setErrors((current) => ({ ...current, title: undefined }));
@@ -127,11 +148,12 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
   function commitUrl(value: string) {
     const url = completeUrl(value);
     if (url !== value) setValue('url', url);
-    if (url === sourceUrl.current) return;
-    sourceUrl.current = url;
+    if (url === sourceUrl) return;
+    setSourceUrl(url);
     parsing.current?.abort();
+    setImageUrl(null);
     setParseState('idle');
-    if (values.title.trim() === '' && isParsableUrl(url)) void fillTitle(url);
+    if (isParsableUrl(url)) void fillFromLink(url, 'parsing');
   }
 
   // Ошибки под полями; фокус — на первое поле с ошибкой (N-UX-02).
@@ -157,6 +179,8 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
       url,
       title: values.title,
       description: values.description,
+      // Ссылка сменилась без фиксации — картинка прежней ссылки не уходит.
+      imageUrl: url === sourceUrl ? imageUrl : null,
       recipients: added.recipients.map(toRecipientInput),
     });
     const found = collectErrors(
@@ -188,6 +212,13 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
     const key = errors[field];
     return key ? t(key) : undefined;
   }
+
+  // Только у зафиксированной ссылки: кнопка, которая появилась при вводе, исчезла бы под фокусом Tab.
+  const canFindImage =
+    imageUrl === null &&
+    parseState !== 'parsing' &&
+    values.url === sourceUrl &&
+    isParsableUrl(sourceUrl);
 
   const descriptionError = errorText('description');
 
@@ -228,12 +259,39 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
       />
       <p className="parse-status" role="status" aria-live="polite">
         {parseState === 'parsing' && t('wishes.form.parsing')}
+        {parseState === 'searching' && t('giftNotes.form.searchingImage')}
+        {parseState === 'noImage' && t('giftNotes.form.noImage')}
         {parseState === 'failed' && t('wishes.form.parseFailed')}
       </p>
+      {imageUrl !== null && (
+        <FormImage
+          src={imageUrl}
+          removeRef={removeRef}
+          onRemove={() => {
+            // Кнопка исчезает вместе с картинкой: фокус — на следующее поле.
+            titleRef.current?.focus();
+            setImageUrl(null);
+          }}
+        />
+      )}
+      {canFindImage && (
+        <button
+          ref={findRef}
+          type="button"
+          className="wish-form-image-remove"
+          aria-disabled={parseState === 'searching' ? true : undefined}
+          onClick={() => {
+            if (parseState !== 'searching') void fillFromLink(sourceUrl, 'searching');
+          }}
+        >
+          {t('giftNotes.form.findImage')}
+        </button>
+      )}
       <FormField
         id="gift-note-title"
         label={t('giftNotes.form.title')}
         name="title"
+        ref={titleRef}
         type="text"
         value={values.title}
         onChange={(event) => {

@@ -1526,6 +1526,7 @@ describe('F6 WishlistPage: брони в вишлисте ребёнка', () =>
       title: 'Кукла для ребёнка',
       description: null,
       url: null,
+      imageUrl: null,
       recipients: [],
       createdAt: '2026-12-26T10:00:00.000Z',
     };
