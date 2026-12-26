@@ -217,6 +217,14 @@ describe('F13 вход через Google', () => {
       expect(await googleRows()).toEqual([]);
     });
 
+    it('US2.2: подтверждённый email аккаунта привязки не заменяет — отказ, привязки нет (R-GOO-01)', async () => {
+      await ctx.db.update(user).set({ emailVerified: true }).where(eq(user.id, member.userId));
+      const response = await signInWithGoogle({ sub: SUB, email: member.email });
+
+      expect(response.headers.location).toBe(page('/login?google=not_linked'));
+      expect(await googleRows()).toEqual([]);
+    });
+
     it('US2.3: отказ на странице Google — страница входа без сообщения', async () => {
       const response = await finish(await startGoogle(ctx, 'sign-in'), { error: 'access_denied' });
 
