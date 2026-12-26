@@ -86,6 +86,10 @@ jobs:
       - name: Docker build
         run: docker build .
 
+      # Бэкап и восстановление (N-BAK-01, N-BAK-02; ADR-013): свои контейнеры, прод не участвует
+      - name: Backup
+        run: shellcheck -x -P SCRIPTDIR scripts/backup/*.sh && ./scripts/backup/test.sh
+
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v7
