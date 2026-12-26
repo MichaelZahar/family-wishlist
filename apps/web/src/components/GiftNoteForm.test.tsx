@@ -434,8 +434,53 @@ describe('F16 форма идеи', () => {
     expect(findImage()).toBeNull();
   });
 
-  it('US1.7: без ссылки «Найти картинку» нет', () => {
+  it('US1.7: без ссылки и при вводе ссылки «Найти картинку» нет (ревью R1)', () => {
     setup({ initial: { ...withoutImage, url: null } });
     expect(findImage()).toBeNull();
+    type(linkField(), URL);
+    expect(findImage()).toBeNull();
+  });
+
+  it('US1.7: название не менялось — его ошибка остаётся (ревью R3)', async () => {
+    setup({
+      initial: withoutImage,
+      handlers: {
+        'POST /api/wishes/parse': () => jsonResponse(200, parsedTitle('Другое', IMAGE)),
+      },
+    });
+    paste(title(), 'я'.repeat(201));
+    click(save());
+    const error = descriptionOf(title());
+    expect(error).toBeTruthy();
+    click(findImage() as HTMLElement);
+    await waitFor(() => {
+      expect(images()).toEqual([IMAGE]);
+    });
+    expect(descriptionOf(title())).toBe(error);
+  });
+
+  it('US1.6: поздний ответ прежней ссылки картинку не ставит (ревью R4)', async () => {
+    const answers: ((response: Response) => void)[] = [];
+    const other = 'https://cdn.example.test/sled.jpg';
+    setup({
+      handlers: {
+        'POST /api/wishes/parse': () =>
+          new Promise<Response>((resolve) => {
+            answers.push(resolve);
+          }),
+      },
+    });
+    paste(linkField(), URL);
+    clear(linkField());
+    paste(linkField(), 'https://shop.example.test/sled');
+    expect(answers).toHaveLength(2);
+    answers[1]?.(jsonResponse(200, parsedTitle('Санки', other)));
+    await waitFor(() => {
+      expect(images()).toEqual([other]);
+    });
+    answers[0]?.(jsonResponse(200, parsedTitle('Лыжи', IMAGE)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(images()).toEqual([other]);
+    expect(valueOf(title())).toBe('Санки');
   });
 });

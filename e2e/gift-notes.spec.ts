@@ -99,8 +99,9 @@ test('US1, US2, US3, US4: идея по ссылке для двоих, имя �
     );
     await page.getByRole('link', { name: t('nav.giftNotes'), exact: true }).click();
     await page.getByRole('link', { name: t('giftNotes.list.create'), exact: true }).click();
-    await page.getByLabel(t('giftNotes.form.url'), { exact: true }).fill(PRODUCT_URL);
+    await page.getByLabel(t('giftNotes.form.url'), { exact: true }).pressSequentially(PRODUCT_URL);
     await page.keyboard.press('Tab');
+    await expect(page.getByLabel(t('giftNotes.form.title'), { exact: true })).toBeFocused();
     await expect(page.getByLabel(t('giftNotes.form.title'), { exact: true })).toHaveValue(title);
     await expect(page.locator(`form img[src="${IMAGE_URL}"]`)).toBeVisible();
 

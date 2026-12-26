@@ -54,7 +54,7 @@ export const giftNote = pgTable(
     ),
     check(
       'gift_note_image_url_check',
-      sql`${table.imageUrl} IS NULL OR (${table.url} IS NOT NULL AND char_length(${table.imageUrl}) <= 2048 AND ${table.imageUrl} ~* '^https://')`,
+      sql`${table.imageUrl} IS NULL OR (char_length(${table.imageUrl}) <= 2048 AND ${table.imageUrl} ~* '^https://')`,
     ),
   ],
 );

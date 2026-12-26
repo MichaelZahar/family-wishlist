@@ -156,7 +156,10 @@ describe('F16 идеи подарков', () => {
       }
       expect(await notes()).toHaveLength(1);
       await expect(
-        ctx.db.update(giftNote).set({ url: null }).where(eq(giftNote.id, note.id)),
+        ctx.db
+          .update(giftNote)
+          .set({ imageUrl: 'http://cdn.example.test/ski.jpg' })
+          .where(eq(giftNote.id, note.id)),
       ).rejects.toMatchObject({ cause: { constraint: 'gift_note_image_url_check' } });
 
       const withoutImage = { title: input.title, url: input.url, recipients: input.recipients };

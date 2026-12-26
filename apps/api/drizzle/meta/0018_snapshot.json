@@ -1,5 +1,5 @@
 {
-  "id": "d743dd96-bd16-4647-9174-afab497bed8f",
+  "id": "4f1dd9ef-af4e-405e-8190-cec0588f7827",
   "prevId": "1aa6fd0e-cedc-47e3-919e-0af37957f18b",
   "version": "7",
   "dialect": "postgresql",
@@ -2122,7 +2122,7 @@
         },
         "gift_note_image_url_check": {
           "name": "gift_note_image_url_check",
-          "value": "\"gift_note\".\"image_url\" IS NULL OR (\"gift_note\".\"url\" IS NOT NULL AND char_length(\"gift_note\".\"image_url\") <= 2048 AND \"gift_note\".\"image_url\" ~* '^https://')"
+          "value": "\"gift_note\".\"image_url\" IS NULL OR (char_length(\"gift_note\".\"image_url\") <= 2048 AND \"gift_note\".\"image_url\" ~* '^https://')"
         }
       },
       "isRLSEnabled": false

@@ -92,7 +92,7 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
   // Картинка относится к ссылке `sourceUrl`.
   const [imageUrl, setImageUrl] = useState<string | null>(initial?.imageUrl ?? null);
   const [parseState, setParseState] = useState<ParseState>('idle');
-  const sourceUrl = useRef(initial?.url ?? '');
+  const [sourceUrl, setSourceUrl] = useState(initial?.url ?? '');
   // Действует только последний разбор: смена ссылки и уход со страницы отменяют прежний.
   const parsing = useRef<AbortController | null>(null);
   // Вставка в поле ссылки: фиксация — при следующем изменении значения.
@@ -139,7 +139,7 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
       focusRemove.current = findRef.current !== null && document.activeElement === findRef.current;
       setImageUrl(image);
     }
-    if (title === null) return;
+    if (title === null || titleRef.current?.value.trim() !== '') return;
     const found = title;
     setValues((current) => (current.title.trim() === '' ? { ...current, title: found } : current));
     setErrors((current) => ({ ...current, title: undefined }));
@@ -148,8 +148,8 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
   function commitUrl(value: string) {
     const url = completeUrl(value);
     if (url !== value) setValue('url', url);
-    if (url === sourceUrl.current) return;
-    sourceUrl.current = url;
+    if (url === sourceUrl) return;
+    setSourceUrl(url);
     parsing.current?.abort();
     setImageUrl(null);
     setParseState('idle');
@@ -180,7 +180,7 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
       title: values.title,
       description: values.description,
       // Ссылка сменилась без фиксации — картинка прежней ссылки не уходит.
-      imageUrl: url === sourceUrl.current ? imageUrl : null,
+      imageUrl: url === sourceUrl ? imageUrl : null,
       recipients: added.recipients.map(toRecipientInput),
     });
     const found = collectErrors(
@@ -212,6 +212,13 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
     const key = errors[field];
     return key ? t(key) : undefined;
   }
+
+  // Только у зафиксированной ссылки: кнопка, которая появилась при вводе, исчезла бы под фокусом Tab.
+  const canFindImage =
+    imageUrl === null &&
+    parseState !== 'parsing' &&
+    values.url === sourceUrl &&
+    isParsableUrl(sourceUrl);
 
   const descriptionError = errorText('description');
 
@@ -267,14 +274,14 @@ export function GiftNoteForm({ initial, onSubmit }: GiftNoteFormProps) {
           }}
         />
       )}
-      {imageUrl === null && parseState !== 'parsing' && isParsableUrl(values.url) && (
+      {canFindImage && (
         <button
           ref={findRef}
           type="button"
           className="wish-form-image-remove"
           aria-disabled={parseState === 'searching' ? true : undefined}
           onClick={() => {
-            if (parseState !== 'searching') void fillFromLink(sourceUrl.current, 'searching');
+            if (parseState !== 'searching') void fillFromLink(sourceUrl, 'searching');
           }}
         >
           {t('giftNotes.form.findImage')}
