@@ -12,7 +12,14 @@
     "events": "Events",
     "invitations": "Invitations",
     "settings": "Settings",
-    "signOut": "Sign out"
+    "signOut": "Sign out",
+    "menu": "Menu"
+  },
+  "offline": {
+    "notice": "No internet connection. The data on screen may be out of date.",
+    "title": "No connection",
+    "text": "Check your internet connection. The page will open once you are back online.",
+    "retry": "Try again"
   },
   "profiles": {
     "switcher": {
@@ -207,6 +214,13 @@
       "enable": "Turn on emails",
       "resend": "Send the message again",
       "disable": "Turn off emails"
+    },
+    "install": {
+      "title": "App",
+      "text": "Install Family Wishlist to open it from an icon, without the address bar.",
+      "button": "Install",
+      "ios": "Open this site in Safari, tap Share and choose “Add to Home Screen”. You will need to sign in again in the app.",
+      "manual": "Open the browser menu and choose “Install” or “Add to Home screen”. If there is no such item, open the site in Chrome, Edge or Safari."
     }
   },
   "wishes": {
@@ -278,7 +292,8 @@
       "backToList": "Back to wishlists",
       "removeWish": "Remove",
       "edit": "Edit",
-      "delete": "Delete"
+      "delete": "Delete",
+      "backToArchive": "Back to archive"
     },
     "add": {
       "title": "Add wishes from the pool",

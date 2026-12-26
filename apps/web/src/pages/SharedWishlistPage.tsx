@@ -127,6 +127,14 @@ export function SharedWishlistPage() {
           void query.fetchNextPage();
         }}
       />
+      {/* F11 (R-PWA-08): в окне установленного приложения кнопки браузера «Назад» нет. */}
+      <p className="form-footer">
+        {header.archived ? (
+          <Link to="/shared/archive">{t('wishlists.view.backToArchive')}</Link>
+        ) : (
+          <Link to="/shared">{t('shared.view.backToList')}</Link>
+        )}
+      </p>
     </main>
   );
 }

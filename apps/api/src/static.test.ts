@@ -17,6 +17,8 @@ const INDEX_HTML = '<!doctype html><html><head></head><body><div id="root"></div
 const INDEX_MARKER = '<div id="root"></div>';
 const ASSET_PATH = '/assets/app-abc123.js';
 const ASSET_BODY = 'console.log("app-abc123");';
+// F11: файлы `apps/web/public` в корне web (ADR-015).
+const PWA_FILES = { 'sw.js': 'self.sw = 1;', 'manifest.webmanifest': '{}' };
 // Файл рядом с каталогом web: не должен отдаваться ни по какому пути.
 const SECRET_MARKER = 'outside-web-dist-marker-0001';
 const ASSETS_CACHE = 'public, max-age=31536000, immutable';
@@ -30,6 +32,7 @@ beforeAll(async () => {
   await mkdir(join(distDir, 'assets'), { recursive: true });
   await writeFile(join(distDir, 'index.html'), INDEX_HTML);
   await writeFile(join(distDir, 'assets', 'app-abc123.js'), ASSET_BODY);
+  for (const [name, body] of Object.entries(PWA_FILES)) await writeFile(join(distDir, name), body);
   await writeFile(join(root, 'secret.txt'), SECRET_MARKER);
   await writeFile(join(root, 'dist-secret.txt'), SECRET_MARKER);
 });
@@ -78,6 +81,20 @@ describe('D1 статика web из API (WEB_DIST_DIR задана)', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe(ASSETS_CACHE);
+  });
+
+  // F11 FR-006, ADR-015: новая версия `sw.js` должна дойти до устройства сразу. CSP `default-src
+  // 'self'` и `script-src 'self'` разрешают манифест и service worker без новых директив.
+  it.each([
+    ['/sw.js', /javascript/],
+    ['/manifest.webmanifest', /^application\/manifest\+json/],
+  ])('F11 FR-006: %s → Cache-Control: no-cache и свой тип', async (url, type) => {
+    const response = await request('GET', url);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toMatch(type);
+    expect(response.headers['cache-control']).toBe('no-cache');
+    expect(response.headers['content-security-policy']).not.toMatch(/worker-src|manifest-src/);
   });
 
   it.each(['/', '/index.html'])('D1: GET %s → index.html, Cache-Control: no-cache', async (url) => {

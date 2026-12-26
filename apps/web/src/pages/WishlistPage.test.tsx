@@ -1655,6 +1655,20 @@ describe('F9 T029 WishlistPage: архив', () => {
     expect(screen.queryAllByRole('checkbox')).toEqual([]);
   }
 
+  it.each([
+    ['свой', `/wishlists/${WISHLIST_ID}`, '/wishlists/archive'],
+    [
+      'ребёнка',
+      `/profiles/${CHILD.id}/wishlists/${WISHLIST_ID}`,
+      `/profiles/${CHILD.id}/wishlists/archive`,
+    ],
+  ])('F11 T006 US4.2, R-PWA-08: архивный (%s) — ссылка в «Архив»', async (_n, route, href) => {
+    renderPage(() => ARCHIVED, {}, route);
+    const back = await screen.findByRole('link', { name: t('wishlists.view.backToArchive') });
+    expect(back.getAttribute('href')).toBe(href);
+    expect(screen.queryByRole('link', { name: t('wishlists.view.backToList') })).toBeNull();
+  });
+
   it.each(LANGUAGES)(
     'F9 T029 US1.1, FR-006, N-UX-05: активный с archivesOn — «Уйдёт в архив <дата>», действия на месте, метки архива нет (%s)',
     async (language) => {

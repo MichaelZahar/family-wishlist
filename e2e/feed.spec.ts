@@ -413,7 +413,8 @@ async function layoutProblems(page: Page): Promise<string[]> {
       const tops = [];
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
-        if (!shown(walker.currentNode.parentElement)) continue;
+        // F11: число — у значка вкладки, над подписью; его место проверяет check.
+        if (!shown(walker.currentNode.parentElement) || walker.currentNode.parentElement.closest('.nav-count')) continue;
         const range = document.createRange();
         range.selectNodeContents(walker.currentNode);
         for (const rect of range.getClientRects()) {
@@ -983,6 +984,10 @@ test.describe.serial('F14: лента обновлений', () => {
           await expect(profileSwitcher(adminPage, language)).toBeVisible();
 
           await expectNoHorizontalScroll(adminPage);
+          // F11: на узком экране часть пунктов — под «Меню».
+          await adminPage
+            .getByRole('button', { name: translate(language, 'nav.menu'), exact: true })
+            .click();
           expect(await layoutProblems(adminPage), 'нарушения вёрстки при 360 px').toEqual([]);
         });
       }

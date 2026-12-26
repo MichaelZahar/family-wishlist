@@ -21,6 +21,7 @@ import {
   type ErrorMessageKey,
   type FieldErrorKey,
 } from '../i18n/error-message';
+import { InstallBlock } from '../pwa/InstallBlock';
 
 // User Story 5, E-3 `PATCH /api/me` (contracts/api.md; research.md, R-11).
 
@@ -185,6 +186,7 @@ export function SettingsPage() {
       <h1>{t('settings.title')}</h1>
       {me && <SettingsForm me={me} />}
       {me && <EmailSettingsBlock email={me.user.email} />}
+      <InstallBlock />
       {/* F7 US7 (FR-031; specs/005-admin-panel/research.md, R-11): процедура удаления аккаунта
           через admin семьи; действия самоудаления нет. Одинаков для member и admin. */}
       <section className="settings-section" aria-labelledby={deleteAccountTitleId}>
