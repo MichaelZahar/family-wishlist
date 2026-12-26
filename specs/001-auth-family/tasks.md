@@ -252,6 +252,7 @@ description: 'Task list for F1 · Auth и семья'
 - [x] T081 Запустить `/verify-spec specs/001-auth-family`: гейт пройден — нет ни одного ❌; иначе вернуть находки владельцам зон и повторить
 - [x] T082 Финальная проверка: `pnpm lint && pnpm typecheck && pnpm test && pnpm format:check && pnpm build && pnpm e2e` — код 0; ручной проход `specs/001-auth-family/quickstart.md`; отметить в `specs/001-auth-family/spec.md` статус `Implemented`
 - [x] T083 Общие лимиты входа по адресу и по email (FR-039, фаза 5): тесты `apps/api/src/auth/sign-in.test.ts`, `apps/api/src/plugins/rate-limit.test.ts`; `createSignInLimiter` в `apps/api/src/plugins/rate-limit.ts`, вызов — `apps/api/src/auth/handler.ts`
+- [x] T084 Финальные проверки: лимит B-4 (FR-040) — `apps/api/src/auth/handler.ts`, тест `apps/api/src/modules/family/password-reset.test.ts`; U-1 — `apps/web/src/pages/InvitationsPage.tsx`; U-3 (FR-035) — `RegisterPage.tsx`, `InvitePage.tsx`; тесты рядом
 
 ---
 
@@ -329,6 +330,7 @@ Task: "Тесты apps/web/src/pages/InvitationsPage.test.tsx и InvitePage.test
 | FR-014…019                               | US2                         |
 | FR-006…013, FR-020, FR-035…038           | US3                         |
 | FR-039                                   | T083                        |
+| FR-040                                   | T084                        |
 | FR-021…025                               | US4                         |
 | FR-027…029                               | US5                         |
 | FR-030                                   | US1                         |

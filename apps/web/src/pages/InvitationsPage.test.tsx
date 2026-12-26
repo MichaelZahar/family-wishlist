@@ -1111,6 +1111,31 @@ describe('InvitationsPage', () => {
         expect(queryLink('ru')).toBeNull();
       });
       expectNotInMarkup(FAKE_TOKEN);
+      expect(document.activeElement).toBe(await findButton(text('ru', 'invitations.create')));
+    });
+
+    it('U-1: созданное приглашение уже отозвано в другом месте (409) — после перезапроса истории панели нет', async () => {
+      const { server } = renderInvitations({
+        handlers: {
+          [`DELETE ${deletePath(CREATED_ROW)}`]: () => {
+            server.state.invitations = server.state.invitations.map(
+              (item): InvitationHistoryItem =>
+                item.id === CREATED.id && item.status === 'active'
+                  ? { ...item, status: 'revoked', revokedAt: REVOKED_AT }
+                  : item,
+            );
+            return errorResponse(409, 'INVITATION_NOT_ACTIVE');
+          },
+        },
+      });
+      await createInvitation();
+
+      confirmRevoke(await openRevokeDialog(CREATED_ROW));
+
+      await waitFor(() => {
+        expect(queryLink('ru')).toBeNull();
+      });
+      expect(rowOf(CREATED_ROW)?.textContent).toContain(text('ru', STATUS_KEYS.revoked));
     });
 
     it('U-1: отзыв другого приглашения панель со ссылкой не трогает', async () => {

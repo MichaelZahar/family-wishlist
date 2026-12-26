@@ -95,6 +95,10 @@ function InvitationsManager() {
   const focusAfterDialog = useRef<HTMLElement | null>(null);
 
   const invitations = mergeHistoryPages(history.data?.pages);
+  // U-1: приглашение отозвано или использовано в другом месте — ссылка уже не работает.
+  const linkIsDead = invitations.some(
+    ({ id, status }) => id === created?.id && status !== 'active',
+  );
 
   async function handleCreate() {
     if (createInFlight.current) return;
@@ -165,7 +169,7 @@ function InvitationsManager() {
           {t(actionError)}
         </p>
       )}
-      {created !== null && (
+      {created !== null && !linkIsDead && (
         <SecretLinkPanel
           key={created.id}
           url={created.url}

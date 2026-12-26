@@ -91,7 +91,7 @@
 | B-1 | `POST /auth/sign-in/email`  | `{ email, password }`    | `200` + cookie сессии   | `400 INVALID_EMAIL`; `401 INVALID_EMAIL_OR_PASSWORD` — одинаково для неверного пароля и неизвестного email; `403`; `429` | FR-014, FR-018, FR-019, FR-033 |
 | B-2 | `POST /auth/sign-out`       | —                        | `200`, cookie очищена   | `403`                                                                                                                    | FR-016, FR-033                 |
 | B-3 | `GET /auth/get-session`     | —                        | `200` сессия или `null` | —                                                                                                                        | клиент Better Auth             |
-| B-4 | `POST /auth/reset-password` | `{ token, newPassword }` | `200 { status: true }`  | `400 INVALID_TOKEN`; `400 PASSWORD_TOO_SHORT`; `400 PASSWORD_TOO_LONG`; `403`                                            | FR-022, FR-025, FR-033         |
+| B-4 | `POST /auth/reset-password` | `{ token, newPassword }` | `200 { status: true }`  | `400 INVALID_TOKEN`; `400 PASSWORD_TOO_SHORT`; `400 PASSWORD_TOO_LONG`; `403`; `429`                                     | FR-022, FR-025, FR-033, FR-040 |
 
 Сопоставление с разрешённым списком:
 
@@ -176,5 +176,7 @@
 - Вход, выход и сброс пароля идут через `authClient` (клиент Better Auth), не через `apiFetch`.
 - Web ДОЛЖЕН брать код ошибки `authClient` из `error.code`, при его отсутствии — из `error.error.code` (конверт слоя Fastify).
 - Действует на `/login`, `/reset-password#<token>` и действие выхода.
+- `/register`, `/invite`: `EMAIL_TAKEN` — ошибка поля email, фокус в нём; общей ошибки формы нет.
+- `/invitations`: панель со ссылкой созданного приглашения скрывается, когда оно отозвано или использовано.
 - Код → ключ i18n: таблицы «Коды ошибок» и «Код B-4»; неизвестный код — `errors.generic`.
 - `/login`: web ДОЛЖЕН привести `email` к типу `Email` (обрезка, нижний регистр) до запроса B-1.
