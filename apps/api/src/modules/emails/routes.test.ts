@@ -7,6 +7,7 @@ import { MailError } from '../../outbound/mailer.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
+  addMembership,
   createFamily,
   resetDb,
   sessionCookie,
@@ -223,6 +224,18 @@ describe('F10 письма: роуты', () => {
       expect((await resetPassword(ctx, resetTokens()[0]!)).statusCode).toBe(200);
       expect((await signIn(ctx, member.email, NEW_PASSWORD)).statusCode).toBe(200);
       expect((await signIn(ctx, member.email, member.password)).statusCode).toBe(401);
+    });
+
+    it('F12 US5.3: участнику двух семей письмо одно, новый пароль действует', async () => {
+      const { family: other } = await createFamily(ctx, { familyName: 'Дача' });
+      await addMembership(ctx, other, member);
+
+      await request(member.email);
+      await drain(1);
+
+      expect(memory.sent.map(({ to }) => to)).toEqual([member.email, admin.email]);
+      expect((await resetPassword(ctx, resetTokens()[0]!)).statusCode).toBe(200);
+      expect((await signIn(ctx, member.email, NEW_PASSWORD)).statusCode).toBe(200);
     });
 
     it('R-MAIL-08: неизвестный email — тот же ответ, письма нет', async () => {

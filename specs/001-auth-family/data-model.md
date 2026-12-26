@@ -23,16 +23,16 @@
 
 ## `profile`
 
-| Поле                    | Тип                           | Правила                                                                            |
-| ----------------------- | ----------------------------- | ---------------------------------------------------------------------------------- |
-| `id`                    | uuid, PK                      | —                                                                                  |
-| `family_id`             | uuid, FK → `organization.id`  | NOT NULL (D-01); `ON DELETE CASCADE`                                               |
-| `user_id`               | uuid, FK → `user.id`, NULL    | Уникален: один профиль на аккаунт (FR-026). Ослабляется в F12; `ON DELETE CASCADE` |
-| `managed_by_profile_id` | uuid, FK → `profile.id`, NULL | В F1 всегда NULL                                                                   |
-| `display_name`          | text                          | NOT NULL, 1…80 символов после обрезки пробелов (FR-027)                            |
-| `language`              | text, NULL                    | `ru` \| `en`; NOT NULL для взрослого профиля (FR-028)                              |
-| `avatar_url`            | text, NULL                    | В F1 не заполняется                                                                |
-| `created_at`            | timestamptz                   | NOT NULL, `DEFAULT now()`                                                          |
+| Поле                    | Тип                           | Правила                                                                                             |
+| ----------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `id`                    | uuid, PK                      | —                                                                                                   |
+| `family_id`             | uuid, FK → `organization.id`  | NOT NULL (D-01); `ON DELETE CASCADE`                                                                |
+| `user_id`               | uuid, FK → `user.id`, NULL    | Уникален: один профиль на аккаунт (FR-026). С F12 уникальна пара с `family_id`; `ON DELETE CASCADE` |
+| `managed_by_profile_id` | uuid, FK → `profile.id`, NULL | В F1 всегда NULL                                                                                    |
+| `display_name`          | text                          | NOT NULL, 1…80 символов после обрезки пробелов (FR-027)                                             |
+| `language`              | text, NULL                    | `ru` \| `en`; NOT NULL для взрослого профиля (FR-028)                                               |
+| `avatar_url`            | text, NULL                    | В F1 не заполняется                                                                                 |
+| `created_at`            | timestamptz                   | NOT NULL, `DEFAULT now()`                                                                           |
 
 - CHECK `profile_adult_xor_managed_check` (D-06): `(user_id IS NULL) = (managed_by_profile_id IS NOT NULL)`.
 - CHECK `profile_adult_language_check` (D-11): `user_id IS NULL OR language IS NOT NULL`.
@@ -93,7 +93,7 @@
 
 ## Инварианты фичи
 
-- **I-1.** У аккаунта ровно одно участие и один профиль (R-AUTH-05, FR-026). В БД инвариант держит только `profile_user_id_uidx`: второе участие создаёт второй профиль и отклоняется индексом.
+- **I-1.** У аккаунта ровно одно участие и один профиль (R-AUTH-05, FR-026). В БД инвариант держит только `profile_user_id_uidx`: второе участие создаёт второй профиль и отклоняется индексом. С F12 — одно участие и один профиль на семью, индекс `profile_user_id_family_uidx` (D-62).
 - **I-2.** `profile.family_id` = `member.organization_id` того же аккаунта.
 - **I-3.** Аккаунт без участия или без профиля не существует дольше одного запроса (FR-002, FR-003). Если после создания аккаунта сбой — включая сбой `afterAddMember`, — то роуты E-1 и E-10 ДОЛЖНЫ удалить созданное: аккаунт, участие, в E-1 — семью; E-10 возвращает приглашение в «Действует».
   - Компенсация E-10 атомарна: возврат приглашения в «Действует» и удаление аккаунта — одна транзакция. Сбой не оставляет использованное приглашение без участника.

@@ -59,6 +59,13 @@ function SettingsForm({ me }: SettingsFormProps) {
     nameInput.current?.focus();
   }
 
+  // F12: пока ответ шёл, могла открыться другая семья.
+  function storeMe(updated: Me) {
+    queryClient.setQueryData<Me | null>(meQueryKey, (current) =>
+      current && current.family.id !== updated.family.id ? current : updated,
+    );
+  }
+
   async function handleSaveName(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current) return;
@@ -76,7 +83,7 @@ function SettingsForm({ me }: SettingsFormProps) {
     setNameError(null);
     try {
       const updated = await updateMe({ displayName: parsed.data });
-      queryClient.setQueryData(meQueryKey, updated);
+      storeMe(updated);
       // Новое имя должно дойти до списка участников семьи (US5-2).
       void queryClient.invalidateQueries({ queryKey: familyMembersQueryKey });
       setDisplayName(updated.profile.displayName);
@@ -104,7 +111,7 @@ function SettingsForm({ me }: SettingsFormProps) {
     setPendingLanguage(language);
     try {
       await i18n.changeLanguage(language);
-      queryClient.setQueryData(meQueryKey, await updateMe({ language }));
+      storeMe(await updateMe({ language }));
     } catch (error) {
       await i18n.changeLanguage(me.profile.language);
       setFormError(errorMessageKey(error));

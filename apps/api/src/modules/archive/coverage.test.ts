@@ -78,6 +78,11 @@ const OPTIONAL_ROUTES = [
   'POST /api/google/sign-in',
   'POST /api/google/link',
   'DELETE /api/google/link',
+  // F12: вишлистов в запросе и ответе нет.
+  'GET /api/families',
+  'POST /api/families',
+  'PUT /api/families/open',
+  'POST /api/families/join',
 ];
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';

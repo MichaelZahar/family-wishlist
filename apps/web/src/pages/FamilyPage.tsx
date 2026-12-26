@@ -6,7 +6,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { apiFetch } from '../api/client';
 import { useChangeRole, useFamilyMembers, useRemoveMember } from '../api/family';
@@ -234,6 +234,10 @@ export function FamilyPage() {
         </p>
       )}
       <FamilyChildren />
+      {/* F12 (R-FAM-09). */}
+      <p className="form-footer">
+        <Link to="/families/new">{t('families.create.link')}</Link>
+      </p>
       {removing && (
         <ConfirmDialog
           title={

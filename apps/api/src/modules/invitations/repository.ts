@@ -12,7 +12,7 @@ import { familyInvitation, organization, profile } from '../../db/schema/index.j
 import { encodeCursor, type WishCursor } from '../wishes/cursor.js';
 
 // Приглашения (data-model.md, «family_invitation»: состояния и переходы; I-4, I-5).
-// Каждый метод, кроме поиска по хешу токена (`findActiveFamilyName`, `claim`), принимает
+// Каждый метод, кроме поиска по хешу токена (`findActive`, `claim`), принимает
 // `familyId` и фильтрует по нему (C5, N-SEC-02): чужое приглашение неотличимо от несуществующего.
 // Открытый токен сюда не попадает — только его хеш.
 
@@ -192,21 +192,27 @@ export async function revoke(db: Db, id: string, familyId: string): Promise<bool
   return rows.length > 0;
 }
 
-// E-9: название семьи действующего приглашения. Ничего не меняет.
-export async function findActiveFamilyName(db: Db, tokenHash: string): Promise<string | null> {
+// E-9, FM-4: семья действующего приглашения. Ничего не меняет.
+export async function findActive(
+  db: Db,
+  tokenHash: string,
+): Promise<{ familyId: string; familyName: string } | null> {
   const [row] = await db
-    .select({ familyName: organization.name })
+    .select({ familyId: organization.id, familyName: organization.name })
     .from(familyInvitation)
     .innerJoin(organization, eq(organization.id, familyInvitation.familyId))
     .where(and(eq(familyInvitation.tokenHash, tokenHash), isActive))
     .limit(1);
 
-  return row?.familyName ?? null;
+  return row ?? null;
 }
 
 // «Действует → Использовано» одним условным UPDATE: из двух одновременных принятий строку
 // получает одно (FR-008). `null` — действующего приглашения с таким хешем нет.
-export async function claim(db: Db, tokenHash: string): Promise<ClaimedInvitation | null> {
+export async function claim(
+  db: Pick<Db, 'update'>,
+  tokenHash: string,
+): Promise<ClaimedInvitation | null> {
   const [row] = await db
     .update(familyInvitation)
     .set({ usedAt: sql`now()` })
@@ -218,7 +224,7 @@ export async function claim(db: Db, tokenHash: string): Promise<ClaimedInvitatio
 
 // Кто вступил: дополняет строку, занятую `claim`.
 export async function markUsedBy(
-  db: Db,
+  db: Pick<Db, 'update'>,
   id: string,
   familyId: string,
   profileId: string,

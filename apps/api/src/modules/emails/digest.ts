@@ -110,6 +110,10 @@ export function createDigest({ db, mailer, appUrl, log, reportError }: DigestDep
       const letter = digestLetter(subscriber.language, appUrl, {
         reminders: due.map(({ reminder }) => reminder),
         updates,
+        family:
+          subscriber.familyName === null
+            ? null
+            : { id: scope.familyId, name: subscriber.familyName },
       });
       // R-7: другое содержание с прежним ключом Resend отклоняет, поэтому хеш — часть ключа.
       const hash = createHash('sha256').update(letter.text).digest('hex');

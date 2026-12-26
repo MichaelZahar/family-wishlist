@@ -48,7 +48,9 @@ export function createResetQueue({
       .select({ userId: user.id, email: user.email, language: profile.language })
       .from(user)
       .innerJoin(profile, eq(profile.userId, user.id))
-      .where(eq(user.email, email));
+      .where(eq(user.email, email))
+      // F12: профилей может быть несколько, язык у них общий.
+      .limit(1);
     if (!account?.language) return;
 
     const [links] = await db

@@ -4,7 +4,7 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { organization } from 'better-auth/plugins';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
@@ -153,22 +153,24 @@ export function createAuth({ db, config, logger, passwordHasher }: AuthDeps) {
       },
       session: {
         create: {
-          // R-18: активная семья новой сессии — семья единственного участия аккаунта (I-1).
+          // R-18: активная семья новой сессии — последняя открытая, иначе самое раннее участие
+          // (F12 R-8, R-FAM-10).
           // Участия нет: сессию без активной семьи получает только регистрация (R-4), участие
           // появляется следом. Любой другой путь, в первую очередь вход B-1, получает отказ
           // до вставки строки: сессия не создаётся, cookie не выставляется. Отказ — тот же
           // `401 INVALID_EMAIL_OR_PASSWORD`, что и при неверном пароле (FR-018); поиск участия
           // идёт после проверки пароля, раннего выхода нет. `APIError` из хука роут отдаёт
           // клиенту как свой штатный отказ, в лог библиотека его не пишет.
-          // Ограничение: I-1 в БД держит индекс `profile`, а не `member` (R-17). Если участий
-          // окажется несколько, берётся самое раннее — выбор детерминирован; F12 потребует
-          // явного выбора семьи.
           before: async (newSession, context) => {
             const [membership] = await db
               .select({ familyId: member.organizationId })
               .from(member)
+              .leftJoin(
+                profile,
+                and(eq(profile.userId, member.userId), eq(profile.familyId, member.organizationId)),
+              )
               .where(eq(member.userId, newSession.userId))
-              .orderBy(asc(member.createdAt))
+              .orderBy(sql`${profile.lastOpenedAt} DESC NULLS LAST`, asc(member.createdAt))
               .limit(1);
 
             if (!membership && context?.path !== SIGN_UP_PATH) {

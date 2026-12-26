@@ -14,7 +14,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { meQueryKey } from '../auth/use-me';
 import { ApiError, apiFetch } from './client';
 import { invalidateFeedCount } from './feed';
-import { familyMembersQueryKey, remindersQueryKey } from './query-keys';
+import { familiesQueryKey, familyMembersQueryKey, remindersQueryKey } from './query-keys';
 
 // Действия admin над участником (specs/005-admin-panel/contracts/api.md, E-11, E-12,
 // «Страницы web»; research.md, R-11).
@@ -96,6 +96,8 @@ export function useRenameFamily() {
   return useMutation({
     mutationFn: renameFamily,
     onSuccess: () => {
+      // F12: название — и в переключателе семей.
+      void queryClient.invalidateQueries({ queryKey: familiesQueryKey });
       void queryClient.invalidateQueries({ queryKey: meQueryKey });
     },
     onError: (error) => {
