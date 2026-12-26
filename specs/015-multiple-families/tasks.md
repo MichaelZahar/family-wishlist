@@ -11,4 +11,4 @@
 - [x] T009 e2e `families.spec.ts`
 - [x] T010 Документы: PRD, доменная модель, права, ADR-017, CLAUDE.md, README, план
 - [x] T011 Ревью кода и безопасности, правки, C1, C1a
-- [ ] T012 PR, CI, мерж, запись в `process-log.md`
+- [x] T012 PR, CI, мерж, запись в `process-log.md`
