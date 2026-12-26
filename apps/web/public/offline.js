@@ -15,7 +15,7 @@ window.addEventListener('online', retry);
 
 // Событие `online` не приходит, если недоступен сервер или в Wi-Fi нет интернета: страница сама
 // проверяет сервер, реже с каждым разом.
-let delay = 5_000;
+let delay = 2_000;
 const check = async () => {
   try {
     if ((await fetch('/api/health', { cache: 'no-store' })).ok) {

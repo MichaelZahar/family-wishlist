@@ -1,6 +1,6 @@
 # Feature Specification: F11 · PWA, мобильная вёрстка
 
-**Feature Branch**: `013-pwa` | **Created**: 2026-12-26 | **Status**: Draft
+**Feature Branch**: `013-pwa` | **Created**: 2026-12-26 | **Status**: Implemented
 
 **Input**: `docs/briefs/F11-pwa.md`; правила R-PWA-01…08 — `docs/prd.md`, раздел 5.
 

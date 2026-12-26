@@ -12,4 +12,4 @@
 - [x] T010 Перечни маршрутов: `coverage.test.ts`, `owner-privacy.test.ts`, журналы
 - [x] T011 Документы: PRD, доменная модель, права, NFR, ADR-014, CLAUDE.md, README, план
 - [x] T012 Ревью кода и безопасности, правки, C1, C1a
-- [ ] T013 PR, CI, мерж, запись в `process-log.md`
+- [x] T013 PR, CI, мерж, запись в `process-log.md`

@@ -5,7 +5,7 @@
 const OFFLINE_PAGE = '/offline.html';
 const OFFLINE_FILES = [OFFLINE_PAGE, '/offline.css', '/offline.js'];
 // Хеш содержимого файлов; сверяет `src/pwa/public-files.test.ts`.
-const CACHE = 'offline-5843a392d752';
+const CACHE = 'offline-38abfe548a8b';
 
 // Без cookie: ответ с новой cookie сессии в хранилище не попадает. Во время деплоя прежний сервер
 // вместо нового файла отвечает `index.html` с кодом 200 — установка отменяется до следующего раза.

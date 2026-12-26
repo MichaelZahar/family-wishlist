@@ -288,13 +288,13 @@ describe('F11 T002: сценарий страницы «Нет подключе�
 
   it('US2.2: события `online` не было — сервер ответил на проверку, страница открывается', async () => {
     const { reload, health } = runPage('ru');
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(health).toHaveBeenCalledExactlyOnceWith('/api/health', { cache: 'no-store' });
     health.mockResolvedValueOnce({ ok: false });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(reload).not.toHaveBeenCalled();
     health.mockResolvedValueOnce({ ok: true });
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(8_000);
     expect(health).toHaveBeenCalledTimes(3);
     expect(reload).toHaveBeenCalledOnce();
   });
