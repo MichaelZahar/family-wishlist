@@ -327,6 +327,7 @@ Task: "Тесты apps/web/src/pages/InvitationsPage.test.tsx и InvitePage.test
 | FR-001…005, FR-026, FR-035 (регистрация) | US1                         |
 | FR-014…019                               | US2                         |
 | FR-006…013, FR-020, FR-035…038           | US3                         |
+| FR-039                                   | Фаза 5, `sign-in.test.ts`   |
 | FR-021…025                               | US4                         |
 | FR-027…029                               | US5                         |
 | FR-030                                   | US1                         |

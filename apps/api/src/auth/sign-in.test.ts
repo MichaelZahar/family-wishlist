@@ -538,6 +538,147 @@ describe('T037 B-1 вход и B-2 выход', () => {
     });
   });
 
+  // R-7, «Общие лимиты входа»: 30 попыток в час с одного адреса, 100 в час по одному email.
+  describe('общие лимиты входа: по адресу и по email (FR-039, R-7, N-SEC-07)', () => {
+    const IP_LIMIT = 30;
+    const EMAIL_LIMIT = 100;
+    const HOUR_MS = 60 * MINUTE_MS;
+
+    beforeEach(() => {
+      // Счётчики читают `Date.now()`; таймеры остаются настоящими: их ждёт пул БД.
+      vi.useFakeTimers({ toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function signInFrom(ip: string, email: string, password = WRONG_PASSWORD) {
+      return ctx.app.inject({
+        method: 'POST',
+        url: '/api/auth/sign-in/email',
+        headers: headersOf({}),
+        remoteAddress: ip,
+        payload: { email, password },
+      });
+    }
+
+    function pass(ms: number) {
+      vi.setSystemTime(Date.now() + ms);
+    }
+
+    function expectHourLimited(response: TestResponse) {
+      const retryAfter = Number(response.headers['retry-after']);
+
+      expectEnvelope(response, 429, 'RATE_LIMITED');
+      expect(Number.isInteger(retryAfter)).toBe(true);
+      expect(retryAfter).toBeGreaterThan(60);
+      expect(retryAfter).toBeLessThanOrEqual(3600);
+      expect(setCookies(response)).toEqual([]);
+    }
+
+    // По 4 попытки с адреса: лимит пары «адрес + email» не достигается.
+    async function exhaustEmail(email: string, variant = (value: string) => value) {
+      for (let index = 0; index < EMAIL_LIMIT; index += 1) {
+        const response = await signInFrom(
+          `198.51.100.${Math.floor(index / 4).toString()}`,
+          index % 2 === 0 ? email : variant(email),
+        );
+
+        expect(response.statusCode).toBe(401);
+      }
+    }
+
+    async function exhaustIp(ipOf: (index: number) => string) {
+      for (let index = 0; index < IP_LIMIT; index += 1) {
+        const response = await signInFrom(ipOf(index), `user-${index.toString()}@example.test`);
+
+        expect(response.statusCode).toBe(401);
+      }
+    }
+
+    it('FR-039: 31-я попытка за час с одного адреса с новым email → 429, до auth.handler не доходит; с другого адреса вход есть', async () => {
+      const { admin } = await createFamily(ctx, { admin: { password: PASSWORD } });
+      const handler = vi.spyOn(ctx.auth, 'handler');
+
+      await exhaustIp(() => IP);
+      expectHourLimited(await signInFrom(IP, admin.email, PASSWORD));
+
+      expect(handler).toHaveBeenCalledTimes(IP_LIMIT);
+      expect(await allSessions()).toHaveLength(0);
+      expect((await signInFrom('203.0.113.20', admin.email, PASSWORD)).statusCode).toBe(200);
+    });
+
+    it('FR-039: через час после первой попытки адрес снова входит', async () => {
+      const { admin } = await createFamily(ctx, { admin: { password: PASSWORD } });
+
+      await exhaustIp(() => IP);
+      pass(HOUR_MS - 2 * MINUTE_MS);
+      expectHourLimited(await signInFrom(IP, admin.email, PASSWORD));
+      pass(2 * MINUTE_MS);
+
+      expect((await signInFrom(IP, admin.email, PASSWORD)).statusCode).toBe(200);
+    });
+
+    it('FR-039: адреса IPv6 одной подсети /64 делят счётчик, другая подсеть — нет', async () => {
+      const { admin } = await createFamily(ctx, { admin: { password: PASSWORD } });
+
+      await exhaustIp((index) => `2001:db8:0:1::${(index + 1).toString(16)}`);
+
+      expectHourLimited(await signInFrom('2001:db8:0:1::ffff', admin.email, PASSWORD));
+      expect((await signInFrom('2001:db8:0:2::1', admin.email, PASSWORD)).statusCode).toBe(200);
+    });
+
+    it('FR-039: 101-я попытка за час по одному email с нового адреса → 429 и с верным паролем; другой email входит', async () => {
+      const { a, b } = await createTwoFamilies(ctx);
+
+      await exhaustEmail(a.admin.email, (email) => email.toUpperCase());
+      expectHourLimited(await signInFrom(IP, a.admin.email, a.admin.password));
+
+      expect(await sessionsOf(a.admin.userId)).toHaveLength(0);
+      expect((await signInFrom(IP, b.admin.email, b.admin.password)).statusCode).toBe(200);
+    });
+
+    it('FR-039, FR-018: лимит по email одинаков для существующего и несуществующего email', async () => {
+      const { admin } = await createFamily(ctx, { admin: { password: PASSWORD } });
+
+      await exhaustEmail(admin.email);
+      const existing = await signInFrom(IP, admin.email);
+      // Окно адресов кончилось: те же адреса расходуют второй email.
+      pass(HOUR_MS);
+      await exhaustEmail(UNKNOWN_EMAIL);
+      const unknown = await signInFrom(IP, UNKNOWN_EMAIL);
+
+      expectHourLimited(existing);
+      expectHourLimited(unknown);
+      expect(unknown.body).toBe(existing.body);
+    });
+
+    it('FR-039: перебор с одного адреса не закрывает вход владельцу email с другого адреса', async () => {
+      const { admin } = await createFamily(ctx, { admin: { password: PASSWORD } });
+      const statuses: number[] = [];
+
+      // 236 попыток за 59 минут, по 4 в минуту: проходят 30, остальные отклоняет лимит адреса.
+      for (let index = 0; index < 59 * 4; index += 1) {
+        statuses.push((await signInFrom(IP, admin.email)).statusCode);
+        pass(MINUTE_MS / 4);
+      }
+
+      expect(statuses.filter((status) => status === 401)).toHaveLength(IP_LIMIT);
+      expect((await signInFrom('203.0.113.20', admin.email, PASSWORD)).statusCode).toBe(200);
+    });
+
+    it('FR-039: действующая сессия работает, когда вход закрыт обоими лимитами', async () => {
+      const { admin } = await createFamily(ctx, { admin: { password: PASSWORD } });
+      const cookie = cookieOf(await signInFrom('203.0.113.20', admin.email, PASSWORD));
+
+      await exhaustIp(() => IP);
+      expectHourLimited(await signInFrom(IP, admin.email, PASSWORD));
+
+      expect((await getMe(cookie)).statusCode).toBe(200);
+    });
+  });
+
   // S-14 (ревью T080): тело роутов Better Auth — email и пароль, сотни байт. Предел тела
   // `/api/auth/*` — 16 КБ; отказ — ошибка клиента Fastify в конверте контракта
   // (contracts/api.md, «Общие правила»: `400 VALIDATION_ERROR`, `fields: []`).
