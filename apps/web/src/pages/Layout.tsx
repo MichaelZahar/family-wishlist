@@ -1,8 +1,15 @@
 import { APP_INFO } from '@family-wishlist/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import {
+  NavigationType,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router';
 
 import { authClient } from '../api/auth-client';
 import { useFeedCount } from '../api/feed';
@@ -18,6 +25,7 @@ import {
 } from '../profiles/selected-profile';
 
 // Число у пункта навигации (F15 R-11, F14 R-15): доступное имя — «Открытые мне, 2 напоминания».
+// Подпись вкладки с числом — в одном `<span>`: внутри `flex` запятая осталась бы без строки.
 // Запятая — отдельно: перед элементом с `position: absolute` браузер добавляет в имя пробел.
 function NavCount({ visible, label }: { visible: string; label: string }) {
   return (
@@ -73,6 +81,14 @@ export function Layout() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const [menuOpenAt, setMenuOpenAt] = useState<string | null>(null);
   const menuOpen = menuOpenAt === location.key;
+  // Возврат по истории меню заново не открывает.
+  if (menuOpenAt !== null && !menuOpen) setMenuOpenAt(null);
+
+  // Панель внизу: новая страница открывается с начала; при возврате место помнит браузер.
+  const navigationType = useNavigationType();
+  useEffect(() => {
+    if (navigationType !== NavigationType.Pop) document.documentElement.scrollTop = 0;
+  }, [location.pathname, navigationType]);
 
   // Пункт исчезает вместе с меню: фокус — на кнопку. Шире 640 px она скрыта, фокус остаётся.
   function leaveMenu() {
@@ -141,28 +157,32 @@ export function Layout() {
               <TabIcon>
                 <path d="M4 8h16v4H4zM6 12v8h12v-8M12 8v12M12 8S11 4 8.5 4 6 8 12 8s6-4 3.5-4S12 8 12 8Z" />
               </TabIcon>
-              {t('nav.shared')}
-              {reminderCount > 0 && (
-                <NavCount
-                  visible={String(reminderCount)}
-                  label={t('reminders.count', { count: reminderCount })}
-                />
-              )}
+              <span>
+                {t('nav.shared')}
+                {reminderCount > 0 && (
+                  <NavCount
+                    visible={String(reminderCount)}
+                    label={t('reminders.count', { count: reminderCount })}
+                  />
+                )}
+              </span>
             </NavLink>
             {/* «Обновления» — сразу после «Открытые мне» (specs/009-updates-feed/contracts/api.md). */}
             <NavLink to="/feed">
               <TabIcon>
                 <path d="M6 17V11a6 6 0 0 1 12 0v6l2 1H4l2-1ZM10 21h4" />
               </TabIcon>
-              {t('nav.feed')}
-              {feedCount > 0 && (
-                <NavCount
-                  visible={
-                    feedCount > FEED_COUNT_MAX ? `${String(FEED_COUNT_MAX)}+` : String(feedCount)
-                  }
-                  label={t('feed.newCount', { count: feedCount })}
-                />
-              )}
+              <span>
+                {t('nav.feed')}
+                {feedCount > 0 && (
+                  <NavCount
+                    visible={
+                      feedCount > FEED_COUNT_MAX ? `${String(FEED_COUNT_MAX)}+` : String(feedCount)
+                    }
+                    label={t('feed.newCount', { count: feedCount })}
+                  />
+                )}
+              </span>
             </NavLink>
           </div>
           {/* F11: «Меню» есть только до 640 px; шире пункты видны всегда (styles.css). */}

@@ -5,16 +5,25 @@
 const OFFLINE_PAGE = '/offline.html';
 const OFFLINE_FILES = [OFFLINE_PAGE, '/offline.css', '/offline.js'];
 // Хеш содержимого файлов; сверяет `src/pwa/public-files.test.ts`.
-const CACHE = 'offline-911c8cffc34b';
+const CACHE = 'offline-5843a392d752';
+
+// Без cookie: ответ с новой cookie сессии в хранилище не попадает. Во время деплоя прежний сервер
+// вместо нового файла отвечает `index.html` с кодом 200 — установка отменяется до следующего раза.
+async function download(url) {
+  const response = await fetch(url, { cache: 'reload', credentials: 'omit' });
+  const isHtml = (response.headers.get('content-type') ?? '').startsWith('text/html');
+  if (!response.ok || isHtml !== (url === OFFLINE_PAGE)) throw new Error(`Нет файла ${url}`);
+  return response;
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) =>
-        cache.addAll(OFFLINE_FILES.map((url) => new Request(url, { cache: 'reload' }))),
-      )
-      .then(() => self.skipWaiting()),
+    (async () => {
+      const responses = await Promise.all(OFFLINE_FILES.map(download));
+      const cache = await caches.open(CACHE);
+      await Promise.all(responses.map((response, i) => cache.put(OFFLINE_FILES[i], response)));
+      await self.skipWaiting();
+    })(),
   );
 });
 
@@ -23,7 +32,6 @@ self.addEventListener('activate', (event) => {
     (async () => {
       const names = await caches.keys();
       await Promise.all(names.filter((name) => name !== CACHE).map((name) => caches.delete(name)));
-      await self.registration.navigationPreload?.enable();
       await self.clients.claim();
     })(),
   );
@@ -34,9 +42,11 @@ async function fromCache(path) {
   return (await cache.match(path)) ?? Response.error();
 }
 
-async function openPage(event) {
+// `navigationPreload` включать ЗАПРЕЩЕНО (ADR-015): браузер отправил бы переход на /api/ дважды,
+// а код возврата входа через Google одноразовый.
+async function openPage(request) {
   try {
-    return (await event.preloadResponse) ?? (await fetch(event.request));
+    return await fetch(request);
   } catch {
     return fromCache(OFFLINE_PAGE);
   }
@@ -48,7 +58,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
-    if (!url.pathname.startsWith('/api/')) event.respondWith(openPage(event));
+    if (!url.pathname.startsWith('/api/')) event.respondWith(openPage(request));
     return;
   }
 

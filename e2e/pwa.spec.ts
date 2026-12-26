@@ -75,8 +75,15 @@ test.describe('телефон', () => {
       page,
     }) => {
       await routeProfileLanguage(page, language);
+      await page.route('**/api/feed/count', (route) => route.fulfill({ json: { count: 120 } }));
       await page.goto('/settings');
-      const { link, menu, signOut } = navigation(page, language);
+      const { nav, link, menu, signOut } = navigation(page, language);
+      // Число панель не растягивает и доступное имя не ломает.
+      await expect(
+        nav.getByRole('link', {
+          name: new RegExp(`^${translate(language, 'nav.feed')}, 120 `),
+        }),
+      ).toBeVisible();
       await expect(menu).toBeVisible();
 
       const header = await boxOf(page.getByRole('banner'));

@@ -67,15 +67,19 @@ export function SharedWishlistPage() {
   }
 
   const header = query.data?.pages[0]?.wishlist;
+  // F11 (R-PWA-08): в окне установленного приложения кнопки браузера «Назад» нет.
+  const backLink = header?.archived ? (
+    <Link to="/shared/archive">{t('wishlists.view.backToArchive')}</Link>
+  ) : (
+    <Link to="/shared">{t('shared.view.backToList')}</Link>
+  );
   if (query.status === 'error' || query.isFetchNextPageError || !header) {
     return (
       <main className="page">
         <p role="alert" className="form-error">
           {unavailable ? t('shared.view.unavailable') : t(errorMessageKey(query.error))}
         </p>
-        <p className="form-footer">
-          <Link to="/shared">{t('shared.view.backToList')}</Link>
-        </p>
+        <p className="form-footer">{backLink}</p>
       </main>
     );
   }
@@ -127,14 +131,7 @@ export function SharedWishlistPage() {
           void query.fetchNextPage();
         }}
       />
-      {/* F11 (R-PWA-08): в окне установленного приложения кнопки браузера «Назад» нет. */}
-      <p className="form-footer">
-        {header.archived ? (
-          <Link to="/shared/archive">{t('wishlists.view.backToArchive')}</Link>
-        ) : (
-          <Link to="/shared">{t('shared.view.backToList')}</Link>
-        )}
-      </p>
+      <p className="form-footer">{backLink}</p>
     </main>
   );
 }

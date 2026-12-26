@@ -1,7 +1,8 @@
 import { APP_INFO, type Me, type Member } from '@family-wishlist/shared';
 import { focusManager, onlineManager, type QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { Route, Routes } from 'react-router';
+import type { ReactNode } from 'react';
+import { Route, Routes, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppRoutes } from '../App';
@@ -1444,8 +1445,14 @@ describe('F6 T016 Layout: сигнал смены сессии', () => {
 describe('F11 T005 Layout: меню и текущий раздел', () => {
   const menuButton = () => screen.getByRole('button', { name: text('ru', 'nav.menu') });
 
-  async function renderApp(route: string) {
-    renderWithProviders(<AppRoutes />, {
+  async function renderApp(route: string, extra?: ReactNode) {
+    const app = (
+      <>
+        <AppRoutes />
+        {extra}
+      </>
+    );
+    renderWithProviders(app, {
       route,
       me: ME,
       handlers: {
@@ -1498,6 +1505,33 @@ describe('F11 T005 Layout: меню и текущий раздел', () => {
     fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.feed') }));
     await waitFor(() => {
       expectMenu(false);
+    });
+  });
+
+  it('US3.2: возврат по истории меню не открывает', async () => {
+    function Back() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => void navigate(-1)}>
+          назад
+        </button>
+      );
+    }
+    await renderApp('/wishes', <Back />);
+    fireEvent.click(menuButton());
+    fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.events') }));
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'events.list.title') });
+    fireEvent.click(screen.getByRole('button', { name: 'назад' }));
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'wishes.pool.title') });
+    expectMenu(false);
+  });
+
+  it('US3.1: переход открывает страницу с начала, а не с прежней прокрутки', async () => {
+    await renderApp('/wishes');
+    document.documentElement.scrollTop = 500;
+    fireEvent.click(screen.getByRole('link', { name: text('ru', 'nav.wishlists') }));
+    await waitFor(() => {
+      expect(document.documentElement.scrollTop).toBe(0);
     });
   });
 

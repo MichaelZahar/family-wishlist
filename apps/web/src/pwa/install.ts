@@ -4,14 +4,15 @@ import { useSyncExternalStore } from 'react';
 
 // Событие Chrome, Edge и Samsung Internet; в стандарте и типах DOM его нет.
 interface InstallPromptEvent extends Event {
-  prompt(): Promise<unknown>;
+  prompt(): Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-// `prompt` — окно браузера по кнопке; `ios`, `manual` — инструкция; `installed` — блока нет.
-export type InstallWay = 'installed' | 'prompt' | 'ios' | 'manual';
+// `prompt` — окно браузера по кнопке; `ios`, `manual` — инструкция; `done` — установка принята на
+// этой странице; `installed` — открыто само приложение, блока нет.
+export type InstallWay = 'installed' | 'done' | 'prompt' | 'ios' | 'manual';
 
 let promptEvent: InstallPromptEvent | null = null;
-let installed = false;
+let done = false;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -24,12 +25,12 @@ export function listenForInstallPrompt(): void {
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     promptEvent = event as InstallPromptEvent;
-    installed = false;
+    done = false;
     notify();
   });
   window.addEventListener('appinstalled', () => {
     promptEvent = null;
-    installed = true;
+    done = true;
     notify();
   });
 }
@@ -53,7 +54,8 @@ function isIos(): boolean {
 }
 
 function currentWay(): InstallWay {
-  if (installed || isStandalone()) return 'installed';
+  if (isStandalone()) return 'installed';
+  if (done) return 'done';
   if (promptEvent) return 'prompt';
   return isIos() ? 'ios' : 'manual';
 }
@@ -67,12 +69,13 @@ export function useInstallWay(): InstallWay {
   }, currentWay);
 }
 
-// Окно открывается по событию один раз: после ответа пользователя остаётся инструкция.
+// Окно открывается по событию один раз: после отказа остаётся инструкция.
 export async function openInstallPrompt(): Promise<void> {
   const event = promptEvent;
   if (!event) return;
   try {
-    await event.prompt();
+    const { outcome } = await event.prompt();
+    if (outcome === 'accepted') done = true;
   } finally {
     if (promptEvent === event) promptEvent = null;
     notify();

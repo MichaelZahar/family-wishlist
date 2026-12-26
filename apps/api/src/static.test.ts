@@ -18,7 +18,7 @@ const INDEX_MARKER = '<div id="root"></div>';
 const ASSET_PATH = '/assets/app-abc123.js';
 const ASSET_BODY = 'console.log("app-abc123");';
 // F11: файлы `apps/web/public` в корне web (ADR-015).
-const PWA_FILES = { 'sw.js': 'self.sw = 1;', 'manifest.webmanifest': '{}' };
+const PWA_FILES = { 'sw.js': 'self.sw = 1;', 'manifest.webmanifest': '{}', 'icon.png': 'png' };
 // Файл рядом с каталогом web: не должен отдаваться ни по какому пути.
 const SECRET_MARKER = 'outside-web-dist-marker-0001';
 const ASSETS_CACHE = 'public, max-age=31536000, immutable';
@@ -87,6 +87,7 @@ describe('D1 статика web из API (WEB_DIST_DIR задана)', () => {
   // 'self'` и `script-src 'self'` разрешают манифест и service worker без новых директив.
   it.each([
     ['/sw.js', /javascript/],
+    ['/icon.png', /^image\/png/],
     ['/manifest.webmanifest', /^application\/manifest\+json/],
   ])('F11 FR-006: %s → Cache-Control: no-cache и свой тип', async (url, type) => {
     const response = await request('GET', url);

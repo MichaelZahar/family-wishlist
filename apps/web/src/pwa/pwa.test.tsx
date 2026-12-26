@@ -30,7 +30,9 @@ beforeEach(async () => {
   await i18n.changeLanguage('ru');
 });
 
-function offerInstall(prompt: () => Promise<unknown> = () => Promise.resolve()) {
+function offerInstall(
+  prompt: () => Promise<unknown> = () => Promise.resolve({ outcome: 'dismissed' }),
+) {
   const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
     prompt: vi.fn(prompt),
   });
@@ -58,13 +60,13 @@ describe('F11 T004: блок «Приложение»', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('US1.5: в установленном приложении блока нет', () => {
+  it('US1.6: в установленном приложении блока нет', () => {
     stubNavigator({ standalone: true });
     renderWithProviders(<InstallBlock />);
     expect(screen.queryByRole('heading')).toBeNull();
   });
 
-  it('US1.5: окно без панелей браузера (display-mode) — блока нет', () => {
+  it('US1.6: окно без панелей браузера (display-mode) — блока нет', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(display-mode: standalone)',
     }));
@@ -72,24 +74,30 @@ describe('F11 T004: блок «Приложение»', () => {
     expect(screen.queryByRole('heading')).toBeNull();
   });
 
-  it('US1.1, US1.2, FR-002: окно браузера — только по кнопке; после ответа — инструкция, фокус на заголовке', async () => {
-    renderWithProviders(<InstallBlock />);
-    const event = offerInstall();
-    expect(event.defaultPrevented, 'предложение браузера убрано').toBe(true);
-    expect(event.prompt).not.toHaveBeenCalled();
+  it.each([
+    ['dismissed', 'manual'],
+    ['accepted', 'done'],
+  ])(
+    'US1.1, US1.2, FR-002: окно браузера — только по кнопке; после %s — %s, фокус на заголовке',
+    async (outcome, way) => {
+      renderWithProviders(<InstallBlock />);
+      const event = offerInstall(() => Promise.resolve({ outcome }));
+      expect(event.defaultPrevented, 'предложение браузера убрано').toBe(true);
+      expect(event.prompt).not.toHaveBeenCalled();
 
-    const button = await findButton(text('ru', 'settings.install.button'));
-    button.focus();
-    fireEvent.click(button);
+      const button = await findButton(text('ru', 'settings.install.button'));
+      button.focus();
+      fireEvent.click(button);
 
-    expect(await screen.findByText(text('ru', 'settings.install.manual'))).toBeDefined();
-    expect(event.prompt).toHaveBeenCalledOnce();
-    await waitFor(() => {
-      expect(document.activeElement).toBe(
-        screen.getByRole('heading', { name: text('ru', 'settings.install.title') }),
-      );
-    });
-  });
+      expect(await screen.findByText(text('ru', `settings.install.${way}`))).toBeDefined();
+      expect(event.prompt).toHaveBeenCalledOnce();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole('heading', { name: text('ru', 'settings.install.title') }),
+        );
+      });
+    },
+  );
 
   it('US1.2: браузер отказал открыть окно — инструкция', async () => {
     renderWithProviders(<InstallBlock />);
@@ -98,14 +106,14 @@ describe('F11 T004: блок «Приложение»', () => {
     expect(await screen.findByText(text('ru', 'settings.install.manual'))).toBeDefined();
   });
 
-  it('US1.5: после установки блок исчезает; новое предложение браузера его возвращает', async () => {
+  it('US1.2: после установки — «добавляется»; новое предложение браузера возвращает кнопку', async () => {
     renderWithProviders(<InstallBlock />);
     offerInstall();
     await findButton(text('ru', 'settings.install.button'));
     act(() => {
       window.dispatchEvent(new Event('appinstalled'));
     });
-    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.getByText(text('ru', 'settings.install.done'))).toBeDefined();
 
     // Приложение удалили: браузер предлагает установку снова.
     offerInstall();

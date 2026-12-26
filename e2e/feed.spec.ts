@@ -402,6 +402,15 @@ async function layoutProblems(page: Page): Promise<string[]> {
     const header = document.querySelector('header');
     const headerBlocks = [...header.querySelectorAll('nav a, nav button, .profile-switcher label, .profile-switcher select')];
     check(header, headerBlocks);
+    // F11: число — у значка вкладки: внутри неё, подпись не закрывает.
+    for (const count of header.querySelectorAll('.nav-tabs .nav-count')) {
+      const box = count.getBoundingClientRect();
+      const tab = count.closest('a').getBoundingClientRect();
+      const label = document.createRange();
+      label.selectNode(count.parentElement.firstChild);
+      if (box.left < tab.left || box.right > tab.right || box.top < tab.top) problems.push('число вне вкладки');
+      if (box.bottom > label.getBoundingClientRect().top + 2) problems.push('число закрывает подпись');
+    }
     const rows = [...document.querySelectorAll('main > ul > li')];
     for (const row of rows) check(row, [...row.querySelectorAll('p, a, li')]);
 

@@ -220,7 +220,8 @@
       "text": "Install Family Wishlist to open it from an icon, without the address bar.",
       "button": "Install",
       "ios": "Open this site in Safari, tap Share and choose “Add to Home Screen”. You will need to sign in again in the app.",
-      "manual": "Open the browser menu and choose “Install” or “Add to Home screen”. If there is no such item, open the site in Chrome, Edge or Safari."
+      "manual": "Open the browser menu and choose “Install” or “Add to Home screen”. In Safari on Mac, use File → Add to Dock. If there is no such item, open the site in Chrome, Edge or Safari.",
+      "done": "The app is being added to your device. Open it from its icon."
     }
   },
   "wishes": {

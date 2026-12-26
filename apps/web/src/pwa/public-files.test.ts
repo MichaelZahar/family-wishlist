@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import en from '../i18n/locales/en.json';
 import ru from '../i18n/locales/ru.json';
@@ -98,17 +98,23 @@ describe('F11 T002: страница «Нет подключения»', () => {
 
 interface FakeEvent {
   request?: { url: string; method: string; mode: string };
-  preloadResponse?: Promise<unknown>;
   respondWith?: (response: Promise<unknown>) => void;
   waitUntil?: (work: Promise<unknown>) => void;
+}
+
+// Ответ сервера с файлом.
+function file(path: string) {
+  const type = path.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain';
+  return { path, ok: true, headers: new Headers({ 'content-type': type }) };
 }
 
 // `sw.js` в отдельном контексте с хранилищем в памяти.
 function runWorker(existingCaches: string[] = []) {
   const stores = new Map(existingCaches.map((name) => [name, new Map<string, unknown>()]));
   const listeners = new Map<string, (event: FakeEvent) => void>();
-  const network = vi.fn<(request: unknown) => Promise<unknown>>();
-  const put = vi.fn();
+  const network = vi.fn<(request: unknown, init?: unknown) => Promise<unknown>>((url) =>
+    Promise.resolve(file(String(url))),
+  );
   const enablePreload = vi.fn(() => Promise.resolve());
   const caches = {
     keys: () => Promise.resolve([...stores.keys()]),
@@ -117,13 +123,11 @@ function runWorker(existingCaches: string[] = []) {
       const store = stores.get(name) ?? new Map<string, unknown>();
       stores.set(name, store);
       return Promise.resolve({
-        addAll: (requests: { url: string }[]) => {
-          for (const { url } of requests) store.set(url, `файл ${url}`);
+        match: (path: string) => Promise.resolve(store.get(path)),
+        put: (path: string, response: unknown) => {
+          store.set(path, response);
           return Promise.resolve();
         },
-        match: (path: string) => Promise.resolve(store.get(path)),
-        put,
-        add: put,
       });
     },
   };
@@ -140,9 +144,6 @@ function runWorker(existingCaches: string[] = []) {
     caches,
     fetch: network,
     URL,
-    Request: class {
-      constructor(readonly url: string) {}
-    },
     Response: { error: () => 'сбой сети' },
   });
 
@@ -159,12 +160,11 @@ function runWorker(existingCaches: string[] = []) {
   // `undefined` — service worker запрос не обрабатывает, его выполняет браузер.
   function request(
     url: string,
-    { mode = 'navigate', method = 'GET', preload = Promise.resolve<unknown>(undefined) } = {},
+    { mode = 'navigate', method = 'GET' } = {},
   ): Promise<unknown> | undefined {
     let response: Promise<unknown> | undefined;
     listeners.get('fetch')?.({
       request: { url: new URL(url, ORIGIN).href, method, mode },
-      preloadResponse: preload,
       respondWith: (value) => {
         response = value;
       },
@@ -173,7 +173,7 @@ function runWorker(existingCaches: string[] = []) {
   }
 
   const stored = () => [...stores.values()].flatMap((store) => [...store.keys()]);
-  return { lifecycle, request, network, stored, stores, put, enablePreload };
+  return { lifecycle, request, network, stored, stores, enablePreload };
 }
 
 describe('F11 T002: service worker', () => {
@@ -186,7 +186,18 @@ describe('F11 T002: service worker', () => {
 
     expect(worker.stores.size).toBe(1);
     expect(worker.stored()).toEqual(OFFLINE_FILES);
-    expect(worker.enablePreload).toHaveBeenCalledOnce();
+    expect(worker.enablePreload).not.toHaveBeenCalled(); // S-1: иначе переход на /api/ уходит дважды.
+    for (const [, init] of worker.network.mock.calls) {
+      expect(init).toEqual({ cache: 'reload', credentials: 'omit' });
+    }
+  });
+
+  it('S-3: вместо файла пришёл index.html прежней версии — установка отменена, хранилище пусто', async () => {
+    const worker = runWorker();
+    worker.network.mockImplementation(() => Promise.resolve(file('/offline.html')));
+
+    await expect(worker.lifecycle('install')).rejects.toThrow('Нет файла /offline.css');
+    expect(worker.stored()).toEqual([]);
   });
 
   it('R-PWA-05, SC-001: со связью переход отвечает сеть, в хранилище ничего не добавлено', async () => {
@@ -195,11 +206,7 @@ describe('F11 T002: service worker', () => {
     worker.network.mockResolvedValue(PAGE_RESPONSE);
 
     expect(await worker.request('/shared/1')).toBe(PAGE_RESPONSE);
-    expect(await worker.request('/feed', { preload: Promise.resolve('предзагрузка') })).toBe(
-      'предзагрузка',
-    );
     expect(worker.stored()).toEqual(OFFLINE_FILES);
-    expect(worker.put).not.toHaveBeenCalled();
   });
 
   it('Edge Cases: ответ сервера с ошибкой показан как есть', async () => {
@@ -215,10 +222,8 @@ describe('F11 T002: service worker', () => {
     await worker.lifecycle('install');
     worker.network.mockRejectedValue(new TypeError('Failed to fetch'));
 
-    expect(await worker.request('/s')).toBe('файл /offline.html');
-    const failedPreload = Promise.reject(new TypeError('Failed to fetch'));
-    expect(await worker.request('/wishes', { preload: failedPreload })).toBe('файл /offline.html');
-    expect(await worker.request('/offline.css', { mode: 'no-cors' })).toBe('файл /offline.css');
+    expect(await worker.request('/s')).toEqual(file('/offline.html'));
+    expect(await worker.request('/offline.css', { mode: 'no-cors' })).toEqual(file('/offline.css'));
   });
 
   it.each([
@@ -233,5 +238,64 @@ describe('F11 T002: service worker', () => {
 
     expect(worker.request(url, options)).toBeUndefined();
     expect(worker.network).not.toHaveBeenCalled();
+  });
+});
+
+describe('F11 T002: сценарий страницы «Нет подключения»', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function runPage(language: string) {
+    vi.useFakeTimers();
+    const page = new DOMParser().parseFromString(
+      publicFile('offline.html').toString(),
+      'text/html',
+    );
+    const reload = vi.fn();
+    const online: (() => void)[] = [];
+    const health = vi.fn(() => Promise.reject<{ ok: boolean }>(new TypeError('Failed to fetch')));
+    runInNewContext(publicFile('offline.js').toString(), {
+      document: page,
+      navigator: { language },
+      window: {
+        location: { reload },
+        addEventListener: (_type: string, listener: () => void) => online.push(listener),
+      },
+      fetch: health,
+      setTimeout,
+    });
+    return { page, reload, online, health };
+  }
+
+  it.each([
+    ['ru-RU', 'ru'],
+    ['en-GB', 'en'],
+    ['el-GR', 'en'],
+  ])('US2.1: язык браузера %s — блок %s', (browser, language) => {
+    const { page } = runPage(browser);
+    expect([...page.querySelectorAll('main')].map(({ lang }) => lang)).toEqual([language]);
+    expect(page.documentElement.lang).toBe(language);
+  });
+
+  it('US2.2: «Повторить» и возврат связи перезагружают страницу', () => {
+    const { page, reload, online } = runPage('ru');
+    page.querySelector('button')?.click();
+    expect(reload).toHaveBeenCalledTimes(1);
+    for (const listener of online) listener();
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('US2.2: события `online` не было — сервер ответил на проверку, страница открывается', async () => {
+    const { reload, health } = runPage('ru');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(health).toHaveBeenCalledExactlyOnceWith('/api/health', { cache: 'no-store' });
+    health.mockResolvedValueOnce({ ok: false });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reload).not.toHaveBeenCalled();
+    health.mockResolvedValueOnce({ ok: true });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(health).toHaveBeenCalledTimes(3);
+    expect(reload).toHaveBeenCalledOnce();
   });
 });

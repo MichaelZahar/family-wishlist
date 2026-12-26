@@ -12,3 +12,20 @@ const retry = () => {
 };
 document.querySelector('button').addEventListener('click', retry);
 window.addEventListener('online', retry);
+
+// Событие `online` не приходит, если недоступен сервер или в Wi-Fi нет интернета: страница сама
+// проверяет сервер, реже с каждым разом.
+let delay = 5_000;
+const check = async () => {
+  try {
+    if ((await fetch('/api/health', { cache: 'no-store' })).ok) {
+      retry();
+      return;
+    }
+  } catch {
+    // Связи ещё нет.
+  }
+  delay = Math.min(delay * 2, 60_000);
+  setTimeout(check, delay);
+};
+setTimeout(check, delay);

@@ -23,6 +23,11 @@ body {
     max(1rem, env(safe-area-inset-left));
 }
 
+.page,
+.session-state {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
 .layout-nav {
   display: flex;
   flex-wrap: wrap;
@@ -184,14 +189,19 @@ body {
     line-height: 1.125rem;
   }
 
-  /* Низ страницы и элемент с фокусом не закрыты панелью (FR-008). */
+  /* Запас — на вторую строку подписи при крупном шрифте.
+     Низ страницы и элемент с фокусом не закрыты панелью (FR-008). */
   body:has(.nav-tabs) {
-    padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
   }
 
   html:has(.nav-tabs) {
-    scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
   }
+}
+
+html:has(.offline-notice) {
+  scroll-padding-top: calc(4rem + env(safe-area-inset-top));
 }
 
 /* F11: потеря связи (R-PWA-04) — видна и при прокрутке. */
