@@ -121,7 +121,51 @@ describe('F3 T030 R-14: источники полей и порядок', () => 
     ]);
   });
 
-  it('R-14: AggregateOffer без price цены не даёт', () => {
+  it('FR-056: AggregateOffer с price — точная цена, не нижняя', () => {
+    const result = run(
+      page(
+        ldJson({
+          '@type': 'Product',
+          offers: {
+            '@type': 'AggregateOffer',
+            price: '150',
+            lowPrice: '100',
+            priceCurrency: 'EUR',
+          },
+        }),
+      ),
+    );
+
+    expect(result.prices).toEqual([{ price: '150', currency: 'EUR' }]);
+  });
+
+  it('FR-056: AggregateOffer с priceSpecification — цена из неё, не нижняя', () => {
+    const result = run(
+      page(
+        ldJson({
+          '@type': 'Product',
+          offers: {
+            '@type': 'AggregateOffer',
+            lowPrice: '100',
+            priceCurrency: 'EUR',
+            priceSpecification: { price: '150', priceCurrency: 'EUR' },
+          },
+        }),
+      ),
+    );
+
+    expect(result.prices).toEqual([{ price: '150', currency: 'EUR' }]);
+  });
+
+  it('FR-056: диапазон без валюты цены не даёт', () => {
+    const result = run(
+      page(ldJson({ '@type': 'Product', offers: { '@type': 'AggregateOffer', lowPrice: 100 } })),
+    );
+
+    expect(result.prices).toEqual([]);
+  });
+
+  it('FR-056: AggregateOffer без price — нижняя цена диапазона', () => {
     const result = run(
       page(
         ldJson({
@@ -138,7 +182,7 @@ describe('F3 T030 R-14: источники полей и порядок', () => 
     );
 
     expect(result.titles).toEqual(['Товар']);
-    expect(result.prices).toEqual([]);
+    expect(result.prices).toEqual([{ price: '100', currency: 'RUB' }]);
   });
 
   it('R-14: картинка — og:image:secure_url → og:image → og:image:url → Product.image', () => {

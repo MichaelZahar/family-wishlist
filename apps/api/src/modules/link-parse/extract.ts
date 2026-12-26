@@ -70,14 +70,17 @@ function isProductType(type: unknown): boolean {
 }
 
 function pairOf(source: JsonObject): PriceCandidate | undefined {
-  const { price, priceCurrency } = source;
+  return pricePair(source.price, source.priceCurrency);
+}
+
+function pricePair(price: unknown, priceCurrency: unknown): PriceCandidate | undefined {
   if ((typeof price !== 'string' && typeof price !== 'number') || typeof priceCurrency !== 'string')
     return undefined;
   return { price, currency: priceCurrency };
 }
 
-// `Offer.price` + `priceCurrency`; без них — `priceSpecification`. `AggregateOffer` без `price`
-// цены не даёт.
+// `Offer.price` + `priceCurrency`; без них — `priceSpecification`; без него — нижняя цена
+// диапазона `AggregateOffer.lowPrice`.
 function offerPrices(offers: unknown): PriceCandidate[] {
   const prices: PriceCandidate[] = [];
   for (const offer of asList(offers)) {
@@ -87,10 +90,15 @@ function offerPrices(offers: unknown): PriceCandidate[] {
       prices.push(direct);
       continue;
     }
-    for (const specification of asList(offer.priceSpecification)) {
-      const pair = isObject(specification) ? pairOf(specification) : undefined;
-      if (pair !== undefined) prices.push(pair);
+    const specified = asList(offer.priceSpecification)
+      .map((specification) => (isObject(specification) ? pairOf(specification) : undefined))
+      .filter((pair) => pair !== undefined);
+    if (specified.length > 0) {
+      prices.push(...specified);
+      continue;
     }
+    const lowest = pricePair(offer.lowPrice, offer.priceCurrency);
+    if (lowest !== undefined) prices.push(lowest);
   }
   return prices;
 }

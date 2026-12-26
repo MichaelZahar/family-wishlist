@@ -53,7 +53,8 @@ export interface SafeFetchOptions {
 
 export type SafeFetchResult =
   | { ok: true; url: URL; redirects: number; contentType: string; body: Buffer }
-  | { ok: false; reason: FetchFailureReason; redirects: number };
+  // `status` — код ответа сайта; есть только у отказа по коду вне 2xx и 3xx (R-20).
+  | { ok: false; reason: FetchFailureReason; redirects: number; status?: number };
 
 // R-10: один срок на DNS, соединение, TLS, редиректы и тело.
 const DEADLINE_MS = 5_000;
@@ -273,7 +274,7 @@ function collector(chunks: Buffer[]): Writable {
 type Hop =
   | { kind: 'page'; contentType: string; body: Buffer }
   | { kind: 'redirect'; location: string }
-  | { kind: 'fail'; reason: FetchFailureReason };
+  | { kind: 'fail'; reason: FetchFailureReason; status?: number };
 
 // Ошибка Node сводится к причине R-20; текст ошибки наружу не выходит (M-4).
 // Ошибка в потоке-декодере — `bad_encoding` по стадии, а не по коду: коды brotli в Node
@@ -379,7 +380,7 @@ function requestHop(
       }
       if (status < 200 || status >= 300) {
         response.destroy();
-        finish({ kind: 'fail', reason: 'http_status' });
+        finish({ kind: 'fail', reason: 'http_status', status });
         return;
       }
 
@@ -479,7 +480,9 @@ async function run(
     options.onVerified?.();
 
     const hop = await requestHop(current, addresses, options, signal);
-    if (hop.kind === 'fail') return fail(hop.reason);
+    if (hop.kind === 'fail') {
+      return { ...fail(hop.reason), ...(hop.status === undefined ? {} : { status: hop.status }) };
+    }
     if (hop.kind === 'page') {
       return {
         ok: true,
