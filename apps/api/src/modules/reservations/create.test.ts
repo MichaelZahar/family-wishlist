@@ -122,6 +122,7 @@ describe('F6 T023 RS-1: бронь участника', () => {
       wishTitle: wish.title,
       wishFingerprint: wishFingerprint(wish),
       createdAt: expect.any(Date) as Date,
+      status: 'active',
     };
   }
 
@@ -139,10 +140,10 @@ describe('F6 T023 RS-1: бронь участника', () => {
         const rows = await reservationRows(ctx);
         expect(rows).toEqual([memberRow(s.wish, s.users[who])]);
         expect(await reservationsFor(ctx, s.list.id, s.cookies[who])).toEqual([
-          { wishId: s.wish.id, state: 'mine', reservationId: rows[0]?.id },
+          { wishId: s.wish.id, state: 'mine', reservationId: rows[0]?.id, gifted: false },
         ]);
         expect(await reservationsFor(ctx, s.list.id, s.cookies.second)).toEqual([
-          { wishId: s.wish.id, state: 'taken' },
+          { wishId: s.wish.id, state: 'taken', gifted: false },
         ]);
       },
     );
@@ -362,7 +363,7 @@ describe('F6 T023 RS-1: бронь участника', () => {
       );
 
       expect(await reservationRows(ctx)).toHaveLength(1);
-      const taken = [{ wishId: s.wish.id, state: 'taken' }];
+      const taken = [{ wishId: s.wish.id, state: 'taken', gifted: false }];
       expect(await reservationsFor(ctx, s.list.id, s.cookies.second)).toEqual(taken);
       expect(await reservationsFor(ctx, other.id, s.cookies.outsider)).toEqual(taken);
     });

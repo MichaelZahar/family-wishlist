@@ -119,6 +119,7 @@ describe('F6 T045 G-3: бронь гостя', () => {
       wishTitle: wish.title,
       wishFingerprint: wishFingerprint(wish),
       createdAt: expect.any(Date) as Date,
+      status: 'active',
     };
   }
 
@@ -154,7 +155,7 @@ describe('F6 T045 G-3: бронь гостя', () => {
         s.wish.id,
       ]);
       expect(await reservationsFor(ctx, s.list.id, await sessionCookie(ctx, s.recipient))).toEqual([
-        { wishId: s.wish.id, state: 'taken' },
+        { wishId: s.wish.id, state: 'taken', gifted: false },
       ]);
     });
 
@@ -362,7 +363,7 @@ describe('F6 T045 G-3: бронь гостя', () => {
         guestRow(s, s.wish, { guestName: GUEST_NAME, token }),
       ]);
       expect(await reservationsFor(ctx, s.list.id, cookie)).toEqual([
-        { wishId: s.wish.id, state: 'taken' },
+        { wishId: s.wish.id, state: 'taken', gifted: false },
       ]);
     });
 

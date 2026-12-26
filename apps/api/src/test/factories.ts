@@ -21,6 +21,9 @@ import {
   wishlistItem,
   wishlistShare,
 } from '../db/schema/index.js';
+import { archiveDay } from '../modules/archive/day.js';
+import { todayUtcMinus12 } from '../modules/events/dates.js';
+import { addDays } from '../modules/events/occurrence.js';
 import { generateToken, hashToken } from '../modules/invitations/token.js';
 import { wishFingerprint } from '../modules/reservations/fingerprint.js';
 import { createTestDb } from './db.js';
@@ -415,7 +418,38 @@ export async function createEvent(
   return row;
 }
 
-// Вишлист профиля. Без переопределений — без события.
+// F9 (T006, R-15): «сегодня» в UTC−12 по часам процесса, а не БД. Значение по умолчанию столбцов
+// `count_from` и `added_on` берёт часы Postgres: тест со сдвигом `Date` получил бы лишний архив.
+function today(): string {
+  return todayUtcMinus12(new Date());
+}
+
+// Снимок события архивного вишлиста (D-44): название и дата наступления.
+export type TestArchive = { eventTitle: string; eventDate: string };
+
+// Дни до архива после наступления (R-HIS-01).
+const ARCHIVE_DAYS = 7;
+
+// День архива события от начала отсчёта (F9 R-1); без события — пусто.
+async function calculatedArchiveDay(
+  ctx: TestContext,
+  eventId: string | null | undefined,
+  countFrom: string,
+): Promise<string | null> {
+  if (!eventId) return null;
+  const [bound] = await ctx.db
+    .select({ date: event.date, yearly: event.yearly })
+    .from(event)
+    .where(eq(event.id, eventId));
+
+  return bound ? archiveDay(bound, countFrom) : null;
+}
+
+// Вишлист профиля. Без переопределений — активный, без события; `count_from` — «сегодня».
+// `archive_on` не задан — как после L-2: день архива события от `count_from`. Пустой (`null`) — не
+// рассчитан: первый запрос семьи рассчитает его и изменит строку (F9 R-2).
+// `archived` — вишлист в архиве: день архива — наступление + 7 дней, отсчёт — от наступления,
+// события нет. Прямая вставка: дни в прошлом через API не получить.
 export async function createWishlist(
   ctx: TestContext,
   opts: {
@@ -424,9 +458,28 @@ export async function createWishlist(
     eventId?: string | null;
     title?: string;
     createdAt?: Date;
+    countFrom?: string;
+    archiveOn?: string | null;
+    archived?: TestArchive;
   },
 ): Promise<TestWishlist> {
-  const { family, profileId, ...fields } = opts;
+  const { family, profileId, archived, ...rest } = opts;
+  const fields = {
+    countFrom: archived?.eventDate ?? today(),
+    ...(archived
+      ? {
+          status: 'archived' as const,
+          archiveOn: addDays(archived.eventDate, ARCHIVE_DAYS),
+          archivedEventTitle: archived.eventTitle,
+          archivedEventDate: archived.eventDate,
+        }
+      : {}),
+    ...rest,
+  };
+  const archiveOn =
+    fields.archiveOn === undefined
+      ? await calculatedArchiveDay(ctx, fields.eventId, fields.countFrom)
+      : fields.archiveOn;
   sequence += 1;
 
   const [row] = await ctx.db
@@ -436,6 +489,7 @@ export async function createWishlist(
       ownerProfileId: profileId,
       title: `Wishlist ${sequence}`,
       ...fields,
+      archiveOn,
     })
     .returning();
 
@@ -447,12 +501,19 @@ export async function createWishlist(
 }
 
 // Желание в вишлисте. Без `position` — следующий номер после максимума вишлиста (R-6).
+// Без `addedOn` день добавления — «сегодня» по часам процесса (F9 R-15).
 // Согласованность семьи и владельца не проверяется: тесты изоляции создают и нарушения.
 export async function addToWishlist(
   ctx: TestContext,
-  opts: { wishlistId: string; wishId: string; familyId: string; position?: number },
+  opts: {
+    wishlistId: string;
+    wishId: string;
+    familyId: string;
+    position?: number;
+    addedOn?: string;
+  },
 ): Promise<TestWishlistItem> {
-  const { wishlistId, wishId, familyId } = opts;
+  const { wishlistId, wishId, familyId, addedOn = today() } = opts;
   const position =
     opts.position ??
     sql<number>`(SELECT COALESCE(MAX(${wishlistItem.position}), 0) + 1 FROM ${wishlistItem}
@@ -460,7 +521,7 @@ export async function addToWishlist(
 
   const [row] = await ctx.db
     .insert(wishlistItem)
-    .values({ wishlistId, wishId, familyId, position })
+    .values({ wishlistId, wishId, familyId, position, addedOn })
     .returning();
 
   if (!row) {
@@ -678,23 +739,33 @@ export async function ageFeed(
 
 export type TestReservation = typeof reservation.$inferSelect;
 
+// Состояние брони (F9): «подарено» ставит только переход в архив, поэтому фабрика вставляет строку.
+type ReservationStatus = 'active' | 'gifted';
+
 // Бронь участника. Прямая вставка: заданное `createdAt` (порядок RS-2) и бронь без доступа к желанию
 // через RS-1 не получить. Семья, название и отпечаток — из строки желания (R-2, FR-043); дарящий
-// другой семьи отклоняется составным FK (I-1).
+// другой семьи отклоняется составным FK (I-1). `reserver: null` — обезличенная бронь удалённого
+// дарящего (F9 R-9): допустима только со `status: 'gifted'`, иначе её отклоняет CHECK (I-7).
 export async function createReservation(
   ctx: TestContext,
-  opts: { wish: TestWish; reserver: Pick<TestUser, 'profileId'>; createdAt?: Date },
+  opts: {
+    wish: TestWish;
+    reserver: Pick<TestUser, 'profileId'> | null;
+    createdAt?: Date;
+    status?: ReservationStatus;
+  },
 ): Promise<TestReservation> {
-  const { wish: reserved, reserver, createdAt } = opts;
+  const { wish: reserved, reserver, createdAt, status = 'active' } = opts;
 
   const [row] = await ctx.db
     .insert(reservation)
     .values({
       familyId: reserved.familyId,
       wishId: reserved.id,
-      reserverProfileId: reserver.profileId,
+      reserverProfileId: reserver?.profileId ?? null,
       wishTitle: reserved.title,
       wishFingerprint: wishFingerprint(reserved),
+      status,
       ...(createdAt ? { createdAt } : {}),
     })
     .returning();
@@ -710,9 +781,15 @@ export async function createReservation(
 // тестов он не пишется (C14).
 export async function createGuestReservation(
   ctx: TestContext,
-  opts: { wish: TestWish; link: Pick<TestShareLink, 'id'>; guestName: string },
+  opts: {
+    wish: TestWish;
+    link: Pick<TestShareLink, 'id'>;
+    guestName: string;
+    createdAt?: Date;
+    status?: ReservationStatus;
+  },
 ): Promise<{ reservation: TestReservation; token: string }> {
-  const { wish: reserved, link, guestName } = opts;
+  const { wish: reserved, link, guestName, createdAt, status = 'active' } = opts;
   const token = generateToken();
 
   const [row] = await ctx.db
@@ -725,6 +802,8 @@ export async function createGuestReservation(
       shareLinkId: link.id,
       wishTitle: reserved.title,
       wishFingerprint: wishFingerprint(reserved),
+      status,
+      ...(createdAt ? { createdAt } : {}),
     })
     .returning();
 

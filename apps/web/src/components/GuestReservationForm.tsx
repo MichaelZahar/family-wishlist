@@ -143,6 +143,8 @@ function NameForm({ reserveLabel, focusLost, onSubmit, onClose }: NameFormProps)
       <p id={noticeId} className="item-line">
         {t('reservations.guest.nameNotice')}
       </p>
+      {/* F9: что увидит владелец, — до отправки (FR-021). */}
+      <p className="reservation-notice">{t('history.ownerNotice')}</p>
       {formError && (
         <p role="alert" className="form-error">
           {t(formError)}

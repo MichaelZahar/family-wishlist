@@ -53,6 +53,7 @@ import {
   expectProfileIsolated,
   trackHandledRoutes,
 } from '../../test/selected-profile.js';
+import { createArchivedList } from '../../test/archive.js';
 
 // F6 T068, L-16 `GET /api/wishlists/:wishlistId/reservations` — брони вишлиста ребёнка. Источник:
 // specs/010-reservations/tasks.md T068; spec.md US5 (сценарии 4–7), Edge Cases, FR-002, FR-005, FR-006,
@@ -144,11 +145,13 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
     wishId: wish.id,
     state: 'mine',
     reservationId: row.id,
+    gifted: false,
   });
   const byMember = (wish: TestWish, reserver: TestUser) => ({
     wishId: wish.id,
     state: 'takenByMember',
     reserverName: reserver.displayName,
+    gifted: false,
   });
 
   describe('управляющий видит имена (US5.4, FR-005, FR-006, FR-018, FR-020, AC-12)', () => {
@@ -182,6 +185,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
               state: 'takenByGuest',
               reserverName: GUEST_NAME,
               reservationId: guest.id,
+              gifted: false,
             },
           ]),
         );
@@ -219,7 +223,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
         byMember(s.wish, s.manager),
       ]);
       expect(await reservationsFor(ctx, s.list.id, s.cookies.recipient)).toEqual([
-        { wishId: s.wish.id, state: 'taken' },
+        { wishId: s.wish.id, state: 'taken', gifted: false },
       ]);
     });
 
@@ -294,7 +298,7 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
         });
         expect(wishlistReservationsOf(await readChild(s))).toEqual([mine(s.wish, row!)]);
         expect(await reservationsFor(ctx, s.list.id, s.cookies.recipient)).toEqual([
-          { wishId: s.wish.id, state: 'taken' },
+          { wishId: s.wish.id, state: 'taken', gifted: false },
         ]);
         const list = await getMyReservations(ctx, options);
         expect(list.json<unknown>()).toMatchObject({
@@ -555,6 +559,69 @@ describe('F6 T068 L-16: брони вишлиста детского профи�
       }
       expect(await dbSnapshot(ctx.db)).toEqual(before);
       expect(wishlistReservationsOf(await readChild(s))).toEqual([]);
+    });
+  });
+
+  // F9 T039. Источник: specs/011-gift-history/tasks.md T039; spec.md US4.5, FR-017, FR-031, FR-041,
+  // SC-005; contracts/api.md L-16, «Типы»; AC-8, R-RES-09.
+  describe('F9 T039: архивный вишлист ребёнка (US4.5, FR-017)', () => {
+    it('F9 T039 US4.5, AC-8, FR-017, FR-031, FR-041, SC-005: управляющий с профилем ребёнка — «подарено» с именами участника и гостя, обезличенная taken без id, своя mine — подаренная и активная с gifted: false, активная участника с gifted: false; без профиля и admin → 404', async () => {
+      const s = await setup();
+      const by = { family: s.family, profileId: s.child.profileId };
+      const wish = () => createWish(ctx, by);
+      const wishes = [
+        await wish(),
+        await wish(),
+        await wish(),
+        await wish(),
+        await wish(),
+        await wish(),
+      ] as const;
+      const [member, guests, nameless, own, active, ownActive] = wishes;
+      const { list, link } = await createArchivedList(ctx, {
+        ...by,
+        wishes,
+        recipients: [s.recipient],
+      });
+      const status = 'gifted' as const;
+      await createReservation(ctx, { wish: member, reserver: s.recipient, status });
+      const { reservation: guest } = await createGuestReservation(ctx, {
+        wish: guests,
+        link,
+        guestName: GUEST_NAME,
+        status,
+      });
+      const anonymous = await createReservation(ctx, { wish: nameless, reserver: null, status });
+      const row = await createReservation(ctx, { wish: own, reserver: s.manager, status });
+      await createReservation(ctx, { wish: active, reserver: s.recipient });
+      const activeRow = await createReservation(ctx, { wish: ownActive, reserver: s.manager });
+
+      const response = await readChild(s, list.id);
+
+      expect(wishlistReservationsOf(response)).toEqual(
+        byWishId([
+          { ...byMember(member, s.recipient), gifted: true },
+          {
+            wishId: guests.id,
+            state: 'takenByGuest',
+            reserverName: GUEST_NAME,
+            reservationId: guest.id,
+            gifted: true,
+          },
+          { wishId: nameless.id, state: 'taken', gifted: true },
+          { ...mine(own, row), gifted: true },
+          byMember(active, s.recipient),
+          mine(ownActive, activeRow),
+        ]),
+      );
+      expect(response.body).not.toContain(anonymous.id);
+      for (const options of [
+        { cookie: s.cookies.manager },
+        { cookie: s.cookies.admin, profileId: s.child.profileId },
+        { cookie: s.cookies.recipient, profileId: s.child.profileId },
+      ]) {
+        expectRefusal(await getWishlistReservations(ctx, list.id, options), 404, 'NOT_FOUND');
+      }
     });
   });
 });

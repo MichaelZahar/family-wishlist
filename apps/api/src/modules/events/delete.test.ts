@@ -1,9 +1,10 @@
 import type { Wishlist } from '@family-wishlist/shared';
 import { asc, eq, inArray } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { event, wishlist, wishlistItem } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
+import { listRow, setDay } from '../../test/archive.js';
 import {
   addMember,
   addToWishlist,
@@ -47,6 +48,10 @@ describe('F4 T060 EV-5 DELETE /api/events/:eventId', () => {
 
   beforeEach(async () => {
     await resetDb(ctx.db);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   afterAll(async () => {
@@ -167,6 +172,47 @@ describe('F4 T060 EV-5 DELETE /api/events/:eventId', () => {
       expectNotFound(await deleteEvent(created.id, { cookie }));
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     });
+  });
+
+  // F9 T020. Источник: specs/011-gift-history/tasks.md T020; spec.md FR-006, FR-007, FR-009; US1.8;
+  // contracts/api.md, EV-5; data-model.md, I-3; AC-9, D-14, D-44.
+  it('F9 T020 US1.8, FR-007, FR-009: EV-5 — активный вишлист без события и без дня архива и через год; архивный того же события не изменён', async () => {
+    setDay('2027-03-01');
+    const { family, admin } = await createFamily(ctx);
+    const owner = { family, profileId: admin.profileId };
+    const own = await createEvent(ctx, {
+      ...owner,
+      type: 'custom',
+      title: 'Именины',
+      date: '1990-03-15',
+      yearly: true,
+    });
+    const active = await createWishlist(ctx, { ...owner, eventId: own.id });
+    const archived = await createWishlist(ctx, {
+      ...owner,
+      archived: { eventTitle: 'Именины', eventDate: '2026-03-15' },
+    });
+    const read = async (id: string) => {
+      const response = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/wishlists/${id}`,
+        headers: { cookie: await sessionCookie(ctx, admin) },
+      });
+      return response.json<Wishlist>();
+    };
+    expect(await read(active.id)).toMatchObject({ archivesOn: '2027-03-22' });
+
+    expectNoContent(await deleteEvent(own.id, { cookie: await sessionCookie(ctx, admin) }));
+
+    expect(await read(active.id)).toMatchObject({ event: null, archivesOn: null, archive: null });
+    expect(await listRow(ctx, archived.id)).toEqual(archived);
+    expect(await read(archived.id)).toMatchObject({
+      event: null,
+      archivesOn: null,
+      archive: { eventTitle: 'Именины', eventDate: '2026-03-15' },
+    });
+    setDay('2028-03-22');
+    expect(await read(active.id)).toMatchObject({ archivesOn: null, archive: null });
   });
 
   describe('изоляция (FR-040, FR-041, N-SEC-02)', () => {

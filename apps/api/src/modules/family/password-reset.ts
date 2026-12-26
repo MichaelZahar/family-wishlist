@@ -59,7 +59,7 @@ export const passwordResetRoutes: FastifyPluginCallbackZod<{
     '/api/family/members/:profileId/password-reset',
     {
       schema: { params: paramsSchema, response: { 201: passwordResetLinkSchema } },
-      config: { rateLimit: limitByUser(ISSUE_LIMIT, ISSUE_WINDOW) },
+      config: { archive: 'optional', rateLimit: limitByUser(ISSUE_LIMIT, ISSUE_WINDOW) },
     },
     async (request, reply) => {
       const actor = requireActor(request);

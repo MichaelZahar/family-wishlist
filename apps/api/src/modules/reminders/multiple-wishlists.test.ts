@@ -1,5 +1,5 @@
 import type { SharedWishlistsResponse } from '@family-wishlist/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
@@ -16,6 +16,14 @@ import {
 } from '../../test/factories.js';
 import { get, send } from '../../test/family-requests.js';
 import { hide, remindersAt, shown } from '../../test/reminder-requests.js';
+import {
+  ARCHIVE_DAY,
+  createDatedList,
+  LONG_AGO,
+  setDay,
+  statusOf,
+  visit,
+} from '../../test/archive.js';
 
 // F15 T056, RM-1 и RM-2 при нескольких вишлистах события. Источник: specs/008-event-reminders/tasks.md
 // T056; spec.md US6 (сценарии 1–4), FR-015, FR-021, FR-029, SC-006, AC-10; contracts/api.md, «Типы»;
@@ -191,5 +199,53 @@ describe('F15 T056 RM-1, RM-2: несколько вишлистов одног�
       second.id,
       first.id,
     ]);
+  });
+
+  // F9 T048. Источник: specs/011-gift-history/tasks.md T048; spec.md US6.3, FR-040; AC-10, SC-007.
+  it('F9 T048 US6.3, AC-10, FR-040, SC-007: вишлист ежегодного события ушёл в архив → через год RM-1 пуст; новый вишлист того же события → напоминание только с ним', async () => {
+    try {
+      setDay(LONG_AGO);
+      const { family } = await createFamily(ctx);
+      const anna = await addMember(ctx, family, { displayName: 'Анна' });
+      const boris = await addMember(ctx, family, { displayName: 'Борис' });
+      const { list, event } = await createDatedList(ctx, {
+        family,
+        profileId: anna.profileId,
+        title: 'Прошлый год',
+        eventDate: '1990-03-15',
+        yearly: true,
+        recipients: [boris],
+      });
+      // Контроль: до архива вишлист — основание.
+      const before = await remindersAt(ctx, await sessionCookie(ctx, boris), '2027-03-10');
+      expect(before.map(({ wishlists }) => wishlists.map(({ id }) => id))).toEqual([[list.id]]);
+
+      setDay(ARCHIVE_DAY);
+      await visit(ctx, anna);
+      expect(await statusOf(ctx, list.id)).toBe('archived');
+
+      const nextYear = '2028-03-10';
+      setDay(nextYear);
+      const cookie = await sessionCookie(ctx, boris);
+      expect(await remindersAt(ctx, cookie, nextYear)).toEqual([]);
+
+      const fresh = await createWishlist(ctx, {
+        family,
+        profileId: anna.profileId,
+        eventId: event!.id,
+        title: 'Новый год',
+        countFrom: ARCHIVE_DAY,
+      });
+      await shareWishlist(ctx, { family, wishlistId: fresh.id, profileId: boris.profileId });
+      expect(await remindersAt(ctx, cookie, nextYear)).toMatchObject([
+        {
+          eventId: event!.id,
+          occurrenceDate: '2028-03-15',
+          wishlists: [{ id: fresh.id, title: 'Новый год' }],
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

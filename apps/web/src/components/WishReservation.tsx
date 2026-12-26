@@ -1,11 +1,12 @@
 import type { SharedReservation, SharedWish } from '@family-wishlist/shared';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isAlreadyReservedError, isNotFoundError } from '../api/client';
 import { useCancelReservation, useReserveWish } from '../api/reservations';
 import { errorMessageKey } from '../i18n/error-message';
 import { useAnnounceWhenGone } from './announce-when-gone';
+import { cancelReservationKeys } from './cancel-reservation-keys';
 import { CancelReservationDialog } from './CancelReservationDialog';
 import { ReservationAction } from './ReservationAction';
 
@@ -16,13 +17,25 @@ interface WishReservationProps {
   // Итог действия для `role="status"` страницы: он не исчезает вместе со строкой. Пустая строка —
   // началось новое действие.
   onAnnounce: (message: string) => void;
+  // Вишлист в архиве: забронировать нельзя, снять бронь можно (F9, FR-030, FR-031).
+  archived?: boolean | undefined;
+  // Действие с фокусом исчезло, а в строке ничего не осталось — фокус переводит страница.
+  focusLost?: RefObject<boolean> | undefined;
 }
 
 // Состояние и действие брони в строке желания (specs/010-reservations/contracts/api.md, «Страницы
 // web», «Итог действия и фокус»; research.md, R-12; FR-004, FR-006, FR-007, FR-052).
 // Состояние меняет только ответ SH-3 или L-16. Имя дарящего получают admin и управляющий (FR-017,
 // FR-018); оно — только в тексте, не в атрибутах (R-14). Гостевую бронь они отменяют (FR-035).
-export function WishReservation({ wish, reservation, onAnnounce }: WishReservationProps) {
+// F9 (specs/011-gift-history/contracts/api.md, «Страницы web»; FR-017, FR-032, FR-034): подаренное —
+// «Вы подарили», «Подарено», «Подарено:» с именем; вместо «Отменить» — «Не подарил(а)».
+export function WishReservation({
+  wish,
+  reservation,
+  onAnnounce,
+  archived = false,
+  focusLost: pageFocusLostRef,
+}: WishReservationProps) {
   const { t } = useTranslation();
   const reserve = useReserveWish();
   const cancel = useCancelReservation();
@@ -37,12 +50,14 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
   const stateRef = useRef<HTMLParagraphElement>(null);
 
   // Действие с фокусом исчезло после перечитывания SH-3 — фокус на новое действие строки, а если
-  // его нет — на текст состояния. Завершения мутации ждать нельзя: она заканчивается раньше, чем
-  // React покажет новый ответ. Без зависимостей: действие исчезает только при рендере компонента.
+  // его нет — на текст состояния; нет и его — фокус переводит страница. Завершения мутации ждать
+  // нельзя: она заканчивается раньше, чем React покажет новый ответ. Без зависимостей: действие исчезает только при рендере компонента.
   useLayoutEffect(() => {
     if (!focusLost.current) return;
     focusLost.current = false;
-    (actionRef.current ?? stateRef.current)?.focus();
+    const target = actionRef.current ?? stateRef.current;
+    if (target) target.focus();
+    else if (pageFocusLostRef) pageFocusLostRef.current = true;
   });
 
   // Занявшая желание бронь снята и состояние перечитано: «уже занято» больше не верно.
@@ -73,7 +88,7 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
     }
   }
 
-  async function handleCancel(reservationId: string) {
+  async function handleCancel(reservationId: string, gifted: boolean) {
     if (busy.current) return;
     busy.current = true;
     announceWhenGone(null);
@@ -83,7 +98,7 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
     setConfirmingId(null);
     try {
       const result = await cancel.mutateAsync(reservationId);
-      if (result === 'cancelled') onAnnounce(t('reservations.cancelled'));
+      if (result === 'cancelled') onAnnounce(t(cancelReservationKeys(gifted).done));
     } catch {
       // Сообщение показывает строка.
     } finally {
@@ -93,6 +108,7 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
 
   const error = reserve.error ?? cancel.error;
   const cancellable = reservation && 'reservationId' in reservation ? reservation : null;
+  const cancelKeys = cancelReservationKeys(cancellable?.gifted ?? false);
 
   return (
     <div className="wish-reservation">
@@ -103,7 +119,7 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
       )}
       {/* `aria-disabled`, не `disabled`: отключённая кнопка теряет фокус. Safari не переводит
           фокус на кнопку при нажатии мышью. */}
-      {!reservation && (
+      {!reservation && !archived && (
         <ReservationAction key="reserve" focusLost={focusLost}>
           <button
             ref={actionRef}
@@ -117,6 +133,8 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
           >
             {t('reservations.reserve')}
           </button>
+          {/* F9: что увидит владелец, — до подтверждения брони (FR-021). */}
+          <p className="reservation-notice">{t('history.ownerNotice')}</p>
         </ReservationAction>
       )}
       {cancellable && (
@@ -124,23 +142,24 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
           <button
             ref={actionRef}
             type="button"
-            aria-label={t('reservations.cancelLabel', { title: wish.title })}
+            aria-label={t(cancelKeys.label, { title: wish.title })}
             aria-disabled={pending}
             onClick={(event) => {
               event.currentTarget.focus();
               if (!busy.current) setConfirmingId(cancellable.reservationId);
             }}
           >
-            {t('reservations.cancel')}
+            {t(cancelKeys.action)}
           </button>
           {confirmingId === cancellable.reservationId && (
             <CancelReservationDialog
               title={wish.title}
+              gifted={cancellable.gifted}
               guestName={
                 cancellable.state === 'takenByGuest' ? cancellable.reserverName : undefined
               }
               onConfirm={() => {
-                void handleCancel(cancellable.reservationId);
+                void handleCancel(cancellable.reservationId, cancellable.gifted);
               }}
               onCancel={() => {
                 setConfirmingId(null);
@@ -165,11 +184,15 @@ export function WishReservation({ wish, reservation, onAnnounce }: WishReservati
 // Имя — в `<bdi>`, метка «гость» — отдельным элементом после него (S-8).
 function ReservationState({ reservation }: { reservation: SharedReservation }) {
   const { t } = useTranslation();
-  if (reservation.state === 'mine') return t('reservations.mine');
-  if (reservation.state === 'taken') return t('reservations.taken');
+  const { gifted } = reservation;
+  if (reservation.state === 'mine') {
+    return t(gifted ? 'history.giftedByYou' : 'reservations.mine');
+  }
+  if (reservation.state === 'taken') return t(gifted ? 'history.gifted' : 'reservations.taken');
   return (
     <>
-      {t('reservations.takenBy')} <bdi>{reservation.reserverName}</bdi>
+      {t(gifted ? 'history.giftedBy' : 'reservations.takenBy')}{' '}
+      <bdi>{reservation.reserverName}</bdi>
       {reservation.state === 'takenByGuest' && (
         <>
           {' '}

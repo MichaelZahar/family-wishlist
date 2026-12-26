@@ -1,9 +1,11 @@
 import {
+  archivedWishlistsResponseSchema,
   wishlistPoolResponseSchema,
   wishlistSchema,
   wishlistsResponseSchema,
   wishlistWishesResponseSchema,
   wishWishlistsResponseSchema,
+  type ArchivedWishlistsResponse,
   type Wishlist,
   type WishlistInput,
   type WishlistPoolResponse,
@@ -13,15 +15,17 @@ import {
 } from '@family-wishlist/shared';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { isNotFoundError } from './client';
+import { isNotFoundError, isWishGiftedError, isWishlistArchivedError } from './client';
 import { useProfileApi, type ProfileRequest } from './profile-api';
 import {
   eventsQueryKey,
   wishesQueryKey,
+  wishlistArchiveQueryKey,
   wishlistPoolQueryKey,
   wishlistQueryKey,
   wishlistsQueryKey,
   wishlistWishesQueryKey,
+  wishQueryKey,
   wishWishlistsQueryKey,
 } from './query-keys';
 
@@ -40,6 +44,15 @@ function withCursor(path: string, cursor: string | undefined): string {
 
 async function fetchWishlists(request: ProfileRequest): Promise<WishlistsResponse> {
   return wishlistsResponseSchema.parse(await request<unknown>('/api/wishlists'));
+}
+
+async function fetchWishlistArchive(
+  request: ProfileRequest,
+  cursor: string | undefined,
+): Promise<ArchivedWishlistsResponse> {
+  return archivedWishlistsResponseSchema.parse(
+    await request<unknown>(withCursor('/api/wishlists/archive', cursor)),
+  );
 }
 
 async function fetchWishlist(request: ProfileRequest, wishlistId: string): Promise<Wishlist> {
@@ -140,6 +153,17 @@ export function useWishlists() {
   });
 }
 
+// L-17: архив по `nextCursor`; первая страница — без `cursor` (F9, FR-026).
+export function useWishlistArchive() {
+  const { profileId, request } = useProfileApi();
+  return useInfiniteQuery({
+    queryKey: wishlistArchiveQueryKey(profileId),
+    queryFn: ({ pageParam }) => fetchWishlistArchive(request, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+}
+
 // L-3: один вишлист.
 export function useWishlist(wishlistId: string) {
   const { profileId, request } = useProfileApi();
@@ -190,7 +214,8 @@ export function useCreateWishlist() {
 
 // L-7: после добавления устарели вишлисты (состав, пул) и блоки «Вишлисты» добавленных желаний
 // (R-19). Перезапрос — при открытии страницы: страница пула после L-7 уходит на вишлист, и
-// перезапрос открытого пула был бы лишним.
+// перезапрос открытого пула был бы лишним. F9 (R-14): `WISHLIST_ARCHIVED` — перечитываются вишлист и
+// списки, `WISH_GIFTED` — пул выбора: подаренное в нём станет недоступным.
 export function useAddWishes(wishlistId: string) {
   const queryClient = useQueryClient();
   const { profileId, request } = useProfileApi();
@@ -203,6 +228,15 @@ export function useAddWishes(wishlistId: string) {
       });
       for (const wishId of wishIds) {
         void queryClient.invalidateQueries({ queryKey: wishWishlistsQueryKey(profileId, wishId) });
+      }
+    },
+    onError: async (error) => {
+      if (isWishlistArchivedError(error)) {
+        await queryClient.invalidateQueries({ queryKey: wishlistsQueryKey(profileId) });
+      } else if (isWishGiftedError(error)) {
+        await queryClient.invalidateQueries({
+          queryKey: wishlistPoolQueryKey(profileId, wishlistId),
+        });
       }
     },
   });
@@ -219,7 +253,8 @@ export function useWishWishlists(wishId: string) {
 
 // Флажок блока «Вишлисты»: отметка — L-7 с одним желанием, снятие — L-8 (R-14). После обоих
 // устарели вишлисты и состав желания (R-19). `404` — вишлист или желание уже удалены в другой
-// вкладке: кэш так же устарел.
+// вкладке: кэш так же устарел. `WISH_GIFTED` — желание подарено: перечитывается и оно само, ключ
+// состава вложен в ключ желания (F9, R-14).
 export function useToggleWishInWishlist(wishId: string) {
   const queryClient = useQueryClient();
   const { profileId, request } = useProfileApi();
@@ -243,12 +278,19 @@ export function useToggleWishInWishlist(wishId: string) {
       );
       return refresh();
     },
-    onError: refresh,
+    onError: async (error) => {
+      if (!isWishGiftedError(error)) return refresh();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: wishlistsQueryKey(profileId) }),
+        queryClient.invalidateQueries({ queryKey: wishQueryKey(profileId, wishId) }),
+      ]);
+    },
   });
 }
 
 // L-8 «Исключить» на странице вишлиста: без подтверждения, действие обратимо (FR-016). После него
-// устарели вишлисты (состав) и блок «Вишлисты» желания (R-19); `404` — желание уже исключено.
+// устарели вишлисты (состав) и блок «Вишлисты» желания (R-19); `404` — желание уже исключено,
+// `WISHLIST_ARCHIVED` — вишлист ушёл в архив (F9, R-14).
 export function useRemoveWish(wishlistId: string) {
   const queryClient = useQueryClient();
   const { profileId, request } = useProfileApi();
@@ -262,12 +304,13 @@ export function useRemoveWish(wishlistId: string) {
     mutationFn: (wishId: string) => removeWish(request, wishlistId, wishId),
     onSuccess: (_data, wishId) => refresh(wishId),
     onError: async (error, wishId) => {
-      if (isNotFoundError(error)) await refresh(wishId);
+      if (isNotFoundError(error) || isWishlistArchivedError(error)) await refresh(wishId);
     },
   });
 }
 
-// L-4: после сохранения устарел список вишлистов и блоки «Вишлисты» (R-19).
+// L-4: после сохранения устарел список вишлистов и блоки «Вишлисты» (R-19). `WISHLIST_ARCHIVED` —
+// вишлист ушёл в архив: он и списки перечитываются (F9, R-14).
 export function useUpdateWishlist() {
   const queryClient = useQueryClient();
   const { profileId, request } = useProfileApi();
@@ -283,10 +326,15 @@ export function useUpdateWishlist() {
         void queryClient.invalidateQueries({ queryKey: eventsQueryKey(profileId) });
       }
     },
+    onError: async (error) => {
+      if (isWishlistArchivedError(error)) {
+        await queryClient.invalidateQueries({ queryKey: wishlistsQueryKey(profileId) });
+      }
+    },
   });
 }
 
-// L-5: список и блоки «Вишлисты» желаний устарели (R-19). `404` — вишлист уже удалён в другой
+// L-5: список, архив и блоки «Вишлисты» желаний устарели (R-19). `404` — вишлист уже удалён в другой
 // вкладке: кэш так же устарел.
 export function useDeleteWishlist() {
   const queryClient = useQueryClient();
@@ -302,6 +350,7 @@ export function useDeleteWishlist() {
         refetchType: 'none',
       }),
       queryClient.invalidateQueries({ queryKey: wishlistsQueryKey(profileId), exact: true }),
+      queryClient.invalidateQueries({ queryKey: wishlistArchiveQueryKey(profileId) }),
       queryClient.invalidateQueries({
         queryKey: wishesQueryKey(profileId),
         predicate: ({ queryKey }) =>

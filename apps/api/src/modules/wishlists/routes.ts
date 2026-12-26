@@ -1,5 +1,7 @@
 import {
   addWishesInputSchema,
+  archivedWishlistsQuerySchema,
+  archivedWishlistsResponseSchema,
   SELECTED_PROFILE_HEADER,
   wishlistInputSchema,
   wishlistPoolResponseSchema,
@@ -27,7 +29,7 @@ import { poolQuerySchema } from '../wishes/routes.js';
 import { decodePositionCursor } from './cursor.js';
 import { createWishlistRepository, type WishlistInputValues } from './repository.js';
 
-// Вишлисты: specs/003-wishlists/contracts/api.md, L-1…L-10. Порядок в обработчике:
+// Вишлисты: specs/003-wishlists/contracts/api.md, L-1…L-10; L-17 — specs/011-gift-history. Порядок в обработчике:
 // requireActor → assertCan → resolveSelectedProfile (X-Profile-Id, иначе 404; F8 R-2, R-3) →
 // формат параметра пути (isUuid, иначе 404) → репозиторий (C12, C19, R-2). Область — только
 // profileScope выбранного профиля; фильтров доступа в обработчике нет. L-5, L-7 и L-8 после assertCan
@@ -53,6 +55,20 @@ export const wishesQuerySchema = wishlistWishesQuerySchema.superRefine(({ cursor
   }
 });
 
+// L-17. Курсор — формат W-1 F2, как у SH-1: невалидный — 400 и без сессии, ошибка длины — единственная.
+const ARCHIVE_CURSOR_MAX = 128;
+const archiveQuerySchema = archivedWishlistsQuerySchema.superRefine(({ cursor }, ctx) => {
+  if (cursor === undefined || cursor.length === 0 || cursor.length > ARCHIVE_CURSOR_MAX) return;
+  if (decodeCursor(cursor) === null) {
+    ctx.addIssue({
+      code: 'invalid_format',
+      format: 'cursor',
+      path: ['cursor'],
+      message: 'Invalid cursor',
+    });
+  }
+});
+
 // Тело L-2, L-4 → значения репозитория; лишние поля схема уже отбросила.
 function wishlistValues(body: z.output<typeof wishlistInputSchema>): WishlistInputValues {
   return { title: body.title, eventId: body.eventId, newEvent: body.newEvent };
@@ -68,7 +84,7 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
   // добавлены строки (список может быть пуст). Ответ её не ждёт.
   const wishlists = createWishlistRepository(db, feedLimits);
 
-  // L-1. Все вишлисты профиля актора (R-4).
+  // L-1. Активные вишлисты профиля актора (R-4; F9 FR-026).
   app.get(
     '/api/wishlists',
     { schema: { response: { 200: wishlistsResponseSchema } } },
@@ -81,6 +97,30 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
       );
 
       return { wishlists: await wishlists.listWishlists(scope) };
+    },
+  );
+
+  // L-17 (F9 FR-026). Архив выбранного профиля, новые дни архива первыми. Без cursor — первая страница.
+  app.get(
+    '/api/wishlists/archive',
+    {
+      schema: {
+        querystring: archiveQuerySchema,
+        response: { 200: archivedWishlistsResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = requireActor(request);
+      assertCan(actor, 'wishlist.view');
+
+      const scope = profileScope(
+        await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
+      );
+      // Схема уже отклонила невалидный курсор; повторный разбор даёт значение.
+      const { cursor } = request.query;
+      const after = cursor === undefined ? undefined : (decodeCursor(cursor) ?? undefined);
+
+      return wishlists.listArchived(scope, after);
     },
   );
 
@@ -98,11 +138,7 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
       const scope = profileScope(
         await resolveSelectedProfile(db, actor, request.headers[SELECTED_PROFILE_HEADER]),
       );
-      const created = await wishlists.createWishlist(
-        scope,
-        wishlistValues(request.body),
-        new Date(),
-      );
+      const created = await wishlists.createWishlist(scope, wishlistValues(request.body));
 
       return reply.code(201).send(created);
     },
@@ -131,7 +167,7 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
 
   // L-4. Тело проверяет схема роута до обработчика: невалидное — 400 и без сессии (R-2).
   // Полная замена: без eventId и newEvent вишлист отвязывается от события (FR-036).
-  // createdAt и место в списке не меняются (FR-023). newEvent — нужно и event.edit (R-1, R-10).
+  // createdAt и место в списке не меняются (FR-023). В архиве — 409 WISHLIST_ARCHIVED, как у L-7 и L-8 (F9). newEvent — нужно и event.edit (R-1, R-10).
   app.put(
     '/api/wishlists/:wishlistId',
     {
@@ -156,7 +192,6 @@ export const wishlistRoutes: FastifyPluginCallbackZod<{
         scope,
         wishlistId,
         wishlistValues(request.body),
-        new Date(),
       );
       if (!updated) throw new AppError('NOT_FOUND');
 

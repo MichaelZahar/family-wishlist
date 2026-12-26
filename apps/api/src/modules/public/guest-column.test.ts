@@ -454,6 +454,9 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
   it.each([
     ['F6 T062', 'RS-2', F6_US4_ROUTE],
     ['F6 T069', 'L-16', F6_US5_ROUTE],
+    // F9 T041 (specs/011-gift-history/tasks.md; FR-044, FR-045): обход ДОЛЖЕН их содержать.
+    ['F9 T041 FR-044,', 'SH-4', 'GET /api/shared-wishlists/archive'],
+    ['F9 T041 FR-044,', 'RS-4', 'GET /api/reservations/gifted'],
   ])(
     '%s FR-050, FR-028: обход содержит %s; с Authorization: Bearer <токен ссылки> и <токен брони> без cookie → 401 UNAUTHENTICATED, БД без изменений',
     async (_task, _code, key) => {
@@ -479,4 +482,34 @@ describe('F5 T043 столбец «Гость» (R-22, AC-8, FR-027): сесси
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     },
   );
+
+  it('F9 T041 FR-044, FR-045, permissions.md «Гость»: вишлист в архиве, бронь подарена — каждый роут обхода с токеном отозванной ссылки и с токеном брони, без cookie → 401 UNAUTHENTICATED, БД без изменений', async () => {
+    const { ids, token } = await setup();
+    const [reserved] = await ctx.db.select().from(wishTable).where(eq(wishTable.id, ids.wishId));
+    const family = { id: reserved!.familyId, name: 'Семья' };
+    const wish = await createWish(ctx, { family, profileId: reserved!.ownerProfileId });
+    const [link] = await ctx.db.select().from(shareLink);
+    const guest = await createGuestReservation(ctx, {
+      wish,
+      link: link!,
+      guestName: 'Тётя Зоя',
+      status: 'gifted',
+    });
+    await ctx.db.$client.query(`UPDATE reservation SET status = 'gifted'`);
+    await ctx.db.$client.query(
+      `UPDATE wishlist SET status = 'archived', event_id = NULL, archive_on = '2026-03-22',
+              archived_event_title = 'Именины', archived_event_date = '2026-03-15'`,
+    );
+    await ctx.db.$client.query('UPDATE share_link SET revoked_at = now()');
+    const before = await dbSnapshot(ctx.db);
+
+    for (const route of covered()) {
+      for (const bearer of [token, guest.token]) {
+        const response = await ctx.app.inject(guestRequest(route, ids, bearer));
+        expect(response.statusCode, routeKey(route)).toBe(401);
+        if (route.method !== 'HEAD') expectEnvelope(response, 401, 'UNAUTHENTICATED');
+      }
+    }
+    expect(await dbSnapshot(ctx.db)).toEqual(before);
+  });
 });

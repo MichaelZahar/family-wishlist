@@ -18,6 +18,7 @@ import {
   closedView,
   dateTimeText,
   expectNotInAttributes,
+  giftedGuestView,
   GUEST_CANCEL_ROUTE,
   GUEST_RESERVATION_PATH,
   GUEST_RESERVATION_ROUTE,
@@ -897,6 +898,10 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
     return t('reservations.cancelLabel').replace('{{title}}', title);
   }
 
+  function notGiftedLabel(title: string): string {
+    return t('history.notGifted.label').replace('{{title}}', title);
+  }
+
   // Кнопки — точно по имени и числу; порядок документы не задают.
   function expectButtons(container: HTMLElement, names: string[]): void {
     expect(buttonNames(container).sort()).toEqual([...names].sort());
@@ -1178,6 +1183,32 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
         expect(rowState('Чайник')).toEqual(['reservations.mine']);
       });
     });
+
+    // F9: подаренное через прежний вишлист желание — в списке новой ссылки (specs/011-gift-history/
+    // spec.md, FR-033, FR-037; contracts/api.md, «Страницы web»).
+    it.each(['ru', 'en'] as const)(
+      'F9 T053 FR-033, FR-037, FR-047: подаренная бронь в строке — «Вы подарили», «Не подарил(а)» и личная ссылка; «Вы забронировали», «Отменить бронь» и «Забронировать» нет (%s)',
+      async (language) => {
+        stubBrowserLanguages(language === 'ru' ? ['ru-RU'] : ['en-US']);
+        await i18n.changeLanguage(language);
+        seedRecords({ [KETTLE]: record() });
+        const { fetchMock } = await renderTwo({
+          handlers: { [GUEST_RESERVATION_ROUTE]: () => viewResponse(giftedGuestView()) },
+        });
+
+        expect(await within(row('Чайник')).findAllByText(t('history.giftedByYou'))).toHaveLength(1);
+        expect(rowState('Чайник')).toEqual([]);
+        expectButtons(row('Чайник'), [t('reservations.guest.showLink'), notGiftedLabel('Чайник')]);
+        expect(buttonNames(row('Плед'))).toEqual([reserveLabel('Плед')]);
+        expect(within(row('Плед')).queryByText(t('history.giftedByYou'))).toBeNull();
+
+        fireEvent.click(
+          within(row('Чайник')).getByRole('button', { name: t('reservations.guest.showLink') }),
+        );
+        expect(linkField(row('Чайник')).value).toBe(personalLink(OWN_TOKEN));
+        expect(counts(fetchMock)).toEqual({ g1: 1, g2: 0, g3: 0, g4: 1 });
+      },
+    );
 
     it('F6 T052 R-12, FR-034: G-4 404 — отметки и ошибки нет, запись удалена, желание можно забронировать', async () => {
       seedRecords({ [KETTLE]: record() });
@@ -1676,6 +1707,31 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
       await expectFocusOn(() => linkField(row('Чайник')));
       expect(linkField(row('Чайник')).value).toBe(personalLink(OWN_TOKEN));
       expect(rowState('Чайник')).toEqual(['reservations.mine']);
+      expect(counts(fetchMock)).toMatchObject({ g3: 0, g4: 1 });
+    });
+
+    it('F9 T053 S-4, FR-033, FR-037: устаревший экран, G-4 сообщил о подаренной брони — «Вы подарили» в строке и в role="status", G-3 нет; ссылка скрыта, фокус на «Показать личную ссылку»', async () => {
+      seedRecords({ [KETTLE]: record() });
+      const { fetchMock } = await renderTwo({
+        me: makeMe(),
+        handlers: {
+          [GUEST_RESERVATION_ROUTE]: guestReservationHandler({
+            [OWN_TOKEN]: () => viewResponse(giftedGuestView()),
+          }),
+        },
+      });
+
+      await submitReservation('Чайник');
+
+      await expectFocusOn(() =>
+        within(row('Чайник')).getByRole('button', { name: t('reservations.guest.showLink') }),
+      );
+      expect(within(row('Чайник')).getAllByText(t('history.giftedByYou'))).toHaveLength(1);
+      expect(rowState('Чайник')).toEqual([]);
+      expect(pageStatus()).toBe(t('history.giftedByYou'));
+      expectButtons(row('Чайник'), [t('reservations.guest.showLink'), notGiftedLabel('Чайник')]);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(storedRecords()[KETTLE]?.token).toBe(OWN_TOKEN);
       expect(counts(fetchMock)).toMatchObject({ g3: 0, g4: 1 });
     });
 
@@ -2653,6 +2709,73 @@ describe('GuestWishlistPage /s F6 T052: гостевая бронь', () => {
         await expectFocusOn(() =>
           within(row('Чайник')).getByRole('button', { name: reserveLabel('Чайник') }),
         );
+      });
+    });
+
+    // F9 T045 · подаренная бронь в блоке: ссылка вишлиста отозвана архивом (specs/011-gift-history/
+    // spec.md US5.3, FR-033, FR-037; contracts/api.md, «Страницы web»). Реализует T047.
+    describe('F9 T045 подаренная в «Мои брони в этом браузере»', () => {
+      const GIVEN = 'Чайник на момент брони';
+
+      async function renderGifted(cancel: FetchHandler) {
+        seedRecords({ [KETTLE]: record() });
+        const result = renderGuest(`/s#${TOKEN}`, {
+          g1: () => errorResponse(404, 'NOT_FOUND'),
+          handlers: {
+            [GUEST_RESERVATION_ROUTE]: () => viewResponse(giftedGuestView(GIVEN)),
+            [GUEST_CANCEL_ROUTE]: cancel,
+          },
+        });
+        await findInvalidPage(i18n.language as Language);
+        fireEvent.click(blockToggle());
+        const item = await within(block()).findByRole('listitem');
+        return { ...result, item };
+      }
+
+      async function confirmNotGifted(item: HTMLElement): Promise<void> {
+        const button = within(item).getByRole('button', { name: notGiftedLabel(GIVEN) });
+        button.focus();
+        fireEvent.click(button);
+        const dialog = await findDialog(t('history.notGifted.title'));
+        expect(within(dialog).getByText(t('history.notGifted.text'))).toBeDefined();
+        fireEvent.click(
+          within(dialog).getByRole('button', { name: t('history.notGifted.submit') }),
+        );
+      }
+
+      it.each(['ru', 'en'] as const)(
+        'F9 T045 US5.3, FR-033, FR-037, FR-047: «Вы подарили» без «недоступно» и предупреждения; «Не подарил(а)» — один G-5, history.notGifted.done, фокус на кнопке раскрытия, запись удалена (%s)',
+        async (language) => {
+          stubBrowserLanguages(language === 'ru' ? ['ru-RU'] : ['en-US']);
+          await i18n.changeLanguage(language);
+          const { fetchMock, item } = await renderGifted(noContentResponse);
+
+          expect(within(item).getByText(GIVEN)).toBeDefined();
+          expect(within(item).getAllByText(t('history.giftedByYou'))).toHaveLength(1);
+          expect(within(item).queryByText(t('reservations.mark.unavailable'))).toBeNull();
+          expect(within(item).queryByText(t('history.ownerNotice'))).toBeNull();
+          expect(item.querySelector('a[target="_blank"], img')).toBeNull();
+          expectButtons(item, [t('reservations.guest.showLink'), notGiftedLabel(GIVEN)]);
+
+          await confirmNotGifted(item);
+
+          await expectFocusOn(blockToggle);
+          expect(within(block()).queryByRole('listitem')).toBeNull();
+          expect(pageStatus()).toBe(t('history.notGifted.done'));
+          expect(storedRecords()).toEqual({});
+          expect(cancels(fetchMock).map(bearerOf)).toEqual([`Bearer ${OWN_TOKEN}`]);
+        },
+      );
+
+      it('F9 T045 Edge Cases: 404 G-5 — брони нет, без ошибки и без history.notGifted.done; фокус на кнопке раскрытия', async () => {
+        const { item } = await renderGifted(() => errorResponse(404, 'NOT_FOUND'));
+
+        await confirmNotGifted(item);
+
+        await expectFocusOn(blockToggle);
+        expect(within(block()).queryByRole('listitem')).toBeNull();
+        expect(pageStatus()).toBe('');
+        expect(screen.queryByRole('alert')).toBeNull();
       });
     });
 

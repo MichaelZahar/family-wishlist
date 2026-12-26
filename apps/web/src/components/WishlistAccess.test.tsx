@@ -50,6 +50,7 @@ import {
   renderWithProviders,
   type FetchHandlers,
 } from '../test/render';
+import { settle } from '../test/reminders';
 import { WishlistAccess } from './WishlistAccess';
 
 // F5 T022 · User Story 1, блок «Доступ» на странице вишлиста, часть получателей: L-11
@@ -623,6 +624,53 @@ describe('WishlistAccess: ссылка для гостя', () => {
     expect(linkField()).toBeNull();
   });
 
+  // F9 T044: дефект F5, исправляет T046. «Отозвать ссылку» исчезает только после перезапроса L-11.
+  it.each([
+    ['L-11 отвечает сразу', false],
+    ['L-11 отвечает с задержкой', true],
+  ])(
+    'F9 T044 FR-021 F5, N-UX-02: после подтверждения отзыва ссылки фокус — на «Выпустить ссылку», не на body (%s)',
+    async (_title, slow) => {
+      const refreshed = Promise.withResolvers<undefined>();
+      let active = true;
+      renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} />, {
+        me: ME,
+        handlers: {
+          [`GET ${ACCESS_PATH}`]: async () => {
+            if (slow && !active) await refreshed.promise;
+            return jsonResponse(
+              200,
+              wishlistAccessSchema.parse({ recipients: [], link: { active } }),
+            );
+          },
+          'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+          [`DELETE ${LINK_PATH}`]: () => {
+            active = false;
+            return new Response(null, { status: 204 });
+          },
+        },
+      });
+      const opener = await findButton(link('revoke'));
+      opener.focus();
+      fireEvent.click(opener);
+      const submit = within(await findDialog(link('revokeConfirmTitle'))).getByRole('button', {
+        name: link('revokeConfirm'),
+      });
+      submit.focus();
+      fireEvent.click(submit);
+      await settle();
+      refreshed.resolve(undefined);
+
+      const issue = await findButton(link('issue'));
+      await waitFor(() => {
+        expect(queryDialog()).toBeNull();
+        expect(document.activeElement).toBe(issue);
+      });
+      await settle();
+      expect(document.activeElement).toBe(issue);
+    },
+  );
+
   it.each(['ru', 'en'] as const)(
     'F5 T046 ✅ S-8, R-13: 429 L-14 — errors.rateLimited в блоке «Доступ», панели ссылки нет, «Ссылка активна» не меняется (%s)',
     async (language) => {
@@ -706,15 +754,20 @@ describe('WishlistAccess: отзыв доступа', () => {
   }
 
   // Состояние доступа меняется L-13: перезапрос L-11 видит получателей без отозванного.
-  // `refuse` — отказ L-13 вместо отзыва.
-  function renderRevokeBlock(recipientIds: string[], refuse?: () => Response | undefined) {
+  // `refuse` — отказ L-13 вместо отзыва, `gate` — L-13 отвечает после него.
+  function renderRevokeBlock(
+    recipientIds: string[],
+    refuse?: () => Response | undefined,
+    gate?: Promise<undefined>,
+  ) {
     const recipients = [...recipientIds];
     const access = (): WishlistAccessData =>
       wishlistAccessSchema.parse({
         recipients: recipients.map((profileId) => ({ profileId, displayName: nameOf(profileId) })),
         link: { active: false },
       });
-    const unshare = (profileId: string) => () => {
+    const unshare = (profileId: string) => async () => {
+      await gate;
       const refusal = refuse?.();
       if (refusal) return refusal;
       const index = recipients.indexOf(profileId);
@@ -858,6 +911,58 @@ describe('WishlistAccess: отзыв доступа', () => {
       expect(screen.queryByText(text(language, 'errors.rateLimited'))).toBeNull();
     },
   );
+
+  // Находка e2e F9 (e2e/history.spec.ts, US1.7): строка исчезает уже после ответа L-13 и перезапроса
+  // L-11. `disabled` на время запроса снимает фокус в браузере, но не в jsdom — проверяется атрибут.
+  it.each([
+    ['последний получатель', [BORIS], 'Борис'],
+    ['один из двух', [BORIS, VERA], 'Вера'],
+  ])(
+    'F9 US1.7, N-UX-02: отзыв доступа с клавиатуры (%s) — на время запроса фокус на кнопке, повтор не уходит; затем фокус на «Кому открыт»',
+    async (_case, recipients, name) => {
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      const { fetchMock } = renderRevokeBlock(recipients, undefined, promise);
+      await screen.findByText(name);
+      const button = revokeButtonOf(name);
+      button.focus();
+
+      fireEvent.click(button);
+
+      await waitFor(() => {
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+      });
+      expect(button.disabled).toBe(false);
+      expect(document.activeElement).toBe(button);
+      fireEvent.click(button);
+      resolve(undefined);
+
+      await waitFor(() => {
+        expect(button.isConnected).toBe(false);
+      });
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', { name: text('ru', 'wishlists.access.recipients') }),
+      );
+      expect(writeRequests(fetchMock)).toHaveLength(1);
+    },
+  );
+
+  it('F9 US1.7, N-UX-02: фокус, который пользователь увёл с кнопки до ответа L-13, не перехватывается', async () => {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    renderRevokeBlock([BORIS, VERA], undefined, promise);
+    await screen.findByText('Вера');
+    const button = revokeButtonOf('Вера');
+    const other = revokeButtonOf('Борис');
+
+    fireEvent.click(button);
+    other.focus();
+    resolve(undefined);
+
+    await waitFor(() => {
+      expect(button.isConnected).toBe(false);
+    });
+    await settle();
+    expect(document.activeElement).toBe(other);
+  });
 });
 
 // F8 T045 · User Story 5 (сценарий 5), блок «Доступ» на вишлисте выбранного ребёнка
@@ -1078,5 +1183,79 @@ describe('F8 T052 WishlistAccess: подсказка о ссылке на виш
     expect(await screen.findByText(text('ru', 'wishlists.access.link.active'))).toBeDefined();
     expect(screen.queryByText(text('ru', 'wishlists.access.link.childKeptHint'))).toBeNull();
     expect(profileHeaderOf(requestsTo(fetchMock, 'GET', ACCESS_PATH)[0])).toBeNull();
+  });
+});
+
+// F9 T029 · блок «Доступ» архивного вишлиста (specs/011-gift-history/spec.md US1.6, US1.7, FR-028,
+// FR-029; contracts/api.md, «Страницы web»). Интерфейс (реализует T031):
+// `<WishlistAccess wishlistId archived />`; без `archived` — как прежде. Данные вымышленные (C14).
+describe('F9 T029 WishlistAccess: архивный вишлист', () => {
+  const REVOKE_PATH = `${SHARES_PATH}/${BORIS}`;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderArchived(initial: string[]) {
+    const recipients = [...initial];
+    return renderWithProviders(<WishlistAccess wishlistId={WISHLIST_ID} archived />, {
+      me: ME,
+      handlers: {
+        [`GET ${ACCESS_PATH}`]: () =>
+          jsonResponse(200, {
+            recipients: recipients.map((profileId) => ({
+              profileId,
+              displayName: nameOf(profileId),
+            })),
+            link: { active: false },
+          }),
+        'GET /api/family/members': () => jsonResponse(200, MEMBERS),
+        [`DELETE ${REVOKE_PATH}`]: () => {
+          recipients.splice(recipients.indexOf(BORIS), 1);
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+  }
+
+  function expectNoOpening(language: Language): void {
+    const absent = [
+      'wishlists.access.candidates',
+      'wishlists.access.open',
+      'wishlists.access.noCandidates',
+      'wishlists.access.link.title',
+      'wishlists.access.link.none',
+      'wishlists.access.link.issue',
+    ];
+    for (const key of absent) expect(screen.queryByText(text(language, key)), key).toBeNull();
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T029 US1.6, FR-028: получатели и «Отозвать доступ» есть; открытия участникам и ссылки нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderArchived([BORIS, VERA]);
+
+      await screen.findByText('Борис');
+      await settle();
+      expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+        text(language, 'wishlists.access.revoke'),
+        text(language, 'wishlists.access.revoke'),
+      ]);
+      expectNoOpening(language);
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it('F9 T029 US1.7, FR-029: отзыв доступа в архиве — один L-13; получателей нет — noRecipients, открытие не появилось', async () => {
+    const { fetchMock } = renderArchived([BORIS]);
+
+    fireEvent.click(await findButton(text('ru', 'wishlists.access.revoke')));
+
+    expect(await screen.findByText(text('ru', 'wishlists.access.noRecipients'))).toBeDefined();
+    await settle();
+    expectNoOpening('ru');
+    expect(writeRequests(fetchMock)).toEqual([`DELETE ${REVOKE_PATH}`]);
   });
 });

@@ -21,6 +21,7 @@ import {
   type TestContext,
   type TestReservation,
   type TestWish,
+  createWish,
 } from '../../test/factories.js';
 import { removeMember, send } from '../../test/family-requests.js';
 import {
@@ -43,6 +44,16 @@ import {
   reservationRows,
 } from '../../test/reservation-requests.js';
 import { delayQueriesUntil } from '../../test/tx-gate.js';
+import {
+  ARCHIVE_DAY,
+  createDatedList,
+  DAY_BEFORE,
+  dayStart,
+  giftState,
+  LONG_AGO,
+  setDay,
+  statusOf,
+} from '../../test/archive.js';
 
 // F6 T047, G-4 `GET /api/public/reservation`. Источник: specs/010-reservations/tasks.md T047; spec.md
 // FR-029, FR-033, FR-034, FR-040…FR-044, SC-008, SC-010, Edge Cases, AC-11, AC-17; contracts/api.md
@@ -144,6 +155,8 @@ describe('F6 T047 G-4: бронь по личной ссылке', () => {
       url: fields.url,
       ownerDisplayName: 'Анна',
       reservedAt: row.createdAt.toISOString(),
+      // F9 T008, FR-037.
+      gifted: false,
     };
   }
 
@@ -153,6 +166,8 @@ describe('F6 T047 G-4: бронь по личной ссылке', () => {
       title: FIELDS.title,
       ownerDisplayName: 'Анна',
       reservedAt: row.createdAt.toISOString(),
+      // F9 T008, FR-037.
+      gifted: false,
     };
   }
 
@@ -474,6 +489,87 @@ describe('F6 T047 G-4: бронь по личной ссылке', () => {
 
       expect(head.statusCode).toBe(404);
       expect((await getGuestReservation(ctx, { token: s.guest.token })).statusCode).toBe(200);
+    });
+  });
+
+  // F9 T040. Источник: specs/011-gift-history/tasks.md T040; spec.md US5.2, US5.6, FR-037, Assumptions;
+  // contracts/api.md G-4, «Уточнения»; research.md R-3, R-11, S-3.
+  describe('F9 T040: после архива (FR-037, S-3)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Вишлист с событием 2027-03-15 и ссылкой: гость подарит `gift`, а `late` добавлено поздно и в
+    // архиве останется с активной бронью. Накануне архива переход не выполнен.
+    async function setupDated() {
+      const f = await createGuestFixture(ctx, 0);
+      const by = { family: f.family, profileId: f.owner.profileId };
+      const gift = await createWish(ctx, { ...by, ...FIELDS });
+      const late = await createWish(ctx, { ...by, ...FIELDS });
+      const { list, link } = await createDatedList(ctx, { ...by, wishes: [gift], link: true });
+      await addToWishlist(ctx, {
+        wishlistId: list.id,
+        wishId: late.id,
+        familyId: f.family.id,
+        addedOn: DAY_BEFORE,
+      });
+      const createdAt = dayStart(LONG_AGO);
+      const book = (wish: TestWish) =>
+        createGuestReservation(ctx, { wish, link: link!, guestName: GUEST_NAME, createdAt });
+      const guests = { gift: await book(gift), late: await book(late) };
+
+      const change = async (method: 'PUT' | 'DELETE', wish: TestWish) => {
+        const response = await send(
+          ctx,
+          method,
+          `/api/wishes/${wish.id}`,
+          method === 'PUT' ? EDITED : undefined,
+          { cookie: await sessionCookie(ctx, f.owner) },
+        );
+        expect(response.statusCode, response.body).toBe(method === 'PUT' ? 200 : 204);
+      };
+
+      return { ...f, dated: list, gift, late, guests, change };
+    }
+
+    it('F9 T040 US5.6, FR-037, R-3: накануне — available, gifted false; первый запрос дня архива — сам G-4: переход выполнен, ответ — unavailable, gifted true, без текущих данных', async () => {
+      const s = await setupDated();
+      const { token, reservation: row } = s.guests.gift;
+      setDay(DAY_BEFORE);
+      expect(await read(token)).toEqual(available(row, FIELDS));
+
+      setDay(ARCHIVE_DAY);
+      const response = await getGuestReservation(ctx, { token });
+
+      expect(viewOf(response)).toEqual({ ...closed('unavailable', row), gifted: true });
+      expectGuestHeaders(response);
+      expect(await statusOf(ctx, s.dated.id)).toBe('archived');
+      expect(await giftState(ctx, s.gift.id)).toBe('gifted');
+    });
+
+    it('F9 T040 US5.6, FR-037, S-3: подаренная — ответ побайтно прежний после W-4 и после W-5: гость правок и удаления не узнаёт', async () => {
+      const s = await setupDated();
+      setDay(ARCHIVE_DAY);
+      const { token } = s.guests.gift;
+      const before = stableResponse(await getGuestReservation(ctx, { token }));
+      expect(before.status).toBe(200);
+
+      await s.change('PUT', s.gift);
+      expect(stableResponse(await getGuestReservation(ctx, { token }))).toEqual(before);
+      await s.change('DELETE', s.gift);
+      expect(stableResponse(await getGuestReservation(ctx, { token }))).toEqual(before);
+    });
+
+    it('F9 T040 FR-037, Assumptions: активная после архива — unavailable с названием на момент брони и после W-4; W-5 → deleted; gifted false', async () => {
+      const s = await setupDated();
+      setDay(ARCHIVE_DAY);
+      const { token, reservation: row } = s.guests.late;
+
+      expect(await read(token)).toEqual(closed('unavailable', row));
+      await s.change('PUT', s.late);
+      expect(await read(token)).toEqual(closed('unavailable', row));
+      await s.change('DELETE', s.late);
+      expect(await read(token)).toEqual(closed('deleted', row));
     });
   });
 });

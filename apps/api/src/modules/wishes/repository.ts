@@ -4,14 +4,15 @@ import {
   type Wish,
   type wishInputSchema,
 } from '@family-wishlist/shared';
-import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, exists, isNull, sql, type SQL } from 'drizzle-orm';
+import { QueryBuilder } from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 
 import type { WishScope } from '../../authz/policy.js';
 import { lockOwnerProfile } from '../../authz/selected-profile.js';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/lock-limits.js';
-import { wish } from '../../db/schema/index.js';
+import { giftedWish, wish } from '../../db/schema/index.js';
 import type { FeedRecipient } from '../feed/purge.js';
 import { type LockBudget, lockBudget } from '../feed/lock-budget.js';
 import {
@@ -41,6 +42,15 @@ export interface UpdatedWish {
   recipients: FeedRecipient[];
 }
 
+// «Подарено» (F9 FR-016, R-8): только по gifted_wish, таблицу reservation запросы владельца не читают
+// (I-5, C13). Подзапрос — через построитель: столбец желания квалифицирован и в RETURNING (P-20).
+const isGifted = exists(
+  new QueryBuilder()
+    .select({ wishId: giftedWish.wishId })
+    .from(giftedWish)
+    .where(and(eq(giftedWish.wishId, wish.id), eq(giftedWish.familyId, wish.familyId))),
+).mapWith(Boolean);
+
 // Поля ответа: без familyId, ownerProfileId, deletedAt (C13, R-13). Используются и вишлистами (F4).
 export const wishColumns = {
   id: wish.id,
@@ -53,6 +63,7 @@ export const wishColumns = {
   store: wish.store,
   parseStatus: wish.parseStatus,
   createdAt: wish.createdAt,
+  gifted: isGifted,
 };
 
 export type WishRow = {
@@ -66,6 +77,7 @@ export type WishRow = {
   store: string | null;
   parseStatus: string;
   createdAt: Date;
+  gifted: boolean;
 };
 
 // numeric(11, 2) приходит строкой с двумя знаками (R-5); createdAt — ISO с миллисекундами (R-4).
@@ -82,6 +94,7 @@ export function toWish(row: WishRow): Wish {
     store: row.store,
     parseStatus: row.parseStatus as Wish['parseStatus'],
     createdAt: row.createdAt.toISOString(),
+    gifted: row.gifted,
   };
 }
 

@@ -33,7 +33,7 @@ export const linkParseRoutes: FastifyPluginCallbackZod<LinkParseRoutesOptions> =
     {
       bodyLimit: BODY_LIMIT_BYTES,
       schema: { body: linkParseRequestSchema, response: { 200: linkParseResultSchema } },
-      config: { rateLimit: limitByUser(PARSE_LIMIT, PARSE_WINDOW) },
+      config: { archive: 'optional', rateLimit: limitByUser(PARSE_LIMIT, PARSE_WINDOW) },
     },
     async (request) => {
       const actor = requireActor(request);

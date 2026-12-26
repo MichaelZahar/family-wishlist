@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { mergePages, useAddWishes, useWishlist, useWishlistPool } from '../api/wishlists';
+import { WishlistArchived } from '../components/WishlistArchived';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { WishlistNotAvailable } from './WishlistPage';
 import { ProfileLabel } from '../profiles/ProfileLabel';
@@ -13,7 +14,8 @@ const SELECTION_LIMIT = 50;
 
 // User Story 1, L-9 `GET /api/wishlists/:wishlistId/pool`, L-7 `POST /api/wishlists/:wishlistId/wishes`
 // (contracts/api.md, «Страницы web»: «Пул для выбора»; FR-008, FR-020; R-19). Выбранные флажки
-// уходят одним L-7; после него — переход на вишлист.
+// уходят одним L-7; после него — переход на вишлист. F9: у подаренного флажок недоступен (FR-020), в архивный
+// вишлист желания не добавляются (FR-028).
 export function WishlistAddPage() {
   const { t } = useTranslation();
   const { profilePath } = useSelectedProfile();
@@ -30,9 +32,9 @@ export function WishlistAddPage() {
   // Защита от повторной отправки до перерисовки.
   const inFlight = useRef(false);
 
-  // Выбор — среди загруженных желаний, ещё не входящих в вишлист; порядок — порядок пула.
+  // Выбор — среди загруженных желаний, ещё не входящих в вишлист и не подаренных; порядок — порядок пула.
   const wishIds = wishes
-    .filter((wish) => !wish.inWishlist && selected.has(wish.id))
+    .filter((wish) => !wish.inWishlist && !wish.gifted && selected.has(wish.id))
     .map((wish) => wish.id);
   const limitReached = wishIds.length >= SELECTION_LIMIT;
 
@@ -67,6 +69,17 @@ export function WishlistAddPage() {
     return <WishlistNotAvailable messageKey={errorMessageKey(wishlist.error)} />;
   }
 
+  if (wishlist.data?.archive) {
+    return (
+      <main className="page">
+        <h1>{t('wishlists.add.title')}</h1>
+        <ProfileLabel />
+        <p className="item-line">{wishlist.data.title}</p>
+        <WishlistArchived wishlistId={wishlistId} />
+      </main>
+    );
+  }
+
   const submitUnavailable = wishIds.length === 0 || addWishes.isPending;
 
   return (
@@ -88,7 +101,9 @@ export function WishlistAddPage() {
         <ul className="item-list">
           {wishes.map((wish) => {
             const id = `wishlist-add-${wish.id}`;
-            const checked = !wish.inWishlist && selected.has(wish.id);
+            const giftedId = `${id}-gifted`;
+            const unavailable = wish.inWishlist || wish.gifted;
+            const checked = !unavailable && selected.has(wish.id);
             return (
               <li key={wish.id} className="item-row">
                 <div className="choice">
@@ -96,13 +111,19 @@ export function WishlistAddPage() {
                     id={id}
                     type="checkbox"
                     checked={checked}
-                    disabled={wish.inWishlist || (limitReached && !checked)}
+                    disabled={unavailable || (limitReached && !checked)}
+                    aria-describedby={wish.gifted ? giftedId : undefined}
                     onChange={(event) => {
                       toggle(wish.id, event.target.checked);
                     }}
                   />
                   <label htmlFor={id}>{wish.title}</label>
                 </div>
+                {wish.gifted && (
+                  <span id={giftedId} className="item-line">
+                    {t('history.gifted')}
+                  </span>
+                )}
                 {wish.inWishlist && (
                   <span className="item-line">{t('wishlists.add.inWishlist')}</span>
                 )}

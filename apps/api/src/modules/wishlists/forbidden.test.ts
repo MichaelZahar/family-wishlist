@@ -154,6 +154,13 @@ const LIST_ROUTES: RouteCase[] = [
       payload: { title: 'Создан при отказе' },
     }),
   },
+  // F9 T021.
+  {
+    route: 'F9 T021 L-17 GET /api/wishlists/archive',
+    action: 'wishlist.view',
+    successStatus: 200,
+    request: () => ({ method: 'GET', url: '/api/wishlists/archive' }),
+  },
 ];
 
 const PATH_ROUTES: RouteCase[] = [

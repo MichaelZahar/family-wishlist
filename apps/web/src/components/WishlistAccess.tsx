@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useFamilyMembers } from '../api/family';
@@ -13,6 +13,7 @@ import { useMe } from '../auth/use-me';
 import { useSelectedProfile } from '../profiles/selected-profile';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFocusLossOnRemoval } from './focus-loss';
 import { SecretLinkPanel } from './SecretLinkPanel';
 
 type LinkConfirm = 'reissue' | 'revoke';
@@ -24,7 +25,15 @@ type LinkConfirm = 'reissue' | 'revoke';
 // сбрасывается сразу после ответа и в кэше не остаётся (S-11). `429` L-14 — `errors.rateLimited`
 // (✅ S-8); состояние ссылки не меняется. F8 FR-043, RK-4: на вишлисте выбранного ребёнка с активной
 // ссылкой — подсказка `childKeptHint` сразу после статуса: ссылка переживает смену управляющего.
-function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active: boolean }) {
+// Ошибку L-14, L-15 хранит и показывает `WishlistAccess`: после `WISHLIST_ARCHIVED` блок ссылки
+// исчезает, сообщение остаётся (F9, R-14).
+interface WishlistLinkBlockProps {
+  wishlistId: string;
+  active: boolean;
+  onError: (error: ErrorMessageKey | null) => void;
+}
+
+function WishlistLinkBlock({ wishlistId, active, onError }: WishlistLinkBlockProps) {
   const { t } = useTranslation();
   const { profileId: selectedProfileId } = useSelectedProfile();
   const childSelected = selectedProfileId !== undefined;
@@ -32,23 +41,23 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
   const revoke = useRevokeLink(wishlistId);
   const [url, setUrl] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<LinkConfirm | null>(null);
-  const [error, setError] = useState<ErrorMessageKey | null>(null);
   // Защита от повторного запроса до перерисовки кнопки.
   const inFlight = useRef(false);
   const issueButton = useRef<HTMLButtonElement>(null);
   const reissueButton = useRef<HTMLButtonElement>(null);
+  const revoked = useRef(false);
   const { reset: resetIssue } = issue;
   const busy = issue.isPending || revoke.isPending;
 
   async function handleIssue() {
     if (inFlight.current) return;
     inFlight.current = true;
-    setError(null);
+    onError(null);
     try {
       const created = await issue.mutateAsync();
       setUrl(created.url);
     } catch (cause) {
-      setError(errorMessageKey(cause));
+      onError(errorMessageKey(cause));
     } finally {
       // Ответ с токеном уходит из кэша мутаций; ссылка остаётся только в состоянии блока.
       resetIssue();
@@ -60,17 +69,28 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
   async function handleRevoke() {
     if (inFlight.current) return;
     inFlight.current = true;
-    setError(null);
+    onError(null);
     try {
       await revoke.mutateAsync();
+      revoked.current = true;
       setUrl(null);
     } catch (cause) {
-      setError(errorMessageKey(cause));
+      onError(errorMessageKey(cause));
     } finally {
       inFlight.current = false;
       setConfirm(null);
     }
   }
+
+  // «Новая ссылка» и «Отозвать ссылку» исчезают после перечитывания L-11, «Выпустить ссылку»
+  // доступна после завершения мутации — порядок не определён. Фокус переводится, когда диалог закрыт
+  // и кнопка доступна, если пользователь не увёл его сам. Без зависимостей: `revoked` — не состояние.
+  useLayoutEffect(() => {
+    const button = issueButton.current;
+    if (!revoked.current || confirm !== null || busy || !button) return;
+    revoked.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) button.focus();
+  });
 
   return (
     <>
@@ -85,7 +105,7 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
               type="button"
               disabled={busy}
               onClick={() => {
-                setError(null);
+                onError(null);
                 setConfirm('reissue');
               }}
             >
@@ -95,7 +115,7 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
               type="button"
               disabled={busy}
               onClick={() => {
-                setError(null);
+                onError(null);
                 setConfirm('revoke');
               }}
             >
@@ -138,11 +158,6 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
           }}
         />
       )}
-      {error && (
-        <p role="alert" className="form-error">
-          {t(error)}
-        </p>
-      )}
       {confirm === 'reissue' && (
         <ConfirmDialog
           title={t('wishlists.access.link.reissueConfirmTitle')}
@@ -165,8 +180,6 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
           confirmLabel={t('wishlists.access.link.revokeConfirm')}
           cancelLabel={t('wishlists.access.link.revokeCancel')}
           busy={busy}
-          // После отзыва «Новая ссылка» и «Отозвать ссылку» исчезают: фокус — на «Выпустить ссылку».
-          restoreFocusTo={issueButton}
           onConfirm={() => {
             void handleRevoke();
           }}
@@ -186,19 +199,27 @@ function WishlistLinkBlock({ wishlistId, active }: { wishlistId: string; active:
 // web»; research.md, R-8, R-9, R-17; FR-001, FR-002, FR-006, FR-016…FR-021). «Отозвать доступ»
 // (L-13) — без подтверждения (FR-006, Clarifications). Кандидаты — взрослые семьи без владельца и текущих получателей. Имена — в `<bdi>`:
 // строки до F5 могут содержать U+202E (S-10).
-export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
+// F9 (specs/011-gift-history/contracts/api.md, «Страницы web»; FR-028, FR-029): `archived` — только
+// получатели и отзыв доступа; открытия участникам и ссылки нет.
+interface WishlistAccessProps {
+  wishlistId: string;
+  archived?: boolean | undefined;
+}
+
+export function WishlistAccess({ wishlistId, archived = false }: WishlistAccessProps) {
   const { t } = useTranslation();
   const headingId = useId();
   const choiceIdPrefix = useId();
-  const recipientIdPrefix = useId();
   const me = useMe();
   const access = useWishlistAccess(wishlistId);
   const members = useFamilyMembers();
   const share = useShareWishlist(wishlistId);
   const unshare = useUnshareWishlist(wishlistId);
   const recipientsHeading = useRef<HTMLHeadingElement>(null);
+  const focusLost = useRef(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<ErrorMessageKey | null>(null);
+  const [linkError, setLinkError] = useState<ErrorMessageKey | null>(null);
   // Защита от повторного запроса до перерисовки кнопки.
   const inFlight = useRef(false);
 
@@ -239,10 +260,15 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
     }
   }
 
-  // После отзыва строка получателя и её кнопка исчезают: фокус — на заголовок «Кому открыт»,
-  // начало списка, где только что была кнопка. Кнопка осталась (ошибка без исчезновения строки) —
-  // фокус не трогается.
-  async function handleRevoke(profileId: string, button: HTMLButtonElement) {
+  // Фокус исчез вместе со строкой получателя — на заголовок «Кому открыт», начало списка.
+  // Без зависимостей: строки исчезают только при рендере этого компонента, позже ответа L-13.
+  useLayoutEffect(() => {
+    if (!focusLost.current) return;
+    focusLost.current = false;
+    recipientsHeading.current?.focus();
+  });
+
+  async function handleRevoke(profileId: string) {
     if (inFlight.current) return;
     inFlight.current = true;
     setError(null);
@@ -252,7 +278,6 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
       setError(errorMessageKey(cause));
     } finally {
       inFlight.current = false;
-      if (!button.isConnected) recipientsHeading.current?.focus();
     }
   }
 
@@ -275,74 +300,73 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
       )}
       {recipients.length > 0 && (
         <ul className="item-list">
-          {recipients.map((recipient) => {
-            const nameId = `${recipientIdPrefix}-${recipient.profileId}`;
-            return (
-              <li key={recipient.profileId} className="item-row">
-                <bdi id={nameId}>{recipient.displayName}</bdi>
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-describedby={nameId}
-                  onClick={(event) => {
-                    void handleRevoke(recipient.profileId, event.currentTarget);
-                  }}
-                >
-                  {t('wishlists.access.revoke')}
-                </button>
-              </li>
-            );
-          })}
+          {recipients.map((recipient) => (
+            <RecipientRow
+              key={recipient.profileId}
+              displayName={recipient.displayName}
+              busy={busy}
+              focusLost={focusLost}
+              onRevoke={() => {
+                void handleRevoke(recipient.profileId);
+              }}
+            />
+          ))}
         </ul>
       )}
-      <h3>{t('wishlists.access.candidates')}</h3>
-      {members.status === 'error' && (
-        <p role="alert" className="form-error">
-          {t(errorMessageKey(members.error))}
-        </p>
-      )}
-      {me.status === 'error' && members.status !== 'error' && (
-        <p role="alert" className="form-error">
-          {t(errorMessageKey(me.error))}
-        </p>
-      )}
-      {candidatesReady && candidates.length === 0 && <p>{t('wishlists.access.noCandidates')}</p>}
-      {candidatesReady && candidates.length > 0 && (
+      {!archived && (
         <>
-          <ul className="item-list">
-            {candidates.map((member) => {
-              const id = `${choiceIdPrefix}-${member.profileId}`;
-              return (
-                <li key={member.profileId} className="item-row">
-                  <div className="choice">
-                    <input
-                      id={id}
-                      type="checkbox"
-                      checked={selected.has(member.profileId)}
-                      disabled={busy}
-                      onChange={(event) => {
-                        toggle(member.profileId, event.target.checked);
-                      }}
-                    />
-                    <label htmlFor={id}>
-                      <bdi>{member.displayName}</bdi>
-                    </label>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="form-footer">
-            <button
-              type="button"
-              disabled={busy || chosen.length === 0}
-              onClick={() => {
-                void handleOpen();
-              }}
-            >
-              {t('wishlists.access.open')}
-            </button>
-          </p>
+          <h3>{t('wishlists.access.candidates')}</h3>
+          {members.status === 'error' && (
+            <p role="alert" className="form-error">
+              {t(errorMessageKey(members.error))}
+            </p>
+          )}
+          {me.status === 'error' && members.status !== 'error' && (
+            <p role="alert" className="form-error">
+              {t(errorMessageKey(me.error))}
+            </p>
+          )}
+          {candidatesReady && candidates.length === 0 && (
+            <p>{t('wishlists.access.noCandidates')}</p>
+          )}
+          {candidatesReady && candidates.length > 0 && (
+            <>
+              <ul className="item-list">
+                {candidates.map((member) => {
+                  const id = `${choiceIdPrefix}-${member.profileId}`;
+                  return (
+                    <li key={member.profileId} className="item-row">
+                      <div className="choice">
+                        <input
+                          id={id}
+                          type="checkbox"
+                          checked={selected.has(member.profileId)}
+                          disabled={busy}
+                          onChange={(event) => {
+                            toggle(member.profileId, event.target.checked);
+                          }}
+                        />
+                        <label htmlFor={id}>
+                          <bdi>{member.displayName}</bdi>
+                        </label>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="form-footer">
+                <button
+                  type="button"
+                  disabled={busy || chosen.length === 0}
+                  onClick={() => {
+                    void handleOpen();
+                  }}
+                >
+                  {t('wishlists.access.open')}
+                </button>
+              </p>
+            </>
+          )}
         </>
       )}
       {error && (
@@ -350,9 +374,51 @@ export function WishlistAccess({ wishlistId }: { wishlistId: string }) {
           {t(error)}
         </p>
       )}
-      {access.status === 'success' && (
-        <WishlistLinkBlock wishlistId={wishlistId} active={access.data.link.active} />
+      {!archived && access.status === 'success' && (
+        <WishlistLinkBlock
+          wishlistId={wishlistId}
+          active={access.data.link.active}
+          onError={setLinkError}
+        />
+      )}
+      {linkError && (
+        <p role="alert" className="form-error">
+          {t(linkError)}
+        </p>
       )}
     </section>
+  );
+}
+
+interface RecipientRowProps {
+  displayName: string;
+  busy: boolean;
+  focusLost: RefObject<boolean>;
+  onRevoke: () => void;
+}
+
+function RecipientRow({ displayName, busy, focusLost, onRevoke }: RecipientRowProps) {
+  const { t } = useTranslation();
+  const nameId = useId();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useFocusLossOnRemoval(rowRef, focusLost);
+
+  return (
+    <li ref={rowRef} className="item-row">
+      <bdi id={nameId}>{displayName}</bdi>
+      {/* `aria-disabled`, не `disabled`: отключённая кнопка теряет фокус. Safari не переводит
+          фокус на кнопку при нажатии мышью. */}
+      <button
+        type="button"
+        aria-disabled={busy}
+        aria-describedby={nameId}
+        onClick={(event) => {
+          event.currentTarget.focus();
+          onRevoke();
+        }}
+      >
+        {t('wishlists.access.revoke')}
+      </button>
+    </li>
   );
 }

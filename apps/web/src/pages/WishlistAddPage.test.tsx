@@ -1,9 +1,10 @@
 import {
   wishlistPoolResponseSchema,
   wishlistSchema,
+  type Wishlist,
   type WishlistPoolResponse,
 } from '@family-wishlist/shared';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -18,6 +19,8 @@ import {
   type FetchMock,
 } from '../test/render';
 import { ProfileRoute } from '../profiles/ProfileRoute';
+import { archivedWishlist } from '../test/archive';
+import { settle } from '../test/reminders';
 import { LocationProbe } from '../test/location';
 import {
   CHILD,
@@ -47,6 +50,8 @@ const WISHLIST = wishlistSchema.parse({
   event: null,
   createdAt: '2026-12-05T10:00:00.000Z',
   isOpen: false,
+  archivesOn: null,
+  archive: null,
 });
 
 function idOf(index: number): string {
@@ -65,6 +70,7 @@ function poolWish(index: number, title: string, inWishlist: boolean) {
     store: null,
     parseStatus: 'not_parsed',
     createdAt: '2026-12-05T10:00:00.000Z',
+    gifted: false,
     inWishlist,
   };
 }
@@ -631,4 +637,171 @@ describe('F8 T041 WishlistAddPage: выбранный профиль', () => {
     expect(currentPath()).toBe(`/wishlists/${WISHLIST_ID}`);
     expectProfileHeader(fetchMock, null);
   });
+});
+
+// F9 T029, T030 · архивный вишлист и подаренное в выборе (specs/011-gift-history/spec.md US1.6,
+// US2.7, FR-020, FR-028, FR-047; contracts/api.md, L-7, «Страницы web»; research.md, R-14).
+// Реализуют T031, T032. Данные вымышленные (C14).
+describe('F9 WishlistAddPage: архив и «Подарено»', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  const LANGUAGES = ['ru', 'en'] as const;
+  const ARCHIVED = archivedWishlist(WISHLIST_ID);
+
+  function renderPage(
+    wishlist: () => Wishlist,
+    pool: () => WishlistPoolResponse = () => POOL,
+    add?: FetchHandler,
+  ) {
+    return renderWithProviders(<TestRoutes />, {
+      route: `/wishlists/${WISHLIST_ID}/add`,
+      handlers: {
+        [`GET /api/wishlists/${WISHLIST_ID}`]: () => jsonResponse(200, wishlist()),
+        [`GET ${POOL_PATH}`]: () => jsonResponse(200, pool()),
+        ...(add ? { [`POST ${ADD_PATH}`]: add } : {}),
+      },
+    });
+  }
+
+  // Вместо формы — сообщение и ссылка на вишлист.
+  function expectArchivedInsteadOfForm(language: 'ru' | 'en'): void {
+    expect(screen.getAllByText(text(language, 'errors.wishlistArchived'))).toHaveLength(1);
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
+    expect(
+      screen.queryByRole('button', { name: text(language, 'wishlists.add.submit') }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole('link').map((link) => link.getAttribute('href')),
+      'ссылка на вишлист',
+    ).toContain(`/wishlists/${WISHLIST_ID}`);
+  }
+
+  it.each(LANGUAGES)(
+    'F9 T029 US1.6, FR-028: архивный вишлист — errors.wishlistArchived и ссылка на вишлист вместо выбора (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderPage(() => ARCHIVED);
+
+      expect(await screen.findByText(text(language, 'errors.wishlistArchived'))).toBeDefined();
+      await settle();
+      expectArchivedInsteadOfForm(language);
+    },
+  );
+
+  it('F9 T029 US1.6, FR-028, R-14: 409 WISHLIST_ARCHIVED на L-7 — сообщение в role="alert", вишлист перечитан, выбора больше нет', async () => {
+    let archived = false;
+    const { fetchMock } = renderPage(
+      () => (archived ? ARCHIVED : WISHLIST),
+      undefined,
+      () => {
+        archived = true;
+        return errorResponse(409, 'WISHLIST_ARCHIVED');
+      },
+    );
+    await screen.findByText('Наушники');
+    fireEvent.click(checkboxOf('Наушники'));
+    fireEvent.click(await findSubmit());
+
+    await findAlert(text('ru', 'errors.wishlistArchived'));
+    await waitFor(() => {
+      expect(screen.queryAllByRole('checkbox')).toEqual([]);
+    });
+    await settle();
+    expectArchivedInsteadOfForm('ru');
+    await findAlert(text('ru', 'errors.wishlistArchived'));
+    expect(screen.queryByText(WISHLIST_PAGE)).toBeNull();
+    expect(requestsTo(fetchMock, 'POST', ADD_PATH)).toHaveLength(1);
+  });
+
+  // Тексты элементов, на которые ссылается `aria-describedby` флажка.
+  function descriptionOf(box: HTMLInputElement): string {
+    return (box.getAttribute('aria-describedby') ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent.trim() ?? '')
+      .join(' ');
+  }
+
+  const GIFTED_POOL: WishlistPoolResponse = wishlistPoolResponseSchema.parse({
+    wishes: [
+      poolWish(1, 'Наушники', false),
+      { ...poolWish(2, 'Книга', true), gifted: true },
+      { ...poolWish(3, 'Кружка', false), gifted: true },
+    ],
+    nextCursor: null,
+  });
+
+  it.each(LANGUAGES)(
+    'F9 T030 US2.7, FR-020, FR-047: у подаренного флажок недоступен и не отмечен, рядом «Подарено», связь aria-describedby; у остальных — как прежде (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderPage(
+        () => WISHLIST,
+        () => GIFTED_POOL,
+      );
+      await screen.findByText('Кружка');
+      const gifted = text(language, 'history.gifted');
+
+      for (const title of ['Кружка', 'Книга']) {
+        const box = checkboxOf(title);
+        expect(box.disabled, title).toBe(true);
+        expect(box.checked, title).toBe(false);
+        expect(within(box.closest('li')!).getByText(gifted), title).toBeDefined();
+        expect(descriptionOf(box), title).toContain(gifted);
+      }
+      // Подаренное в составе сохраняет отметку «уже в вишлисте».
+      const inWishlist = text(language, 'wishlists.add.inWishlist');
+      expect(within(checkboxOf('Книга').closest('li')!).getByText(inWishlist)).toBeDefined();
+      expect(within(checkboxOf('Кружка').closest('li')!).queryByText(inWishlist)).toBeNull();
+
+      const free = checkboxOf('Наушники');
+      expect(free.disabled).toBe(false);
+      expect(free.closest('li')?.textContent).not.toContain(gifted);
+      expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+    },
+  );
+
+  it.each(LANGUAGES)(
+    'F9 T030 US2.7, FR-020: 409 WISH_GIFTED — errors.wishGifted в role="alert", перехода нет, отметки на месте; после обновления пула подаренное недоступно и в следующий L-7 не попадает (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      let gifted = false;
+      const { fetchMock, queryClient } = renderPage(
+        () => WISHLIST,
+        () => (gifted ? GIFTED_POOL : POOL),
+        () => {
+          if (gifted) return new Response(null, { status: 204 });
+          gifted = true;
+          return errorResponse(409, 'WISH_GIFTED');
+        },
+      );
+      await screen.findByText('Наушники');
+      fireEvent.click(checkboxOf('Наушники'));
+      fireEvent.click(checkboxOf('Кружка'));
+      const submit = await screen.findByRole('button', {
+        name: text(language, 'wishlists.add.submit'),
+      });
+      fireEvent.click(submit);
+
+      await findAlert(text(language, 'errors.wishGifted'));
+      expect(screen.queryByText(WISHLIST_PAGE)).toBeNull();
+      expect(checkboxOf('Наушники').checked).toBe(true);
+
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: wishlistPoolQueryKey(undefined, WISHLIST_ID) }),
+      );
+      await waitFor(() => {
+        expect(checkboxOf('Кружка').disabled).toBe(true);
+      });
+      expect(checkboxOf('Кружка').checked).toBe(false);
+
+      fireEvent.click(submit);
+      expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
+      expect(
+        requestsTo(fetchMock, 'POST', ADD_PATH).map((request) => jsonBody(request).wishIds),
+      ).toEqual([[idOf(1), idOf(3)], [idOf(1)]]);
+    },
+  );
 });

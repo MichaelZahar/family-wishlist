@@ -38,6 +38,8 @@ const wish = {
   store: null,
   parseStatus: 'not_parsed',
   createdAt: CREATED_AT,
+  // F9 FR-016: обязательное поле ответа.
+  gifted: false,
 };
 
 type Field = { path: string; code: string };
@@ -304,12 +306,14 @@ describe('T003 WishInput (FR-010, R-9)', () => {
 
 describe('T003 Wish (R-13)', () => {
   // F3 T004: набор полей обновлён по specs/004-link-parsing/contracts/api.md, «Типы».
-  it('T003, T004: ключи — ровно id, title, description, url, price, currency, imageUrl, store, parseStatus, createdAt', () => {
+  // F9 T003: gifted — specs/011-gift-history/contracts/api.md, «Типы» (FR-016).
+  it('T003, T004, F9 T003: ключи — ровно id, title, description, url, price, currency, imageUrl, store, parseStatus, createdAt, gifted', () => {
     expect(Object.keys(wishSchema.shape).sort()).toEqual(
       [
         'createdAt',
         'currency',
         'description',
+        'gifted',
         'id',
         'imageUrl',
         'parseStatus',
@@ -807,5 +811,51 @@ describe('F5 T004 LinkParseFound: очищенные значения (R-16)', (
 
     expect(linkParseResultSchema.parse(found)).toEqual(found);
     expect(linkParseResultSchema.encode(found)).toEqual(found);
+  });
+});
+
+// F9 T003: specs/011-gift-history/contracts/api.md, «Типы»; FR-016, FR-022; C13.
+describe('F9 T003 Wish.gifted (FR-016)', () => {
+  it.each([true, false])('F9 T003 FR-016: gifted %s принимается и кодируется', (gifted) => {
+    const value = { ...wish, gifted };
+
+    expect(wishSchema.parse(value)).toEqual(value);
+    expect(wishSchema.encode(value as z.input<typeof wishSchema>)).toEqual(value);
+  });
+
+  it.each([undefined, null, 'true', 1])('F9 T003 FR-016: gifted %j отклоняется', (gifted) => {
+    expect(wishSchema.safeParse({ ...wish, gifted: true }).success).toBe(true);
+    expect(fieldsOf(wishSchema.safeParse({ ...wish, gifted }))).toEqual([
+      { path: 'gifted', code: 'invalid_type' },
+    ]);
+  });
+
+  it('F9 T003 FR-016, C13: .encode отбрасывает имя дарящего, время брони и дату перевода', () => {
+    const encoded = wishSchema.encode({
+      ...wish,
+      gifted: true,
+      reserverName: 'Борис',
+      guestName: 'Вера',
+      reserverProfileId: WISH_ID,
+      reservationId: WISH_ID,
+      reservedAt: CREATED_AT,
+      giftedAt: CREATED_AT,
+      archivedAt: CREATED_AT,
+      status: 'gifted',
+    } as z.input<typeof wishSchema>);
+
+    expect(encoded).toEqual({ ...wish, gifted: true });
+  });
+
+  it('F9 T003 FR-016: W-1 — страница без gifted у желания отклоняется', () => {
+    const page = { wishes: [wish], nextCursor: null };
+    const withoutGifted = Object.fromEntries(
+      Object.entries(wish).filter(([key]) => key !== 'gifted'),
+    );
+
+    expect(wishPoolResponseSchema.safeParse(page).success).toBe(true);
+    expect(
+      wishPoolResponseSchema.safeParse({ wishes: [withoutGifted], nextCursor: null }).success,
+    ).toBe(false);
   });
 });

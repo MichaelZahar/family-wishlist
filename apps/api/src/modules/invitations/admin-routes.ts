@@ -66,6 +66,7 @@ export const invitationAdminRoutes: FastifyPluginCallbackZod<{ db: Db; config: C
         querystring: historyQuerySchema,
         response: { 200: invitationHistoryResponseSchema },
       },
+      config: { archive: 'optional' },
     },
     async (request) => {
       const actor = requireActor(request);
@@ -85,7 +86,7 @@ export const invitationAdminRoutes: FastifyPluginCallbackZod<{ db: Db; config: C
     '/api/invitations',
     {
       schema: { response: { 201: invitationCreatedSchema } },
-      config: { rateLimit: limitByUser(CREATE_LIMIT, CREATE_WINDOW) },
+      config: { archive: 'optional', rateLimit: limitByUser(CREATE_LIMIT, CREATE_WINDOW) },
     },
     async (request, reply) => {
       const actor = requireActor(request);
@@ -113,7 +114,7 @@ export const invitationAdminRoutes: FastifyPluginCallbackZod<{ db: Db; config: C
   // E-8. Права — до поиска ресурса. Чужое и несуществующее приглашение — один `404` (FR-031).
   app.delete(
     '/api/invitations/:id',
-    { schema: { params: paramsSchema } },
+    { schema: { params: paramsSchema }, config: { archive: 'optional' } },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'invitation.revoke');

@@ -1,4 +1,8 @@
-import type { WishlistReservationsResponse } from '@family-wishlist/shared';
+import type {
+  MyReservation,
+  MyReservationsResponse,
+  WishlistReservationsResponse,
+} from '@family-wishlist/shared';
 import {
   focusManager,
   useQuery,
@@ -10,6 +14,7 @@ import { useState } from 'react';
 import { Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { closedView } from '../test/guest-reservations';
 import {
   deferredResponse,
   expectNoBody,
@@ -32,6 +37,8 @@ import {
 import {
   cancelPath,
   cancelRoute,
+  GIFTED_PATH,
+  GIFTED_ROUTE,
   mine,
   noContentResponse,
   RESERVATION_ID,
@@ -240,7 +247,12 @@ describe('F6 T027 useReserveWish (RS-1), useCancelReservation (RS-3)', () => {
           [`GET ${SH1_PATH}`]: () => jsonResponse(200, { wishlists: [], nextCursor: null }),
           [`GET ${SH2_PATH}`]: () =>
             jsonResponse(200, {
-              wishlist: { title: 'Книги', ownerDisplayName: 'Галина', event: null },
+              wishlist: {
+                title: 'Книги',
+                ownerDisplayName: 'Галина',
+                event: null,
+                archived: false,
+              },
               wishes: [],
               nextCursor: null,
             }),
@@ -553,12 +565,14 @@ describe('F6 T070 useWishlistReservations (L-16)', () => {
     expect(requestsTo(fetchMock, 'GET', L16_PATH)).toEqual([]);
   });
 
-  it('F6 T070 contracts/api.md, «Типы»: taken в ответе L-16 — ошибка разбора', async () => {
+  // F9: L-16 получает вариант taken — обезличенная бронь (specs/011-gift-history/contracts/api.md,
+  // «Типы»; research.md, R-11). До F9 такой ответ был ошибкой разбора.
+  it('F9 T010 FR-041: taken в ответе L-16 — состояние taken, не ошибка разбора', async () => {
     renderChild({
-      [L16_ROUTE]: () => jsonResponse(200, { reservations: [taken(WISH_ID)] }),
+      [L16_ROUTE]: () => jsonResponse(200, { reservations: [{ ...taken(WISH_ID), gifted: true }] }),
     });
 
-    await expectOutput('state', 'error|idle|');
+    await expectOutput('state', 'success|idle|21:taken');
   });
 
   it.each<[string, string, string, FetchHandlers]>([
@@ -644,6 +658,108 @@ describe('F6 T070 useSharedReservations: имена admin (SH-3)', () => {
     expect(cached).not.toContain('Борис');
     expect(cached).not.toContain('Оля');
   });
+});
+
+// F9 T045 · RS-4 «Подаренные» из web (specs/011-gift-history/contracts/api.md, RS-4; research.md, R-14;
+// spec.md FR-032, FR-036). Интерфейс (реализует T047):
+//   query-keys.ts — `giftedReservationsQueryKey` = `['reservations', 'gifted']`: под `['reservations']`,
+//   поэтому RS-1 и RS-3 его инвалидируют;
+//   reservations.ts — `useGiftedReservations()`: результат `useInfiniteQuery`, как `useMyReservations`.
+// Тест написан раньше экспортов: модули читаются в обход типов.
+const { useGiftedReservations } = reservationsApi as unknown as {
+  useGiftedReservations: () => { status: string; data?: { pages: MyReservationsResponse[] } };
+};
+const { giftedReservationsQueryKey } = queryKeys as unknown as {
+  giftedReservationsQueryKey: readonly unknown[];
+};
+
+describe('F9 T045 useGiftedReservations (RS-4), «Не подарил(а)» (RS-3)', () => {
+  const GIFTED_KEY = ['reservations', 'gifted'];
+  const GIVEN: MyReservation = {
+    ...closedView('unavailable', 'Кубики'),
+    gifted: true,
+    id: RESERVATION_ID,
+  };
+
+  function giftedPage(...reservations: MyReservation[]): Response {
+    return jsonResponse(200, { reservations, nextCursor: null });
+  }
+
+  function GiftedProbe() {
+    const { status, data } = useGiftedReservations();
+    const shown = data?.pages.flatMap(({ reservations }) => reservations.map(({ title }) => title));
+    return <output data-testid="gifted">{`${status}|${(shown ?? []).join(',')}`}</output>;
+  }
+
+  function renderGifted(handler: FetchHandler, handlers: FetchHandlers = {}) {
+    return renderWithProviders(
+      <>
+        <GiftedProbe />
+        <MutationProbe />
+      </>,
+      { handlers: { [GIFTED_ROUTE]: handler, ...handlers } },
+    );
+  }
+
+  it('F9 T045 FR-036, R-14: ключ под ["reservations"]; один GET без X-Profile-Id и cursor; страница закрыта — данных в кэше нет', async () => {
+    expect(giftedReservationsQueryKey).toEqual(GIFTED_KEY);
+    const { fetchMock, queryClient, unmount } = renderGifted(() => giftedPage(GIVEN));
+
+    await expectOutput('gifted', 'success|Кубики');
+    const requests = requestsTo(fetchMock, 'GET', GIFTED_PATH);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url.search).toBe('');
+    expect(profileHeaderOf(requests[0])).toBeNull();
+    expect(queryClient.getQueryData(GIFTED_KEY)).toBeDefined();
+
+    unmount();
+    await waitFor(() => {
+      expect(queryClient.getQueryCache().find({ queryKey: GIFTED_KEY })).toBeUndefined();
+    });
+  });
+
+  it('F9 T045 contracts/api.md, «Типы»: элемент без gifted — ошибка запроса', async () => {
+    const withoutGifted: Record<string, unknown> = { ...GIVEN };
+    delete withoutGifted.gifted;
+    renderGifted(() => jsonResponse(200, { reservations: [withoutGifted], nextCursor: null }));
+
+    await expectOutput('gifted', 'error|');
+  });
+
+  it.each<[string, () => Response, string]>([
+    ['204', noContentResponse, 'success|cancelled|'],
+    ['404', () => errorResponse(404, 'NOT_FOUND'), 'success|gone|'],
+  ])(
+    'F9 T045 FR-032, R-13 F6: RS-3 %s — RS-4 перечитан; до ответа данные прежние, setQueryData нет',
+    async (_title, answer, outcome) => {
+      const refreshed = deferredResponse();
+      const { fetchMock, queryClient } = renderGifted(
+        respondInOrder(
+          () => giftedPage(GIVEN),
+          () => refreshed.promise,
+        ),
+        { [cancelRoute(RESERVATION_ID)]: answer },
+      );
+      await expectOutput('gifted', 'success|Кубики');
+      const writes = spyOnCacheWrites(queryClient);
+
+      click(CANCEL);
+
+      await waitFor(() => {
+        expect(requestsTo(fetchMock, 'GET', GIFTED_PATH)).toHaveLength(2);
+      });
+      await settle();
+      expect(screen.getByTestId('gifted').textContent).toBe('success|Кубики');
+
+      await act(async () => {
+        refreshed.resolve(giftedPage());
+        await refreshed.promise;
+      });
+      await expectOutput('gifted', 'success|');
+      await expectOutput('cancel', outcome);
+      expect(writes()).toBe(0);
+    },
+  );
 });
 
 function spyOnCacheWrites(queryClient: QueryClient): () => number {

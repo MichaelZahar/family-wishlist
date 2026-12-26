@@ -207,14 +207,18 @@ describe('F5 T039 G-1 GET /api/public/wishlist', () => {
       });
       expect(page.nextCursor).toBeNull();
 
-      // Одна схема и одна страница для получателя и гостя (R-12, S-4).
+      // Одна страница для получателя и гостя (R-12, S-4). F9: `archived` — только в SH-2
+      // (specs/011-gift-history/contracts/api.md).
       const shared = await ctx.app.inject({
         method: 'GET',
         url: `/api/shared-wishlists/${s.wishlistId}`,
         headers: { cookie: await sessionCookie(ctx, s.recipient) },
       });
       expect(shared.statusCode).toBe(200);
-      expect(page).toEqual(shared.json<SharedWishlistPage>());
+      expect(shared.json<unknown>()).toEqual({
+        ...page,
+        wishlist: { ...page.wishlist, archived: false },
+      });
     });
 
     it('F5 T039 FR-026, FR-013, ✅ Q-64, «Видеть весь пул» ❌: в ответе нет id вишлиста и события, получателей, факта других ссылок, желаний пула вне вишлиста', async () => {

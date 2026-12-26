@@ -15,6 +15,7 @@ import {
   type TestUser,
   type TestWish,
   type TestWishlist,
+  createWish,
 } from '../../test/factories.js';
 import { send } from '../../test/family-requests.js';
 import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
@@ -27,6 +28,8 @@ import {
   reservationsFor,
   reserve,
 } from '../../test/reservation-requests.js';
+import { createArchivedList } from '../../test/archive.js';
+import { expectEnvelope } from '../../test/http.js';
 
 // F6 T024, RS-3 `DELETE /api/reservations/:reservationId`, своя бронь. Источник:
 // specs/010-reservations/tasks.md T024; spec.md US1 (сценарий 3), Edge Cases, FR-007, FR-008, FR-036,
@@ -108,7 +111,7 @@ describe('F6 T024 RS-3: отмена своей брони', () => {
       }
       expectNoContent(await reserve(ctx, s.wish.id, { cookie: s.cookies.second }));
       expect(await reservationsFor(ctx, s.list.id, s.cookies.giver)).toEqual([
-        { wishId: s.wish.id, state: 'taken' },
+        { wishId: s.wish.id, state: 'taken', gifted: false },
       ]);
     });
 
@@ -325,5 +328,148 @@ describe('F6 T024 RS-3: отмена своей брони', () => {
         expectNoContent(await cancelReservation(ctx, row.id, { cookie: s.cookies.giver }));
       },
     );
+  });
+
+  // F9 T040. Источник: specs/011-gift-history/tasks.md T040; spec.md US5.1, US5.5, US4.2, FR-031,
+  // FR-032, FR-034, FR-035; contracts/api.md RS-3; docs/permissions.md, «Снять „Подарено“»; AC-6, D-43,
+  // D-47, SC-006.
+  describe('F9 T040: «Не подарил(а)» и отмена в архиве (FR-031, FR-032, FR-034)', () => {
+    // Архивный вишлист `owner`, открыт `giver`, `second` и `admin`; первое желание подарил `giver`,
+    // второе он забронировал. `coAdmin` — без доступа.
+    async function setupArchive() {
+      const s = await setup();
+      const by = { family: s.family, profileId: s.users.owner.profileId };
+      const [gift, booked] = [await createWish(ctx, by), await createWish(ctx, by)];
+      const { list: archive } = await createArchivedList(ctx, {
+        ...by,
+        wishes: [gift, booked],
+        recipients: [s.users.giver, s.users.second, s.users.admin],
+      });
+      const coAdmin = await addMember(ctx, s.family, { role: 'admin' });
+
+      return {
+        ...s,
+        archive,
+        gift,
+        coAdminCookie: await sessionCookie(ctx, coAdmin),
+        gifted: await createReservation(ctx, {
+          wish: gift,
+          reserver: s.users.giver,
+          status: 'gifted',
+        }),
+        active: await createReservation(ctx, { wish: booked, reserver: s.users.giver }),
+      };
+    }
+
+    type ArchiveSetup = Awaited<ReturnType<typeof setupArchive>>;
+
+    const giftedForOwner = async (s: Setup, wishId: string) => {
+      const response = await send(ctx, 'GET', `/api/wishes/${wishId}`, undefined, {
+        cookie: s.cookies.owner,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ gifted: boolean }>().gifted;
+    };
+
+    it('F9 T040 US5.1, AC-6, FR-032, FR-034, FR-035, D-43, SC-006: дарящий → 204, строки нет, повтор → 404; у владельца отметки нет; L-7 и RS-1 другого получателя проходят', async () => {
+      const s = await setupArchive();
+      const include = () =>
+        send(
+          ctx,
+          'POST',
+          `/api/wishlists/${s.list.id}/wishes`,
+          { wishIds: [s.gift.id] },
+          { cookie: s.cookies.owner },
+        );
+      expect(await giftedForOwner(s, s.gift.id)).toBe(true);
+      expectEnvelope(await include(), 409, 'WISH_GIFTED');
+
+      expectNoContent(await cancelReservation(ctx, s.gifted.id, { cookie: s.cookies.giver }));
+      expectRefusal(
+        await cancelReservation(ctx, s.gifted.id, { cookie: s.cookies.giver }),
+        404,
+        'NOT_FOUND',
+      );
+
+      expect(await reservationRows(ctx)).toEqual([s.active]);
+      expect(await giftedForOwner(s, s.gift.id)).toBe(false);
+      expect((await include()).statusCode).toBe(204);
+      expectNoContent(await reserve(ctx, s.gift.id, { cookie: s.cookies.second }));
+    });
+
+    it('F9 T040 US4.2, FR-031: активная бронь в архиве — дарящий отменяет, 204; подаренная прежняя', async () => {
+      const s = await setupArchive();
+
+      expectNoContent(await cancelReservation(ctx, s.active.id, { cookie: s.cookies.giver }));
+
+      expect(await reservationRows(ctx)).toEqual([s.gifted]);
+    });
+
+    it.each([
+      [
+        'доступ отозван (L-13)',
+        (s: ArchiveSetup) => `/api/wishlists/${s.archive.id}/shares/${s.users.giver.profileId}`,
+      ],
+      ['вишлист удалён (L-5)', (s: ArchiveSetup) => `/api/wishlists/${s.archive.id}`],
+      ['желание удалено (W-5)', (s: ArchiveSetup) => `/api/wishes/${s.gift.id}`],
+    ] as const)(
+      'F9 T040 FR-032, D-41: %s → дарящий снимает «подарено», 204, строки нет',
+      async (_title, urlOf) => {
+        const s = await setupArchive();
+        const change = await send(ctx, 'DELETE', urlOf(s), undefined, { cookie: s.cookies.owner });
+        expect(change.statusCode, change.body).toBe(204);
+
+        expectNoContent(await cancelReservation(ctx, s.gifted.id, { cookie: s.cookies.giver }));
+        expect(await reservationRows(ctx)).toEqual([s.active]);
+      },
+    );
+
+    it('F9 T040 US5.5, FR-034, FR-035, D-47, матрица «Снять „Подарено“»: подаренную участником — admin с доступом и без, другой получатель, владелец, член семьи, другая семья → 404, как у несуществующей, БД прежняя; дарящий → 204', async () => {
+      const s = await setupArchive();
+      const foreign = await sessionCookie(ctx, (await createFamily(ctx)).admin);
+      const before = await dbSnapshot(ctx.db);
+      const unknown = await cancelReservation(ctx, UNKNOWN_ID, { cookie: s.cookies.second });
+
+      for (const [who, cookie] of [
+        ['admin с доступом', s.cookies.admin],
+        ['admin без доступа', s.coAdminCookie],
+        ['другой получатель', s.cookies.second],
+        ['владелец', s.cookies.owner],
+        ['член семьи без доступа', s.cookies.outsider],
+        ['admin другой семьи', foreign],
+      ] as const) {
+        const response = await cancelReservation(ctx, s.gifted.id, { cookie });
+        expect([response.statusCode, response.body], who).toEqual([404, unknown.body]);
+      }
+      expect(await dbSnapshot(ctx.db)).toEqual(before);
+      expectNoContent(await cancelReservation(ctx, s.gifted.id, { cookie: s.cookies.giver }));
+    });
+
+    it('F9 T040 US5.5, FR-034, D-47: управляющий — подаренное участником желание ребёнка → 404 с профилем ребёнка и без; дарящий → 204', async () => {
+      const s = await setup();
+      const child = await createChildProfile(ctx, s.family, s.users.outsider);
+      const wish = await createWish(ctx, { family: s.family, profileId: child.profileId });
+      await createArchivedList(ctx, {
+        family: s.family,
+        profileId: child.profileId,
+        wishes: [wish],
+        recipients: [s.users.giver],
+      });
+      const row = await createReservation(ctx, {
+        wish,
+        reserver: s.users.giver,
+        status: 'gifted',
+      });
+
+      for (const header of [{}, { profileId: child.profileId }]) {
+        expectRefusal(
+          await cancelReservation(ctx, row.id, { cookie: s.cookies.outsider, ...header }),
+          404,
+          'NOT_FOUND',
+        );
+      }
+      expect(await reservationRows(ctx)).toEqual([row]);
+      expectNoContent(await cancelReservation(ctx, row.id, { cookie: s.cookies.giver }));
+    });
   });
 });

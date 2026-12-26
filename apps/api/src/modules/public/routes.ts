@@ -10,6 +10,7 @@ import { assertCan, guestWishlist } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
 import { AppError } from '../../plugins/errors.js';
 import { createShareLinkLimiter, limitByIp } from '../../plugins/rate-limit.js';
+import type { Archive } from '../archive/settle.js';
 import { createReservationRepository } from '../reservations/repository.js';
 import { guestWishlistPage } from '../shared-wishlists/page.js';
 import { decodePositionCursor } from '../wishlists/cursor.js';
@@ -40,7 +41,11 @@ const RESERVE_WINDOW = '1 hour';
 const ROBOTS_HEADER = 'x-robots-tag';
 const ROBOTS_NOINDEX = 'noindex';
 
-export const publicRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, done) => {
+export const publicRoutes: FastifyPluginCallbackZod<{ db: Db; archive: Archive }> = (
+  app,
+  { db, archive },
+  done,
+) => {
   // Обработчик создаётся на экземпляр приложения: счётчики живут в памяти процесса (ADR-007).
   const guestLimit = app.rateLimit(GUEST_LIMIT);
   const limitReserve = createShareLinkLimiter(app, RESERVE_MAX, RESERVE_WINDOW);
@@ -64,7 +69,7 @@ export const publicRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
       schema: { querystring: wishesQuerySchema, response: { 200: sharedWishlistPageSchema } },
     },
     async (request) => {
-      const guest = await resolveGuest(db, request.headers.authorization);
+      const guest = await resolveGuest(db, archive, request.headers.authorization);
       if (!guest) throw new AppError('NOT_FOUND');
 
       assertCan(guest, 'wishlist.view');
@@ -90,7 +95,7 @@ export const publicRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
       schema: { response: { 200: reservedWishesResponseSchema } },
     },
     async (request) => {
-      const guest = await resolveGuest(db, request.headers.authorization);
+      const guest = await resolveGuest(db, archive, request.headers.authorization);
       if (!guest) throw new AppError('NOT_FOUND');
 
       assertCan(guest, 'reservation.view');
@@ -112,7 +117,7 @@ export const publicRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
       schema: { body: createGuestReservationInputSchema },
     },
     async (request, reply) => {
-      const guest = await resolveGuest(db, request.headers.authorization);
+      const guest = await resolveGuest(db, archive, request.headers.authorization);
       if (!guest) throw new AppError('NOT_FOUND');
 
       assertCan(guest, 'reservation.create');
@@ -138,7 +143,7 @@ export const publicRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
       schema: { response: { 200: reservationViewSchema } },
     },
     async (request) => {
-      const guest = await resolveReservationGuest(db, request.headers.authorization);
+      const guest = await resolveReservationGuest(db, archive, request.headers.authorization);
       if (!guest) throw new AppError('NOT_FOUND');
 
       assertCan(guest, 'reservation.viewOwn');
@@ -156,7 +161,7 @@ export const publicRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
     '/api/public/reservation',
     { config: { session: 'skip' }, preHandler: [guestLimit] },
     async (request, reply) => {
-      const guest = await resolveReservationGuest(db, request.headers.authorization);
+      const guest = await resolveReservationGuest(db, archive, request.headers.authorization);
       if (!guest) throw new AppError('NOT_FOUND');
 
       assertCan(guest, 'reservation.cancel');

@@ -24,6 +24,7 @@ import { refocusWindow, settle } from '../test/reminders';
 import { errorResponse, renderWithProviders, type FetchHandlers } from '../test/render';
 import {
   cancelRoute,
+  gifted,
   GUEST_RESERVATION_ID,
   mine,
   noContentResponse,
@@ -791,4 +792,198 @@ describe('F6 T028 WishReservation в SharedWishRow', () => {
       expect(item.querySelectorAll('img')).toHaveLength(1);
     },
   );
+});
+
+// F9 T030 · предупреждение у «Забронировать» (specs/011-gift-history/spec.md US2.8, FR-021;
+// contracts/api.md, «Ключи i18n»; research.md, R-14). Реализует T032.
+describe('F9 T030 WishReservation: history.ownerNotice', () => {
+  it.each(LANGUAGES)(
+    'F9 T030 US2.8, FR-021, FR-047: свободно — предупреждение рядом с «Забронировать» до нажатия, текстом, один раз; занято — нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const notice = text(language, 'history.ownerNotice');
+      const { fetchMock, unmount } = renderRow([FREE]);
+      await findRowButton('reserveLabel', language);
+
+      const notices = within(row()).getAllByText(notice);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.closest('a, button, [role="status"], [role="alert"]')).toBeNull();
+      expect(rowButtons()).toEqual([label('reserveLabel', language)]);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      unmount();
+
+      renderRow([TAKEN]);
+      await within(row()).findByText(text(language, 'reservations.taken'));
+      expect(screen.queryByText(notice)).toBeNull();
+    },
+  );
+});
+
+// F9 T044, T045 · подаренное желание в строке (specs/011-gift-history/spec.md US4.4, US4.5, US5.2, US5.4,
+// FR-017, FR-032, FR-034, FR-047; contracts/api.md, «Типы», «Страницы web», «Ключи i18n»; research.md,
+// R-14). Реализуют T046 и T047. Строка архивного вишлиста — `SharedWishlistPage.test.tsx`,
+// `WishlistPage.test.tsx`.
+describe('F9 T044 WishReservation: подарено', () => {
+  const NAME = '\u202EБорис-образец';
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function notGiftedLabel(language: Language = 'ru'): string {
+    return text(language, 'history.notGifted.label').replace('{{title}}', WISH.title);
+  }
+
+  function notGiftedButton(language: Language = 'ru'): Promise<HTMLElement> {
+    return within(row()).findByRole('button', { name: notGiftedLabel(language) });
+  }
+
+  async function openDialog(language: Language = 'ru'): Promise<HTMLElement> {
+    const action = await notGiftedButton(language);
+    action.focus();
+    fireEvent.click(action);
+    return findDialog(text(language, 'history.notGifted.title'));
+  }
+
+  function submit(dialog: HTMLElement, language: Language = 'ru'): void {
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text(language, 'history.notGifted.submit') }),
+    );
+  }
+
+  // Состояние строки — весь её текст без подписи кнопки.
+  function stateText(language: Language): string {
+    const shown = row().textContent.replace(/\s+/g, ' ').trim();
+    const action = within(row()).queryByRole('button')?.textContent ?? '';
+    if (action) expect(action).toBe(text(language, 'history.notGifted.action'));
+    return shown.slice(0, shown.length - action.length).trim();
+  }
+
+  // [состояние SH-3 или L-16, текст, есть ли «Не подарил(а)»]
+  const STATES: [string, SharedReservation, (language: Language) => string, boolean][] = [
+    ['mine', mine(WISH.id), (language) => text(language, 'history.giftedByYou'), true],
+    ['taken', taken(WISH.id), (language) => text(language, 'history.gifted'), false],
+    [
+      'takenByMember',
+      takenByMember(WISH.id, NAME),
+      (language) => `${text(language, 'history.giftedBy')} ${NAME}`,
+      false,
+    ],
+    [
+      'takenByGuest',
+      takenByGuest(WISH.id, NAME),
+      (language) =>
+        `${text(language, 'history.giftedBy')} ${NAME} ${text(language, 'reservations.guestLabel')}`,
+      true,
+    ],
+  ];
+
+  it.each(LANGUAGES.flatMap((language) => STATES.map((state) => [language, ...state] as const)))(
+    'F9 T044 US4.4, US4.5, FR-017, FR-034, FR-047 (%s): %s — точный текст, имя в <bdi> и не в атрибутах, «Не подарил(а): {название}» только при reservationId',
+    async (language, _state, reservation, expected, removable) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRow([shows(gifted(reservation))]);
+
+      await waitFor(() => {
+        expect(stateText(language)).toBe(expected(language));
+      });
+      expect(rowButtons()).toEqual(removable ? [notGiftedLabel(language)] : []);
+      // Состояние — текст, доступный программам чтения с экрана.
+      expect(row().querySelector('[aria-hidden="true"]')).toBeNull();
+      if ('reserverName' in reservation) {
+        expectBidiIsolated(NAME, row());
+        expect(within(row()).getByText(NAME).tagName).toBe('BDI');
+        expectNotInAttributes(NAME);
+      }
+      expect(status()).toBe('');
+      expect(writeRequests(fetchMock)).toEqual([]);
+    },
+  );
+
+  it.each(
+    LANGUAGES.flatMap((language) => [
+      [language, 'свою', mine(WISH.id), RESERVATION_ID] as const,
+      [language, 'гостя', takenByGuest(WISH.id, NAME), GUEST_RESERVATION_ID] as const,
+    ]),
+  )(
+    'F9 T045 US5.2, US5.4, FR-032, FR-034, FR-047 (%s): «Не подарил(а)» %s — тексты history.notGifted.*, один RS-3, «Забронировать», history.notGifted.done, фокус на «Забронировать»',
+    async (language, _title, reservation, reservationId) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderRow([shows(gifted(reservation)), FREE], {
+        [cancelRoute(reservationId)]: noContentResponse,
+      });
+
+      const dialog = await openDialog(language);
+      expect(within(dialog).getByRole('heading').textContent).toBe(
+        text(language, 'history.notGifted.title'),
+      );
+      expect(within(dialog).getByText(WISH.title).tagName).toBe('BDI');
+      expect(within(dialog).getByText(text(language, 'history.notGifted.text'))).toBeDefined();
+      // Точное совпадение: `reservations.confirm.text` — начало текста `history.notGifted.text`.
+      for (const key of ['title', 'text', 'guestText', 'submit']) {
+        const previous = text(language, `reservations.confirm.${key}`);
+        expect(within(dialog).queryByText(previous), key).toBeNull();
+      }
+      expect(
+        within(dialog)
+          .getAllByRole('button')
+          .map((item) => item.textContent),
+      ).toEqual([
+        text(language, 'history.notGifted.back'),
+        text(language, 'history.notGifted.submit'),
+      ]);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      submit(dialog, language);
+
+      await expectFocusOn(button('reserveLabel', language));
+      expect(queryDialog()).toBeNull();
+      expect(status()).toBe(text(language, 'history.notGifted.done'));
+      expect(rowButtons()).toEqual([label('reserveLabel', language)]);
+      expect(writeRequests(fetchMock)).toEqual([cancelRoute(reservationId)]);
+    },
+  );
+
+  it.each(['history.notGifted.back', 'Escape'])(
+    'F9 T045 FR-032: %s — запроса нет, «Вы подарили» остаётся, фокус вернулся на «Не подарил(а)»',
+    async (way) => {
+      const { fetchMock } = renderRow([shows(gifted(mine(WISH.id)))]);
+      const dialog = await openDialog();
+
+      if (way === 'Escape') fireEvent.keyDown(dialog, { key: 'Escape' });
+      else fireEvent.click(within(dialog).getByRole('button', { name: text('ru', way) }));
+
+      await expectFocusOn(() => within(row()).getByRole('button', { name: notGiftedLabel() }));
+      expect(queryDialog()).toBeNull();
+      expect(within(row()).getByText(text('ru', 'history.giftedByYou'))).toBeDefined();
+      expect(writeRequests(fetchMock)).toEqual([]);
+      expect(status()).toBe('');
+    },
+  );
+
+  it('F9 T045 Edge Cases, «Страницы web»: 404 — отметку сняла вторая вкладка: перечитано, без ошибки и без history.notGifted.done, фокус на «Забронировать»', async () => {
+    const { stateRequests } = renderRow([shows(gifted(mine(WISH.id))), FREE], {
+      [cancelRoute(RESERVATION_ID)]: () => errorResponse(404, 'NOT_FOUND'),
+    });
+
+    submit(await openDialog());
+
+    await expectFocusOn(button('reserveLabel'));
+    expect(stateRequests()).toBe(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(status()).toBe('');
+  });
+
+  it('F9 T045 N-UX-02: 500 — сообщение в строке, «Вы подарили» и действие остаются, итога нет', async () => {
+    const GIFTED = shows(gifted(mine(WISH.id)));
+    renderRow([GIFTED, GIFTED], {
+      [cancelRoute(RESERVATION_ID)]: () => errorResponse(500, 'INTERNAL_ERROR'),
+    });
+
+    submit(await openDialog());
+
+    expect(row().contains(await findAlert(text('ru', 'errors.generic')))).toBe(true);
+    expect(within(row()).getByText(text('ru', 'history.giftedByYou'))).toBeDefined();
+    expect(rowButtons()).toEqual([notGiftedLabel()]);
+    expect(status()).toBe('');
+  });
 });

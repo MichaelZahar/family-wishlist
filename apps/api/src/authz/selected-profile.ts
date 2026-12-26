@@ -60,10 +60,11 @@ export async function resolveSelectedProfile(
 
 // Сила блокировки строки владельца (specs/009-updates-feed/research.md, R-3): `share` — W-4, W-5,
 // L-5, L-7, L-8; `no key update` — L-12 (S-8); `key share` — L-13, ждёт только удаление профиля
-// (Q-101).
+// (Q-101). F9 (specs/011-gift-history/research.md, R-5): `no key update` — L-2, L-4, EV-2, EV-4, EV-5;
+// `share` — L-14, L-15.
 export type OwnerLockStrength = 'share' | 'no key update' | 'key share';
 
-// Первая блокировка операций F14: строка `profile` владельца области, свой профиль или детский.
+// Первая блокировка операций F14 и F9: строка `profile` владельца области, свой профиль или детский.
 // Управляющий сверяется после ожидания (P-24); у своего профиля `NULL` с обеих сторон. Профиль
 // удалён или управляющий сменился — `404`. Предел ожидания ставит вызывающий код через
 // `lockBudget` (S-7): без него запрос ждёт без ограничения.

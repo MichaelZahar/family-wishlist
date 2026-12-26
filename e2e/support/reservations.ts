@@ -29,6 +29,40 @@ export async function reserveViaApi(page: Page, wishId: string) {
   expect(status, 'ответ RS-1 `POST /api/reservations`').toBe(204);
 }
 
+// Идентификатор своей брони желания — из SH-3: RS-1 его не отдаёт.
+export async function ownReservationIdViaApi(
+  page: Page,
+  wishlistId: string,
+  wishId: string,
+): Promise<string> {
+  const result = await page.evaluate(async (id) => {
+    const response = await fetch(`/api/shared-wishlists/${encodeURIComponent(id)}/reservations`, {
+      credentials: 'include',
+    });
+    const body: unknown = await response.json();
+    return { status: response.status, body };
+  }, wishlistId);
+  expect(result.status, 'ответ SH-3').toBe(200);
+  const { reservations } = result.body as {
+    reservations: { wishId: string; state: string; reservationId?: string }[];
+  };
+  const own = reservations.find((item) => item.wishId === wishId && item.state === 'mine');
+  if (own?.reservationId === undefined) throw new Error('SH-3: своей брони желания нет');
+  return own.reservationId;
+}
+
+// RS-3 по идентификатору: очистка брони в любом состоянии, в том числе подаренной (F9, FR-032), когда
+// вишлист уже удалён или закрыт. `404` — бронь уже снята.
+export async function cancelReservationsViaApi(page: Page, reservationIds: readonly string[]) {
+  for (const reservationId of reservationIds) {
+    const status = await page.evaluate(
+      async (path) => (await fetch(path, { method: 'DELETE', credentials: 'include' })).status,
+      `/api/reservations/${encodeURIComponent(reservationId)}`,
+    );
+    expect([204, 404], 'ответ RS-3 `DELETE /api/reservations/:reservationId`').toContain(status);
+  }
+}
+
 // Очистка в конце сценария: SH-3 → RS-3 своих броней вишлиста. Вызывается до удаления вишлиста:
 // бронь переживает удаление вишлиста (D-41) и осталась бы в «Мои брони» участника. `404` SH-3 —
 // вишлист не создан или не открыт, `404` RS-3 — бронь уже отменена. Страница открыта на адресе

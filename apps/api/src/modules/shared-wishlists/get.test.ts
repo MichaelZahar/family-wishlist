@@ -1,5 +1,6 @@
 import {
   errorEnvelopeSchema,
+  recipientWishlistPageSchema,
   sharedEventSchema,
   sharedWishlistHeaderSchema,
   sharedWishlistPageSchema,
@@ -34,7 +35,8 @@ import { dbSnapshot, expectIsolated } from '../../test/isolation.js';
 // «Изоляция»; research.md R-3, R-12, R-22; D-09; N-SEC-02. `assertCan` настоящий.
 
 const PAGE_KEYS = Object.keys(sharedWishlistPageSchema.shape).sort();
-const HEADER_KEYS = Object.keys(sharedWishlistHeaderSchema.shape).sort();
+// F9 T008, FR-026: у SH-2 к заголовку F5 добавлен archived, у G-1 — нет.
+const HEADER_KEYS = [...Object.keys(sharedWishlistHeaderSchema.shape), 'archived'].sort();
 const WISH_KEYS = Object.keys(sharedWishSchema.shape).sort();
 const EVENT_KEYS = Object.keys(sharedEventSchema.shape).sort();
 const NOT_FOUND_BODY = { error: { code: 'NOT_FOUND', message: 'NOT_FOUND' } };
@@ -117,7 +119,7 @@ describe('F5 T021 SH-2 GET /api/shared-wishlists/:wishlistId', () => {
     for (const wish of body.wishes) {
       expect(Object.keys(wish).sort()).toEqual(WISH_KEYS);
     }
-    expect(sharedWishlistPageSchema.safeParse(body).success).toBe(true);
+    expect(recipientWishlistPageSchema.safeParse(body).success).toBe(true);
 
     return body;
   }
@@ -184,6 +186,7 @@ describe('F5 T021 SH-2 GET /api/shared-wishlists/:wishlistId', () => {
           title: 'К дню рождения',
           ownerDisplayName: 'Анна',
           event: { title: 'День рождения Анны', date: '1990-06-15', yearly: true },
+          archived: false,
         },
         wishes: [
           {
@@ -241,7 +244,12 @@ describe('F5 T021 SH-2 GET /api/shared-wishlists/:wishlistId', () => {
       const { wishlistId, recipientCookie } = await setup();
 
       expect(expectPage(await getShared(wishlistId, recipientCookie))).toEqual({
-        wishlist: { title: 'На день рождения', ownerDisplayName: 'Анна', event: null },
+        wishlist: {
+          title: 'На день рождения',
+          ownerDisplayName: 'Анна',
+          event: null,
+          archived: false,
+        },
         wishes: [],
         nextCursor: null,
       });

@@ -5,7 +5,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { eventsQueryKey, wishlistsQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
-import { fieldErrorText, findAlert, jsonBody, requestsTo, text, writeRequests } from '../test/page';
+import {
+  fieldErrorText,
+  findAlert,
+  jsonBody,
+  queryDialog,
+  requestsTo,
+  respondInOrder,
+  text,
+  writeRequests,
+} from '../test/page';
 import {
   errorResponse,
   jsonResponse,
@@ -170,6 +179,23 @@ describe('EventEditPage', () => {
     expect(queryClient.getQueryState(eventsQueryKey(undefined))?.isInvalidated).toBe(false);
   });
 
+  // F-2 (ревью гейта 3): вишлист события ушёл в архив — список вишлистов в кэше устарел.
+  it('F9 T063 F-2, FR-024, R-14: 409 WISHLIST_ARCHIVED на EV-4 — errors.wishlistArchived, список вишлистов инвалидирован, перехода нет', async () => {
+    const { queryClient } = renderEdit(EVENT_ID, {
+      get: () => jsonResponse(200, EVENT),
+      put: () => errorResponse(409, 'WISHLIST_ARCHIVED'),
+    });
+    await findFilledForm();
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(false);
+    save();
+
+    await findAlert(text('ru', 'errors.wishlistArchived'));
+    await waitFor(() => {
+      expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(true);
+    });
+    expect(screen.queryByText(LIST_PAGE)).toBeNull();
+  });
+
   it('F4 T064 FR-040…FR-042: 404 на EV-3 — errors.notFound и ссылка на /events, формы нет', async () => {
     const { fetchMock } = renderEdit(FOREIGN_ID, {
       get: () => errorResponse(404, 'NOT_FOUND'),
@@ -274,4 +300,60 @@ describe('F8 T041 EventEditPage: выбранный профиль', () => {
     expect(currentPath()).toBe('/events');
     expectProfileHeader(fetchMock, null);
   });
+});
+
+// F9 T044 · смена даты о бронях не сообщает (specs/011-gift-history/spec.md US3.3, FR-022, N-PRV-02;
+// contracts/api.md, EV-4, «Страницы web»). Подтверждения на странице нет: сохранение сразу отправляет
+// EV-4. Данные вымышленные (C14).
+describe('F9 T044 EventEditPage: ни слова о бронях', () => {
+  const FORBIDDEN = {
+    ru: /брон|подар|занят|дарящ|гост/i,
+    en: /reserv|gift|given|taken|giver|guest/i,
+  } as const;
+
+  // Видимый текст и доступные имена.
+  function expectSilent(language: 'ru' | 'en', state: string): void {
+    const attributes = Array.from(document.body.querySelectorAll('*')).flatMap((element) =>
+      ['aria-label', 'title', 'placeholder', 'aria-description'].map(
+        (name) => element.getAttribute(name) ?? '',
+      ),
+    );
+    const shown = [document.body.textContent, ...attributes].join('\n');
+    expect(shown, state).not.toMatch(FORBIDDEN[language]);
+    expect(queryDialog(), state).toBeNull();
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T044 US3.3, FR-022: страница, смена даты, отказы 409 WISHLIST_ARCHIVED, 400 и 500 — без слов о бронях и без подтверждения; сообщение — ровно текст кода (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderEdit(EVENT_ID, {
+        get: () => jsonResponse(200, EVENT),
+        put: respondInOrder(
+          () => errorResponse(409, 'WISHLIST_ARCHIVED'),
+          () => errorResponse(400, 'VALIDATION_ERROR', [{ path: 'date', code: 'custom' }]),
+          () => errorResponse(500, 'INTERNAL_ERROR'),
+        ),
+      });
+      const date = await screen.findByLabelText<HTMLInputElement>(
+        text(language, 'events.form.date'),
+      );
+      expectSilent(language, 'форма');
+
+      fireEvent.change(date, { target: { value: '2099-07-01' } });
+      expectSilent(language, 'дата изменена');
+
+      const messages = ['errors.wishlistArchived', 'events.form.errors.datePast', 'errors.generic'];
+      for (const [index, key] of messages.entries()) {
+        fireEvent.click(screen.getByRole('button', { name: text(language, 'events.form.save') }));
+        await findAlert(text(language, key));
+        expect(
+          screen.getAllByRole('alert').map((alert) => alert.textContent),
+          key,
+        ).toEqual([text(language, key)]);
+        expect(requestsTo(fetchMock, 'PUT', EVENT_PATH)).toHaveLength(index + 1);
+        expectSilent(language, key);
+      }
+    },
+  );
 });

@@ -43,6 +43,9 @@ const CONTRACT_STATUS: [ErrorCode, number][] = [
   ['MANAGES_CHILD_PROFILE', 409],
   // F6 T004: specs/010-reservations/contracts/api.md, «Общие правила»; research.md, R-8; FR-004.
   ['WISH_ALREADY_RESERVED', 409],
+  // F9 T004: specs/011-gift-history/contracts/api.md, «Общие правила»; FR-020, FR-028.
+  ['WISHLIST_ARCHIVED', 409],
+  ['WISH_GIFTED', 409],
 ];
 
 // Значения только для тестов (C14).

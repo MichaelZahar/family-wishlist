@@ -20,6 +20,7 @@ import {
   type TestUser,
   type TestWish,
   type TestWishlist,
+  createFeedEntry,
 } from '../../test/factories.js';
 import { send } from '../../test/family-requests.js';
 import {
@@ -34,7 +35,11 @@ import {
   requestFeed,
   updateWish,
   wishBody,
+  HOUR_MS,
 } from '../../test/feed-requests.js';
+import { randomUUID } from 'node:crypto';
+import { createArchivedList, rowBytes } from '../../test/archive.js';
+import { feedEntry, wishlistShare } from '../../db/schema/index.js';
 
 // F14 T021 · записи об изменениях через роуты W-4, W-5, L-7, L-8. Источник:
 // specs/009-updates-feed/tasks.md T021; spec.md US1 (сценарии 1–4, 6), FR-002…FR-006, FR-008, SC-002;
@@ -445,5 +450,122 @@ describe('F14 T021: «добавлено», «изменено», «больше
         wishTitles: ['Лупа'],
       },
     ]);
+  });
+
+  // F9 T048. Источник: specs/011-gift-history/tasks.md T048; spec.md US6.1, FR-039; research.md R-12;
+  // AC-10, D-27, SC-007.
+  describe('F9 T048: лента — только по активным вишлистам (FR-039, R-12)', () => {
+    // К `setup` — архивный вишлист с тем же желанием, открытый тому же получателю.
+    async function setupArchive() {
+      const s = await setup();
+      const recipientId = (await ctx.db.select().from(wishlistShare))[0]!.recipientProfileId;
+      const { list: archive } = await createArchivedList(ctx, {
+        family: s.family,
+        profileId: s.owner.profileId,
+        title: 'Прошлый год',
+        wishes: [s.wish],
+        recipients: [{ profileId: recipientId }],
+        openedAt: longAgo(),
+      });
+
+      return { ...s, archive, recipientId };
+    }
+
+    type ArchiveSetup = Awaited<ReturnType<typeof setupArchive>>;
+
+    // Запись «изменено» о желании часовой давности со строками названных вишлистов.
+    async function priorEntry(s: ArchiveSetup, lists: TestWishlist[]) {
+      const createdAt = new Date((await databaseNow(ctx)).getTime() - HOUR_MS);
+      const entryId = randomUUID();
+      for (const { id } of lists) {
+        await createFeedEntry(ctx, {
+          family: s.family,
+          wishlistId: id,
+          wishId: s.wish.id,
+          profileId: s.recipientId,
+          entryId,
+          createdAt,
+          changedFields: ['store'],
+        });
+      }
+
+      return entryId;
+    }
+
+    // Строки ленты текстом Postgres; с `entryId` — строки записи, с `wishlistId` — вишлиста.
+    const rowsWith = async (id: string) =>
+      (await rowBytes(ctx, 'feed_entry')).filter((row) => row.includes(id));
+
+    it('F9 T048 US6.1, AC-10, FR-039, D-27: W-4 — запись только с активным вишлистом', async () => {
+      const s = await setupArchive();
+
+      await expectStatus(updateWish(ctx, s.ownerCookie, s.wish, { price: '1.00' }), 200);
+
+      expect(await onlyEntry(s)).toMatchObject({
+        type: 'wish_updated',
+        wishlists: [{ id: s.list.id, title: LIST_TITLE }],
+      });
+      expect(await rowsWith(s.archive.id)).toEqual([]);
+    });
+
+    it('F9 T048 AC-10, FR-039, R-12: запись со строкой архивного вишлиста не дополняется — новая запись, прежняя побайтно та же; следующая правка дополняет новую', async () => {
+      const s = await setupArchive();
+      const prior = await priorEntry(s, [s.list, s.archive]);
+      const before = await rowsWith(prior);
+      expect(before).toHaveLength(2);
+
+      await expectStatus(updateWish(ctx, s.ownerCookie, s.wish, { price: '1.00' }), 200);
+      expect(await rowsWith(prior)).toEqual(before);
+      const created = (await feedRows(ctx)).filter(({ entryId }) => entryId !== prior);
+      expect(created).toMatchObject([{ wishlistId: s.list.id, changedFields: ['price'] }]);
+
+      await expectStatus(
+        updateWish(ctx, s.ownerCookie, s.wish, { price: '1.00', title: 'Глобус' }),
+        200,
+      );
+      expect(await rowsWith(prior)).toEqual(before);
+      const extended = (await feedRows(ctx)).filter(({ entryId }) => entryId !== prior);
+      expect(extended).toMatchObject([
+        { entryId: created[0]!.entryId, changedFields: ['title', 'price'] },
+      ]);
+    });
+
+    it('F9 T048 контроль R-12, D-27: запись без строки архивного вишлиста дополняется', async () => {
+      const s = await setupArchive();
+      const prior = await priorEntry(s, [s.list]);
+
+      await expectStatus(updateWish(ctx, s.ownerCookie, s.wish, { price: '1.00' }), 200);
+
+      expect(await feedRows(ctx)).toMatchObject([
+        { entryId: prior, wishlistId: s.list.id, changedFields: ['price', 'store'] },
+      ]);
+    });
+
+    it('F9 T048 AC-10, FR-039, SC-007: W-5 желания в активном и архивном вишлистах — «больше нет» только по активному, строки архивного побайтно прежние', async () => {
+      const s = await setupArchive();
+      await priorEntry(s, [s.list, s.archive]);
+      const before = await rowsWith(s.archive.id);
+      expect(before).toHaveLength(1);
+
+      await expectStatus(deleteWish(ctx, s.ownerCookie, s.wish.id), 204);
+
+      expect(await rowsWith(s.archive.id)).toEqual(before);
+      const removed = (await feedRows(ctx)).filter(({ type }) => type === 'wish_removed');
+      expect(removed.map(({ wishlistId }) => wishlistId)).toEqual([s.list.id]);
+    });
+
+    it('F9 T048 US6.1, AC-10, FR-039, SC-007: желание только в архивном вишлисте — W-4 и W-5 строк не добавляют и не меняют', async () => {
+      const s = await setupArchive();
+      await expectStatus(excludeWish(ctx, s.ownerCookie, s.list.id, s.wish.id), 204);
+      await ctx.db.delete(feedEntry);
+      await priorEntry(s, [s.archive]);
+      const before = await rowBytes(ctx, 'feed_entry');
+      expect(before).toHaveLength(1);
+
+      await expectStatus(updateWish(ctx, s.ownerCookie, s.wish, { price: '1.00' }), 200);
+      expect(await rowBytes(ctx, 'feed_entry')).toEqual(before);
+      await expectStatus(deleteWish(ctx, s.ownerCookie, s.wish.id), 204);
+      expect(await rowBytes(ctx, 'feed_entry')).toEqual(before);
+    });
   });
 });

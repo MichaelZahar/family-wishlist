@@ -39,6 +39,8 @@ function keepsFocus(row: HTMLElement | null): boolean {
 
 // Состояние и действие гостя в строке желания `/s` (specs/010-reservations/contracts/api.md,
 // «Страницы web», «Итог действия и фокус»; research.md, R-12, S-2; FR-023, FR-029, FR-030, FR-052).
+// F9: желание, подаренное этим гостем через другой вишлист, — «Вы подарили» и «Не подарил(а)»
+// (specs/011-gift-history/spec.md, FR-033, FR-037).
 export function GuestWishReservation({
   wish,
   titleId,
@@ -55,7 +57,11 @@ export function GuestWishReservation({
   const { t } = useTranslation();
   const { reserve } = useReserveAsGuest(linkToken);
   // Бронь, созданная на этой открытой странице: итог действия до ухода со страницы.
-  const [created, setCreated] = useState<{ token: string | undefined; open: boolean } | null>(null);
+  const [created, setCreated] = useState<{
+    token: string | undefined;
+    open: boolean;
+    gifted: boolean;
+  } | null>(null);
   // После отправки состояние — итог действия, G-4 строки не нужен. Исход неизвестен (сеть, `5xx`,
   // `429`) — запись читается заново: бронь могла быть создана (R-3).
   const [attempted, setAttempted] = useState(false);
@@ -75,7 +81,7 @@ export function GuestWishReservation({
     created && !isCancelled(created.token)
       ? created
       : record && own.data
-        ? { token: record.token, open: false }
+        ? { token: record.token, open: false, gifted: own.data.gifted }
         : null;
   const mineToken = mine?.token;
 
@@ -98,8 +104,15 @@ export function GuestWishReservation({
     onAnnounce('');
     setError(null);
     setAttempted(true);
+    const existing: { gifted: boolean } = { gifted: false };
     try {
-      await reserve({ wishId: wish.id, guestName });
+      await reserve({
+        wishId: wish.id,
+        guestName,
+        onExisting: (view) => {
+          existing.gifted = view.gifted;
+        },
+      });
     } catch (reason) {
       if (isAlreadyReservedError(reason)) {
         onRecordsChanged();
@@ -119,17 +132,28 @@ export function GuestWishReservation({
       onRecordsChanged();
       throw reason;
     }
+    const { gifted } = existing;
     const token = readGuestReservation(wish.id)?.token;
-    setCreated({ token, open: token !== undefined && keepsFocus(rowRef.current) });
+    setCreated({
+      token,
+      open: !gifted && token !== undefined && keepsFocus(rowRef.current),
+      gifted,
+    });
     onRecordsChanged();
-    onAnnounce(t('reservations.mine'));
+    onAnnounce(t(gifted ? 'history.giftedByYou' : 'reservations.mine'));
   }
 
   return (
     <div ref={rowRef} className="wish-reservation">
       {(mine ?? taken) && (
         <p ref={stateRef} className="reservation-state" tabIndex={mineToken ? undefined : -1}>
-          {t(mine ? 'reservations.mine' : 'reservations.taken')}
+          {t(
+            !mine
+              ? 'reservations.taken'
+              : mine.gifted
+                ? 'history.giftedByYou'
+                : 'reservations.mine',
+          )}
         </p>
       )}
       {mineToken && (
@@ -138,6 +162,7 @@ export function GuestWishReservation({
           <CancelGuestReservation
             token={mineToken}
             title={wish.title}
+            gifted={mine.gifted}
             onCancelled={() => {
               onCancelled(wish.id, mineToken);
             }}

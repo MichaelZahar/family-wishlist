@@ -246,6 +246,40 @@ describe('EventsPage', () => {
       expect(writeRequests(fetchMock)).toEqual([]);
     });
 
+    // F9 T044: абзацы — точный список, тексты — литералы: ни ключ, ни диалог нельзя дополнить словами
+    // о бронях незаметно (specs/011-gift-history/spec.md US3.3, FR-022, N-PRV-02).
+    it.each([
+      ['ru', 'Событие будет удалено. Вишлисты останутся, но без события.'],
+      ['en', 'The event will be deleted. Its wishlists stay, without an event.'],
+    ] as const)(
+      'F9 T044 US3.3, FR-022: подтверждение удаления — ровно прежний абзац, о бронях ни слова (%s)',
+      async (language, paragraph) => {
+        await i18n.changeLanguage(language);
+        renderDeletable();
+        await screen.findByText('Выпускной');
+        fireEvent.click(
+          within(itemOf('Выпускной')).getByRole('button', {
+            name: text(language, 'events.list.delete'),
+          }),
+        );
+
+        const dialog = await findDialog(text(language, 'events.delete.confirmTitle'));
+
+        expect(Array.from(dialog.querySelectorAll('p')).map((item) => item.textContent)).toEqual([
+          paragraph,
+        ]);
+        // Вне абзаца — только заголовок и две кнопки.
+        expect(dialog.textContent).toBe(
+          [
+            text(language, 'events.delete.confirmTitle'),
+            paragraph,
+            text(language, 'events.delete.cancel'),
+            text(language, 'events.delete.confirm'),
+          ].join(''),
+        );
+      },
+    );
+
     it('F4 T064 SC-011: «Отмена» закрывает диалог без запроса, фокус возвращается на «Удалить»', async () => {
       const { fetchMock } = renderDeletable();
       const { trigger, dialog } = await openDeleteDialog();

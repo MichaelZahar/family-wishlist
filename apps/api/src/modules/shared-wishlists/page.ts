@@ -1,5 +1,6 @@
 import {
   WISHLIST_WISHES_PAGE_SIZE,
+  type RecipientWishlistPage,
   type SharedWish,
   type SharedWishlistPage,
 } from '@family-wishlist/shared';
@@ -73,6 +74,8 @@ function guestAccess(db: Db, scope: GuestWishlistScope): Access {
       and(
         eq(wishlist.id, scope.wishlistId),
         eq(wishlist.familyId, scope.familyId),
+        // Второй рубеж: ссылка архивного вишлиста не действует (F9 R-13, S-4).
+        eq(wishlist.status, 'active'),
         exists(
           db
             .select({ id: shareLink.id })
@@ -91,14 +94,39 @@ function guestAccess(db: Db, scope: GuestWishlistScope): Access {
   };
 }
 
+type ArchivedEventColumns = {
+  archivedEventTitle: string | null;
+  archivedEventDate: string | null;
+};
+
+// Событие архивного вишлиста — только снимок D-44: разовое, с датой наступления (F9 R-11). Живое событие
+// не показывается, даже если `event_id` остался после отката (F9 R-13).
+export function archivedEvent(
+  row: ArchivedEventColumns,
+): NonNullable<SharedWishlistPage['wishlist']['event']> {
+  // Исключает CHECK wishlist_archived_check.
+  if (row.archivedEventTitle === null || row.archivedEventDate === null) {
+    throw new Error('shared-wishlists: архивный вишлист без снимка события');
+  }
+
+  return { title: row.archivedEventTitle, date: row.archivedEventDate, yearly: false };
+}
+
 // Заголовок: название, текущее имя владельца (FR-032), событие вишлиста владельца той же семьи
-// без id, type, createdAt (✅ Q-59, D-13). Нет доступа — null.
-async function readHeader(db: Db, access: Access): Promise<SharedWishlistPage['wishlist'] | null> {
+// без id, type, createdAt (✅ Q-59, D-13); archived — только для SH-2 (F9 FR-018, FR-026). Нет доступа —
+// null.
+async function readHeader(
+  db: Db,
+  access: Access,
+): Promise<RecipientWishlistPage['wishlist'] | null> {
   const [row] = await db
     .select({
       title: wishlist.title,
       ownerDisplayName: profile.displayName,
       event: { title: event.title, date: event.date, yearly: event.yearly },
+      status: wishlist.status,
+      archivedEventTitle: wishlist.archivedEventTitle,
+      archivedEventDate: wishlist.archivedEventDate,
     })
     .from(wishlist)
     .innerJoin(
@@ -116,7 +144,11 @@ async function readHeader(db: Db, access: Access): Promise<SharedWishlistPage['w
     .where(access.condition)
     .limit(1);
 
-  return row ?? null;
+  if (!row) return null;
+  const { title, ownerDisplayName } = row;
+  const archived = row.status === 'archived';
+
+  return { title, ownerDisplayName, event: archived ? archivedEvent(row) : row.event, archived };
 }
 
 // Валюту в БД ограничивает CHECK, список — sharedWishSchema при сериализации ответа.
@@ -188,7 +220,7 @@ async function readPage(
   db: Db,
   access: Access,
   afterPosition: number | undefined,
-): Promise<SharedWishlistPage | null> {
+): Promise<RecipientWishlistPage | null> {
   const header = await readHeader(db, access);
   if (!header) return null;
 
@@ -201,15 +233,20 @@ export function recipientWishlistPage(
   scope: RecipientScope,
   wishlistId: string,
   afterPosition?: number,
-): Promise<SharedWishlistPage | null> {
+): Promise<RecipientWishlistPage | null> {
   return readPage(db, recipientAccess(db, scope, wishlistId), afterPosition);
 }
 
 // G-1: вишлист активной ссылки гостя. Ссылка отозвана, вишлист удалён — null (404).
-export function guestWishlistPage(
+// Признака архива в ответе нет (F9 FR-018).
+export async function guestWishlistPage(
   db: Db,
   scope: GuestWishlistScope,
   afterPosition?: number,
 ): Promise<SharedWishlistPage | null> {
-  return readPage(db, guestAccess(db, scope), afterPosition);
+  const page = await readPage(db, guestAccess(db, scope), afterPosition);
+  if (!page) return null;
+  const { title, ownerDisplayName, event: wishlistEvent } = page.wishlist;
+
+  return { ...page, wishlist: { title, ownerDisplayName, event: wishlistEvent } };
 }

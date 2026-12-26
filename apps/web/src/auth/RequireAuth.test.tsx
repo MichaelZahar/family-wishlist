@@ -1,4 +1,4 @@
-import { sharedWishlistPageSchema, type Me } from '@family-wishlist/shared';
+import { recipientWishlistPageSchema, type Me } from '@family-wishlist/shared';
 import { focusManager, useQueryClient } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { Link, Outlet, Route, Routes } from 'react-router';
@@ -122,8 +122,8 @@ describe('F6 T016 RequireAuth: E-2 вернул другого пользова�
   function sharedPage(title: string): Response {
     return jsonResponse(
       200,
-      sharedWishlistPageSchema.parse({
-        wishlist: { title, ownerDisplayName: 'Галина', event: null },
+      recipientWishlistPageSchema.parse({
+        wishlist: { title, ownerDisplayName: 'Галина', event: null, archived: false },
         wishes: [],
         nextCursor: null,
       }),

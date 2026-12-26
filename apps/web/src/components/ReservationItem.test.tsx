@@ -122,7 +122,14 @@ describe('F6 T054 ReservationItem', () => {
   it('F6 T054 FR-038: пустые цена, магазин и ссылка — без строк о них', () => {
     renderItem(availableView({ price: null, currency: null, store: null, url: null }));
 
-    const parts = ['Чайник', ownerText('ru'), reservedText('ru')];
+    // F9 FR-021: у активной брони — предупреждение; других строк нет.
+    const parts = [
+      'Чайник',
+      ownerText('ru'),
+      reservedText('ru'),
+      text('ru', 'history.ownerNotice'),
+    ];
+    for (const part of parts) expect(shownText()).toContain(part);
     const rest = parts.reduce((left, part) => left.replace(part, ''), shownText());
     expect(rest.trim()).toBe('');
     expect(screen.queryByRole('link')).toBeNull();
@@ -182,4 +189,56 @@ describe('F6 T054 ReservationItem', () => {
       'действие родителя',
     ]);
   });
+});
+
+// F9 T030 · предупреждение у активной брони (specs/011-gift-history/spec.md US2.8, FR-021;
+// research.md, R-14). Реализует T032.
+describe('F9 T030 ReservationItem: history.ownerNotice', () => {
+  it.each(LANGUAGES)(
+    'F9 T030 US2.8, FR-021, FR-047: доступное желание — предупреждение один раз, одинаково с пометкой «изменено» и без; у подаренной брони нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const notice = text(language, 'history.ownerNotice');
+
+      for (const changed of [false, true]) {
+        const { unmount } = renderItem(availableView({ changed }));
+        expect(screen.getAllByText(notice), `changed: ${String(changed)}`).toHaveLength(1);
+        unmount();
+      }
+
+      renderItem(availableView({ gifted: true }));
+      expect(screen.queryByText(notice)).toBeNull();
+    },
+  );
+});
+
+// F9 T045 · подаренная бронь участника, RS-4 (specs/011-gift-history/spec.md US5.6, FR-036, FR-037;
+// research.md, R-11). Гость пометки «недоступно» не видит — `GuestReservationPage.test.tsx`,
+// `GuestWishlistPage.test.tsx`.
+describe('F9 T045 ReservationItem: подаренная бронь участника', () => {
+  it.each(
+    LANGUAGES.flatMap((language) => [
+      [language, 'available', []] as const,
+      [language, 'unavailable', ['unavailable']] as const,
+      [language, 'deleted', ['deleted']] as const,
+    ]),
+  )(
+    'F9 T045 US5.6, FR-037 (%s): %s — название, владелец, дата брони, пометка F6 %j; предупреждения и картинки нет',
+    async (language, status, marks) => {
+      await i18n.changeLanguage(language);
+      renderItem(
+        status === 'available'
+          ? availableView({ gifted: true })
+          : { ...closedView(status, 'Чайник'), gifted: true },
+      );
+
+      expect(screen.getByText('Чайник')).toBeDefined();
+      expect(shownText()).toContain(ownerText(language));
+      expect(shownText()).toContain(reservedText(language));
+      expect(shownMarks(language)).toEqual(marks);
+      expect(shownText()).not.toContain(text(language, 'history.ownerNotice'));
+      expect(item().querySelector('img')).toBeNull();
+      expect(screen.queryAllByRole('button')).toEqual([]);
+    },
+  );
 });

@@ -1,7 +1,7 @@
 import {
-  sharedWishlistPageSchema,
+  recipientWishlistPageSchema,
   type SharedReservation,
-  type SharedWishlistPage as PageData,
+  type RecipientWishlistPage as PageData,
   type SharedWishlistsResponse,
 } from '@family-wishlist/shared';
 import { focusManager, type QueryClient } from '@tanstack/react-query';
@@ -50,6 +50,7 @@ import {
 } from '../test/render';
 import {
   cancelRoute,
+  gifted,
   mine,
   noContentResponse,
   RESERVATION_ID,
@@ -77,11 +78,12 @@ const NO_RESERVATIONS: FetchHandlers = {
   [sharedReservationsRoute(WISHLIST_ID)]: reservationsHandler(),
 };
 
-const PAGE: PageData = sharedWishlistPageSchema.parse({
+const PAGE: PageData = recipientWishlistPageSchema.parse({
   wishlist: {
     title: 'На день рождения',
     ownerDisplayName: 'Анна',
     event: { title: 'День рождения Анны', date: '1990-06-15', yearly: true },
+    archived: false,
   },
   // Порядок ответа — порядок вишлиста (position).
   wishes: [
@@ -120,7 +122,7 @@ const PAGE: PageData = sharedWishlistPageSchema.parse({
 });
 
 const EMPTY: PageData = {
-  wishlist: { title: 'Пока пусто', ownerDisplayName: 'Анна', event: null },
+  wishlist: { title: 'Пока пусто', ownerDisplayName: 'Анна', event: null, archived: false },
   wishes: [],
   nextCursor: null,
 };
@@ -423,7 +425,10 @@ describe('SharedWishlistPage', () => {
   it('F5 T023 S-10, R-17: в SharedWishlistView имя владельца и название вишлиста с U+202E — в <bdi> или с unicode-bidi: isolate', async () => {
     const title = '‮На праздник';
     const owner = '‮Анна';
-    renderPage({ ...EMPTY, wishlist: { title, ownerDisplayName: owner, event: null } });
+    renderPage({
+      ...EMPTY,
+      wishlist: { title, ownerDisplayName: owner, event: null, archived: false },
+    });
 
     await screen.findByText(text('ru', 'shared.view.empty'));
     expectBidiIsolated(title);
@@ -438,7 +443,12 @@ describe('SharedWishlistPage', () => {
 describe('SharedWishlistPage F5 T065: следующие страницы (FR-036)', () => {
   const CURSOR_1 = 'sh2-cursor-1';
   const CURSOR_2 = 'sh2-cursor-2';
-  const HEADER = { title: 'Большой вишлист', ownerDisplayName: 'Анна', event: null };
+  const HEADER = {
+    title: 'Большой вишлист',
+    ownerDisplayName: 'Анна',
+    event: null,
+    archived: false,
+  };
 
   function wish(n: number, title: string) {
     return {
@@ -460,7 +470,7 @@ describe('SharedWishlistPage F5 T065: следующие страницы (FR-03
   const ALL = [HEADPHONES, BOOK, KETTLE, LAMP];
 
   function page(wishes: ReturnType<typeof wish>[], nextCursor: string | null): PageData {
-    return sharedWishlistPageSchema.parse({ wishlist: HEADER, wishes, nextCursor });
+    return recipientWishlistPageSchema.parse({ wishlist: HEADER, wishes, nextCursor });
   }
 
   function renderPaged(...responses: (() => Response | Promise<Response>)[]) {
@@ -1140,5 +1150,190 @@ describe('SharedWishlistPage F6 T028: брони', () => {
         expect(recipientData()).toEqual([]);
       },
     );
+  });
+});
+
+// F9 T044 · архивный вишлист у получателя (specs/011-gift-history/spec.md US4.1, US4.2, US4.4, FR-017,
+// FR-030, FR-031; contracts/api.md, SH-2, SH-3, «Страницы web»). Реализует T046. Строка без действия и
+// состояния фокус принять не может — он уходит на `h1` страницы, как при исчезнувшей строке (F6,
+// «Итог действия и фокус»). Данные вымышленные (C14).
+describe('SharedWishlistPage F9 T044: архив', () => {
+  type Wish = PageData['wishes'][number];
+  type Label = 'reservations.reserveLabel' | 'reservations.cancelLabel' | 'history.notGifted.label';
+  const [HEADPHONES, TEA, BOOK] = PAGE.wishes as [Wish, Wish, Wish];
+  const ACTIVE_PAGE: PageData = PAGE;
+  const ARCHIVED_PAGE: PageData = {
+    ...PAGE,
+    wishlist: {
+      ...PAGE.wishlist,
+      event: { title: 'День рождения Анны', date: '2027-06-15', yearly: false },
+      archived: true,
+    },
+  };
+
+  // `states` — ответы SH-3 по порядку, `page` — ответ SH-2 на каждый запрос.
+  function renderShared(
+    page: () => PageData,
+    states: SharedReservation[][],
+    handlers: FetchHandlers = {},
+  ) {
+    return renderWithProviders(<TestRoutes />, {
+      route: `/shared/${WISHLIST_ID}`,
+      handlers: {
+        [`GET ${PAGE_PATH}`]: () => jsonResponse(200, page()),
+        [sharedReservationsRoute(WISHLIST_ID)]: respondInOrder(
+          ...states.map((state) => () => reservationsResponse(...state)),
+        ),
+        ...handlers,
+      },
+    });
+  }
+
+  function label(key: Label, { title }: Wish, language: Language = 'ru'): string {
+    return text(language, key).replace('{{title}}', title);
+  }
+
+  function rowOf(wish: Wish): HTMLElement {
+    const row = screen.getByText(wish.title).closest('li');
+    if (!row) throw new Error(`Нет строки «${wish.title}»`);
+    return row;
+  }
+
+  // Кнопки броней строки: раскрытие описания имени-метки не имеет.
+  function actions(wish: Wish): (string | null)[] {
+    return within(rowOf(wish))
+      .queryAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'))
+      .filter((name) => name !== null);
+  }
+
+  async function confirm(key: Label, wish: Wish, dialogKey: string): Promise<void> {
+    const button = await findButton(label(key, wish));
+    button.focus();
+    fireEvent.click(button);
+    const dialog = await findDialog(text('ru', `${dialogKey}.title`));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: text('ru', `${dialogKey}.submit`) }),
+    );
+  }
+
+  async function expectFocusOn(find: () => HTMLElement): Promise<void> {
+    await waitFor(() => {
+      expect(document.activeElement).toBe(find());
+    });
+    await settle();
+    expect(document.activeElement).toBe(find());
+  }
+
+  const heading = () => screen.getByRole('heading', { level: 1 });
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T044 US4.1, US4.4, FR-030, FR-031: в архиве у свободного нет «Забронировать» и предупреждения, активную бронь можно отменить, у подаренного — «Вы подарили»; в активном «Забронировать» есть (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const states = [mine(TEA.id), gifted(mine(BOOK.id))];
+      const { fetchMock, unmount } = renderShared(() => ARCHIVED_PAGE, [states]);
+      await within(await screen.findByRole('main')).findByText(
+        text(language, 'history.giftedByYou'),
+      );
+
+      expect(rowTitles()).toEqual(PAGE.wishes.map((wish) => wish.title));
+      expect(actions(HEADPHONES)).toEqual([]);
+      expect(screen.queryByText(text(language, 'history.ownerNotice'))).toBeNull();
+      expect(within(rowOf(TEA)).getByText(text(language, 'reservations.mine'))).toBeDefined();
+      expect(actions(TEA)).toEqual([label('reservations.cancelLabel', TEA, language)]);
+      expect(within(rowOf(BOOK)).getByText(text(language, 'history.giftedByYou'))).toBeDefined();
+      expect(actions(BOOK)).toEqual([label('history.notGifted.label', BOOK, language)]);
+      expect(visibleText(screen.getByRole('main').textContent)).toContain(
+        eventDateText(language, '2027-06-15', false),
+      );
+      expect(screen.getAllByRole('status')).toHaveLength(1);
+      expect(writeRequests(fetchMock)).toEqual([]);
+      unmount();
+
+      renderShared(() => ACTIVE_PAGE, [states]);
+      await findButton(label('reservations.reserveLabel', HEADPHONES, language));
+    },
+  );
+
+  it('F9 T044 FR-030: архив, SH-3 упал — желания показаны, «Забронировать» нет и после «Повторить»', async () => {
+    renderShared(() => ARCHIVED_PAGE, [], {
+      [sharedReservationsRoute(WISHLIST_ID)]: respondInOrder(
+        () => errorResponse(500, 'INTERNAL_ERROR'),
+        () => reservationsResponse(gifted(taken(BOOK.id))),
+      ),
+    });
+    fireEvent.click(await findButton(text('ru', 'reservations.retry')));
+
+    await screen.findByText(text('ru', 'history.gifted'));
+    for (const wish of PAGE.wishes) expect(actions(wish), wish.title).toEqual([]);
+  });
+
+  it.each<[string, SharedReservation, Label, string, string]>([
+    [
+      'активная бронь, «Отменить»',
+      mine(TEA.id),
+      'reservations.cancelLabel',
+      'reservations.confirm',
+      'reservations.cancelled',
+    ],
+    [
+      'подаренная, «Не подарил(а)»',
+      gifted(mine(TEA.id)),
+      'history.notGifted.label',
+      'history.notGifted',
+      'history.notGifted.done',
+    ],
+  ])(
+    'F9 T044 FR-031, FR-032, FR-052 F6: в архиве %s — один RS-3, итог в role="status", строка без состояния и действий, фокус на h1',
+    async (_title, state, key, dialogKey, done) => {
+      const { fetchMock } = renderShared(() => ARCHIVED_PAGE, [[state], []], {
+        [cancelRoute(RESERVATION_ID)]: noContentResponse,
+      });
+
+      await confirm(key, TEA, dialogKey);
+
+      await expectFocusOn(heading);
+      expect(heading().getAttribute('tabindex')).toBe('-1');
+      expect(screen.getByRole('status').textContent).toBe(text('ru', done));
+      expect(visibleText(rowOf(TEA).textContent)).toBe(TEA.title);
+      expect(actions(TEA)).toEqual([]);
+      expect(writeRequests(fetchMock)).toEqual([cancelRoute(RESERVATION_ID)]);
+    },
+  );
+
+  it('F9 T044 FR-032: в активном «Не подарил(а)» — желание свободно, фокус на «Забронировать»', async () => {
+    renderShared(() => ACTIVE_PAGE, [[gifted(mine(TEA.id))], []], {
+      [cancelRoute(RESERVATION_ID)]: noContentResponse,
+    });
+
+    await confirm('history.notGifted.label', TEA, 'history.notGifted');
+
+    await expectFocusOn(() =>
+      within(rowOf(TEA)).getByRole('button', { name: label('reservations.reserveLabel', TEA) }),
+    );
+    expect(screen.getByRole('status').textContent).toBe(text('ru', 'history.notGifted.done'));
+  });
+
+  it('F9 T044 US4.2, FR-030: вишлист ушёл в архив при открытой странице — 404 RS-1: «Желание недоступно.», вишлист перечитан, «Забронировать» нет ни у одного желания, фокус на h1', async () => {
+    let archived = false;
+    const { fetchMock } = renderShared(() => (archived ? ARCHIVED_PAGE : ACTIVE_PAGE), [[], []], {
+      [RESERVE_ROUTE]: () => {
+        archived = true;
+        return errorResponse(404, 'NOT_FOUND');
+      },
+    });
+    const button = await findButton(label('reservations.reserveLabel', TEA));
+    button.focus();
+    fireEvent.click(button);
+
+    await expectFocusOn(heading);
+    expect(screen.getAllByText(text('ru', 'reservations.wishUnavailable'))).toHaveLength(1);
+    for (const wish of PAGE.wishes) expect(actions(wish), wish.title).toEqual([]);
+    expect(requestsTo(fetchMock, 'GET', PAGE_PATH)).toHaveLength(2);
   });
 });

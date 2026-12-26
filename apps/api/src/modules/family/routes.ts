@@ -26,7 +26,7 @@ export const familyRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
   // E-4. Семья — только из актора; параметры запроса на выборку не влияют (N-SEC-02, I-5).
   app.get(
     '/api/family/members',
-    { schema: { response: { 200: membersResponseSchema } } },
+    { schema: { response: { 200: membersResponseSchema } }, config: { archive: 'optional' } },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'member.list');
@@ -61,6 +61,7 @@ export const familyRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
         body: roleInputSchema,
         response: { 200: memberSchema },
       },
+      config: { archive: 'optional' },
     },
     async (request) => {
       const actor = requireActor(request);
@@ -95,7 +96,10 @@ export const familyRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { db }, 
   // (I-6, AC-19). Тело проверяет схема до обработчика: невалидное — `400` и без сессии.
   app.patch(
     '/api/family',
-    { schema: { body: familyRenameInputSchema, response: { 200: familySchema } } },
+    {
+      schema: { body: familyRenameInputSchema, response: { 200: familySchema } },
+      config: { archive: 'optional' },
+    },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'family.rename');

@@ -1,8 +1,9 @@
 import type { FastifyServerOptions } from 'fastify';
 import type * as FastifyModule from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestApp, type TestApp } from '../../test/app.js';
+import { setDay, statusOf } from '../../test/archive.js';
 import {
   addMember,
   addToWishlist,
@@ -44,6 +45,7 @@ import {
   reserve,
   wishlistReservationsOf,
   wishlistReservationsUrl,
+  GIFTED_RESERVATIONS_URL,
 } from '../../test/reservation-requests.js';
 import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../../test/routes.js';
 
@@ -55,6 +57,8 @@ import { isIsolationExempt, type ListedRoute, listRoutes, routeKey } from '../..
 // T048 — G-2…G-4: вход владельца прав гостя не расширяет (FR-028, РК-1). T062 — RS-2: в списке владельца
 // броней на его желания нет. T069 — L-16: владельцу — 404, управляющему — имена. T075 — G-5.
 // FD-1…FD-3 F14 — после merge F14 (R-15, R-17).
+// F9 T024 (specs/011-gift-history/tasks.md; FR-022, AC-7): L-17 — в сравнении; тот же сценарий за
+// 4 дня до архива, вместе с запросами к БД. T041: SH-4 — в сравнении, RS-4 — свой случай. После архива — `modules/archive/privacy.test.ts`.
 
 // Роуты, ответы которых сравниваются. Новый роут приложения ДОЛЖЕН получить строку здесь и шаг в
 // `steps` либо причину в `EXCLUDED_ROUTES`: иначе падает тест перечня.
@@ -80,6 +84,7 @@ const COMPARED_ROUTES = {
   'L-13': 'DELETE /api/wishlists/:wishlistId/shares/:profileId',
   'L-14': 'POST /api/wishlists/:wishlistId/link',
   'L-15': 'DELETE /api/wishlists/:wishlistId/link',
+  'L-17': 'GET /api/wishlists/archive',
   'EV-1': 'GET /api/events',
   'EV-2': 'POST /api/events',
   'EV-3': 'GET /api/events/:eventId',
@@ -92,6 +97,7 @@ const COMPARED_ROUTES = {
   'CH-5': 'DELETE /api/family/children/:profileId',
   'SH-1': 'GET /api/shared-wishlists',
   'SH-2': 'GET /api/shared-wishlists/:wishlistId',
+  'SH-4': 'GET /api/shared-wishlists/archive',
   'G-1': 'GET /api/public/wishlist',
   'E-4': 'GET /api/family/members',
   'E-12': 'DELETE /api/family/members/:profileId',
@@ -117,6 +123,9 @@ const EXCLUDED_ROUTES: Readonly<Record<string, string>> = {
   'DELETE /api/reservations/:reservationId': OWN_REFUSALS,
   // RS-2.
   'GET /api/reservations': 'брони актора, не брони его желаний; сравнивает случай T062 ниже',
+  // RS-4 F9.
+  'GET /api/reservations/gifted':
+    'брони актора, не брони его желаний, как RS-2; сравнивает случай F9 T041 ниже',
   // L-16.
   'GET /api/wishlists/:wishlistId/reservations':
     'владельцу — 404, управляющему — занятые желания ребёнка; сравнивает случай T069 ниже',
@@ -173,6 +182,9 @@ const TODAY = '2027-02-14';
 const FEED_VIEWED_AS_OF = '2026-03-04T05:06:07.000Z';
 const GUEST_NAME = 'Тётя Зоя';
 const PAGE_HOST = 'www.shop.test';
+// F9: наступление «Дня рождения» — 2027-02-17, день архива — 2027-02-24.
+const WORLD_DAY = '2027-02-01';
+const FOUR_DAYS_BEFORE = '2027-02-20';
 
 // Поля обоих желаний одинаковы, кроме `createdAt`: порядок в пуле задан.
 const TWIN = {
@@ -214,7 +226,13 @@ type Step = {
   guestToken?: string;
 };
 
-type Recorded = { step: Step; response: TestResponse; seen: ComparableResponse };
+type Recorded = {
+  step: Step;
+  response: TestResponse;
+  seen: ComparableResponse;
+  // Тексты запросов к БД; порядок одновременных запросов не задан.
+  queries: string[];
+};
 
 // L-10: порядок `wishlistIds` контракт не задаёт (specs/003-wishlists/contracts/api.md), сравнивается
 // состав. Остальное тело остаётся строкой: лишний ключ виден сравнению.
@@ -245,6 +263,10 @@ describe('F6 T034: тайна брони в ответах владельцу и
 
   beforeEach(async () => {
     await resetDb(ctx.db);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   afterAll(async () => {
@@ -296,6 +318,17 @@ describe('F6 T034: тайна брони в ответах владельцу и
     for (const { id } of [old, first, second]) {
       await addToWishlist(ctx, { wishlistId: list.id, wishId: id, familyId: family.id });
     }
+    // F9: архив с теми же желаниями — L-17 и L-6 архива не пусты.
+    const past = await createWishlist(ctx, {
+      family,
+      profileId,
+      title: 'Прошлый год',
+      createdAt: at(1),
+      archived: { eventTitle: 'День рождения', eventDate: '2026-02-17' },
+    });
+    for (const { id } of [first, second]) {
+      await addToWishlist(ctx, { wishlistId: past.id, wishId: id, familyId: family.id });
+    }
     // Время доступа задано: при совпадении до миллисекунды порядок получателей L-11 решает случайный id.
     for (const [index, { profileId: recipient }] of [admin, giver].entries()) {
       await shareWishlist(ctx, {
@@ -337,6 +370,20 @@ describe('F6 T034: тайна брони в ответах владельцу и
       wishlistId: giverList.id,
       profileId: actor.profileId,
     });
+    // F9: архивный вишлист дарящего, открытый актору, — SH-4 не пуст.
+    const giverPast = await createWishlist(ctx, {
+      family,
+      profileId: giver.profileId,
+      title: 'Для дачи',
+      createdAt: at(1),
+      archived: { eventTitle: 'Новоселье', eventDate: '2026-02-17' },
+    });
+    await shareWishlist(ctx, {
+      family,
+      wishlistId: giverPast.id,
+      profileId: actor.profileId,
+      createdAt: at(8),
+    });
 
     return {
       role,
@@ -350,6 +397,7 @@ describe('F6 T034: тайна брони в ответах владельцу и
       second,
       list,
       other,
+      past,
       link,
       giverEvent,
       giverList,
@@ -368,9 +416,11 @@ describe('F6 T034: тайна брони в ответах владельцу и
         [old.id]: 'желание 3',
         [list.id]: 'вишлист',
         [other.id]: 'запасной вишлист',
+        [past.id]: 'архивный вишлист',
         [giverEvent.id]: 'событие дарящего',
         [giverList.id]: 'вишлист дарящего',
         [giverWish.id]: 'желание дарящего',
+        [giverPast.id]: 'архивный вишлист дарящего',
       },
     };
   }
@@ -410,8 +460,10 @@ describe('F6 T034: тайна брони в ответах владельцу и
       { code: 'W-1', label, status: 200 },
       ...twins((wishId) => ({ code: 'W-3', label, status: 200, params: { wishId } })),
       { code: 'L-1', label, status: 200 },
+      { code: 'L-17', label, status: 200 },
       { code: 'L-3', label, status: 200, params: list },
       { code: 'L-6', label, status: 200, params: list },
+      { code: 'L-6', label: `${label}, архив`, status: 200, params: { wishlistId: w.past.id } },
       { code: 'L-9', label, status: 200, params: list },
       ...twins((wishId) => ({ code: 'L-10', label, status: 200, params: { wishId } })),
       { code: 'L-11', label, status: 200, params: list },
@@ -421,6 +473,8 @@ describe('F6 T034: тайна брони в ответах владельцу и
       // Свой вишлист и вишлист ребёнка актору не открыты.
       { code: 'SH-2', label: `${label}, свой`, status: 404, params: list },
       { code: 'SH-2', label, status: 200, params: { wishlistId: w.giverList.id } },
+      // F9: архив «Открытые мне» — вишлист дарящего.
+      { code: 'SH-4', label, status: 200 },
       { code: 'RM-1', label, status: 200, query: `?today=${TODAY}` },
       // Лента актора: ему открыт вишлист дарящего (F14). О своих желаниях записей нет ни с бронью, ни без.
       { code: 'FD-1', label, status: 200 },
@@ -522,13 +576,16 @@ describe('F6 T034: тайна брони в ответах владельцу и
     const recorded: Recorded[] = [];
 
     for (const step of steps(w)) {
-      const response = await ownerSend(ctx, requestOf(w, step));
+      const { result: response, queries } = await withQueries(() =>
+        ownerSend(ctx, requestOf(w, step)),
+      );
       expect(response.statusCode, `${titleOf(step)}: ${response.body}`).toBe(step.status);
       const seen = comparable(response, w.names);
       recorded.push({
         step,
         response,
         seen: step.code === 'L-10' ? withSortedWishlistIds(seen) : seen,
+        queries: queries.sort(),
       });
     }
 
@@ -599,6 +656,55 @@ describe('F6 T034: тайна брони в ответах владельцу и
   );
 
   it.each(CASES)(
+    'F9 T024 US3.1, FR-005, FR-022, AC-7, N-PRV-01, N-PRV-02: %s, бронировал %s — за 4 дня до архива, событие прошло 3 дня назад: ответы и запросы к БД те же, что без брони; чтения владельца к reservation не обращаются',
+    async (_who, _by, viewpoint, reserver) => {
+      const run = async (reserved: boolean) => {
+        setDay(WORLD_DAY);
+        const world = await createWorld(viewpoint);
+        if (reserved) await reserveFirst(world, reserver);
+        setDay(FOUR_DAYS_BEFORE);
+        const recorded = await play({ ...world, cookie: await sessionCookie(ctx, world.actor) });
+
+        return { world, recorded };
+      };
+      const free = (await run(false)).recorded;
+      const { recorded } = await run(true);
+
+      expect(recorded).toHaveLength(free.length);
+      for (const [index, { step, seen, queries }] of recorded.entries()) {
+        const title = titleOf(step);
+
+        expect(seen, title).toEqual(free[index]!.seen);
+        expect(queries.length, title).toBeGreaterThan(0);
+        expect(queries, title).toEqual(free[index]!.queries);
+        if (step.status === 200 && /^(W|L|EV|SH|RM|FD)-/.test(step.code)) {
+          expect(
+            queries.filter((text) => text.includes('"reservation"')),
+            title,
+          ).toEqual([]);
+        }
+      }
+    },
+  );
+
+  it('F9 T024 контроль: день архива вишлиста сценария — 2027-02-24, за 4 дня он активен', async () => {
+    setDay(WORLD_DAY);
+    const { list, admin } = await createWorld(VIEWPOINTS[0][1]);
+
+    for (const [day, status] of [
+      ['2027-02-23', 'active'],
+      ['2027-02-24', 'archived'],
+    ] as const) {
+      setDay(day);
+      const cookie = await sessionCookie(ctx, admin);
+      expect((await ownerSend(ctx, { method: 'GET', url: '/api/events', cookie })).statusCode).toBe(
+        200,
+      );
+      expect(await statusOf(ctx, list.id)).toBe(status);
+    }
+  });
+
+  it.each(CASES)(
     'F6 T034 US2.1, FR-012, SC-003: %s, бронировал %s — у двух одинаковых желаний, занятого и свободного, ответы отличаются только id и временем',
     async (_who, _by, viewpoint, reserver) => {
       const world = await createWorld(viewpoint);
@@ -620,13 +726,13 @@ describe('F6 T034: тайна брони в ответах владельцу и
         );
       }
 
-      // Строки одного списка: W-1, L-6, L-9, G-1.
+      // Строки одного списка: W-1, L-6, L-6 архива (F9), L-9, G-1.
       const lists = recorded.filter(
         ({ step }) =>
           ['W-1', 'L-6', 'L-9', 'G-1'].includes(step.code) &&
-          (step.label === undefined || step.label === 'до изменений'),
+          (step.label === undefined || step.label.startsWith('до изменений')),
       );
-      expect(lists.map(({ step }) => step.code)).toEqual(['W-1', 'L-6', 'L-9', 'G-1']);
+      expect(lists.map(({ step }) => step.code)).toEqual(['W-1', 'L-6', 'L-6', 'L-9', 'G-1']);
       for (const { step, response } of lists) {
         const rows = response.json<{ wishes: Record<string, unknown>[] }>().wishes;
         const rowOf = (id: string) => ({
@@ -731,12 +837,14 @@ describe('F6 T034: тайна брони в ответах владельцу и
                   wishId: world.first.id,
                   state: 'takenByMember',
                   reserverName: world.giver.displayName,
+                  gifted: false,
                 }
               : {
                   wishId: world.first.id,
                   state: 'takenByGuest',
                   reserverName: GUEST_NAME,
                   reservationId,
+                  gifted: false,
                 },
           ]);
         } else {
@@ -796,6 +904,64 @@ describe('F6 T034: тайна брони в ответах владельцу и
         expect(await reservationRows(ctx)).toHaveLength(2);
         expect(idsOf(await list(await sessionCookie(ctx, world.giver)))).toEqual(
           reserver === 'member' ? [byGiver.id] : [],
+        );
+      },
+    );
+  });
+
+  describe('F9 T041 RS-4: «Подаренные» владельца (FR-022, FR-036, C13)', () => {
+    it.each(CASES)(
+      'F9 T041 FR-022, FR-036, C13, N-PRV-01: %s, подарил %s — RS-4 и RS-2 актора содержат только его брони чужих желаний; ответы побайтно те же, что до брони его желания; у дарящего-участника подаренная видна',
+      async (_who, _by, viewpoint, reserver) => {
+        const world = await createWorld(viewpoint);
+        const own = await createReservation(ctx, {
+          wish: world.giverWish,
+          reserver: world.actor,
+          status: 'gifted',
+        });
+        const read = (url: string, cookie: string) =>
+          ownerSend(ctx, {
+            method: 'GET',
+            url,
+            cookie,
+            profileId: cookie === world.cookie ? world.selected : undefined,
+          });
+        const idsOf = (response: TestResponse) => {
+          expect(response.statusCode, response.body).toBe(200);
+          return response
+            .json<{ reservations: { id: string }[] }>()
+            .reservations.map(({ id }) => id);
+        };
+        const lists = async () => [
+          await read(GIFTED_RESERVATIONS_URL, world.cookie),
+          await read('/api/reservations', world.cookie),
+        ];
+        const before = await lists();
+        expect(before.map(idsOf)).toEqual([[own.id], []]);
+
+        const status = 'gifted' as const;
+        const row =
+          reserver === 'member'
+            ? await createReservation(ctx, { wish: world.first, reserver: world.giver, status })
+            : (
+                await createGuestReservation(ctx, {
+                  wish: world.first,
+                  link: world.link,
+                  guestName: GUEST_NAME,
+                  status,
+                })
+              ).reservation;
+
+        const after = await lists();
+        expect(after.map(({ body }) => body)).toEqual(before.map(({ body }) => body));
+        expect(after.map((response) => comparable(response, {}))).toEqual(
+          before.map((response) => comparable(response, {})),
+        );
+        // Контроль: бронь есть и названа в списке дарящего; гостевой нет ни у кого.
+        expect(await reservationRows(ctx)).toHaveLength(2);
+        const giverCookie = await sessionCookie(ctx, world.giver);
+        expect(idsOf(await read(GIFTED_RESERVATIONS_URL, giverCookie))).toEqual(
+          reserver === 'member' ? [row.id] : [],
         );
       },
     );

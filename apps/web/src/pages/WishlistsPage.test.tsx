@@ -7,6 +7,7 @@ import i18n from '../i18n';
 import { eventDateText, requestsTo, text, visibleText } from '../test/page';
 import { jsonResponse, renderWithProviders } from '../test/render';
 import { ProfileRoute } from '../profiles/ProfileRoute';
+import { archivesOnPrefix, archivesOnText } from '../test/archive';
 import { LocationProbe } from '../test/location';
 import {
   CHILD,
@@ -41,6 +42,8 @@ const LIST: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:01.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
     {
       id: SECOND_ID,
@@ -48,6 +51,8 @@ const LIST: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:00.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
   ],
 });
@@ -163,6 +168,8 @@ describe('WishlistsPage', () => {
             event: null,
             createdAt: '2026-12-05T09:00:00.000Z',
             isOpen: false,
+            archivesOn: null,
+            archive: null,
           },
         ],
       });
@@ -304,5 +311,79 @@ describe('F8 T041 WishlistsPage: выбранный профиль', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expectNoProfileLabel(text('ru', 'profiles.label'));
+  });
+});
+
+// F9 T029 · день архива и ссылка «Архив» (specs/011-gift-history/spec.md US1.1, FR-006, FR-026;
+// contracts/api.md, «Страницы web»; research.md, «Сверка с `main`»: ссылка — вне списка, день
+// архива — текст). Данные вымышленные (C14).
+describe('F9 T029 WishlistsPage: день архива и «Архив»', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  function renderAt(route: string, list: WishlistsResponse) {
+    return renderWithProviders(
+      <Routes>
+        <Route path="/wishlists" element={<WishlistsPage />} />
+        <Route path="/profiles/:profileId" element={<ProfileRoute />}>
+          <Route path="wishlists" element={<WishlistsPage />} />
+        </Route>
+      </Routes>,
+      {
+        route,
+        me: MANAGER,
+        handlers: {
+          [CHILDREN_ROUTE]: childrenHandler(CHILD),
+          [LIST_ROUTE]: () => jsonResponse(200, list),
+        },
+      },
+    );
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T029 US1.1, FR-006, N-UX-05: archivesOn — «Уйдёт в архив <дата>» текстом в своём элементе; archivesOn: null — строки нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const [first, second] = LIST.wishlists;
+      renderList({ wishlists: [{ ...first!, archivesOn: '2027-03-22' }, second!] });
+      await screen.findByRole('link', { name: 'На Новый год' });
+
+      const [withDay, withoutDay] = screen.getAllByRole('listitem');
+      expect(visibleText(withDay?.textContent)).toContain(archivesOnText(language, '2027-03-22'));
+      expect(within(withDay!).getAllByRole('link')).toHaveLength(1);
+      expect(within(withDay!).queryAllByRole('button')).toEqual([]);
+      expect(withoutDay?.textContent).not.toContain(archivesOnPrefix(language));
+    },
+  );
+
+  it.each([
+    ['ru', 'список', LIST],
+    ['en', 'список', LIST],
+    ['ru', 'пустой список', EMPTY],
+  ] as const)(
+    'F9 T029 FR-026: ссылка history.archive.link на /wishlists/archive, вне listitem (%s, %s)',
+    async (language, _state, list) => {
+      await i18n.changeLanguage(language);
+      const { fetchMock } = renderAt('/wishlists', list);
+
+      const archive = await screen.findByRole('link', {
+        name: text(language, 'history.archive.link'),
+      });
+      expect(archive.getAttribute('href')).toBe('/wishlists/archive');
+      await waitFor(() => {
+        expect(screen.queryAllByRole('listitem')).toHaveLength(list.wishlists.length);
+      });
+      expect(archive.closest('li')).toBeNull();
+      // Архив — отдельная страница: список L-17 не запрашивает (R-14).
+      expect(requestsTo(fetchMock, 'GET', '/api/wishlists/archive')).toEqual([]);
+    },
+  );
+
+  it('F9 T029 FR-026: у ребёнка «Архив» ведёт на /profiles/<ребёнок>/wishlists/archive', async () => {
+    renderAt(`/profiles/${CHILD.id}/wishlists`, LIST);
+
+    const archive = await screen.findByRole('link', { name: text('ru', 'history.archive.link') });
+    expect(archive.getAttribute('href')).toBe(`/profiles/${CHILD.id}/wishlists/archive`);
   });
 });

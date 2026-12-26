@@ -10,6 +10,8 @@ import { registerAuthHandler } from './auth/handler.js';
 import { registerSession } from './auth/session.js';
 import type { Config } from './config.js';
 import type { Db } from './db/client.js';
+import { registerArchive } from './modules/archive/hook.js';
+import { createArchive } from './modules/archive/settle.js';
 import { childProfileRoutes } from './modules/children/routes.js';
 import { passwordResetRoutes } from './modules/family/password-reset.js';
 import { eventRoutes } from './modules/events/routes.js';
@@ -65,6 +67,10 @@ export interface AppDeps {
   feedMaintenance?: FeedMaintenance | undefined;
 }
 
+// Приём запроса — не дольше 30 с (specs/011-gift-history/research.md, R-6; S-2): придержанное тело
+// откладывало бы изменение после проверки архива. Обработку пределы не ограничивают.
+const RECEIVE_TIMEOUT_MS = 30_000;
+
 // `logger: true` заменяется настройкой с `redact` (N-PRV-03, C14).
 function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOptions['logger'] {
   return logger === true ? buildLoggerOptions() : logger;
@@ -79,6 +85,7 @@ export async function buildApp(
   const base = Fastify({
     ...options,
     logger: loggerOption(options.logger),
+    requestTimeout: RECEIVE_TIMEOUT_MS,
     // Адрес клиента для лимитов: `X-Forwarded-For` учитывается только от доверенного прокси.
     trustProxy: config.trustProxy,
     // Ошибки маршрутизатора до выбора роута — в том же конверте и с теми же заголовками
@@ -88,6 +95,9 @@ export async function buildApp(
       reportError,
     }),
   });
+
+  // Незавершённое тело Node.js обрывает по большему из двух пределов (R-6): по умолчанию — 60 с.
+  base.server.headersTimeout = RECEIVE_TIMEOUT_MS;
 
   // R-12: включённый обход loopback виден в журнале при старте — при сборке приложения,
   // до первого запроса, чтобы запись не попадала в журнал первого запроса.
@@ -102,7 +112,7 @@ export async function buildApp(
 
   const { webDistDir } = config;
 
-  // Порядок: заголовки безопасности → конверт ошибок → Origin → актор → лимиты → роуты → статика.
+  // Порядок: заголовки безопасности → конверт ошибок → Origin → актор → переход в архив → лимиты → роуты → статика.
   await registerSecurityHeaders(base, helmetOptions);
   registerErrorHandling(base, {
     reportError,
@@ -111,6 +121,8 @@ export async function buildApp(
   registerNoStore(base);
   registerOriginCheck(base, { appUrl: config.appUrl });
   registerSession(base, { auth, db });
+  const archive = createArchive(db);
+  registerArchive(base, { archive, reportError });
   await registerRateLimit(base, { clientIpHeader: config.clientIpHeader });
   registerAuthHandler(base, { auth });
 
@@ -140,7 +152,7 @@ export async function buildApp(
   app.register(wishlistRoutes, { db, changeQueue, feedLimits, feedMaintenance });
   app.register(eventRoutes, { db });
   app.register(wishlistAccessRoutes, { db, config, changeQueue, feedLimits });
-  app.register(publicRoutes, { db });
+  app.register(publicRoutes, { db, archive });
   app.register(sharedWishlistRoutes, { db });
   app.register(reminderRoutes, { db });
   app.register(feedRoutes, { db, feedMaintenance });

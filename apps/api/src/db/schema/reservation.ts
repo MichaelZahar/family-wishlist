@@ -1,9 +1,10 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   check,
   foreignKey,
   index,
   pgTable,
+  pgView,
   text,
   timestamp,
   unique,
@@ -14,8 +15,9 @@ import { organization } from './auth.js';
 import { profile } from './profile.js';
 import { wish } from './wish.js';
 
-// specs/010-reservations/data-model.md, «reservation». Строка — активная бронь; отмена удаляет
-// строку (research.md, R-1). Читают таблицу только modules/reservations и роуты G-2…G-5 (I-6, C13).
+// specs/010-reservations/data-model.md, «reservation». Строка — бронь, активная или подаренная
+// (specs/011-gift-history/data-model.md); отмена удаляет строку (research.md, R-1). Читают таблицу только modules/reservations и роуты G-2…G-5 (I-6, C13);
+// запросы владельца — только представление gifted_wish.
 export const reservation = pgTable(
   'reservation',
   {
@@ -25,7 +27,7 @@ export const reservation = pgTable(
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
     wishId: uuid('wish_id').notNull(),
-    // Дарящий — участник; NULL у гостевой брони (D-04).
+    // Дарящий — участник; NULL у гостевой (D-04) и обезличенной подаренной брони (F9 I-7).
     reserverProfileId: uuid('reserver_profile_id'),
     // FR-022; NULL у брони участника.
     guestName: text('guest_name'),
@@ -39,6 +41,10 @@ export const reservation = pgTable(
     wishFingerprint: text('wish_fingerprint').notNull(),
     // Точность до миллисекунды — как у Date и курсора RS-2.
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow().notNull(),
+    // F9 D-46: `gifted` ставит только modules/archive (I-1).
+    status: text('status', { enum: ['active', 'gifted'] })
+      .default('active')
+      .notNull(),
   },
   (table) => [
     // D-03, FR-003, I-2.
@@ -57,10 +63,12 @@ export const reservation = pgTable(
       columns: [table.reserverProfileId, table.familyId],
       foreignColumns: [profile.id, profile.familyId],
     }).onDelete('cascade'),
-    // D-04: дарящий — ровно один, участник или гость.
+    // F9 D-46.
+    check('reservation_status_check', sql`${table.status} IN ('active', 'gifted')`),
+    // D-04: дарящий — ровно один, участник или гость; у подаренной — не больше одного (F9 I-7).
     check(
       'reservation_reserver_check',
-      sql`num_nonnulls(${table.reserverProfileId}, ${table.guestName}) = 1`,
+      sql`num_nonnulls(${table.reserverProfileId}, ${table.guestName}) = 1 OR (${table.status} = 'gifted' AND num_nonnulls(${table.reserverProfileId}, ${table.guestName}) = 0)`,
     ),
     // D-04, D-43: данные гостя заданы или пусты вместе.
     check(
@@ -89,4 +97,13 @@ export const reservation = pgTable(
       table.id.desc().nullsFirst(),
     ),
   ],
+);
+
+// F9 R-8, I-5: «Подарено» для запросов владельца. Имени, времени и активных броней здесь нет (C13).
+// Соединение — по обоим столбцам (C5).
+export const giftedWish = pgView('gifted_wish').as((qb) =>
+  qb
+    .select({ wishId: reservation.wishId, familyId: reservation.familyId })
+    .from(reservation)
+    .where(eq(reservation.status, 'gifted')),
 );

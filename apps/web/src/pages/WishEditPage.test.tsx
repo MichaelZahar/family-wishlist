@@ -59,6 +59,7 @@ const WISH: Wish = wishSchema.parse({
   store: null,
   parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
+  gifted: false,
 });
 
 const UPDATED: Wish = { ...WISH, title: 'Наушники беспроводные', url: null };
@@ -312,6 +313,7 @@ const PARSED_WISH: Wish = wishSchema.parse({
   store: 'Магазин старый',
   parseStatus: 'success',
   createdAt: '2026-12-06T10:00:00.000Z',
+  gifted: false,
 });
 
 // Желание F2 со ссылкой, без цены, картинки и магазина.
@@ -326,6 +328,7 @@ const LEGACY_WISH: Wish = wishSchema.parse({
   store: null,
   parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
+  gifted: false,
 });
 
 type ParseCall = { url: string; respond: (response: Response) => void };

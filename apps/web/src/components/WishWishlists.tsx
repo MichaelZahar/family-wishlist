@@ -8,8 +8,15 @@ import { useSelectedProfile } from '../profiles/selected-profile';
 
 // Блок «Вишлисты» на странице желания (specs/003-wishlists/contracts/api.md, «Страницы web»;
 // FR-009, SC-002; research.md, R-14): флажок на каждый вишлист L-1, отмечены вишлисты из L-10.
-// Отметка — L-7 с одним желанием, снятие — L-8.
-export function WishWishlists({ wishId }: { wishId: string }) {
+// Отметка — L-7 с одним желанием, снятие — L-8. F9 (FR-020): `giftedMarkId` — `id` отметки
+// «Подарено» на странице, задан только у подаренного желания: добавить его нельзя, исключить можно.
+export function WishWishlists({
+  wishId,
+  giftedMarkId,
+}: {
+  wishId: string;
+  giftedMarkId?: string | undefined;
+}) {
   const { t } = useTranslation();
   const { profilePath } = useSelectedProfile();
   const wishlists = useWishlists();
@@ -57,14 +64,17 @@ export function WishWishlists({ wishId }: { wishId: string }) {
         <ul className="item-list">
           {list.map((wishlist) => {
             const id = `wish-wishlist-${wishlist.id}`;
+            const checked = included.has(wishlist.id);
+            const blockedAsGifted = giftedMarkId !== undefined && !checked;
             return (
               <li key={wishlist.id} className="item-row">
                 <div className="choice">
                   <input
                     id={id}
                     type="checkbox"
-                    checked={included.has(wishlist.id)}
-                    disabled={pendingId !== null}
+                    checked={checked}
+                    disabled={pendingId !== null || blockedAsGifted}
+                    aria-describedby={blockedAsGifted ? giftedMarkId : undefined}
                     onChange={(event) => {
                       void handleChange(wishlist.id, event.target.checked);
                     }}

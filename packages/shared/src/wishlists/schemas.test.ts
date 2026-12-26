@@ -5,6 +5,8 @@ import {
   WISHLIST_LIMIT,
   WISHLIST_WISHES_PAGE_SIZE,
   addWishesInputSchema,
+  archivedWishlistsQuerySchema,
+  archivedWishlistsResponseSchema,
   wishWishlistsResponseSchema,
   wishlistInputSchema,
   wishlistPoolResponseSchema,
@@ -39,6 +41,9 @@ const wishlist = {
   event,
   createdAt: CREATED_AT,
   isOpen: false,
+  // F9 FR-006, FR-009: обязательные поля ответа.
+  archivesOn: '2027-05-08',
+  archive: null,
 };
 
 const wish = {
@@ -52,6 +57,7 @@ const wish = {
   store: null,
   parseStatus: 'not_parsed',
   createdAt: CREATED_AT,
+  gifted: false,
 };
 
 const newEvent = { type: 'birthday', title: 'ДР', date: '2027-03-15', yearly: true };
@@ -195,9 +201,10 @@ describe('T003 AddWishesInput (R-6)', () => {
 });
 
 describe('T003 Wishlist (R-13 F2)', () => {
-  it('T003, F5 T005 (R-10): ключи — ровно id, title, event, createdAt, isOpen', () => {
+  // F9 T003: archivesOn, archive — specs/011-gift-history/contracts/api.md, «Типы».
+  it('T003, F5 T005 (R-10), F9 T003: ключи — ровно id, title, event, createdAt, isOpen, archivesOn, archive', () => {
     expect(Object.keys(wishlistSchema.shape).sort()).toEqual(
-      ['createdAt', 'event', 'id', 'isOpen', 'title'].sort(),
+      ['archive', 'archivesOn', 'createdAt', 'event', 'id', 'isOpen', 'title'].sort(),
     );
   });
 
@@ -393,5 +400,141 @@ describe('F5 T004 WishlistInput: невидимые символы (FR-043…FR-
         wishlistInputSchema.safeParse({ title: 'A', newEvent: { ...newEvent, title: '\uFEFF ' } }),
       ),
     ).toEqual([{ path: 'newEvent.title', code: 'too_small' }]);
+  });
+});
+
+// F9 T003: specs/011-gift-history/contracts/api.md, «Типы», «Схемы `packages/shared`»; FR-006,
+// FR-009, FR-016, FR-026; N-PERF-04.
+describe('F9 T003 Wishlist: archivesOn, archive (FR-006, FR-009)', () => {
+  const archived = {
+    ...wishlist,
+    event: null,
+    archivesOn: null,
+    archive: { eventTitle: 'Новоселье', eventDate: '2027-05-01' },
+  };
+
+  it('F9 T003 FR-006: активный с событием — archivesOn, без события — null', () => {
+    const withoutEvent = { ...wishlist, event: null, archivesOn: null };
+
+    for (const value of [wishlist, withoutEvent]) {
+      expect(wishlistSchema.parse(value)).toEqual(value);
+      expect(wishlistSchema.encode(value as z.input<typeof wishlistSchema>)).toEqual(value);
+    }
+  });
+
+  it('F9 T003 FR-009: архивный — название события и дата наступления', () => {
+    expect(wishlistSchema.parse(archived)).toEqual(archived);
+    expect(wishlistSchema.encode(archived as z.input<typeof wishlistSchema>)).toEqual(archived);
+  });
+
+  it.each<[string, object, string]>([
+    ['без archivesOn', { archivesOn: undefined }, 'archivesOn'],
+    ['archivesOn со временем', { archivesOn: '2027-05-08T00:00:00.000Z' }, 'archivesOn'],
+    ['archivesOn — несуществующая дата', { archivesOn: '2027-02-30' }, 'archivesOn'],
+    ['без archive', { archive: undefined }, 'archive'],
+    ['archive без eventTitle', { archive: { eventDate: '2027-05-01' } }, 'archive.eventTitle'],
+    ['archive без eventDate', { archive: { eventTitle: 'ДР' } }, 'archive.eventDate'],
+    [
+      'archive.eventDate со временем',
+      { archive: { eventTitle: 'ДР', eventDate: '2027-05-01T00:00:00.000Z' } },
+      'archive.eventDate',
+    ],
+  ])('F9 T003 FR-006, FR-009: %s отклоняется', (_label, fields, path) => {
+    const result = wishlistSchema.safeParse({ ...wishlist, ...fields });
+
+    expect(wishlistSchema.safeParse(wishlist).success).toBe(true);
+    expect(fieldsOf(result).map((field) => field.path)).toEqual([path]);
+  });
+
+  it('F9 T003 FR-005, C13: .encode отбрасывает служебные поля архива и всё о бронях', () => {
+    const encoded = wishlistSchema.encode({
+      ...archived,
+      archive: { ...archived.archive, archivedAt: CREATED_AT, giftedCount: 1 },
+      status: 'archived',
+      archiveOn: '2027-05-08',
+      countFrom: '2027-01-01',
+      giftedCount: 1,
+    } as z.input<typeof wishlistSchema>);
+
+    expect(encoded).toEqual(archived);
+  });
+});
+
+describe('F9 T003 L-17: ArchivedWishlistsResponse, ArchivedWishlistsQuery (FR-026, N-PERF-04)', () => {
+  const item = {
+    ...wishlist,
+    event: null,
+    archivesOn: null,
+    archive: { eventTitle: 'Новоселье', eventDate: '2027-05-01' },
+  };
+
+  it('F9 T003 FR-026: страница с курсором 128 символов и пустая страница принимаются', () => {
+    const page = { wishlists: [item], nextCursor: 'c'.repeat(128) };
+    const empty = { wishlists: [], nextCursor: null };
+
+    expect(archivedWishlistsResponseSchema.parse(page)).toEqual(page);
+    expect(archivedWishlistsResponseSchema.encode(page)).toEqual(page);
+    expect(archivedWishlistsResponseSchema.parse(empty)).toEqual(empty);
+  });
+
+  it('F9 T003 N-PERF-04: 50 вишлистов принимаются, 51 — нет', () => {
+    const page = (length: number) => ({
+      wishlists: Array.from({ length }, () => item),
+      nextCursor: null,
+    });
+
+    expect(archivedWishlistsResponseSchema.safeParse(page(50)).success).toBe(true);
+    expect(archivedWishlistsResponseSchema.safeParse(page(51)).success).toBe(false);
+  });
+
+  it('F9 T003 FR-026: nextCursor пустой, длиннее 128 и отсутствующий отклоняются', () => {
+    for (const nextCursor of ['', 'c'.repeat(129), undefined]) {
+      expect(archivedWishlistsResponseSchema.safeParse({ wishlists: [], nextCursor }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it('F9 T003 FR-026: без cursor и с cursor длиной 1 и 128 принимается', () => {
+    expect(archivedWishlistsQuerySchema.parse({})).toEqual({});
+    for (const cursor of ['c', 'c'.repeat(128)]) {
+      expect(archivedWishlistsQuerySchema.parse({ cursor })).toEqual({ cursor });
+    }
+  });
+
+  it.each([
+    ['', 'too_small'],
+    ['c'.repeat(129), 'too_big'],
+  ])('F9 T003 FR-026: cursor %j → %s', (cursor, code) => {
+    expect(fieldsOf(archivedWishlistsQuerySchema.safeParse({ cursor }))).toEqual([
+      { path: 'cursor', code },
+    ]);
+  });
+});
+
+describe('F9 T003 L-6, L-9: gifted у желаний (FR-016)', () => {
+  it('F9 T003 FR-016: L-6 и L-9 сохраняют gifted', () => {
+    const gifted = { ...wish, gifted: true };
+    const wishes = { wishes: [gifted], nextCursor: null };
+    const pool = { wishes: [{ ...gifted, inWishlist: false }], nextCursor: null };
+
+    expect(wishlistWishesResponseSchema.parse(wishes)).toEqual(wishes);
+    expect(wishlistPoolResponseSchema.parse(pool)).toEqual(pool);
+  });
+
+  it('F9 T003 FR-016: L-6 и L-9 без gifted отклоняются', () => {
+    const withoutGifted = Object.fromEntries(
+      Object.entries(wish).filter(([key]) => key !== 'gifted'),
+    );
+
+    expect(
+      wishlistWishesResponseSchema.safeParse({ wishes: [withoutGifted], nextCursor: null }).success,
+    ).toBe(false);
+    expect(
+      wishlistPoolResponseSchema.safeParse({
+        wishes: [{ ...withoutGifted, inWishlist: false }],
+        nextCursor: null,
+      }).success,
+    ).toBe(false);
   });
 });

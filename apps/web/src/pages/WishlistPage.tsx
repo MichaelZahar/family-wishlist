@@ -12,9 +12,11 @@ import {
   useWishlist,
   useWishlistWishes,
 } from '../api/wishlists';
+import { ArchivesOn } from '../components/ArchivesOn';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EventDate } from '../components/EventDate';
 import { useFocusLossOnRemoval } from '../components/focus-loss';
+import { GiftedMark } from '../components/GiftedMark';
 import { Price } from '../components/Price';
 import { ReservationsError } from '../components/ReservationsError';
 import { WishlistAccess } from '../components/WishlistAccess';
@@ -34,6 +36,8 @@ import { useSelectedProfile } from '../profiles/selected-profile';
 // (specs/004-link-parsing/spec.md FR-049; research.md R-29, R-22).
 // F6 (specs/010-reservations/contracts/api.md, «Страницы web»; research.md, R-12): под
 // `/profiles/:profileId` — состояния и действия броней по L-16; о своём вишлисте ничего (FR-012).
+// F9 (specs/011-gift-history/contracts/api.md, «Страницы web»; FR-009, FR-028, FR-029): архивный
+// вишлист только читается; остаются «Удалить» и отзыв доступа.
 export function WishlistPage() {
   const { profileId } = useSelectedProfile();
   const { wishlistId = '' } = useParams();
@@ -60,8 +64,8 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusLost = useRef(false);
 
-  // Фокус исчез вместе со строкой желания или «Повторить» — на `h1` («Итог действия и фокус»).
-  // Без зависимостей: они исчезают только при рендере страницы.
+  // Фокус исчез вместе со строкой желания, её последним действием или «Повторить» — на `h1`
+  // («Итог действия и фокус»). Без зависимостей: они исчезают только при рендере страницы.
   useLayoutEffect(() => {
     if (!focusLost.current) return;
     focusLost.current = false;
@@ -86,6 +90,8 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
   async function handleDelete() {
     if (deleteWishlist.isPending) return;
     setActionError(null);
+    // Архивный вишлист открывают из архива — туда и возврат.
+    const listPath = wishlist.data?.archive ? '/wishlists/archive' : '/wishlists';
     try {
       await deleteWishlist.mutateAsync(wishlistId);
     } catch (error) {
@@ -95,7 +101,7 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
         return;
       }
     }
-    await navigate(profilePath('/wishlists'));
+    await navigate(profilePath(listPath));
   }
 
   if (wishlist.status === 'pending') {
@@ -109,6 +115,13 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
   if (wishlist.status === 'error') {
     return <WishlistNotAvailable messageKey={errorMessageKey(wishlist.error)} />;
   }
+
+  const { archive, archivesOn } = wishlist.data;
+  const archived = archive !== null;
+  // У архивного вместо события — его снимок (FR-009).
+  const event = archive
+    ? { title: archive.eventTitle, date: archive.eventDate, yearly: false }
+    : wishlist.data.event;
 
   // Прежние состояния остаются и при ошибке перечитывания; до первого ответа их нет.
   const states =
@@ -125,15 +138,20 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
       </h1>
       <ProfileLabel />
       {/* Событие вишлиста: название и дата (FR-003, FR-038). */}
-      {wishlist.data.event && (
+      {event && (
         <p className="item-line">
-          {wishlist.data.event.title} ·{' '}
-          <EventDate date={wishlist.data.event.date} yearly={wishlist.data.event.yearly} />
+          {event.title} · <EventDate date={event.date} yearly={event.yearly} />
         </p>
       )}
+      {archivesOn !== null && <ArchivesOn date={archivesOn} />}
+      {archived && <p className="item-line">{t('history.archive.mark')}</p>}
       <div className="button-row">
-        <Link to={`${basePath}/add`}>{t('wishlists.view.addWishes')}</Link>
-        <Link to={`${basePath}/edit`}>{t('wishlists.view.edit')}</Link>
+        {!archived && (
+          <>
+            <Link to={`${basePath}/add`}>{t('wishlists.view.addWishes')}</Link>
+            <Link to={`${basePath}/edit`}>{t('wishlists.view.edit')}</Link>
+          </>
+        )}
         <button
           type="button"
           className="button-danger"
@@ -178,20 +196,28 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
             <WishlistWishRow
               key={wish.id}
               wish={wish}
+              // L-6 и L-16 сообщают об одном: «Подарено» показывается один раз (F9).
+              giftedMark={wish.gifted && !states?.get(wish.id)?.gifted}
               reservation={
                 states && (
                   <WishReservation
                     wish={wish}
                     reservation={states.get(wish.id)}
+                    archived={archived}
+                    focusLost={focusLost}
                     onAnnounce={setAnnouncement}
                   />
                 )
               }
               focusLost={isChild ? focusLost : undefined}
               removeDisabled={removingId !== null}
-              onRemove={() => {
-                void handleRemove(wish.id);
-              }}
+              onRemove={
+                archived
+                  ? undefined
+                  : () => {
+                      void handleRemove(wish.id);
+                    }
+              }
             />
           ))}
         </ul>
@@ -211,7 +237,7 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
         </p>
       )}
       {/* F5: блок «Доступ» — получатели и открытие участникам (specs/006-wishlist-access). */}
-      <WishlistAccess wishlistId={wishlistId} />
+      <WishlistAccess wishlistId={wishlistId} archived={archived} />
       <p className="form-footer">
         <Link to={profilePath('/wishlists')}>{t('wishlists.view.backToList')}</Link>
       </p>
@@ -237,15 +263,18 @@ function WishlistView({ wishlistId }: { wishlistId: string }) {
 
 interface WishlistWishRowProps {
   wish: WishlistWishesResponse['wishes'][number];
+  giftedMark: boolean;
   // Состояние и действие брони; `WishImage` при их смене не перемонтируется (FR-016).
   reservation: ReactNode;
   focusLost: RefObject<boolean> | undefined;
   removeDisabled: boolean;
-  onRemove: () => void;
+  // Нет — состав не меняется: вишлист в архиве (F9, FR-028).
+  onRemove: (() => void) | undefined;
 }
 
 function WishlistWishRow({
   wish,
+  giftedMark,
   reservation,
   focusLost,
   removeDisabled,
@@ -280,11 +309,14 @@ function WishlistWishRow({
             <WishUrl url={wish.url} />
           </p>
         )}
+        {giftedMark && <GiftedMark />}
         {reservation}
       </div>
-      <button type="button" disabled={removeDisabled} onClick={onRemove}>
-        {t('wishlists.view.removeWish')}
-      </button>
+      {onRemove && (
+        <button type="button" disabled={removeDisabled} onClick={onRemove}>
+          {t('wishlists.view.removeWish')}
+        </button>
+      )}
     </li>
   );
 }

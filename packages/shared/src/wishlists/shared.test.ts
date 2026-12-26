@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 
 import {
+  recipientWishlistPageSchema,
   SHARED_WISHLISTS_PAGE_SIZE,
   sharedEventSchema,
   sharedWishlistHeaderSchema,
@@ -320,5 +321,89 @@ describe('T005 SharedWishlistsQuery (SH-1; R-11)', () => {
     expect(fieldsOf(sharedWishlistsQuerySchema.safeParse({ cursor }))).toEqual([
       { path: 'cursor', code },
     ]);
+  });
+});
+
+// F9 T003: specs/011-gift-history/contracts/api.md, «Типы», «Уточнения»; FR-006, FR-016, FR-018,
+// FR-026.
+const F9_OWNER_FIELDS = {
+  archived: true,
+  archivesOn: '2027-03-22',
+  archiveOn: '2027-03-22',
+  archive: { eventTitle: 'День рождения', eventDate: '2027-03-15' },
+  status: 'archived',
+};
+
+describe('F9 T003 RecipientWishlistPage (SH-2; FR-026)', () => {
+  const page = {
+    wishlist: { ...header, archived: false },
+    wishes: [sharedWish],
+    nextCursor: 'c'.repeat(32),
+  };
+
+  it.each([true, false])('F9 T003 FR-026: archived %s принимается и кодируется', (archived) => {
+    const value = { ...page, wishlist: { ...header, archived } };
+
+    expect(recipientWishlistPageSchema.parse(value)).toEqual(value);
+    expect(recipientWishlistPageSchema.encode(value)).toEqual(value);
+  });
+
+  it.each([undefined, null, 'true'])('F9 T003 FR-026: archived %j отклоняется', (archived) => {
+    expect(recipientWishlistPageSchema.safeParse(page).success).toBe(true);
+    expect(
+      fieldsOf(
+        recipientWishlistPageSchema.safeParse({ ...page, wishlist: { ...header, archived } }),
+      ),
+    ).toEqual([{ path: 'wishlist.archived', code: 'invalid_type' }]);
+  });
+
+  it('F9 T003 FR-006, FR-016: .encode отбрасывает archivesOn, archive и gifted', () => {
+    const encoded = recipientWishlistPageSchema.encode({
+      ...page,
+      wishlist: { ...header, ...F9_OWNER_FIELDS },
+      wishes: [{ ...sharedWish, gifted: true }],
+    } as unknown as z.input<typeof recipientWishlistPageSchema>);
+
+    expect(encoded).toEqual({ ...page, wishlist: { ...header, archived: true } });
+  });
+
+  it('F9 T003, F5 R-11: не больше 50 желаний, курсор ≤ 32', () => {
+    const wishes = Array.from({ length: 51 }, () => sharedWish);
+
+    expect(
+      recipientWishlistPageSchema.safeParse({ ...page, wishes: wishes.slice(1) }).success,
+    ).toBe(true);
+    expect(recipientWishlistPageSchema.safeParse({ ...page, wishes }).success).toBe(false);
+    expect(
+      recipientWishlistPageSchema.safeParse({ ...page, nextCursor: 'c'.repeat(33) }).success,
+    ).toBe(false);
+  });
+});
+
+describe('F9 T003 SH-1, SH-4, G-1 без полей F9 (FR-006, FR-018)', () => {
+  it('F9 T003 FR-016, FR-018: в sharedWishSchema нет gifted — .encode отбрасывает', () => {
+    expect(keysOf(sharedWishSchema)).not.toContain('gifted');
+    expect(
+      sharedWishSchema.encode({ ...sharedWish, gifted: true } as z.input<typeof sharedWishSchema>),
+    ).toEqual(sharedWish);
+  });
+
+  it('F9 T003 FR-006, FR-018: G-1 отбрасывает archived, archivesOn, archive, gifted', () => {
+    const encoded = sharedWishlistPageSchema.encode({
+      wishlist: { ...header, ...F9_OWNER_FIELDS },
+      wishes: [{ ...sharedWish, gifted: true }],
+      nextCursor: null,
+    } as unknown as z.input<typeof sharedWishlistPageSchema>);
+
+    expect(encoded).toEqual({ wishlist: header, wishes: [sharedWish], nextCursor: null });
+  });
+
+  it('F9 T003 FR-006: SH-1 и SH-4 отбрасывают archived, archivesOn, archive', () => {
+    const encoded = sharedWishlistsResponseSchema.encode({
+      wishlists: [{ ...summary, ...F9_OWNER_FIELDS }],
+      nextCursor: null,
+    });
+
+    expect(encoded).toEqual({ wishlists: [summary], nextCursor: null });
   });
 });

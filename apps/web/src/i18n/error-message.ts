@@ -25,6 +25,9 @@ const KEY_BY_CODE = {
   MANAGES_CHILD_PROFILE: 'errors.managesChildProfile',
   // F6: specs/010-reservations/contracts/api.md.
   WISH_ALREADY_RESERVED: 'errors.wishAlreadyReserved',
+  // F9: specs/011-gift-history/contracts/api.md.
+  WISHLIST_ARCHIVED: 'errors.wishlistArchived',
+  WISH_GIFTED: 'errors.wishGifted',
 } as const satisfies Record<ErrorCode, string>;
 
 // contracts/api.md, «Код B-4»: коды Better Auth, которых нет в `ERROR_CODES`.

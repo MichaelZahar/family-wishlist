@@ -40,24 +40,29 @@ export function cancelRoute(reservationId: string): string {
   return `DELETE ${cancelPath(reservationId)}`;
 }
 
+// RS-4 — «Подаренные» (F9). Нужна каждому тесту, где рендерится `MyReservationsPage`.
+export const GIFTED_PATH = `${RESERVE_PATH}/gifted`;
+export const GIFTED_ROUTE = `GET ${GIFTED_PATH}`;
+
 // Успех RS-1 и RS-3 — `204` без тела.
 export function noContentResponse(): Response {
   return new Response(null, { status: 204 });
 }
 
+// F9: `gifted` — обязательное поле каждого варианта (specs/011-gift-history/contracts/api.md).
 export const RESERVATION_ID = '00000000-0000-4000-8000-000000000e01';
 
 export function mine(wishId: string, reservationId = RESERVATION_ID): SharedReservation {
-  return { wishId, state: 'mine', reservationId };
+  return { wishId, state: 'mine', reservationId, gifted: false };
 }
 
 export function taken(wishId: string): SharedReservation {
-  return { wishId, state: 'taken' };
+  return { wishId, state: 'taken', gifted: false };
 }
 
 // Состояния с именем: SH-3 у admin, L-16 у управляющего (R-6).
 export function takenByMember(wishId: string, reserverName: string): SharedReservation {
-  return { wishId, state: 'takenByMember', reserverName };
+  return { wishId, state: 'takenByMember', reserverName, gifted: false };
 }
 
 export const GUEST_RESERVATION_ID = '00000000-0000-4000-8000-000000000e02';
@@ -67,7 +72,12 @@ export function takenByGuest(
   reserverName: string,
   reservationId = GUEST_RESERVATION_ID,
 ): SharedReservation {
-  return { wishId, state: 'takenByGuest', reserverName, reservationId };
+  return { wishId, state: 'takenByGuest', reserverName, reservationId, gifted: false };
+}
+
+// Та же бронь после архива вишлиста (F9 FR-017).
+export function gifted(reservation: SharedReservation): SharedReservation {
+  return { ...reservation, gifted: true };
 }
 
 // Фикстура проходит схему контракта: иначе тест проверял бы ошибку разбора.

@@ -253,6 +253,7 @@ describe('F4 T027 L-9 GET /api/wishlists/:wishlistId/pool, первая стра
         store: null,
         parseStatus: 'not_parsed',
         createdAt: '2026-05-01T10:20:30.456Z',
+        gifted: false,
         inWishlist: false,
       },
     ]);

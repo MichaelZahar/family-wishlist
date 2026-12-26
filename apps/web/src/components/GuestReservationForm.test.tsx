@@ -340,3 +340,23 @@ describe('F6 T051 GuestReservationForm', () => {
     expect(fieldErrorText(first)).toBeUndefined();
   });
 });
+
+// F9 T030 · предупреждение в форме гостя (specs/011-gift-history/spec.md US2.8, FR-021;
+// research.md, R-14). Реализует T032.
+describe('F9 T030 GuestReservationForm: history.ownerNotice', () => {
+  it.each(LANGUAGES)(
+    'F9 T030 US2.8, FR-021, FR-047: форма открыта — history.ownerNotice в ней один раз, до отправки; nameNotice на месте (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const onSubmit = renderForm();
+
+      const form = openForm(language);
+
+      const notices = within(form).getAllByText(text(language, 'history.ownerNotice'));
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.closest('a, button, [role="alert"]')).toBeNull();
+      expect(within(form).getByText(text(language, 'reservations.guest.nameNotice'))).toBeDefined();
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
+});

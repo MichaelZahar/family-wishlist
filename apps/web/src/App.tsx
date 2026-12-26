@@ -23,11 +23,13 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { PoolPage } from './pages/PoolPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SharedArchivePage } from './pages/SharedArchivePage';
 import { SharedListPage } from './pages/SharedListPage';
 import { SharedWishlistPage } from './pages/SharedWishlistPage';
 import { WishCreatePage } from './pages/WishCreatePage';
 import { WishEditPage } from './pages/WishEditPage';
 import { WishlistAddPage } from './pages/WishlistAddPage';
+import { WishlistArchivePage } from './pages/WishlistArchivePage';
 import { WishlistCreatePage } from './pages/WishlistCreatePage';
 import { WishlistEditPage } from './pages/WishlistEditPage';
 import { WishlistPage } from './pages/WishlistPage';
@@ -53,6 +55,7 @@ const profileRoutes = (
     <Route path="wishes/:wishId/edit" element={<WishEditPage />} />
     <Route path="wishlists" element={<WishlistsPage />} />
     <Route path="wishlists/new" element={<WishlistCreatePage />} />
+    <Route path="wishlists/archive" element={<WishlistArchivePage />} />
     <Route path="wishlists/:wishlistId" element={<WishlistPage />} />
     <Route path="wishlists/:wishlistId/add" element={<WishlistAddPage />} />
     <Route path="wishlists/:wishlistId/edit" element={<WishlistEditPage />} />
@@ -76,6 +79,7 @@ export function AppRoutes() {
           <Route path="/invitations" element={<InvitationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/shared" element={<SharedListPage />} />
+          <Route path="/shared/archive" element={<SharedArchivePage />} />
           <Route path="/shared/:wishlistId" element={<SharedWishlistPage />} />
           <Route path="/feed" element={<FeedPage />} />
           {/* F6 (R-12): дарящий — всегда вошедший взрослый, поэтому вне `/profiles`. */}

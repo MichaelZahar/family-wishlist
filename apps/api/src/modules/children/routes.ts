@@ -31,7 +31,7 @@ export const childProfileRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { 
   // CH-1: все детские профили семьи актора, для member и admin одинаково (FR-028).
   app.get(
     '/api/family/children',
-    { schema: { response: { 200: childProfilesResponseSchema } } },
+    { schema: { response: { 200: childProfilesResponseSchema } }, config: { archive: 'optional' } },
     async (request) => {
       const actor = requireActor(request);
       assertCan(actor, 'childProfile.list');
@@ -45,7 +45,10 @@ export const childProfileRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { 
   // схемы, включая `familyId` и `userId`, отбрасываются (FR-002).
   app.post(
     '/api/family/children',
-    { schema: { body: childProfileCreateInputSchema, response: { 201: childProfileSchema } } },
+    {
+      schema: { body: childProfileCreateInputSchema, response: { 201: childProfileSchema } },
+      config: { archive: 'optional' },
+    },
     async (request, reply) => {
       const actor = requireActor(request);
       assertCan(actor, 'childProfile.create');
@@ -90,6 +93,7 @@ export const childProfileRoutes: FastifyPluginCallbackZod<{ db: Db }> = (app, { 
         body: childProfileRenameInputSchema,
         response: { 200: childProfileSchema },
       },
+      config: { archive: 'optional' },
     },
     async (request) => {
       const actor = requireActor(request);

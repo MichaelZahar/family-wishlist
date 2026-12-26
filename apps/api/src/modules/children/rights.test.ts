@@ -153,6 +153,8 @@ describe('F8 T037 права и изоляция детского профиля
     ['W-2', { method: 'POST', url: '/api/wishes', payload: { title: 'Чужое' } }, 201],
     ['L-1', { method: 'GET', url: '/api/wishlists' }, 200],
     ['L-2', { method: 'POST', url: '/api/wishlists', payload: { title: 'Чужой' } }, 201],
+    // F9 T021, AC-13.
+    ['L-17', { method: 'GET', url: '/api/wishlists/archive' }, 200],
     ['EV-1', { method: 'GET', url: '/api/events' }, 200],
     ['EV-2', { method: 'POST', url: '/api/events', payload: EVENT_INPUT }, 201],
   ];
@@ -312,6 +314,7 @@ describe('F8 T037 права и изоляция детского профиля
       ['W-2', { method: 'POST', url: '/api/wishes', payload: { title: 'Чужое' } }],
       ['L-1', { method: 'GET', url: '/api/wishlists' }],
       ['L-2', { method: 'POST', url: '/api/wishlists', payload: { title: 'Чужой' } }],
+      ['L-17', { method: 'GET', url: '/api/wishlists/archive' }],
       ['EV-1', { method: 'GET', url: '/api/events' }],
       ['EV-2', { method: 'POST', url: '/api/events', payload: EVENT_INPUT }],
     ];
@@ -428,9 +431,9 @@ describe('F8 T037 права и изоляция детского профиля
     };
     const ROUTES = [...PROFILE_SCOPED_ROUTES.map(({ route }) => route), `GET ${CHILDREN_URL}`];
 
-    it('F8 T037 FR-037: перечень — 26 роутов выбранного профиля и CH-1', () => {
-      expect(PROFILE_SCOPED_ROUTES).toHaveLength(26);
-      expect(new Set(ROUTES).size).toBe(27);
+    it('F8 T037 FR-037: перечень — 27 роутов выбранного профиля и CH-1', () => {
+      expect(PROFILE_SCOPED_ROUTES).toHaveLength(27);
+      expect(new Set(ROUTES).size).toBe(28);
     });
 
     it.each(ROUTES)(

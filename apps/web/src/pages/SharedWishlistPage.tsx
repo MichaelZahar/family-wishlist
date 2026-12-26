@@ -5,7 +5,11 @@ import { Link, useParams } from 'react-router';
 
 import { ApiError } from '../api/client';
 import { invalidateFeedCount } from '../api/feed';
-import { remindersQueryKey, sharedWishlistsQueryKey } from '../api/query-keys';
+import {
+  remindersQueryKey,
+  sharedArchiveQueryKey,
+  sharedWishlistsQueryKey,
+} from '../api/query-keys';
 import { useSharedReservations } from '../api/reservations';
 import { useSharedWishlist } from '../api/shared';
 import { mergePages } from '../api/wishlists';
@@ -19,6 +23,8 @@ import { errorMessageKey } from '../i18n/error-message';
 // Ошибка, в том числе следующей страницы, скрывает загруженные желания.
 // F6 US1 (specs/010-reservations/contracts/api.md, «Страницы web»; research.md, R-12): состояния
 // броней — один SH-3 на вишлист; его ошибка желания не скрывает.
+// F9 US4 (specs/011-gift-history/contracts/api.md, «Страницы web»; FR-030, FR-031): в архивном
+// вишлисте брони показаны и снимаются, «Забронировать» нет.
 export function SharedWishlistPage() {
   const { t } = useTranslation();
   const { wishlistId = '' } = useParams();
@@ -29,8 +35,8 @@ export function SharedWishlistPage() {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusLost = useRef(false);
 
-  // Фокус исчез вместе со строкой желания или «Повторить» — на `h1` («Итог действия и фокус»).
-  // Без зависимостей: они исчезают только при рендере страницы.
+  // Фокус исчез вместе со строкой желания, её последним действием или «Повторить» — на `h1`
+  // («Итог действия и фокус»). Без зависимостей: они исчезают только при рендере страницы.
   useLayoutEffect(() => {
     if (!focusLost.current) return;
     focusLost.current = false;
@@ -42,10 +48,12 @@ export function SharedWishlistPage() {
 
   // Список «Открытые мне» устарел. Только точный ключ `['shared']`: префикс задел бы и текущий
   // `['shared', wishlistId]` с активным наблюдателем — повторный SH-2 и снова `404`.
+  // Архив устарел так же: вишлист мог быть и в нём (F9).
   // Напоминания RM-1 об этом вишлисте (F15, R-9) и счётчик ленты FD-2 (F14, R-14) тоже устарели.
   useEffect(() => {
     if (!unavailable) return;
     void queryClient.invalidateQueries({ queryKey: sharedWishlistsQueryKey, exact: true });
+    void queryClient.invalidateQueries({ queryKey: sharedArchiveQueryKey });
     void queryClient.invalidateQueries({ queryKey: remindersQueryKey });
     void invalidateFeedCount(queryClient);
   }, [unavailable, queryClient]);
@@ -87,6 +95,7 @@ export function SharedWishlistPage() {
         focusLost={focusLost}
         notice={
           <>
+            {header.archived && <p className="item-line">{t('history.archive.mark')}</p>}
             <p role="status" className="reservation-status">
               {announcement}
             </p>
@@ -106,6 +115,8 @@ export function SharedWishlistPage() {
             <WishReservation
               wish={wish}
               reservation={states.get(wish.id)}
+              archived={header.archived}
+              focusLost={focusLost}
               onAnnounce={setAnnouncement}
             />
           ))

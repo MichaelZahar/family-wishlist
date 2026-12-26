@@ -3,8 +3,10 @@ import { and, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
 import type { Action, Actor } from '../../authz/policy.js';
 import type { Db } from '../../db/client.js';
+import { applyLockLimits, restoreStatementTimeout } from '../../db/lock-limits.js';
 import { familyInvitation, member, profile, user, verification } from '../../db/schema/index.js';
 import { AppError } from '../../plugins/errors.js';
+import { anonymizeGifted } from '../reservations/repository.js';
 import { lockFamily, reloadActor, type Tx } from './lock-limits.js';
 
 // E-11 (смена роли) и E-12 (удаление участника): прямая запись Drizzle в одной транзакции под
@@ -87,6 +89,21 @@ async function assertManagesNoChild(tx: Tx, familyId: string, target: Target): P
   if (managed) throw new AppError('MANAGES_CHILD_PROFILE');
 }
 
+// F9 R-5 (specs/011-gift-history/research.md, T062-1): профиль цели — раньше её броней. RS-1 цели держит
+// профиль `KEY SHARE` и ждёт бронь; без этой блокировки каскад E-12 ждал бы профиль — `40P01`.
+// `FOR UPDATE` — та же сила, что у каскадного удаления профиля. Пределы ожидания — P-23.
+async function lockTargetProfile(tx: Tx, familyId: string, profileId: string): Promise<void> {
+  await applyLockLimits(tx);
+
+  await tx
+    .select({ id: profile.id })
+    .from(profile)
+    .where(and(eq(profile.id, profileId), eq(profile.familyId, familyId)))
+    .for('update');
+
+  await restoreStatementTimeout(tx);
+}
+
 // Ссылки сброса пароля всех участников семьи (FR-042, S-1): автор ссылки не хранится (F1 R-6),
 // строка `verification` — `value` = `user.id` текстом (R-2, NV-12).
 async function deleteFamilyResetLinks(tx: Tx, familyId: string): Promise<void> {
@@ -152,7 +169,8 @@ export async function changeRole(
 // (сессии, участие, профиль, желания, вишлисты, события) удаляет каскад БД; ссылки приглашений на
 // профиль обнуляет `ON DELETE SET NULL`. F5 (D-22): `wishlist_share` — доступы к вишлистам цели и
 // доступы, где цель — получатель (составной FK на `profile(id, family_id)`), `share_link` — ссылки
-// вишлистов цели, в том числе отозванные, — тоже удаляет каскад.
+// вишлистов цели, в том числе отозванные, — тоже удаляет каскад. F9 R-9: подаренные брони цели остаются
+// без дарящего, активные стирает каскад.
 export async function removeMember(db: Db, actor: Actor, profileId: string): Promise<void> {
   await underFamilyLock(db, actor, 'member.remove', profileId, async (tx, target) => {
     await assertOtherAdmin(tx, actor.familyId, target);
@@ -178,6 +196,10 @@ export async function removeMember(db: Db, actor: Actor, profileId: string): Pro
           sql`${familyInvitation.expiresAt} > now()`,
         ),
       );
+
+    await lockTargetProfile(tx, actor.familyId, target.profileId);
+    // До удаления: каскад `profile` стёр бы и подаренные (F9 FR-041).
+    await anonymizeGifted(tx, actor.familyId, target.profileId);
 
     await tx.delete(user).where(eq(user.id, target.userId));
   });

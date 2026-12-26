@@ -19,6 +19,8 @@ import {
   type FetchHandler,
 } from '../test/render';
 import { ProfileRoute } from '../profiles/ProfileRoute';
+import { archivedWishlist } from '../test/archive';
+import { settle } from '../test/reminders';
 import { LocationProbe } from '../test/location';
 import {
   CHILD,
@@ -48,6 +50,8 @@ const WISHLIST: Wishlist = wishlistSchema.parse({
   event: null,
   createdAt: '2026-12-05T10:00:00.000Z',
   isOpen: false,
+  archivesOn: null,
+  archive: null,
 });
 
 const UPDATED: Wishlist = { ...WISHLIST, title: 'На юбилей' };
@@ -350,5 +354,64 @@ describe('F8 T041 WishlistEditPage: выбранный профиль', () => {
     expect(await screen.findByText(WISHLIST_PAGE)).toBeDefined();
     expect(currentPath()).toBe(`/wishlists/${WISHLIST_ID}`);
     expectProfileHeader(fetchMock, null);
+  });
+});
+
+// F9 T029 · архивный вишлист (specs/011-gift-history/spec.md US1.6, FR-028; contracts/api.md, L-4,
+// «Страницы web»; research.md, R-14). Реализует T031. Данные вымышленные (C14).
+describe('F9 T029 WishlistEditPage: архив', () => {
+  const ARCHIVED = archivedWishlist(WISHLIST_ID);
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  // Вместо формы — сообщение и ссылка на вишлист.
+  function expectArchivedInsteadOfForm(language: 'ru' | 'en'): void {
+    expect(screen.getAllByText(text(language, 'errors.wishlistArchived'))).toHaveLength(1);
+    expect(screen.queryByLabelText(text(language, 'wishlists.form.title'))).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: text(language, 'wishlists.form.save') }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole('link').map((link) => link.getAttribute('href')),
+      'ссылка на вишлист',
+    ).toContain(`/wishlists/${WISHLIST_ID}`);
+  }
+
+  it.each(['ru', 'en'] as const)(
+    'F9 T029 US1.6, FR-028: архивный вишлист — errors.wishlistArchived и ссылка на вишлист вместо формы (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderEdit(WISHLIST_ID, { get: () => jsonResponse(200, ARCHIVED) });
+
+      expect(await screen.findByText(text(language, 'errors.wishlistArchived'))).toBeDefined();
+      await settle();
+      expectArchivedInsteadOfForm(language);
+    },
+  );
+
+  it('F9 T029 US1.6, FR-028, R-14: 409 WISHLIST_ARCHIVED на L-4 — сообщение в role="alert", вишлист перечитан, формы больше нет, список устарел', async () => {
+    let archived = false;
+    const { fetchMock, queryClient } = renderEdit(WISHLIST_ID, {
+      get: () => jsonResponse(200, archived ? ARCHIVED : WISHLIST),
+      put: () => {
+        archived = true;
+        return errorResponse(409, 'WISHLIST_ARCHIVED');
+      },
+    });
+    await findFilledForm();
+    save();
+
+    await findAlert(text('ru', 'errors.wishlistArchived'));
+    await waitFor(() => {
+      expect(screen.queryByLabelText(text('ru', 'wishlists.form.title'))).toBeNull();
+    });
+    await settle();
+    expectArchivedInsteadOfForm('ru');
+    await findAlert(text('ru', 'errors.wishlistArchived'));
+    expect(screen.queryByText(WISHLIST_PAGE)).toBeNull();
+    expect(queryClient.getQueryState(wishlistsQueryKey(undefined))?.isInvalidated).toBe(true);
+    expect(writeRequests(fetchMock)).toEqual([`PUT ${WISHLIST_PATH}`]);
   });
 });

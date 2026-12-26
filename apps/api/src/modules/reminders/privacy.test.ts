@@ -1,7 +1,7 @@
 import type { RemindersResponse } from '@family-wishlist/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { reservation } from '../../db/schema/index.js';
+import { reservation, wishlistShare } from '../../db/schema/index.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
@@ -23,7 +23,10 @@ import {
   expectNoContent,
   reservationRows,
   reserve,
+  expectRefusal,
 } from '../../test/reservation-requests.js';
+import { createArchivedList } from '../../test/archive.js';
+import { hiddenKeys, hide, shown } from '../../test/reminder-requests.js';
 
 // F15 T029, RM-1: состав ответа. Источник: specs/008-event-reminders/tasks.md T029; spec.md US2
 // (сценарий 6), FR-029, FR-030, SC-007; contracts/api.md, «Типы», «Общие правила»; ✅ Q-59, ✅ Q-64;
@@ -269,5 +272,38 @@ describe('F15 T029 RM-1: состав ответа', () => {
     await ctx.db.delete(reservation);
     await expectRows(0);
     expect(await seen(), 'отмена гостя').toEqual(free);
+  });
+
+  // F9 T048. Источник: specs/011-gift-history/tasks.md T048; spec.md US6.3, FR-040; research.md R-12, R-13;
+  // AC-10. `event_id` мог остаться у архивного вишлиста после отката и повторного выпуска.
+  it('F9 T048 AC-10, FR-040, R-12, R-13: архивный вишлист с непустым event_id — не основание: RM-1 пуст, RM-2 → 404, скрытия нет; рядом с активным в ссылках его нет', async () => {
+    const { family, other, list, event, cookie } = await setup();
+    const otherCookie = await sessionCookie(ctx, other);
+    const { list: archive } = await createArchivedList(ctx, {
+      family,
+      profileId: list.ownerProfileId,
+      title: 'Прошлый год',
+      eventId: event.id,
+      recipients: [other],
+    });
+    // Получателю `setup` открыт и активный вишлист события.
+    const recipientId = (await ctx.db.select().from(wishlistShare)).find(
+      ({ wishlistId }) => wishlistId === list.id,
+    )!.recipientProfileId;
+    await shareWishlist(ctx, { family, wishlistId: archive.id, profileId: recipientId });
+
+    expect((await getReminders(otherCookie)).json<unknown>()).toEqual({ reminders: [] });
+    const body = shown(TODAY, EVENT_DATE);
+    expectRefusal(await hide(ctx, event.id, body, { cookie: otherCookie }), 404, 'NOT_FOUND');
+    expect(await hiddenKeys(ctx)).toEqual([]);
+
+    const response = await getReminders(cookie);
+    expect(response.json<RemindersResponse>().reminders.map(({ wishlists }) => wishlists)).toEqual([
+      [{ id: list.id, title: list.title }],
+    ]);
+    for (const value of [archive.id, archive.title, 'Именины']) {
+      expect(response.body).not.toContain(value);
+    }
+    expect((await hide(ctx, event.id, body, { cookie })).statusCode).toBe(204);
   });
 });

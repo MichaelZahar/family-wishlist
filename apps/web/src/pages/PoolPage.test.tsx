@@ -54,6 +54,7 @@ const POOL: WishPoolResponse = wishPoolResponseSchema.parse({
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:02.000Z',
+      gifted: false,
     },
     {
       id: ABSTRACT_ID,
@@ -66,6 +67,7 @@ const POOL: WishPoolResponse = wishPoolResponseSchema.parse({
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:01.000Z',
+      gifted: false,
     },
     {
       id: UNSAFE_ID,
@@ -78,6 +80,7 @@ const POOL: WishPoolResponse = wishPoolResponseSchema.parse({
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:00.000Z',
+      gifted: false,
     },
   ],
   nextCursor: null,
@@ -119,6 +122,7 @@ function page(titles: string[], nextCursor: string | null): WishPoolResponse {
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-05T10:00:00.000Z',
+      gifted: false,
     })),
     nextCursor,
   });
@@ -430,6 +434,7 @@ const F3_POOL: WishPoolResponse = wishPoolResponseSchema.parse({
       store: IMAGE_STORE,
       parseStatus: 'success',
       createdAt: '2026-12-06T10:00:02.000Z',
+      gifted: false,
     },
     {
       id: STORE_ONLY_ID,
@@ -442,6 +447,7 @@ const F3_POOL: WishPoolResponse = wishPoolResponseSchema.parse({
       store: PARTIAL_STORE,
       parseStatus: 'partial',
       createdAt: '2026-12-06T10:00:01.000Z',
+      gifted: false,
     },
     {
       // Желание F2: без ссылки, картинки и магазина (FR-020).
@@ -455,6 +461,7 @@ const F3_POOL: WishPoolResponse = wishPoolResponseSchema.parse({
       store: null,
       parseStatus: 'not_parsed',
       createdAt: '2026-12-06T10:00:00.000Z',
+      gifted: false,
     },
   ],
   nextCursor: null,
@@ -666,4 +673,29 @@ describe('F8 T033 PoolPage: выбранный профиль', () => {
     expectNoProfileLabel(text('ru', 'profiles.label'));
     expectProfileHeader(fetchMock, null);
   });
+});
+
+// F9 T030 · «Подарено» в пуле владельца (specs/011-gift-history/spec.md US2.1, FR-016, FR-023;
+// contracts/api.md, «Страницы web»; research.md, «Сверка с `main`»). Реализует T032.
+describe('F9 T030 PoolPage: «Подарено»', () => {
+  it.each(['ru', 'en'] as const)(
+    'F9 T030 US2.1, FR-016, FR-023: «Подарено» текстом только у подаренного, без имени; место в пуле прежнее (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderPool({
+        ...POOL,
+        wishes: POOL.wishes.map((wish) => ({ ...wish, gifted: wish.id === ABSTRACT_ID })),
+      });
+      await screen.findByText('Наушники');
+
+      const marks = screen.getAllByText(text(language, 'history.gifted'));
+      expect(marks).toHaveLength(1);
+      expect(itemOf('Что-нибудь к чаю').contains(marks[0]!)).toBe(true);
+      expect(marks[0]?.closest('a, button')).toBeNull();
+      for (const key of ['history.giftedBy', 'history.giftedByYou']) {
+        expect(document.body.textContent, key).not.toContain(text(language, key));
+      }
+      expect(titlesInOrder()).toEqual(POOL.wishes.map((wish) => wish.title));
+    },
+  );
 });

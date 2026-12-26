@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '../i18n';
 import { expectBidiIsolated, text, visibleText } from '../test/page';
+import { renderWithProviders } from '../test/render';
+import { gifted, takenByMember } from '../test/reservations';
 import { SharedWishRow } from './SharedWishRow';
+import { WishReservation } from './WishReservation';
 
 // F5 T023 · User Story 1, сценарий 4: строка желания получателя и гостя (FR-011, FR-012, FR-015;
 // contracts/api.md, «Страницы web»: «Строка желания `/shared/:wishlistId` и `/s` — `SharedWishRow`»;
@@ -216,6 +219,43 @@ describe('F6 T028 SharedWishRow: слот брони', () => {
       const buttons = within(row()).getAllByRole('button');
       expect(buttons.map((button) => button.textContent).sort()).toEqual([...names].sort());
       expect(within(row()).getByText(wish.title)).toBeDefined();
+    },
+  );
+});
+
+// F9 T044 · подаренное желание в строке получателя (specs/011-gift-history/spec.md US4.4, FR-017,
+// FR-047). Реализует T046.
+describe('F9 T044 SharedWishRow: подарено', () => {
+  it.each(['ru', 'en'] as const)(
+    'F9 T044 US4.4, FR-017: «Подарено:» с именем — текстом рядом с прежними полями; картинка на месте, действий брони нет (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      renderWithProviders(
+        <ul>
+          <SharedWishRow
+            wish={FULL}
+            reservation={
+              <WishReservation
+                wish={FULL}
+                reservation={gifted(takenByMember(FULL.id, 'Борис'))}
+                onAnnounce={() => {}}
+              />
+            }
+          />
+        </ul>,
+      );
+
+      const shown = visibleText(row().textContent);
+      expect(shown).toContain(`${text(language, 'history.giftedBy')} Борис`);
+      expect(shown).not.toContain(text(language, 'reservations.taken'));
+      expect(shown).toContain(FULL.title);
+      expect(shown).toContain(FULL.store);
+      expect(row().querySelectorAll('img')).toHaveLength(1);
+      expect(
+        within(row())
+          .getAllByRole('button')
+          .map((button) => button.textContent),
+      ).toEqual([text(language, 'shared.wish.showDescription')]);
     },
   );
 });

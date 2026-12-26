@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { useUpdateWishlist, useWishlist } from '../api/wishlists';
+import { WishlistArchived } from '../components/WishlistArchived';
 import { WishlistForm } from '../components/WishlistForm';
 import { errorMessageKey } from '../i18n/error-message';
 import { ProfileLabel } from '../profiles/ProfileLabel';
@@ -10,6 +11,7 @@ import { useSelectedProfile } from '../profiles/selected-profile';
 
 // User Story 4, L-3 `GET` и L-4 `PUT /api/wishlists/:wishlistId` (specs/003-wishlists/contracts/api.md,
 // «Страницы web»; FR-022, FR-023; R-19). После сохранения — страница вишлиста.
+// F9: архивный вишлист не меняется, в том числе ушедший в архив при открытой форме (FR-028).
 export function WishlistEditPage() {
   const { t } = useTranslation();
   const { profilePath } = useSelectedProfile();
@@ -39,7 +41,10 @@ export function WishlistEditPage() {
           </p>
         </>
       )}
-      {query.status === 'success' && (
+      {query.status === 'success' && query.data.archive !== null && (
+        <WishlistArchived wishlistId={wishlistId} />
+      )}
+      {query.status === 'success' && query.data.archive === null && (
         // `key`: форма заполняется данными загруженного вишлиста один раз.
         <WishlistForm key={query.data.id} initial={query.data} onSubmit={handleSubmit} />
       )}

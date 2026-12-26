@@ -1,4 +1,4 @@
-import { sharedWishlistPageSchema } from '@family-wishlist/shared';
+import { recipientWishlistPageSchema } from '@family-wishlist/shared';
 import * as Sentry from '@sentry/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -119,8 +119,8 @@ function label(key: string): string {
 function wishlistPage(): Response {
   return jsonResponse(
     200,
-    sharedWishlistPageSchema.parse({
-      wishlist: { title: 'Для дома', ownerDisplayName: 'Анна', event: null },
+    recipientWishlistPageSchema.parse({
+      wishlist: { title: 'Для дома', ownerDisplayName: 'Анна', event: null, archived: false },
       wishes: [
         {
           id: WISH_ID,

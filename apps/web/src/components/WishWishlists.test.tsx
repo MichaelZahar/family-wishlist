@@ -8,10 +8,15 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { wishlistsQueryKey, wishWishlistsQueryKey } from '../api/query-keys';
+import { wishlistsQueryKey, wishQueryKey, wishWishlistsQueryKey } from '../api/query-keys';
 import i18n from '../i18n';
-import { expectNoBody, jsonBody, requestsTo, text, writeRequests } from '../test/page';
-import { jsonResponse, renderWithProviders, type FetchHandlers } from '../test/render';
+import { expectNoBody, findAlert, jsonBody, requestsTo, text, writeRequests } from '../test/page';
+import {
+  errorResponse,
+  jsonResponse,
+  renderWithProviders,
+  type FetchHandlers,
+} from '../test/render';
 import { ProfileRoute } from '../profiles/ProfileRoute';
 import { LocationProbe } from '../test/location';
 import {
@@ -43,6 +48,8 @@ const WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:01.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
     {
       id: NEW_YEAR_ID,
@@ -50,6 +57,8 @@ const WISHLISTS: WishlistsResponse = wishlistsResponseSchema.parse({
       event: null,
       createdAt: '2026-12-05T10:00:00.000Z',
       isOpen: false,
+      archivesOn: null,
+      archive: null,
     },
   ],
 });
@@ -301,5 +310,31 @@ describe('F8 T041 WishWishlists: выбранный профиль', () => {
     const create = await screen.findByRole('link', { name: text('ru', 'wishlists.list.create') });
     expect(create.getAttribute('href')).toBe('/wishlists/new');
     expectProfileHeader(fetchMock, null);
+  });
+});
+
+// F-1 (ревью гейта 3 F9) · желание подарили, пока страница открыта (specs/011-gift-history/spec.md,
+// US2.7, FR-020). Недоступные флажки и метка — `WishPage.test.tsx`. Данные вымышленные (C14).
+describe('F9 T063 F-1 WishWishlists: подаренное желание', () => {
+  it('F9 T063 F-1, FR-020: 409 WISH_GIFTED на L-7 — errors.wishGifted, флажок не отмечен, желание W-3 инвалидировано', async () => {
+    await i18n.changeLanguage('ru');
+    const { queryClient } = renderWithProviders(<WishWishlists wishId={WISH_ID} />, {
+      handlers: {
+        'GET /api/wishlists': () => jsonResponse(200, WISHLISTS),
+        [`GET ${MEMBERSHIP_PATH}`]: () => jsonResponse(200, { wishlistIds: [] }),
+        [`POST /api/wishlists/${BIRTHDAY_ID}/wishes`]: () => errorResponse(409, 'WISH_GIFTED'),
+      },
+    });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await screen.findByRole('checkbox', { name: 'На день рождения' });
+    expect(invalidates(invalidate, wishQueryKey(undefined, WISH_ID))).toBe(false);
+
+    fireEvent.click(checkboxOf('На день рождения'));
+
+    await findAlert(text('ru', 'errors.wishGifted'));
+    expect(checkboxOf('На день рождения').checked).toBe(false);
+    await waitFor(() => {
+      expect(invalidates(invalidate, wishQueryKey(undefined, WISH_ID))).toBe(true);
+    });
   });
 });

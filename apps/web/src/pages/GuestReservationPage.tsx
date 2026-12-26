@@ -19,6 +19,8 @@ import { useBrowserLanguage } from '../i18n/use-browser-language';
 // (specs/010-reservations/contracts/api.md, «Страницы web», «Итог действия и фокус»; research.md,
 // R-12, S-5; FR-032…FR-034, FR-040, FR-052). Вне каркаса приложения, как `/s`. Токен остаётся в
 // адресной строке и уходит только в заголовке; в ключ кэша не попадает (FR-031).
+// F9 (specs/011-gift-history/contracts/api.md, G-4, G-5; FR-033, FR-037): подаренная бронь — «Вы
+// подарили» и «Не подарил(а)».
 
 // Одна ссылка. Неверный фрагмент — тот же экран, что `404`, без запроса (FR-034).
 function GuestReservation({ token }: { token: string | null }) {
@@ -63,10 +65,12 @@ function GuestReservation({ token }: { token: string | null }) {
           <ReservationItem
             reservation={reservation}
             locale={browserLocale()}
+            guest
             actions={
               <CancelGuestReservation
                 token={token}
                 title={reservation.title}
+                gifted={reservation.gifted}
                 onCancelled={(next) => {
                   queryClient.removeQueries({ queryKey: guestReservationLinkQueryKey });
                   setResult(next);

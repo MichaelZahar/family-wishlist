@@ -5,6 +5,7 @@ import type * as Policy from '../../authz/policy.js';
 import * as policy from '../../authz/policy.js';
 import { AppError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
+import { isArchiveCheck } from '../../test/archive.js';
 import {
   addMember,
   addToWishlist,
@@ -46,6 +47,11 @@ const FEED_QUERIES = /"(?:feed_entry|feed_mark|wishlist_share|wishlist|wish)"|\b
 // То же для запроса, написанного без кавычек.
 const FEED_TABLES = /\b(?:feed_entry|feed_mark|wishlist_share)\b/;
 const AS_OF = '2027-02-14T09:30:00.120Z';
+
+// Проверка перехода F9 идёт в хуке сессии, до обработчика, и к ленте не относится (F9 R-3).
+function isFeedQuery(text: string): boolean {
+  return FEED_QUERIES.test(text) && !isArchiveCheck(text);
+}
 
 describe('F14 T023, T059 C19, R-13: FD-1…FD-3 — отказ assertCan → 403 FORBIDDEN без обращения к репозиторию', () => {
   let ctx: TestApp;
@@ -143,7 +149,7 @@ describe('F14 T023, T059 C19, R-13: FD-1…FD-3 — отказ assertCan → 403
     expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'feed.view');
     // Сессия прочитана — перехват SQL работает.
     expect(statements.length).toBeGreaterThan(0);
-    expect(statements.filter((text) => FEED_QUERIES.test(text))).toEqual([]);
+    expect(statements.filter(isFeedQuery)).toEqual([]);
     expect(await dbSnapshot(ctx.db)).toEqual(before);
   });
 
@@ -195,9 +201,7 @@ describe('F14 T023, T059 C19, R-13: FD-1…FD-3 — отказ assertCan → 403
       expect(response.json<unknown>()).toEqual(FORBIDDEN_BODY);
       expect(assertCan).toHaveBeenCalledWith(expect.anything(), 'feed.view');
       expect(statements.length).toBeGreaterThan(0);
-      expect(
-        statements.filter((text) => FEED_QUERIES.test(text) || FEED_TABLES.test(text)),
-      ).toEqual([]);
+      expect(statements.filter((text) => isFeedQuery(text) || FEED_TABLES.test(text))).toEqual([]);
       expect(await markOf(ctx, profileId)).toBeNull();
       expect(await dbSnapshot(ctx.db)).toEqual(before);
     },

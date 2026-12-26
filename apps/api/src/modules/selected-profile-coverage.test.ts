@@ -63,8 +63,8 @@ describe('F8 T011 R-12: покрытие роутов выбранного пр�
 
   const listed = PROFILE_SCOPED_ROUTES.map(({ route }) => route as string);
 
-  it('T011 R-12: перечень — 26 роутов W-1…W-5, L-1…L-16, EV-1…EV-5 без повторов', () => {
-    expect(listed).toHaveLength(26);
+  it('T011 R-12: перечень — 27 роутов W-1…W-5, L-1…L-17, EV-1…EV-5 без повторов', () => {
+    expect(listed).toHaveLength(27);
     expect(new Set(listed).size).toBe(listed.length);
   });
 

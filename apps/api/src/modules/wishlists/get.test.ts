@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../test/app.js';
 import {
   addMember,
+  createEvent,
   createFamily,
   createTwoFamilies,
   createWishlist,
@@ -106,8 +107,55 @@ describe('F4 T024 L-3 GET /api/wishlists/:wishlistId', () => {
         createdAt: '2026-05-01T10:20:30.456Z',
         // F5 T015, R-10: без доступов и ссылок вишлист не открыт.
         isOpen: false,
+        // F9 T008, FR-006, FR-009: без события дня архива нет, вишлист активен.
+        archivesOn: null,
+        archive: null,
       });
       expect(response.headers['cache-control']).toBe('no-store');
+    });
+
+    // F9 T008: specs/011-gift-history/contracts/api.md, «Типы»; FR-006, FR-009. День архива далёкий:
+    // результат не зависит от даты прогона.
+    it('F9 T008 FR-006: активный с событием — archivesOn, archive: null; без события day архива не действует', async () => {
+      const { family, member } = await familyWithMember();
+      const owner = { family, profileId: member.profileId };
+      const event = await createEvent(ctx, { ...owner, date: '2090-06-15', yearly: false });
+      const bound = await createWishlist(ctx, {
+        ...owner,
+        eventId: event.id,
+        archiveOn: '2090-06-22',
+      });
+      const unbound = await createWishlist(ctx, { ...owner, archiveOn: '2090-06-22' });
+      const cookie = await sessionCookie(ctx, member);
+
+      expect(expectWishlist(await getWishlist(bound.id, cookie))).toMatchObject({
+        event: { id: event.id },
+        archivesOn: '2090-06-22',
+        archive: null,
+      });
+      expect(expectWishlist(await getWishlist(unbound.id, cookie))).toMatchObject({
+        event: null,
+        archivesOn: null,
+        archive: null,
+      });
+    });
+
+    it('F9 T008 FR-009, FR-026: архивный — archive с названием события и датой наступления, event и archivesOn: null', async () => {
+      const { family, member } = await familyWithMember();
+      const archived = await createWishlist(ctx, {
+        family,
+        profileId: member.profileId,
+        archived: { eventTitle: 'Юбилей', eventDate: '2026-03-15' },
+      });
+
+      expect(
+        expectWishlist(await getWishlist(archived.id, await sessionCookie(ctx, member))),
+      ).toMatchObject({
+        id: archived.id,
+        event: null,
+        archivesOn: null,
+        archive: { eventTitle: 'Юбилей', eventDate: '2026-03-15' },
+      });
     });
   });
 

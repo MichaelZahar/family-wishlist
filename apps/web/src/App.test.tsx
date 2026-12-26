@@ -18,6 +18,13 @@ import {
   makeUpdatedEntry,
 } from './test/feed';
 import { allRequests, deferredResponse, requestsTo, text } from './test/page';
+import {
+  ARCHIVE_PATH,
+  ARCHIVE_ROUTE,
+  archiveResponse,
+  SHARED_ARCHIVE_PATH,
+  SHARED_ARCHIVE_ROUTE,
+} from './test/archive';
 import { LocationProbe } from './test/location';
 import {
   CHILD,
@@ -58,6 +65,7 @@ import {
   viewResponse,
 } from './test/guest-reservations';
 import {
+  GIFTED_ROUTE,
   reservationsHandler,
   reservationsResponse,
   sharedReservationsRoute,
@@ -113,6 +121,7 @@ const WISH = {
   store: null,
   parseStatus: 'not_parsed',
   createdAt: '2026-12-05T10:00:00.000Z',
+  gifted: false,
 };
 
 // Вишлист для маршрутов `/wishlists/:wishlistId` (F4 T042). Данные вымышленные (C14).
@@ -449,6 +458,8 @@ describe('F8 T031 маршруты /profiles/:profileId/…', () => {
     event: null,
     createdAt: '2026-12-05T10:00:00.000Z',
     isOpen: false,
+    archivesOn: null,
+    archive: null,
   };
   const EMPTY_PAGE = { wishes: [], nextCursor: null };
 
@@ -987,7 +998,7 @@ describe('F6 T016 App: сессию сменила соседняя вкладк
 
   function sharedPage(title: string, ownerDisplayName: string, wishTitle: string): Response {
     return jsonResponse(200, {
-      wishlist: { title, ownerDisplayName, event: null },
+      wishlist: { title, ownerDisplayName, event: null, archived: false },
       wishes: [
         {
           id: WISH_ID,
@@ -1125,6 +1136,8 @@ describe('F6 T063 маршрут /reservations', () => {
   const LIST_PATH = '/api/reservations';
   const handlers = {
     [`GET ${LIST_PATH}`]: () => jsonResponse(200, { reservations: [], nextCursor: null }),
+    // F9 RS-4: «Подаренные» той же страницы.
+    [GIFTED_ROUTE]: () => jsonResponse(200, { reservations: [], nextCursor: null }),
   };
 
   beforeEach(async () => {
@@ -1182,6 +1195,8 @@ describe('F6 T070 вишлисты детских профилей: имена �
     event: null,
     createdAt: '2026-12-05T10:00:00.000Z',
     isOpen: true,
+    archivesOn: null,
+    archive: null,
   };
   const navigateInApp = createRef<NavigateFunction>();
 
@@ -1337,4 +1352,79 @@ describe('F6 T076 маршрут /s/reservation', () => {
       expect(currentPath()).toBe('/login');
     },
   );
+});
+
+// F9 T029 · маршруты архива владельца (specs/011-gift-history/contracts/api.md, «Страницы web»;
+// spec.md FR-026): `archive` — не `:wishlistId`. Реализует T031. Данные вымышленные (C14).
+describe('F9 T029 маршруты /wishlists/archive', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it.each([
+    ['/wishlists/archive', null],
+    [`/profiles/${CHILD.id}/wishlists/archive`, CHILD.id],
+  ] as const)(
+    'F9 T029 FR-026, FR-043 F4: %s открывает архив, L-17 выбранного профиля; без сессии — /login без запросов L-',
+    async (route, profileId) => {
+      const opened = renderRoutes({
+        route,
+        me: MANAGER,
+        handlers: {
+          [CHILDREN_ROUTE]: childrenHandler(CHILD),
+          [ARCHIVE_ROUTE]: () => archiveResponse([]),
+        },
+      });
+
+      expect(
+        await screen.findByRole('heading', {
+          level: 1,
+          name: translation('ru', 'history.archive.title') ?? '',
+        }),
+      ).toBeDefined();
+      await screen.findByText(text('ru', 'history.archive.empty'));
+      expect(
+        allRequests(opened.fetchMock)
+          .map((request) => request.url.pathname)
+          .filter((path) => path.startsWith('/api/wishlists')),
+      ).toEqual([ARCHIVE_PATH]);
+      expectProfileHeader(opened.fetchMock, profileId);
+      opened.unmount();
+
+      const { fetchMock } = renderRoutes({ route, me: null });
+      await expectPage('login.title');
+      expect(
+        allRequests(fetchMock).filter((request) =>
+          request.url.pathname.startsWith('/api/wishlists'),
+        ),
+      ).toEqual([]);
+    },
+  );
+});
+
+// F9 T044 · маршрут архива получателя (specs/011-gift-history/contracts/api.md, «Страницы web»; spec.md
+// FR-026, FR-045). С сессией — `pages/SharedArchivePage.test.tsx`. Реализует T046.
+describe('F9 T044 маршрут /shared/archive', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('ru');
+  });
+
+  it('F9 T044 FR-026: с сессией — архив, не вишлист с id «archive»; без сессии — /login без запросов SH-', async () => {
+    const handlers = {
+      [CHILDREN_ROUTE]: childrenHandler(),
+      [SHARED_ARCHIVE_ROUTE]: () => jsonResponse(200, { wishlists: [], nextCursor: null }),
+    };
+    const shared = (fetchMock: Parameters<typeof allRequests>[0]) =>
+      allRequests(fetchMock)
+        .map(({ url }) => url.pathname)
+        .filter((path) => path.startsWith('/api/shared-wishlists'));
+    const opened = renderRoutes({ route: '/shared/archive', me: MANAGER, handlers });
+    await screen.findByRole('heading', { level: 1, name: text('ru', 'history.archive.title') });
+    expect(shared(opened.fetchMock)).toEqual([SHARED_ARCHIVE_PATH]);
+    opened.unmount();
+
+    const { fetchMock } = renderRoutes({ route: '/shared/archive', me: null, handlers });
+    await expectPage('login.title');
+    expect(shared(fetchMock)).toEqual([]);
+  });
 });
