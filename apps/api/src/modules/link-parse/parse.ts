@@ -10,12 +10,14 @@ import {
   safeFetch,
   type SafeFetchOptions,
 } from '../../outbound/safe-fetch.js';
+import type { AssistRecord, LinkAssist } from './assist.js';
 import { decodeHtml } from './charset.js';
 import { extract } from './extract.js';
-import { sanitize } from './sanitize.js';
+import { type ParsedFields, sanitize } from './sanitize.js';
 
 // F3: разбор ссылки (specs/004-link-parsing/research.md, R-3, R-4; spec.md FR-026, FR-027,
 // FR-045; находки H-1, L-6, M-4). safeFetch → кодировка → извлечение → санитизация → исход.
+// Не нашлось название, картинка или цена — недостающее ищет Claude (FR-050, ADR-020).
 // Сбой любой причины — ровно `{ status: "failed" }`; причина — только для журнала (US5).
 // Ошибки в логгер не передаются (M-4): запись `link_parse` (R-20) — только тип и код ошибки.
 
@@ -23,6 +25,18 @@ import { sanitize } from './sanitize.js';
 export const LINK_PARSE_MAX_CONCURRENT = 16;
 
 export type ParseFailureReason = FetchFailureReason | 'no_metadata' | 'busy' | 'internal';
+
+// Сбои, после которых страницу стоит прочитать через Claude: сайт не ответил нам или ответил не
+// так. Запрещённые адреса, порты и учётные данные из ссылки сервису не передаются (FR-051).
+const ASSISTED_FAILURES: ReadonlySet<ParseFailureReason> = new Set([
+  'connect_error',
+  'tls_error',
+  'timeout',
+  'too_many_redirects',
+  'http_status',
+  'bad_encoding',
+  'too_large',
+]);
 
 /** Логгер записи `link_parse`: `request.log` роута (R-20, N-OBS-01 — `reqId`). */
 export interface ParseLogger {
@@ -35,6 +49,8 @@ export interface ParseLinkOptions {
   resolveHost?: ResolveHost;
   acceptLanguage?: string | undefined;
   log?: ParseLogger;
+  /** Запасной разбор и пользователь, на которого считается предел; не задан — выключен. */
+  assist?: { service: LinkAssist; userId: string } | undefined;
 }
 
 /** Запись журнала разбора (R-20). Адреса, пути, текста ошибок и значений страницы нет (FR-044). */
@@ -46,6 +62,8 @@ export interface LinkParseRecord {
   host?: string;
   redirects: number;
   durationMs: number;
+  // Есть только у попыток, дошедших до запасного разбора (FR-055).
+  assist?: AssistRecord;
   error?: { type?: string; code?: string };
 }
 
@@ -54,6 +72,7 @@ interface Trace {
   host: string | undefined;
   redirects: number;
   siteName: boolean;
+  assist: AssistRecord | undefined;
   error: LinkParseRecord['error'];
 }
 
@@ -117,11 +136,54 @@ function writeRecord(
     ...(trace.host === undefined ? {} : { host: trace.host }),
     redirects: trace.redirects,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+    ...(trace.assist === undefined ? {} : { assist: trace.assist }),
     ...(trace.error === undefined ? {} : { error: trace.error }),
   };
   // R-4, R-8 шаг 6: причина `internal` — ошибка в коде или обнаружение, уровень `error`.
   if (reason === 'internal') log.error(record, LOG_MESSAGE);
   else log.info(record, LOG_MESSAGE);
+}
+
+// Недостающие поля — из ответа Claude; найденное на странице не меняется. Ответ проходит ту же
+// санитизацию, что и метаданные страницы (FR-022…FR-025).
+async function complete(
+  fields: ParsedFields | null,
+  url: URL,
+  options: ParseLinkOptions,
+  trace: Trace,
+): Promise<ParsedFields | null> {
+  if (options.assist === undefined || isIP(stripBrackets(url.hostname)) !== 0) return fields;
+  if (fields !== null && fields.title !== null && fields.imageUrl !== null && fields.price !== null)
+    return fields;
+
+  const outcome = await options.assist.service.read(url, options.assist.userId);
+  if (outcome === null) return fields;
+  trace.assist = outcome.record;
+  const { reading } = outcome;
+  if (reading === null) return fields;
+
+  const found = sanitize(
+    {
+      titles: reading.title === null ? [] : [reading.title],
+      prices:
+        reading.price === null || reading.currency === null
+          ? []
+          : [{ price: reading.price, currency: reading.currency }],
+      images: reading.imageUrl === null ? [] : [reading.imageUrl],
+      siteNames: [],
+    },
+    url,
+  );
+  if (fields === null) return found;
+
+  const { price, currency } = fields.price === null ? found : fields;
+  return {
+    ...fields,
+    title: fields.title ?? found.title,
+    price,
+    currency,
+    imageUrl: fields.imageUrl ?? found.imageUrl,
+  };
 }
 
 async function run(
@@ -139,17 +201,27 @@ async function run(
   };
   const page = await safeFetch(url, fetchOptions);
   trace.redirects = page.redirects;
-  if (!page.ok) return failed(page.reason);
-  trace.host = hostOf(page.url);
 
-  const fields = sanitize(extract(decodeHtml(page.body, page.contentType)), page.url);
-  trace.siteName = fields.siteName !== null;
-  const hasTitle = fields.title !== null;
-  const hasImage = fields.imageUrl !== null;
-  const hasPrice = fields.price !== null && fields.currency !== null;
+  let fields: ParsedFields | null = null;
+  if (page.ok) {
+    trace.host = hostOf(page.url);
+    fields = sanitize(extract(decodeHtml(page.body, page.contentType)), page.url);
+    trace.siteName = fields.siteName !== null;
+  } else if (!ASSISTED_FAILURES.has(page.reason)) {
+    return failed(page.reason);
+  }
+
+  // Редирект мог вести на запрещённый адрес, поэтому после сбоя передаётся исходная ссылка.
+  fields = await complete(fields, page.ok ? page.url : new URL(url), options, trace);
+
+  const hasTitle = fields !== null && fields.title !== null;
+  const hasImage = fields !== null && fields.imageUrl !== null;
+  const hasPrice = fields !== null && fields.price !== null && fields.currency !== null;
 
   // R-4: магазин на исход не влияет.
-  if (!hasTitle && !hasImage && !hasPrice) return failed('no_metadata');
+  if (fields === null || (!hasTitle && !hasImage && !hasPrice)) {
+    return failed(page.ok ? 'no_metadata' : page.reason);
+  }
 
   return {
     result: {
@@ -199,6 +271,7 @@ export async function parseLink(url: string, options: ParseLinkOptions): Promise
     host: link === null ? undefined : hostOf(link),
     redirects: 0,
     siteName: false,
+    assist: undefined,
     error: undefined,
   };
   const outcome = await attempt(url, options, trace);

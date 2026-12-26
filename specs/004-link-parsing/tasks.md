@@ -300,6 +300,12 @@ US3, US4, US5 выполняются волнами «тесты → реали�
 
 ---
 
+## Phase: запасной разбор (US6, 2026-12-26)
+
+- [x] T110 [US6] Тесты: `apps/api/src/outbound/page-reader.test.ts`, `apps/api/src/modules/link-parse/assist.test.ts` (FR-050…FR-055)
+- [x] T111 [US6] Реализация: `apps/api/src/outbound/page-reader.ts`, `apps/api/src/modules/link-parse/assist.ts`, `parse.ts`, `routes.ts`, `ANTHROPIC_API_KEY` в `config.ts` и `server.ts`
+- [ ] T112 [US6] Проверка на проде с ключом: три ссылки владельца, записи `link_parse`
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies

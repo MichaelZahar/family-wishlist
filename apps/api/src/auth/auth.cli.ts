@@ -24,5 +24,6 @@ export const auth = createAuth({
     linkParseAllowLoopback: false,
     mail: undefined,
     google: undefined,
+    anthropicApiKey: undefined,
   },
 });

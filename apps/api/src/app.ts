@@ -37,6 +37,7 @@ import { wishRoutes } from './modules/wishes/routes.js';
 import { wishlistAccessRoutes } from './modules/wishlist-access/routes.js';
 import { wishlistRoutes } from './modules/wishlists/routes.js';
 import type { Mailer } from './outbound/mailer.js';
+import type { PageReader } from './outbound/page-reader.js';
 import { createResolveHost, type ResolveHost } from './outbound/safe-fetch.js';
 import {
   buildLoggerOptions,
@@ -71,6 +72,8 @@ export interface AppDeps {
   feedMaintenance?: FeedMaintenance | undefined;
   // Отправка писем (F10, ADR-014). Не задана — `503 EMAIL_UNAVAILABLE`.
   mailer?: Mailer | undefined;
+  // Запасной разбор ссылок через Claude (F3, ADR-020). Не задан — только обычный разбор.
+  pageReader?: PageReader | undefined;
 }
 
 // Приём запроса — не дольше 30 с (specs/011-gift-history/research.md, R-6; S-2): придержанное тело
@@ -83,7 +86,17 @@ function loggerOption(logger: FastifyServerOptions['logger']): FastifyServerOpti
 }
 
 export async function buildApp(
-  { db, auth, config, reportError, resolveHost, feedLimits, feedMaintenance, mailer }: AppDeps,
+  {
+    db,
+    auth,
+    config,
+    reportError,
+    resolveHost,
+    feedLimits,
+    feedMaintenance,
+    mailer,
+    pageReader,
+  }: AppDeps,
   options: FastifyServerOptions = {},
 ) {
   const helmetOptions = buildHelmetOptions(config);
@@ -155,6 +168,7 @@ export async function buildApp(
   app.register(linkParseRoutes, {
     allowLoopback: config.linkParseAllowLoopback,
     resolveHost: resolveHost ?? createResolveHost(),
+    pageReader,
   });
   app.register(wishlistRoutes, { db, changeQueue, feedLimits, feedMaintenance });
   app.register(eventRoutes, { db });
