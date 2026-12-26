@@ -104,6 +104,7 @@ export default defineConfig({
     // F3: разбор страниц сервера `e2e/support/link-pages.ts` на `127.0.0.1` (R-12, R-23).
     // Только dev и e2e: в production значение — ошибка конфигурации (L-2). Уже запущенный
     // `pnpm dev` переиспользуется локально — его ДОЛЖНО запустить с той же переменной.
-    env: { LINK_PARSE_ALLOW_LOOPBACK: 'true' },
+    // Личный ключ разработчика e2e не тратят (ADR-020).
+    env: { LINK_PARSE_ALLOW_LOOPBACK: 'true', ANTHROPIC_API_KEY: '' },
   },
 });

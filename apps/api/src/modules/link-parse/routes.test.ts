@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { type ErrorEnvelope, linkParseResultSchema, stripInvisible } from '@family-wishlist/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PageReader } from '../../outbound/page-reader.js';
 import type { ResolveHost } from '../../outbound/safe-fetch.js';
 import { buildLoggerOptions, type ReportError } from '../../plugins/errors.js';
 import { createTestApp, type TestApp } from '../../test/app.js';
@@ -22,6 +23,7 @@ import {
   TITLE_ONLY_PAGE,
   XSS_PAGE,
 } from '../../test/link-pages.js';
+import { ASSISTS_PER_USER_PER_DAY } from './assist.js';
 import type * as SanitizeModule from './sanitize.js';
 import { sanitize } from './sanitize.js';
 
@@ -588,5 +590,47 @@ describe('F3 T053 R53-4, T054 S-1 W-6: результат вне контрак�
 
     expect(expectResult(response)).toMatchObject({ status: 'success' });
     expect(unexpectedLogEntries()).toEqual([]);
+  });
+});
+
+describe('F3 T110 W-6: запасной разбор', () => {
+  it('FR-050, FR-054: buildApp передаёт pageReader; предел — на пользователя сессии', async () => {
+    const read = vi.fn<PageReader['read']>(() =>
+      Promise.resolve({
+        title: 'Табурет',
+        price: '145.00',
+        currency: 'EUR',
+        imageUrl: 'https://img.shop.test/a.jpg',
+        fetched: true,
+        usage: { inputTokens: 1_000, outputTokens: 50 },
+      }),
+    );
+    const assisted = await createTestApp(
+      {},
+      { config: { linkParseAllowLoopback: true }, resolveHost, pageReader: { read } },
+    );
+    try {
+      const parse = (session: string) =>
+        assisted.app.inject({
+          method: 'POST',
+          url: PARSE_URL,
+          headers: { cookie: session, origin: assisted.config.appUrl },
+          payload: { url: `http://${HOST}:${closedPort}/item` },
+        });
+      const family = await createFamily(assisted);
+      const other = await createFamily(assisted);
+
+      const first = await sessionCookie(assisted, family.admin);
+      const response = await parse(first);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ status: 'success', price: '145.00' });
+      for (let index = 0; index < ASSISTS_PER_USER_PER_DAY; index += 1) await parse(first);
+      expect(read).toHaveBeenCalledTimes(ASSISTS_PER_USER_PER_DAY);
+
+      const second = await parse(await sessionCookie(assisted, other.admin));
+      expect(second.json()).toMatchObject({ status: 'success' });
+    } finally {
+      await assisted.close();
+    }
   });
 });

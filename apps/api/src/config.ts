@@ -25,6 +25,8 @@ export type Config = {
   mail: { apiKey: string; from: string } | undefined;
   // Вход через Google (F13, ADR-016); `undefined` — выключен.
   google: { clientId: string; clientSecret: string } | undefined;
+  // Запасной разбор ссылок через Claude (F3, ADR-020); `undefined` — выключен.
+  anthropicApiKey: string | undefined;
 };
 
 export const CLIENT_IP_HEADERS = ['x-real-ip'] as const;
@@ -152,6 +154,8 @@ const envSchema = z.object({
   // Вход через Google (specs/014-google-sign-in/spec.md, FR-010): обе или ни одной.
   GOOGLE_CLIENT_ID: optionalString(),
   GOOGLE_CLIENT_SECRET: optionalString(),
+  // Запасной разбор ссылок (specs/004-link-parsing/spec.md, FR-050).
+  ANTHROPIC_API_KEY: optionalString(),
   // Признак среды Railway (R-12, L-2): значение не читается и не выводится (C14).
   RAILWAY_ENVIRONMENT_ID: optionalString(),
 });
@@ -287,5 +291,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       parsed.GOOGLE_CLIENT_ID !== undefined && parsed.GOOGLE_CLIENT_SECRET !== undefined
         ? { clientId: parsed.GOOGLE_CLIENT_ID, clientSecret: parsed.GOOGLE_CLIENT_SECRET }
         : undefined,
+    anthropicApiKey: parsed.ANTHROPIC_API_KEY,
   };
 }

@@ -71,6 +71,8 @@ export default defineConfig(
               allowTypeImports: true,
               message: OUTBOUND_ONLY,
             })),
+            // ADR-020: Claude — только через `outbound/page-reader.ts`, иначе запрос минует пределы.
+            { name: '@anthropic-ai/sdk', message: OUTBOUND_ONLY },
             // L-5: `createRequire` обходит запрет импортов.
             ...['module', 'node:module'].map((name) => ({
               name,
