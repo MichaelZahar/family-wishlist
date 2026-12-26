@@ -88,15 +88,32 @@ sql postgres 'CREATE DATABASE empty'
 DATABASE_URL="postgres://postgres:postgres@127.0.0.1:$PORT/src" pnpm --silent db:migrate >/dev/null
 DATABASE_URL="postgres://postgres:postgres@127.0.0.1:$PORT/src" pnpm --silent db:seed >/dev/null
 
-tool first -e DATABASE_URL="$(db_url src)" -- /backup/backup.sh || die 'первый бэкап'
+# Объём, который потом исчезнет, и доступы, которые восстановление должно закрыть.
+sql src "CREATE TABLE filler AS SELECT repeat('x', 1000) AS x FROM generate_series(1, 1000)"
+sql src "INSERT INTO session (expires_at, token, updated_at, user_id)
+  SELECT now() + interval '1 day', 'test-session', now(), id FROM \"user\" LIMIT 1"
+sql src "INSERT INTO verification (identifier, value, expires_at) VALUES ('x', 'y', now())"
+sql src "INSERT INTO family_invitation (family_id, token_hash, expires_at)
+  SELECT id, repeat('a', 64), now() + interval '1 day' FROM organization LIMIT 1"
+
+if tool noinit -e DATABASE_URL="$(db_url src)" -- /backup/backup.sh; then die 'хранилище создано без RESTIC_INIT'; fi
+grep -q 'RESTIC_INIT=1' "$LOGS/noinit.log" || die 'причина отказа без хранилища'
+passed 'без RESTIC_INIT хранилище не создаётся'
+
+tool first -e RESTIC_INIT=1 -e DATABASE_URL="$(db_url src)" -- /backup/backup.sh || die 'первый бэкап'
 [[ $(snapshot_count --tag verified) == 1 ]] || die 'копия не отмечена проверенной'
-[[ $(docker logs "$RUN-sentry" | paste -sd ' ' -) == 'in_progress ok' ]] || die 'сигналы успешного запуска'
+[[ $(docker logs "$RUN-sentry" | tail -2 | paste -sd ' ' -) == 'in_progress ok' ]] || die 'сигналы успешного запуска'
 passed 'первый запуск создаёт хранилище и проверенную копию'
 
 if grep -qE "example\.test|$PASSWORD|postgres:postgres" "$LOGS/first.log"; then die 'секреты в журнале'; fi
 passed 'в журнале нет email и паролей'
 
 tool restore -e TARGET_DATABASE_URL="$(db_url dst)" -- /backup/restore.sh || die 'восстановление'
+[[ $(sql dst 'SELECT (SELECT count(*) FROM session) + (SELECT count(*) FROM verification) +
+  (SELECT count(*) FROM family_invitation WHERE revoked_at IS NULL AND used_at IS NULL)') == 0 ]] ||
+  die 'доступы из копии не закрыты'
+passed 'сессии, ссылки сброса и приглашения из копии закрыты'
+for db in src dst; do sql "$db" 'DELETE FROM session; DELETE FROM verification; DELETE FROM family_invitation'; done
 [[ $(content src) == "$(content dst)" ]] || die 'восстановленная база отличается'
 passed 'восстановленная база совпадает с исходной'
 
@@ -121,10 +138,20 @@ if tool password -e DATABASE_URL="$(db_url src)" -e RESTIC_PASSWORD=another-pass
 grep -q 'код restic 12' "$LOGS/password.log" || die 'причина отказа при неверном пароле'
 passed 'неверный пароль: ошибка, новое хранилище не создаётся'
 
-tool second -e DATABASE_URL="$(db_url src)" -- /backup/backup.sh || die 'второй бэкап'
+sql src 'DROP TABLE filler'
+if tool shrunk -e DATABASE_URL="$(db_url src)" -- /backup/backup.sh; then die 'резкое уменьшение принято'; fi
+grep -q 'более чем вдвое' "$LOGS/shrunk.log" || die 'причина отказа при уменьшении'
+[[ $(snapshot_count) == 5 ]] || die 'после уменьшения копии удалены'
+passed 'выгрузка вдвое меньше прошлой: ошибка, прежние копии на месте'
+
+if tool badurl -e DATABASE_URL='postgres://u:se%zzcret@host/db' -- /backup/backup.sh; then die 'неверный адрес принят'; fi
+if grep -q 'zzcret' "$LOGS/badurl.log"; then die 'пароль из адреса в журнале'; fi
+passed 'неверный адрес базы: ошибка без пароля в журнале'
+
+tool second -e ALLOW_SHRINK=1 -e DATABASE_URL="$(db_url src)" -- /backup/backup.sh || die 'второй бэкап'
 [[ $(last_status) == ok ]] || die 'сигнал второго запуска'
-# Удалена только копия 20 дней: остались 13 дней, первая, пустая и новая.
-[[ $(snapshot_count) == 4 ]] || die 'срок хранения 14 дней'
+# Удалена только копия 20 дней: остались 13 дней, первая, пустая, уменьшенная и новая.
+[[ $(snapshot_count) == 5 ]] || die 'срок хранения 14 дней'
 passed 'копии старше 14 дней удалены, остальные на месте'
 
 echo 'backup: все проверки прошли'

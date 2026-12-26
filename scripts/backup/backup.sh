@@ -19,13 +19,16 @@ CHECK_IN_ID=$(cat /proc/sys/kernel/random/uuid)
 # Недоступный Sentry бэкап не останавливает.
 check_in() {
   local status=$1 body
-  [[ -n "${SENTRY_DSN:-}" ]] || return 0
+  if [[ -z "${SENTRY_DSN:-}" ]]; then
+    log 'SENTRY_DSN не задана: о сбое никто не узнает' >&2
+    return 0
+  fi
   if [[ ! "$SENTRY_DSN" =~ ^(https?)://([^@:/]+)@([^/]+)/([0-9]+)$ ]]; then
     log 'SENTRY_DSN не разобран, сигнал не отправлен' >&2
     return 0
   fi
   local url="${BASH_REMATCH[1]}://${BASH_REMATCH[3]}/api/${BASH_REMATCH[4]}/cron/$SENTRY_MONITOR/${BASH_REMATCH[2]}/"
-  body=$(printf '{"status":"%s","check_in_id":"%s","monitor_config":{"schedule":{"type":"crontab","value":"%s"},"checkin_margin":60,"max_runtime":30,"timezone":"UTC"}}' \
+  body=$(printf '{"status":"%s","check_in_id":"%s","monitor_config":{"schedule":{"type":"crontab","value":"%s"},"checkin_margin":60,"max_runtime":60,"timezone":"UTC"}}' \
     "$status" "$CHECK_IN_ID" "$SCHEDULE")
   wget -q -T 10 -O /dev/null --header 'Content-Type: application/json' --post-data "$body" \
     "$url?check_in_id=$CHECK_IN_ID&status=$status" ||
@@ -43,14 +46,17 @@ finish() {
 trap finish EXIT
 trap 'exit 143' TERM INT
 
-# Код 10 — хранилище пустое. Любая другая ошибка (сеть, ключ, пароль) новое хранилище не создаёт.
+# Код 10 — по адресу нет хранилища. Создаётся только по RESTIC_INIT=1 (первая настройка): иначе
+# опечатка в адресе или стёртый bucket выглядели бы как успешный первый запуск.
 open_repository() {
   local code=0
   restic cat config >/dev/null 2>"$WORK_DIR/restic.log" || code=$?
   case $code in
     0) restic unlock --quiet ;;
     10)
-      log 'хранилище пустое, создаю'
+      [[ "${RESTIC_INIT:-}" == 1 ]] ||
+        fail 'по адресу RESTIC_REPOSITORY нет хранилища; первая настройка — RESTIC_INIT=1'
+      log 'создаю хранилище'
       restic init --quiet
       ;;
     *)
@@ -82,6 +88,17 @@ verify_snapshot() {
   log "копия восстановлена, таблиц: $tables"
 }
 
+# Выгрузка вдвое меньше прошлой проверенной — вероятная потеря данных: копия остаётся без отметки,
+# прежние не удаляются. Ожидаемое уменьшение подтверждается ALLOW_SHRINK=1.
+check_size() {
+  local size=$1 previous
+  previous=$(restic snapshots --json --host="$BACKUP_HOST" --tag="$VERIFIED_TAG" --latest=1 |
+    sed -n 's/.*"total_bytes_processed":\([0-9]*\).*/\1/p')
+  [[ -n "$previous" && "${ALLOW_SHRINK:-}" != 1 ]] || return 0
+  ((size * 2 >= previous)) ||
+    fail "выгрузка меньше прошлой более чем вдвое: $size байт против $previous"
+}
+
 require_env DATABASE_URL RESTIC_REPOSITORY RESTIC_PASSWORD
 # Пароль — единственная защита копий вне Railway.
 ((${#RESTIC_PASSWORD} >= 24)) || fail 'RESTIC_PASSWORD короче 24 символов'
@@ -91,16 +108,19 @@ wait_for_database "$DATABASE_URL"
 open_repository
 
 # Без сжатия: сжимает restic, одинаковые части соседних копий хранятся один раз.
-timeout 300 pg_dump "$DATABASE_URL" --format=custom --compress=0 --no-owner --no-acl \
+timeout -k 10 300 pg_dump "$DATABASE_URL" --format=custom --compress=0 --no-owner --no-acl \
   --lock-wait-timeout=60s --file="$WORK_DIR/$DUMP_NAME"
-log "выгрузка готова, байт: $(stat -c %s "$WORK_DIR/$DUMP_NAME")"
+size=$(stat -c %s "$WORK_DIR/$DUMP_NAME")
+log "выгрузка готова, байт: $size"
 
 snapshot=$(restic backup --json --stdin --stdin-filename="$DUMP_NAME" --host="$BACKUP_HOST" \
   <"$WORK_DIR/$DUMP_NAME" | sed -n 's/.*"snapshot_id":"\([0-9a-f]*\)".*/\1/p')
 [[ -n "$snapshot" ]] || fail 'restic не вернул номер копии'
 
 verify_snapshot "$snapshot"
+check_size "$size"
 restic tag --quiet --add="$VERIFIED_TAG" "$snapshot"
-restic forget --quiet --host="$BACKUP_HOST" --group-by='' --keep-within="$RETENTION" --prune
+restic forget --quiet --host="$BACKUP_HOST" --group-by='' --keep-within="$RETENTION" --prune \
+  --max-unused=0
 restic check --quiet
 log 'готово'
