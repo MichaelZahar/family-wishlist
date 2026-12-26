@@ -1132,17 +1132,59 @@ a.wish-title:hover {
   margin: 0;
 }
 
+/* Идеи в один ряд; прокручивается ряд, а не страница. Поля — место для рамки фокуса. */
+.gift-ideas-scroll {
+  margin: 0.5rem -0.25rem 0;
+  padding: 0.25rem 0.25rem 0.5rem;
+  overflow-x: auto;
+}
+
 .gift-ideas ul {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
   gap: 0.75rem;
-  margin: 0.75rem 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.gift-ideas button {
-  margin-top: 0.75rem;
+.gift-ideas li {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.375rem;
+  width: 8rem;
+}
+
+.gift-idea-image {
+  width: 100%;
+  height: 6rem;
+  object-fit: contain;
+  background: var(--surface);
+}
+
+.gift-idea-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* Строка своей идеи: картинка слева; кнопки, которым тесно, — под сведениями. */
+.gift-note-row {
+  justify-content: flex-start;
+  gap: 0.5rem 0.75rem;
+}
+
+.gift-note-row .wish-info {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.gift-note-row .button-row {
+  margin-left: auto;
 }
 
 /* Поле «Кому»: выбранные — над полем, подсказки — поверх следующих полей. */

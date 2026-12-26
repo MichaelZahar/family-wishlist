@@ -11,6 +11,7 @@ import {
 } from '../api/gift-notes';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { recipientKey } from '../components/gift-note-recipients';
+import { WishImage } from '../components/WishImage';
 import { WishUrl } from '../components/WishUrl';
 import { errorMessageKey, type ErrorMessageKey } from '../i18n/error-message';
 
@@ -79,7 +80,14 @@ export function GiftNotesPage() {
       {notes && notes.length > 0 && (
         <ul className="item-list">
           {notes.map((note) => (
-            <li key={note.id} className="item-row">
+            <li key={note.id} className="item-row gift-note-row">
+              <WishImage
+                src={note.imageUrl}
+                width={64}
+                height={64}
+                loading="lazy"
+                className="wish-image-thumbnail"
+              />
               <div className="wish-info">
                 <span className="wish-title">{note.title}</span>
                 {note.description !== null && (

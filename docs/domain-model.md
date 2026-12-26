@@ -25,7 +25,7 @@
 | **Отметка просмотра ленты** | Когда получатель последний раз открывал ленту (Q-86); с F14 | Таблица `feed_mark`, одна строка на взрослый профиль: `recipient_profile_id`, `family_id`, `viewed_at` |
 | **Согласие на письма** | Получатель включил письма (R-MAIL-01); с F10 | Таблица `email_subscription`, ≤ 1 на взрослый профиль: `recipient_profile_id`, `family_id`, `token_hash?`, `token_expires_at?`, `time_zone`, `updates_from`, `checked_on?` |
 | **Отправленное напоминание** | Напоминание, о котором письмо ушло (R-MAIL-04); с F10 | Таблица `emailed_reminder`: `event_id`, `occurrence_date`, `recipient_profile_id`, `offset_days` (14/3), `family_id` |
-| **GiftNote** | Идея подарка (R-IDEA-01); с F16 | Таблица `gift_note`: `id`, `family_id`, `author_profile_id`, `title`, `description?`, `url?`, `created_at` |
+| **GiftNote** | Идея подарка (R-IDEA-01); с F16 | Таблица `gift_note`: `id`, `family_id`, `author_profile_id`, `title`, `description?`, `url?`, `image_url?`, `created_at` |
 | **Получатель идеи** | Кому подарить: член семьи или введённое имя | Таблица `gift_note_recipient`: `note_id`, `position`, `profile_id?`, `name?`, `name_key?`, `family_id` |
 | **Запомненное имя** | Подсказка поля «Кому» (R-IDEA-04) | Таблица `gift_note_name`: `id`, `family_id`, `author_profile_id`, `name`, `name_key`, `used_at` |
 

@@ -1366,6 +1366,7 @@ describe('SharedWishlistPage F16 T006: «Ваши идеи»', () => {
                 title: 'Идея для Анны',
                 description: null,
                 url: null,
+                imageUrl: null,
                 recipients: [],
                 createdAt: '2026-12-26T10:00:00.000Z',
               },
