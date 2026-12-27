@@ -110,7 +110,13 @@ describe('F3 T110 запасной разбор', () => {
         outcome: 'success',
         host: 'www.shop.test',
         httpStatus: 403,
-        assist: { outcome: 'answered', fetched: true, inputTokens: 12_000, outputTokens: 90 },
+        assist: {
+          outcome: 'answered',
+          fetched: true,
+          price: true,
+          inputTokens: 12_000,
+          outputTokens: 90,
+        },
       },
     ]);
     expect(JSON.stringify(records)).not.toContain('/item/1');
@@ -193,9 +199,9 @@ describe('F3 T110 запасной разбор', () => {
   it('US6 сценарий 3: Claude ничего не нашёл или дал ошибку — обычный сбой, код в журнале', async () => {
     respond(failure('http_status'));
     const empty = { title: null, price: null, currency: null, imageUrl: null };
-    await expect(setup(() => Promise.resolve({ ...READING, ...empty })).parse()).resolves.toEqual({
-      status: 'failed',
-    });
+    const nothing = setup(() => Promise.resolve({ ...READING, ...empty }));
+    await expect(nothing.parse()).resolves.toEqual({ status: 'failed' });
+    expect(nothing.records).toMatchObject([{ assist: { outcome: 'answered', price: false } }]);
 
     const { parse, records } = setup(() => Promise.reject(new PageReaderError('http_400')));
     await expect(parse()).resolves.toEqual({ status: 'failed' });

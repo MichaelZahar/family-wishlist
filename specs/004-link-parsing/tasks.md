@@ -304,9 +304,11 @@ US3, US4, US5 выполняются волнами «тесты → реали�
 
 - [x] T110 [US6] Тесты: `apps/api/src/outbound/page-reader.test.ts`, `apps/api/src/modules/link-parse/assist.test.ts` (FR-050…FR-055)
 - [x] T111 [US6] Реализация: `apps/api/src/outbound/page-reader.ts`, `apps/api/src/modules/link-parse/assist.ts`, `parse.ts`, `routes.ts`, `ANTHROPIC_API_KEY` в `config.ts` и `server.ts`
-- [ ] T112 [US6] Проверка на проде с ключом: три ссылки владельца, записи `link_parse`
+- [x] T112 [US6] Проверка на проде с ключом: три ссылки владельца, записи `link_parse`
 - [x] T113 [US1] Нижняя цена диапазона `AggregateOffer.lowPrice` (FR-056): `apps/api/src/modules/link-parse/extract.ts`, `extract.test.ts`
 - [x] T114 [US5] Код ответа сайта `httpStatus` в записи `link_parse` (FR-043, R-20): `apps/api/src/outbound/safe-fetch.ts`, `apps/api/src/modules/link-parse/parse.ts`, `logging.test.ts`
+- [x] T115 [US6] Цена с запятой, знак валюты, название из адреса, `assist.price` в журнале (FR-053, FR-055): `apps/api/src/outbound/page-reader.ts`, `apps/api/src/modules/link-parse/assist.ts`
+- [ ] T116 [US6] Проверка T115 на проде: цена IKEA в нескольких попытках, название `themindgames.com`
 
 ## Dependencies & Execution Order
 
