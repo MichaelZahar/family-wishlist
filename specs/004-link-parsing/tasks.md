@@ -308,7 +308,7 @@ US3, US4, US5 выполняются волнами «тесты → реали�
 - [x] T113 [US1] Нижняя цена диапазона `AggregateOffer.lowPrice` (FR-056): `apps/api/src/modules/link-parse/extract.ts`, `extract.test.ts`
 - [x] T114 [US5] Код ответа сайта `httpStatus` в записи `link_parse` (FR-043, R-20): `apps/api/src/outbound/safe-fetch.ts`, `apps/api/src/modules/link-parse/parse.ts`, `logging.test.ts`
 - [x] T115 [US6] Цена с запятой, знак валюты, название из адреса, `assist.price` в журнале (FR-053, FR-055): `apps/api/src/outbound/page-reader.ts`, `apps/api/src/modules/link-parse/assist.ts`
-- [ ] T116 [US6] Проверка T115 на проде: цена IKEA в нескольких попытках, название `themindgames.com`
+- [x] T116 [US6] Проверка T115 на проде: цена IKEA, название `themindgames.com`. Журнал 2026-12-27: IKEA — все поля, одна попытка; шахматы — название
 
 ## Dependencies & Execution Order
 
